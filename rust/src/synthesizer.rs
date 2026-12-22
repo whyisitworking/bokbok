@@ -1,9 +1,10 @@
 //! Runs a [`Model`]: one text at a time, or several overlapped.
+use crate::accel::{self, Accelerator, CoreBackend};
 use crate::check;
 use crate::cpu;
 use crate::error::{Error, Result};
 use crate::kernels;
-use crate::model::{Model, Noise, Observer, Prosody, Runtime, STYLE_LEN};
+use crate::model::{Model, Noise, Observer, Prosody, Rendering, Runtime, STYLE_LEN};
 use std::panic::resume_unwind;
 use std::sync::Arc;
 
@@ -66,6 +67,8 @@ pub struct Synthesizer {
     runtime: Runtime,
     /// Two smaller runtimes for overlapped synthesis, kept once made.
     halves: Option<Box<[Runtime; 2]>>,
+    /// Computes the bulk of the vocoder, unless the CPU does.
+    backend: Option<Box<dyn CoreBackend>>,
     precision: Precision,
     seed: u64,
     /// Replaces the generated noise in the next synthesis, for tests.
@@ -82,6 +85,7 @@ impl std::fmt::Debug for Synthesizer {
             .field("model", &self.model)
             .field("threads", &self.runtime.pool.threads())
             .field("precision", &self.precision)
+            .field("accelerator", &self.accelerator())
             .field("seed", &self.seed)
             .finish_non_exhaustive()
     }
@@ -96,6 +100,7 @@ impl Synthesizer {
             model,
             runtime: Runtime::new(threads)?,
             halves: None,
+            backend: None,
             precision: Precision::Exact,
             seed: 0,
             test_noise: None,
@@ -129,6 +134,31 @@ impl Synthesizer {
         self.precision
     }
 
+    /// Moves the bulk of the vocoder to other hardware, which mixes half and single precision whatever the
+    /// [`Precision`]. Prepares it right away, which can take a few tenths of a second.
+    ///
+    /// Fails if this device or build cannot do it, and leaves the CPU in charge. Should the hardware fail later,
+    /// the CPU takes over in the middle of the synthesis, and keeps the work: [`Synthesizer::accelerator`] tells.
+    pub fn set_accelerator(&mut self, accelerator: Accelerator) -> Result<()> {
+        self.backend = None;
+        self.backend = accel::open(accelerator, self.model.vocoder_core())?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_backend(&mut self, backend: Box<dyn CoreBackend>) {
+        self.backend = Some(backend);
+    }
+
+    /// The accelerator in use.
+    pub fn accelerator(&self) -> Accelerator {
+        if self.backend.is_some() {
+            Accelerator::Gpu
+        } else {
+            Accelerator::Cpu
+        }
+    }
+
     /// Seeds the faint noise in the voice. The same seed gives the same audio; every synthesis moves it on.
     pub fn set_seed(&mut self, seed: u64) {
         self.seed = seed;
@@ -144,7 +174,8 @@ impl Synthesizer {
         Ok(())
     }
 
-    /// Whether batches overlap their chunks. By default they do if there are enough threads to gain from it.
+    /// Whether batches overlap their chunks. By default they do if there are enough threads to gain from it, or an
+    /// accelerator.
     pub fn set_overlap(&mut self, overlap: bool) {
         self.overlap = Some(overlap);
     }
@@ -155,7 +186,7 @@ impl Synthesizer {
     }
 
     /// The most working memory the last synthesis held at once, in bytes, not counting the weights. For an
-    /// overlapped batch, the sum of what each half held at most.
+    /// overlapped batch, the sum of what each half held at most. Includes an accelerator's.
     pub fn peak_bytes(&self) -> usize {
         self.peak_bytes
     }
@@ -164,6 +195,9 @@ impl Synthesizer {
     pub fn trim(&mut self) {
         self.runtime.scratch.trim();
         self.halves = None;
+        if let Some(backend) = &mut self.backend {
+            backend.trim();
+        }
     }
 
     /// Milliseconds per stage of the last synthesis that was not overlapped, if profiling is on.
@@ -187,16 +221,38 @@ impl Synthesizer {
     ///
     /// The result does not depend on the number of threads.
     pub fn synthesize(&mut self, chunk: Chunk, speed: f32) -> Result<Audio> {
+        let (audio, _) = self.synthesize_in_turn(chunk, None, None, speed)?;
+        Ok(audio)
+    }
+
+    /// Speaks one chunk with all threads. If there is a `next` one, works out its prosody while an accelerator, if
+    /// in use, is busy with this one.
+    fn synthesize_in_turn(
+        &mut self,
+        chunk: Chunk,
+        ready: Option<Prosody>,
+        next: Option<Chunk>,
+        speed: f32,
+    ) -> Result<(Audio, Option<Result<Prosody>>)> {
         let test_noise = self.test_noise.take();
         let noise = test_noise.as_deref().map_or(Noise::Seed(self.seed), Noise::Values);
-        let runtime = &mut self.runtime;
+        let (model, runtime, backend) = (&*self.model, &mut self.runtime, &mut self.backend);
         runtime.scratch.reset_peak();
-        let prosody = self.model.predict(runtime, chunk.tokens, chunk.style, speed)?;
-        let samples = self.model.render(runtime, &prosody, chunk.style, noise)?;
+        let prosody = match ready {
+            Some(prosody) => prosody,
+            None => model.predict(runtime, chunk.tokens, chunk.style, speed)?,
+        };
+        let rendering = model.start_render(runtime, backend, &prosody, chunk.style, noise)?;
         self.seed = Noise::next_seed(self.seed);
-        self.peak_bytes = runtime.scratch.peak_bytes();
+        // Without an accelerator at work, this chunk is as good as done and should not wait for the next.
+        let next = next.filter(|_| matches!(rendering, Rendering::Started { .. }));
+        let next = next.map(|next| model.predict(runtime, next.tokens, next.style, speed));
+        // Before the backend lets go of what it does not want to keep.
+        let accelerator_bytes = backend.as_ref().map_or(0, |backend| backend.working_bytes());
+        let samples = model.finish_render(runtime, backend, rendering);
+        self.peak_bytes = runtime.scratch.peak_bytes() + accelerator_bytes;
         runtime.scratch.end_round();
-        Ok(Audio { samples, durations: prosody.durations })
+        Ok((Audio { samples, durations: prosody.durations }, next))
     }
 
     /// Speaks several chunks, such as the sentences of a paragraph, and hands each to `on_audio` with its index as
@@ -210,6 +266,9 @@ impl Synthesizer {
         speed: f32,
         mut on_audio: impl FnMut(usize, Audio) -> bool,
     ) -> Result<usize> {
+        if self.backend.is_some() && self.overlaps() {
+            return self.synthesize_staggered(chunks, speed, on_audio);
+        }
         if self.overlaps() && chunks.len() > 1 {
             let mut halves = self.take_halves()?;
             let delivered = self.synthesize_overlapped(&mut halves, chunks, speed, on_audio);
@@ -218,6 +277,26 @@ impl Synthesizer {
         }
         for (i, &chunk) in chunks.iter().enumerate() {
             let audio = self.synthesize(chunk, speed)?;
+            if !on_audio(i, audio) {
+                return Ok(i + 1);
+            }
+        }
+        Ok(chunks.len())
+    }
+
+    /// A batch whose chunks take turns between the CPU and an accelerator.
+    fn synthesize_staggered(
+        &mut self,
+        chunks: &[Chunk],
+        speed: f32,
+        mut on_audio: impl FnMut(usize, Audio) -> bool,
+    ) -> Result<usize> {
+        let mut ready = None;
+        for (i, &chunk) in chunks.iter().enumerate() {
+            // Nobody should wait longer for the first sound than for all of the first chunk.
+            let next = if i == 0 { None } else { chunks.get(i + 1).copied() };
+            let (audio, next) = self.synthesize_in_turn(chunk, ready.transpose()?, next, speed)?;
+            ready = next;
             if !on_audio(i, audio) {
                 return Ok(i + 1);
             }
@@ -245,8 +324,9 @@ impl Synthesizer {
         Ok(chunks.len())
     }
 
-    /// Speaks one chunk of a series, and with enough threads also works out the prosody of the `next` one, to be
-    /// passed back as `ready` with it. The audio is the same as from calling [`Synthesizer::synthesize`] for each.
+    /// Speaks one chunk of a series, and if [`Synthesizer::overlaps`] also works out the prosody of the `next` one,
+    /// to be passed back as `ready` with it. The audio is the same as from calling [`Synthesizer::synthesize`] for
+    /// each.
     pub(crate) fn synthesize_ahead(
         &mut self,
         chunk: Chunk,
@@ -254,8 +334,9 @@ impl Synthesizer {
         next: Option<Chunk>,
         speed: f32,
     ) -> Result<(Audio, Option<Result<Prosody>>)> {
-        if ready.is_none() && (next.is_none() || !self.overlaps()) {
-            return Ok((self.synthesize(chunk, speed)?, None));
+        let next = next.filter(|_| self.overlaps());
+        if self.backend.is_some() || next.is_none() {
+            return self.synthesize_in_turn(chunk, ready, next, speed);
         }
         let mut halves = self.take_halves()?;
         let mut audio = Audio::default();
@@ -272,6 +353,9 @@ impl Synthesizer {
     /// Whether to work on two chunks at once.
     pub(crate) fn overlaps(&self) -> bool {
         let threads = self.runtime.pool.threads();
+        if self.backend.is_some() {
+            return self.overlap.unwrap_or(true);
+        }
         threads > 1 && self.overlap.unwrap_or(threads >= MIN_THREADS_TO_OVERLAP)
     }
 
@@ -293,7 +377,9 @@ impl Synthesizer {
                 thread.spawn_scoped(scope, || predict(model, front, next, speed))
             });
             back.scratch.reset_peak();
-            let samples = model.render(back, &prosody, chunk.style, Noise::Seed(self.seed));
+            // Only the CPU gets here: with a backend, chunks take turns.
+            let rendering = model.start_render(back, &mut self.backend, &prosody, chunk.style, Noise::Seed(self.seed));
+            let samples = rendering.map(|rendering| model.finish_render(back, &mut self.backend, rendering));
             self.seed = Noise::next_seed(self.seed);
             self.peak_bytes = back.scratch.peak_bytes();
             back.scratch.end_round();

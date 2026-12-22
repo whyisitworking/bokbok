@@ -219,7 +219,7 @@ passes the `reduced` tier.
 | 2 | **Overlap sentences**, `kt_synthesize_batch` | Kept, used automatically at 6+ threads. 1.78× on the phone at 8 threads; slower at 2–4 threads, where it is not used. |
 | 3 | **Matrix units (Apple)** | Kept. Every conv / linear layer and the attention go through Accelerate on Apple. Mac 1 thread 0.0641 → **0.0194**, 3× faster than ORT; still exact. |
 | 4 | **Small vocoder wins** | No measurable phone gain (0.0641 → 0.0644 fp32, 0.0473 → 0.0469 fast, alternating runs at a steady 2.65 GHz). Kept because tested and slightly more accurate. |
-| 5 | **GPU vocoder (Adreno, Vulkan)** | Stopped at the feasibility gate. Spike in `gpu/`. |
+| 5 | **GPU vocoder (Adreno, Vulkan)** | Stopped at the feasibility gate, then taken up again with better shaders. Now the `vulkan` feature of the Rust library, about 2× on the phone. Spikes in `gpu/`. |
 | 6 | **pico for low-end phones** | Measured; `FAST` degrades gracefully. |
 
 ### 1. int8 ALBERT
@@ -270,6 +270,30 @@ passes the `reduced` tier.
   GPU versions of AdaIN, Snake, the upsamplers and the source; that is days of work for at most about 2×, with
   unmeasured battery benefit.
 - Pipeline compile is 40–80 ms per shader.
+
+Better shaders changed that. The Rust library's `vulkan` feature now runs the whole vocoder core, all but the excitation
+source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapdragon 8 Elite phone (Adreno 830),
+`Fastest` mode, 2 threads on the prime cores, which the phone held to 1.69 GHz, plugged in, from the adb shell. The same
+12 texts each time, about 70 s of audio. Real-time factors, lower is faster:
+
+| | CPU | GPU | GPU, `kt_synthesize_batch` |
+|---|---|---|---|
+| nano | 0.0605–0.0647 | 0.0304–0.0305 | 0.0270 |
+| pico | 0.0316–0.0323 | 0.0164–0.0166 | 0.0151 |
+| nano, one word | 67–68 ms | 32 ms | |
+| pico, one word | 36–38 ms | 19–20 ms | |
+
+- **Quality:** on the phone, against PyTorch, in standard mode, nano passes the `exact` tier 12 of 12. Pico passes the
+  `reduced` tier 12 of 12 and the `exact` tier 4 of 12: its log-mel correlation is at the floor of 0.9995. In fast mode
+  both pass the `reduced` tier 12 of 12.
+- **Cost:** 0.25–0.29 s to prepare, 0.17 MB of library, 5 MB more resident memory at the peak for nano and 29 MB for pico.
+- **The main convolution** reaches 550–680 GMAC/s. It reads inputs and weights as RGBA16F texel buffers, sums over the
+  taps in fp16 and over the channels in fp32, and computes four time steps per invocation, 64 apart, so that
+  neighbouring invocations read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or
+  three output groups at once were no better or worse.
+- **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was slower.
+- **Not measured:** battery use, use inside an app, a cool phone, and any other phone or GPU. OpenCL ran the same
+  convolution at the same speed as Vulkan.
 
 ### 6. nano or pico, by device
 

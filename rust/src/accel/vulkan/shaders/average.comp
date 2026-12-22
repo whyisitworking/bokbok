@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// y = leaky_relu((a + b) / 2), in half precision if HALF is defined.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer A { vec4 a[]; };
+layout(std430, binding = 1) readonly buffer B { vec4 b[]; };
+#ifdef HALF
+#define VALUE f16vec4
+#else
+#define VALUE vec4
+#endif
+layout(std430, binding = 2) writeonly buffer Y { VALUE y[]; };
+void main() {
+  int c = int(gl_WorkGroupID.y), at = int(gl_GlobalInvocationID.x);
+  if (at >= p.stride) return;
+  int i = c * p.stride + at;
+  vec4 v = vec4(0);
+  if (at >= HALO && at < HALO + p.len) {
+    v = (a[i] + b[i]) / 2.0;
+    v *= mix(vec4(1), vec4(p.slope), lessThan(v, vec4(0)));
+  }
+  y[i] = VALUE(v);
+}

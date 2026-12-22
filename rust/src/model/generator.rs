@@ -4,6 +4,7 @@ use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
 use super::spectral::{Fourier, BINS, HOP};
 use super::{Config, Runtime};
+use crate::accel::CoreBackend;
 use crate::error::Result;
 use crate::kernels::{activate, activate_to_half, leaky_relu, Activation, Affine, Conv, Moments, Residual};
 use crate::tensor::Tensor;
@@ -13,20 +14,47 @@ use crate::weights::View;
 const STAGES: [(usize, usize); 2] = [(10, 7), (6, 11)];
 const RESIDUAL_KERNEL: usize = 3;
 const DILATIONS: [usize; 3] = [1, 3, 5];
+/// Slopes of the leaky ReLUs before each upsampling and before the last convolution.
+pub(crate) const UPSAMPLE_SLOPE: f32 = 0.1;
+pub(crate) const OUTPUT_SLOPE: f32 = 0.01;
 
 pub(super) struct Generator {
     source: Source,
     fourier: Fourier,
-    stages: [Stage; 2],
-    spectrum: ConvLayer,
+    pub core: VocoderCore,
 }
 
-struct Stage {
+/// The convolutions between the two Fourier transforms: nearly all of the vocoder's work, and the part that an
+/// [accelerator](crate::accel) can take over.
+pub(crate) struct VocoderCore {
+    pub stages: [Stage; 2],
+    pub spectrum: ConvLayer,
+}
+
+/// What goes into a [`VocoderCore`] besides the style.
+pub(crate) struct CoreInputs {
+    /// The decoder's output.
+    pub features: Tensor,
+    /// The spectrum of the excitation signal.
+    pub excitation: Tensor,
+    /// The same as [`polyphase`] groups, at the rate of the first stage.
+    pub coarse: Tensor,
+}
+
+/// An utterance on its way through the [`Generator`].
+pub(crate) enum Rendering {
+    /// A backend is at work on the core. The inputs are kept in case it fails.
+    Started { inputs: CoreInputs, style: Vec<f32> },
+    /// The core is done, and this is what it returned.
+    Spectrum(Tensor),
+}
+
+pub(crate) struct Stage {
     /// Matches the excitation spectrum to this stage's width and, in the first stage, its lower rate.
-    excitation: ConvLayer,
-    excitation_block: SnakeBlock,
-    upsample: Upsample,
-    blocks: [SnakeBlock; 2],
+    pub excitation: ConvLayer,
+    pub excitation_block: SnakeBlock,
+    pub upsample: Upsample,
+    pub blocks: [SnakeBlock; 2],
     names: StageNames,
 }
 
@@ -61,32 +89,89 @@ impl Generator {
         Ok(Self {
             source: Source::load(&loader.scope("src"))?,
             fourier: Fourier::new(),
-            stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
-            spectrum: loader.conv("post", [2 * BINS, config.decoder_channels / 4, 7])?,
+            core: VocoderCore {
+                stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
+                spectrum: loader.conv("post", [2 * BINS, config.decoder_channels / 4, 7])?,
+            },
         })
     }
 
-    pub fn run(&self, rt: &mut Runtime, mut x: Tensor, pitch: &[f32], style: &[f32], noise: Noise) -> Result<Vec<f32>> {
+    /// The part before the core, and the core itself unless a `backend` has taken it on. One that fails is dropped,
+    /// and the CPU does the work, now and from then on.
+    pub fn start(
+        &self,
+        rt: &mut Runtime,
+        backend: &mut Option<Box<dyn CoreBackend>>,
+        features: Tensor,
+        pitch: &[f32],
+        style: &[f32],
+        noise: Noise,
+    ) -> Result<Rendering> {
         let signal = self.source.run(rt, pitch, noise)?;
         let excitation = self.fourier.analyze(rt, &signal);
+        let inputs = CoreInputs::new(rt, features, excitation);
         rt.stage_done("source_stft");
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
-        rt.observe("har", &excitation);
+        rt.observe("har", &inputs.excitation);
+
+        if let Some(accelerator) = backend.as_mut().filter(|backend| backend.fits(&inputs)) {
+            if accelerator.start(rt, &self.core, &inputs, style).is_ok() {
+                rt.stage_done("accelerator_start");
+                return Ok(Rendering::Started { inputs, style: style.to_vec() });
+            }
+            *backend = None;
+        }
+        Ok(Rendering::Spectrum(self.core.run(rt, inputs, style)))
+    }
+
+    /// The part after the core. `backend` is the one that [`Generator::start`] had.
+    pub fn finish(
+        &self,
+        rt: &mut Runtime,
+        backend: &mut Option<Box<dyn CoreBackend>>,
+        rendering: Rendering,
+    ) -> Vec<f32> {
+        let spectrum = match rendering {
+            Rendering::Spectrum(spectrum) => spectrum,
+            Rendering::Started { inputs, style } => {
+                let accelerated = backend.as_mut().and_then(|backend| backend.finish(rt).ok());
+                rt.stage_done("accelerator_wait");
+                accelerated.unwrap_or_else(|| {
+                    *backend = None;
+                    self.core.run(rt, inputs, &style)
+                })
+            }
+        };
+        rt.observe("conv_post", &spectrum);
+        let wav = self.fourier.synthesize(rt, &spectrum);
+        rt.stage_done("istft");
+        wav
+    }
+}
+
+impl CoreInputs {
+    /// `excitation` has 120 steps for every two of `features`, and one more.
+    pub fn new(rt: &Runtime, features: Tensor, excitation: Tensor) -> Self {
         // Half the time axis is all the first stage needs of it.
         let coarse = polyphase(rt, &excitation, STAGES[1].0);
-        x = self.stages[0].run(rt, x, coarse, style, false);
-        x = self.stages[1].run(rt, x, excitation, style, true);
+        Self { features, excitation, coarse }
+    }
+}
+
+impl VocoderCore {
+    /// The log magnitudes and phases of the waveform's spectrum.
+    pub fn run(&self, rt: &mut Runtime, inputs: CoreInputs, style: &[f32]) -> Tensor {
+        let CoreInputs { features, excitation, coarse } = inputs;
+        let x = self.stages[0].run(rt, features, coarse, style, false);
+        let mut x = self.stages[1].run(rt, x, excitation, style, true);
 
         // Single precision in every mode: these are logarithms, and errors here grow exponentially.
-        leaky_relu(&mut rt.pool, &mut x, 0.01);
+        leaky_relu(&mut rt.pool, &mut x, OUTPUT_SLOPE);
         let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, x.len());
         Conv::new(self.spectrum.singles()).pad(3).run(&mut rt.pool, &x, &mut spectrum);
         drop(x);
         rt.stage_done("conv_post");
-        rt.observe("conv_post", &spectrum);
-        let wav = self.fourier.synthesize(rt, &spectrum);
-        rt.stage_done("istft");
-        Ok(wav)
+        spectrum
     }
 }
 
@@ -155,9 +240,9 @@ fn polyphase(rt: &Runtime, x: &Tensor, stride: usize) -> Tensor {
 
 /// A transposed convolution with stride `phases.len()` and twice that kernel, computed as one two-tap convolution
 /// for every phase of the output.
-struct Upsample {
-    phases: Vec<ConvLayer>,
-    bias: View<f32>,
+pub(crate) struct Upsample {
+    pub phases: Vec<ConvLayer>,
+    pub bias: View<f32>,
 }
 
 impl Upsample {
@@ -172,17 +257,16 @@ impl Upsample {
 
     /// `upsample(leaky_relu(x)) + steering`
     fn run(&self, rt: &mut Runtime, mut x: Tensor, steering: &Tensor, mirror: bool) -> Tensor {
-        const SLOPE: f32 = 0.1;
         let (rate, len) = (self.phases.len(), x.len());
         let pad = rate / 2;
         let halves = rt.half_vocoder.then(|| {
             let mut halves = Tensor::new(&rt.scratch, x.channels(), len);
             let identity = Affine::identity(x.channels());
-            activate_to_half(&mut rt.pool, &x, &identity, Activation::LeakyRelu(SLOPE), &mut halves);
+            activate_to_half(&mut rt.pool, &x, &identity, Activation::LeakyRelu(UPSAMPLE_SLOPE), &mut halves);
             halves
         });
         if halves.is_none() {
-            leaky_relu(&mut rt.pool, &mut x, SLOPE);
+            leaky_relu(&mut rt.pool, &mut x, UPSAMPLE_SLOPE);
         }
         let shift = usize::from(mirror);
         let mut out = Tensor::new(&rt.scratch, steering.channels(), steering.len());
@@ -211,26 +295,26 @@ impl Upsample {
 }
 
 /// `AdaINResBlock1`: three rounds of two normalised, Snake-activated convolutions around a residual.
-struct SnakeBlock {
-    rounds: Vec<Round>,
-    kernel: usize,
+pub(crate) struct SnakeBlock {
+    pub rounds: Vec<Round>,
+    pub kernel: usize,
 }
 
-struct Round {
-    dilated: SnakeConv,
-    plain: SnakeConv,
-    dilation: usize,
+pub(crate) struct Round {
+    pub dilated: SnakeConv,
+    pub plain: SnakeConv,
+    pub dilation: usize,
 }
 
-struct SnakeConv {
-    norm: AdaIn,
-    alpha: View<f32>,
-    conv: ConvLayer,
+pub(crate) struct SnakeConv {
+    pub norm: AdaIn,
+    pub alpha: View<f32>,
+    pub conv: ConvLayer,
 }
 
 impl SnakeBlock {
     fn load(loader: &Loader, channels: usize, kernel: usize, style: usize) -> Result<Self> {
-        let conv = |half: usize, round: usize| {
+        let conv = |half: usize, round: usize| -> Result<SnakeConv> {
             Ok(SnakeConv {
                 norm: AdaIn::load(&loader.scope(&format!("adain{half}.{round}")), channels, style)?,
                 alpha: loader.values(&format!("alpha{half}.{round}"), channels)?,

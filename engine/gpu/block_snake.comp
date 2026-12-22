@@ -1,0 +1,25 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// out = v + sin(alpha v)^2 / alpha, v = gain x + offset, rounded to fp16.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) writeonly buffer X { f16vec4 x[]; };
+layout(std430, binding = 2) readonly buffer Y { vec4 y[]; };
+layout(std430, binding = 3) readonly buffer S { vec4 params[]; };
+layout(std430, binding = 5) readonly buffer A { vec4 affine[]; };
+// The built-in sine is only good to 2^-11.
+vec4 sinSquared(vec4 a) {
+  vec4 r = a * 0.318309886;
+  r -= round(r);
+  vec4 z = r * r;
+  vec4 s = r * (3.14159265 + z * (-5.16771278 + z * (2.55016404 + z * (-0.59926453 + z * (0.08214589 - z * 0.00737043)))));
+  return s * s;
+}
+void main() {
+  int c = int(gl_WorkGroupID.y), t = int(gl_GlobalInvocationID.x);
+  if (t >= p.len) return;
+  int i = c * p.stride + HALO + t;
+  vec4 alpha = params[C4 + c];
+  vec4 v = y[i] * affine[2 * c] + affine[2 * c + 1];
+  x[i] = f16vec4(v + sinSquared(alpha * v) / alpha);
+}

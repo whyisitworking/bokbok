@@ -1,0 +1,27 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// y = conv(x) in single precision, for the small convolutions at both ends.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer X { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer W { mat4 weights[]; };
+layout(std430, binding = 2) readonly buffer P { vec4 bias[]; };
+layout(std430, binding = 3) writeonly buffer Y { vec4 y[]; };
+void main() {
+  int c = int(gl_WorkGroupID.y), t = int(gl_WorkGroupID.x) * STEPS * WIDTH + int(gl_LocalInvocationID.x);
+  if (t >= p.len) return;
+  vec4 sum[STEPS];
+  for (int j = 0; j < STEPS; ++j) sum[j] = bias[c];
+  int w = c * p.inputs * p.taps;
+  for (int i = 0; i < p.inputs; ++i) {
+    int at = i * p.input_stride + HALO + t - p.pad;
+    for (int k = 0; k < p.taps; ++k, ++w, ++at) {
+      mat4 m = weights[w];
+      for (int j = 0; j < STEPS; ++j) sum[j] += m * x[at + j * WIDTH];
+    }
+  }
+  int at = c * p.stride + HALO + t;
+  for (int j = 0; j < STEPS; ++j) {
+    if (t + j * WIDTH < p.len) y[at + j * WIDTH] = sum[j];
+  }
+}

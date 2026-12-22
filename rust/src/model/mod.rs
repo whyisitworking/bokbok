@@ -19,9 +19,17 @@ mod source;
 mod spectral;
 mod text_encoder;
 
+pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
+#[cfg(feature = "vulkan")]
+pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
+#[cfg(feature = "vulkan")]
+pub(crate) use layers::ConvLayer;
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
+#[cfg(any(feature = "vulkan", test))]
+pub(crate) use spectral::BINS;
 
+use crate::accel::CoreBackend;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::Conv;
@@ -30,7 +38,9 @@ use crate::weights::Weights;
 use bert::Bert;
 use decoder::Decoder;
 use generator::Generator;
-use layers::{ConvLayer, Loader};
+#[cfg(not(feature = "vulkan"))]
+use layers::ConvLayer;
+use layers::Loader;
 use prosody::ProsodyPredictor;
 use std::path::Path;
 use text_encoder::TextEncoder;
@@ -194,14 +204,21 @@ impl Model {
         self.prosody.run(rt, features, &text, speaking_style, speed)
     }
 
-    /// The second half: prosody to waveform.
-    pub(crate) fn render(
+    /// The part of the network that an accelerator can run.
+    pub(crate) fn vocoder_core(&self) -> &VocoderCore {
+        &self.generator.core
+    }
+
+    /// Starts the second half, prosody to waveform, and with a `backend` returns before that is done. One that fails
+    /// is dropped, and the CPU takes over.
+    pub(crate) fn start_render(
         &self,
         rt: &mut Runtime,
+        backend: &mut Option<Box<dyn CoreBackend>>,
         prosody: &Prosody,
         style: &[f32; STYLE_LEN],
         noise: Noise,
-    ) -> Result<Vec<f32>> {
+    ) -> Result<Rendering> {
         let timbre = &style[..self.config.style];
         rt.continue_profile();
         let frames = prosody.frames;
@@ -211,8 +228,19 @@ impl Model {
         let features = self.decoder.run(rt, text, &prosody.pitch, &prosody.energy, timbre);
         rt.stage_done("decoder");
         rt.observe("dec_decode", &features);
-        let wav = self.generator.run(rt, features, &prosody.pitch, timbre, noise)?;
+        self.generator.start(rt, backend, features, &prosody.pitch, timbre, noise)
+    }
+
+    /// Finishes what [`Model::start_render`] started with the same `backend`.
+    pub(crate) fn finish_render(
+        &self,
+        rt: &mut Runtime,
+        backend: &mut Option<Box<dyn CoreBackend>>,
+        rendering: Rendering,
+    ) -> Vec<f32> {
+        rt.continue_profile();
+        let wav = self.generator.finish(rt, backend, rendering);
         rt.observe_slice("wav", &wav, &[wav.len()]);
-        Ok(wav)
+        wav
     }
 }

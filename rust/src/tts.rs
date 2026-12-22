@@ -1,4 +1,5 @@
 //! The simple way in: [`KittenTts`] turns text into speech, whole or piece by piece.
+use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::error::{Error, Result};
 use crate::fe::{Frontend, MAX_CHARS};
@@ -76,6 +77,12 @@ impl KittenTts {
         self.synthesizer.precision()
     }
 
+    /// The accelerator in use. Not the one asked for if this device or build cannot use that, or if it failed on the
+    /// way.
+    pub fn accelerator(&self) -> Accelerator {
+        self.synthesizer.accelerator()
+    }
+
     /// Speaks a text, and returns once all of it is ready. For long text, [`stream`](Self::stream) has the first
     /// sound sooner.
     pub fn synthesize(&mut self, utterance: impl Into<Utterance>) -> Result<Speech> {
@@ -105,6 +112,12 @@ impl KittenTts {
         self.options.assemble(Arc::clone(&self.model), self.voices.clone(), Arc::clone(&self.language), frontend)
     }
 
+    /// The C API's way to change the accelerator after opening.
+    pub(crate) fn set_accelerator(&mut self, accelerator: Accelerator) -> Result<()> {
+        self.options.accelerator = accelerator;
+        self.synthesizer.set_accelerator(accelerator)
+    }
+
     /// The C API's way to change the precision after opening.
     pub(crate) fn set_precision(&mut self, precision: Precision) {
         self.options.precision = precision;
@@ -125,12 +138,13 @@ impl KittenTts {
 pub struct Builder {
     threads: usize,
     precision: Precision,
+    accelerator: Accelerator,
     seed: u64,
 }
 
 impl Default for Builder {
     fn default() -> Self {
-        Self { threads: 2, precision: Precision::Exact, seed: 0 }
+        Self { threads: 2, precision: Precision::Exact, accelerator: Accelerator::Cpu, seed: 0 }
     }
 }
 
@@ -145,6 +159,16 @@ impl Builder {
     /// The trade between speed and fidelity. The default is [`Precision::Exact`].
     pub fn precision(mut self, precision: Precision) -> Self {
         self.precision = precision;
+        self
+    }
+
+    /// The hardware for the heaviest part of the work. The default is [`Accelerator::Cpu`]. Where another cannot be
+    /// used, the CPU does the work instead: [`KittenTts::accelerator`] tells.
+    ///
+    /// A GPU takes a few tenths of a second to prepare when the model is opened. Its speech differs from the CPU's
+    /// inaudibly.
+    pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
+        self.accelerator = accelerator;
         self
     }
 
@@ -197,6 +221,8 @@ impl Builder {
         let mut synthesizer = Synthesizer::new(Arc::clone(&model), self.threads)?;
         synthesizer.set_precision(self.precision);
         synthesizer.set_seed(self.seed);
+        // Slower speech beats none.
+        let _ = synthesizer.set_accelerator(self.accelerator);
         Ok(KittenTts { synthesizer, voices, frontend, language, model, options: self.clone() })
     }
 }
@@ -377,7 +403,9 @@ impl Reading {
         while let Some(tokens) = self.pieces.pop_front() {
             let voices = &tts.voices;
             let chunk = |tokens| -> Result<_> { Ok(Chunk { tokens, style: voices.style(&self.voice, tokens.len())? }) };
-            let next = self.pieces.front().map(|tokens| chunk(tokens)).transpose()?;
+            // An accelerated synthesis would let the first sound wait for the second piece's prosody.
+            let waiting = self.spoken == 0 && tts.synthesizer.accelerator() != Accelerator::Cpu;
+            let next = self.pieces.front().filter(|_| !waiting).map(|tokens| chunk(tokens)).transpose()?;
             let speed = self.utterance.speed;
             let ready = self.ready.take().transpose();
             let result = ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&tokens)?, ready, next, speed));

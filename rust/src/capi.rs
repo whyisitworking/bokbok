@@ -6,8 +6,9 @@
 //! at once.
 //!
 //! New contexts take options from the environment, for tests and measurements: `KT_PRECISION=fp16` or `fast`,
-//! `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the stages.
+//! `KT_ACCELERATOR=gpu`, `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the stages.
 
+use crate::accel::Accelerator;
 use crate::audio;
 use crate::check;
 use crate::cpu;
@@ -220,6 +221,28 @@ pub unsafe extern "C" fn kt_tts_set_precision(tts: *mut KtTts, mode: c_int) -> c
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn kt_tts_set_accelerator(tts: *mut KtTts, accelerator: c_int) -> c_int {
+    let mut in_use = -1;
+    guard((), || {
+        // SAFETY: by the header's contract.
+        let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
+        let wanted = accelerator_from(accelerator)?;
+        // Known by now, whatever comes of it: the CPU can always be used.
+        in_use = Accelerator::Cpu as c_int;
+        tts.tts.set_accelerator(wanted)?;
+        in_use = wanted as c_int;
+        Ok(())
+    });
+    in_use
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_get_accelerator(tts: *const KtTts) -> c_int {
+    // SAFETY: by the header's contract.
+    guard(-1, || Ok(unsafe { tts.as_ref() }.ok_or_else(null)?.tts.accelerator() as c_int))
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn kt_tts_voice_count(tts: *const KtTts) -> c_int {
     // SAFETY: by the header's contract.
     unsafe { tts.as_ref() }.map_or(0, |tts| tts.voices.len() as c_int)
@@ -302,6 +325,9 @@ pub unsafe extern "C" fn kt_ctx_new(model: *mut KtModel, n_threads: c_int) -> *m
         let option = |name| std::env::var(name).ok();
         if let Some(precision) = option("KT_PRECISION") {
             synthesizer.set_precision(precision.parse()?);
+        }
+        if let Some(accelerator) = option("KT_ACCELERATOR") {
+            synthesizer.set_accelerator(accelerator.parse()?)?;
         }
         if let Some(overlap) = option("KT_PIPELINE") {
             synthesizer.set_overlap(overlap != "0");
@@ -392,6 +418,35 @@ pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c
 pub unsafe extern "C" fn kt_ctx_get_precision(ctx: *const KtCtx) -> c_int {
     // SAFETY: by the header's contract.
     guard(-1, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.precision() as c_int))
+}
+
+fn accelerator_from(number: c_int) -> Result<Accelerator> {
+    match number {
+        0 => Ok(Accelerator::Cpu),
+        1 => Ok(Accelerator::Gpu),
+        _ => Err(Error::new("unknown accelerator")),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_set_accelerator(ctx: *mut KtCtx, accelerator: c_int) -> c_int {
+    let mut in_use = -1;
+    guard((), || {
+        // SAFETY: by the header's contract.
+        let ctx = unsafe { enter(ctx) }?;
+        let wanted = accelerator_from(accelerator)?;
+        in_use = Accelerator::Cpu as c_int;
+        ctx.synthesizer.set_accelerator(wanted)?;
+        in_use = wanted as c_int;
+        Ok(())
+    });
+    in_use
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_get_accelerator(ctx: *const KtCtx) -> c_int {
+    // SAFETY: by the header's contract.
+    guard(-1, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.accelerator() as c_int))
 }
 
 #[no_mangle]
@@ -720,6 +775,47 @@ mod tests {
             assert!(samples.is_null() && count == 0);
             assert!(!kt_tts_voice_name(tts, 0).is_null() && kt_tts_voice_name(tts, kt_tts_voice_count(tts)).is_null());
             assert_eq!((kt_tts_set_precision(tts, 0), kt_tts_set_precision(tts, 3)), (0, -1));
+            kt_tts_free(tts);
+        }
+    }
+
+    #[test]
+    fn the_accelerator_can_change_in_the_middle_of_a_text() {
+        let folder = std::env::var("KT_MODELS");
+        let folder = folder.unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models").into());
+        let path = c_string(&format!("{folder}/pico"));
+        // SAFETY: null is allowed everywhere; the engine is alive until freed.
+        unsafe {
+            assert_eq!((kt_tts_set_accelerator(ptr::null_mut(), 1), kt_tts_get_accelerator(ptr::null())), (-1, -1));
+            assert_eq!((kt_ctx_set_accelerator(ptr::null_mut(), 1), kt_ctx_get_accelerator(ptr::null())), (-1, -1));
+            let required = std::env::var_os("KT_REQUIRE_GPU").is_some();
+            let tts = kt_tts_open(path.as_ptr(), 2);
+            if tts.is_null() {
+                assert!(!required, "{}", last_error());
+                return;
+            }
+            assert_eq!(kt_tts_get_accelerator(tts), 0, "the default");
+            for unknown in [-1, 2, c_int::MAX] {
+                assert_eq!(kt_tts_set_accelerator(tts, unknown), -1);
+                assert_eq!(last_error(), "kitten: unknown accelerator");
+                assert_eq!(kt_tts_get_accelerator(tts), 0, "unchanged");
+            }
+            let text = c_string(&"One more sentence about the kitten and the moon. ".repeat(40));
+            assert_eq!(kt_tts_start(tts, text.as_ptr(), ptr::null(), 1.0), 0);
+            let (mut samples, mut count, mut pieces) = (ptr::null(), 0, 0);
+            loop {
+                let wanted = [1, 0, 1, 1][pieces % 4];
+                let in_use = kt_tts_set_accelerator(tts, wanted);
+                assert!(in_use == wanted || !required && in_use == 0 && !last_error().is_empty(), "{}", last_error());
+                assert_eq!(kt_tts_get_accelerator(tts), in_use);
+                match kt_tts_next(tts, &mut samples, &mut count) {
+                    1 => assert!(count > 24_000),
+                    end => break assert_eq!(end, 0, "{}", last_error()),
+                }
+                assert_eq!(kt_tts_get_accelerator(tts), in_use, "failed on the way");
+                pieces += 1;
+            }
+            assert!(pieces >= 4, "{pieces} pieces");
             kt_tts_free(tts);
         }
     }

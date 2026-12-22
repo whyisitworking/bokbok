@@ -1,0 +1,20 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// The moments of y, laid out as snake_conv leaves them.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer Y { vec4 y[]; };
+layout(std430, binding = 1) writeonly buffer M { vec4 moments[]; };
+#include "moments.glsl"
+void main() {
+  int c = int(gl_WorkGroupID.y), t = int(gl_WorkGroupID.x) * STEPS * WIDTH + int(gl_LocalInvocationID.x);
+  vec4 s = vec4(0), q = vec4(0);
+  for (int j = 0; j < STEPS; ++j) {
+    if (t + j * WIDTH < p.len) {
+      vec4 v = y[c * p.stride + HALO + t + j * WIDTH];
+      s += v;
+      q += v * v;
+    }
+  }
+  store_moments(s, q);
+}

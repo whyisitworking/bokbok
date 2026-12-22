@@ -78,7 +78,7 @@ impl<'a> Loader<'a> {
 }
 
 /// A convolution's weights, with copies in other formats made when first needed.
-pub(super) struct ConvLayer {
+pub(crate) struct ConvLayer {
     packed: View<f32>,
     bias: Option<View<f32>>,
     /// `[out, in, taps]`
@@ -154,14 +154,14 @@ impl StyleProjection {
 ///
 /// It is never run as such. [`AdaIn::fold`] turns it into one gain and offset per channel, which the following
 /// activation applies.
-pub(super) struct AdaIn {
+pub(crate) struct AdaIn {
     style: StyleProjection,
     /// Gain and bias that the normalisation itself has learned, in some modules.
     learned: Option<(View<f32>, View<f32>)>,
 }
 
 impl AdaIn {
-    pub fn load(loader: &Loader, channels: usize, style: usize) -> Result<Self> {
+    pub(super) fn load(loader: &Loader, channels: usize, style: usize) -> Result<Self> {
         let learned = if loader.has("nw") { Some(loader.pair("nw", "nb", channels)?) } else { None };
         Ok(Self { style: StyleProjection::load(loader, channels, style)?, learned })
     }
@@ -180,6 +180,19 @@ impl AdaIn {
             affine.offset.push(style_gain[c] * offset + style_offset[c]);
         }
         affine
+    }
+
+    /// The gain and offset to apply to an input that is normalised already.
+    #[cfg_attr(not(feature = "vulkan"), expect(dead_code, reason = "only accelerators normalise separately"))]
+    pub fn after_normalizing(&self, style: &[f32]) -> Affine {
+        let (mut gain, mut offset) = self.style.gain_and_offset(style);
+        if let Some((learned_gain, learned_bias)) = &self.learned {
+            for (c, (gain, offset)) in gain.iter_mut().zip(&mut offset).enumerate() {
+                *offset += *gain * learned_bias[c];
+                *gain *= learned_gain[c];
+            }
+        }
+        Affine { gain, offset }
     }
 }
 

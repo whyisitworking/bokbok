@@ -5,7 +5,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: kitten-say MODEL TEXT OUT.wav \
-[--voice NAME] [--speed S] [--threads N] [--precision fp32|fp16|fast] [--seed N]
+[--voice NAME] [--speed S] [--threads N] [--precision fp32|fp16|fast] \
+[--accelerator cpu|gpu] [--seed N]
 MODEL is a path like models/nano, for models/nano.ktw and the files next to it";
 
 struct Options {
@@ -26,6 +27,7 @@ impl Options {
                 "--speed" => speed = value()?.parse()?,
                 "--threads" => builder = builder.threads(value()?.parse()?),
                 "--seed" => builder = builder.seed(value()?.parse()?),
+                "--accelerator" => builder = builder.accelerator(value()?.parse()?),
                 "--precision" => builder = builder.precision(value()?.parse()?),
                 option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
                 _ => positional.push(arg),
@@ -58,9 +60,10 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
 
     let seconds = samples.len() as f64 / SAMPLE_RATE as f64;
     println!(
-        "{seconds:.2} s of speech in {total:.0?} ({:.3} x real time), first sound after {:.0?}, loaded in {loaded:.0?}",
+        "{seconds:.2} s of speech in {total:.0?} ({:.3} x real time), first sound after {:.0?}, loaded in {loaded:.0?}, {:?}",
         total.as_secs_f64() / seconds,
         first_sound.unwrap_or(total),
+        tts.accelerator(),
     );
     Ok(())
 }

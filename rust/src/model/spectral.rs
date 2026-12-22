@@ -10,7 +10,7 @@ pub(super) const FFT: usize = 20;
 /// Samples between transforms.
 pub(super) const HOP: usize = 5;
 /// Distinct frequencies of a real signal.
-pub(super) const BINS: usize = FFT / 2 + 1;
+pub(crate) const BINS: usize = FFT / 2 + 1;
 
 /// Samples or frames per parallel task.
 const BLOCK: usize = 8192;

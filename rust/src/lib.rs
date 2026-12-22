@@ -26,12 +26,14 @@
 //! | [`KittenTts`] | text to speech, with everything below |
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
+//! | `accel` | runs the heavy part of the vocoder on a GPU |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
 //! | [`Synthesizer`] | runs a model: threads, precision, batches |
 //! | `tensor`, `pool`, `simd`, `math` | what the kernels are made of |
 //!
 //! `unsafe` code is confined to the convolution kernels (Accelerate's included), `tensor`, `pool`, `simd`, one
-//! system call in `cpu`, the memory-mapped files in `weights`, and the C API.
+//! system call in `cpu`, the memory-mapped files in `weights`, the Vulkan calls in `accel::vulkan::device`, and the C
+//! API.
 //!
 //! # Environment
 //!
@@ -42,6 +44,7 @@
 #[cfg(not(target_arch = "aarch64"))]
 compile_error!("kitten-oxide runs on 64-bit Arm only (aarch64): Android, iOS, Apple silicon Macs and arm64 Linux");
 
+mod accel;
 pub mod audio;
 mod capi;
 mod cpu;
@@ -58,6 +61,7 @@ mod tts;
 mod voices;
 pub mod weights;
 
+pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
 pub(crate) use error::check;
 pub use error::{Error, Result};

@@ -52,6 +52,14 @@ KT_API void kt_tts_free(kt_tts* t);
 /* A KT_PRECISION_* mode, see below. Returns the mode in effect, which depends on the CPU, or -1. Ends the
  * current text. */
 KT_API int kt_tts_set_precision(kt_tts* t, int mode);
+/* What does the heaviest part of the work: a KT_ACCELERATOR_*, see below. Returns the one in use from now on, or -1
+ * for bad arguments. If that is KT_ACCELERATOR_CPU though you asked for another, kt_last_error() says why. The
+ * current text goes on. Preparing the GPU takes a few tenths of a second, so do it early. */
+KT_API int kt_tts_set_accelerator(kt_tts* t, int accelerator);
+/* The one in use, or -1. Turns into KT_ACCELERATOR_CPU if the GPU fails on the way; the speech goes on. A
+ * GPU that hangs, or is kept busy by others, is given up after 1 s and a tenth of the piece's duration at most;
+ * then the CPU does the piece. To try the GPU again, set it again. */
+KT_API int kt_tts_get_accelerator(const kt_tts* t);
 /* The voices. The first is the default. The name is NULL if i is out of range. */
 KT_API int kt_tts_voice_count(const kt_tts* t);
 KT_API const char* kt_tts_voice_name(const kt_tts* t, int i);
@@ -93,7 +101,8 @@ KT_API const float* kt_wav(const kt_ctx* c, int64_t* n_samples);
 /* Several chunks (e.g. the sentences of a paragraph). With 6+ threads they are pipelined: while the vocoder
  * renders chunk i, the text and prosody networks already run on chunk i+1, on a separate share of the
  * context's threads (1.78x on a Snapdragon 8 Elite at 8 threads). With fewer threads the chunks run one at a
- * time on the whole pool, which is faster there. KT_PIPELINE=0|1 overrides the choice. on_audio is
+ * time on the whole pool, which is faster there. With the GPU they always overlap, from the second chunk on, on
+ * the whole pool. KT_PIPELINE=0|1 overrides the choice. on_audio is
  * called on the calling thread for each chunk, in order, as soon as its audio is ready; inside it, kt_wav and
  * kt_durations return that chunk; no other function may be called on c there, and the callback must not throw.
  * Return nonzero from on_audio to continue, 0 to stop. The result equals
@@ -109,7 +118,7 @@ KT_API const int32_t* kt_durations(const kt_ctx* c, int* n_tokens);
 KT_API int64_t kt_postprocess(const float* wav, int64_t n, const int32_t* durations, int n_tokens,
                               int keep_start, float* out);
 
-/* Peak scratch memory of the last kt_synthesize, in bytes (weights are mmapped and not counted). */
+/* Peak scratch memory of the last kt_synthesize, in bytes, the GPU's included (weights are not counted). */
 KT_API size_t kt_peak_scratch_bytes(const kt_ctx* c);
 /* With KT_PROFILE set in the environment: per-stage times (ms) of the last kt_synthesize, as
  * "stage=ms;stage=ms;...". Empty otherwise. Valid until the next call on this context. */
@@ -129,6 +138,18 @@ KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 /* The mode actually in effect: KT_PRECISION_FAST may become FP16_VOCODER or FP32 on CPUs without I8MM/FP16,
  * and on Apple (Accelerate) every mode runs as FP32, which is fastest there. */
 KT_API int kt_ctx_get_precision(const kt_ctx* c);
+/* ---- accelerator (Rust library only) ---- */
+#define KT_ACCELERATOR_CPU 0 /* the default */
+#define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions through Vulkan, in fp16 and fp32 whatever the precision
+                                mode. Needs a library built with the feature `vulkan`, and a GPU with Vulkan 1.1,
+                                fp16 arithmetic, subgroups and texel buffers large enough for 20 s of speech
+                                (longer pieces that do not fit run on the CPU). Keeps the working memory of up
+                                to 30 s of speech, about 140 MB for nano, until the engine is freed, switched to
+                                the CPU or, for a kt_ctx, trimmed. */
+/* Both like their kt_tts_* namesakes. KT_ACCELERATOR=gpu sets it for new contexts, which then fail if there is no
+ * GPU to use. */
+KT_API int kt_ctx_set_accelerator(kt_ctx* c, int accelerator);
+KT_API int kt_ctx_get_accelerator(const kt_ctx* c);
 /* 1 if this CPU has fp16 arithmetic / int8 matrix multiply. */
 KT_API int kt_fp16_supported(void);
 KT_API int kt_i8mm_supported(void);

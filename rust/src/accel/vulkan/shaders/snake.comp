@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// x = v + sin(alpha v)^2 / alpha with v = gain y + offset, rounded to half precision.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer Y { vec4 y[]; };
+layout(std430, binding = 1) readonly buffer P { vec4 params[]; };  // bias, alpha, gain, offset
+layout(std430, binding = 2) readonly buffer A { vec4 affine[]; };
+layout(std430, binding = 3) writeonly buffer X { f16vec4 x[]; };
+// The built-in sine may be off by 2^-11.
+vec4 sin_squared(vec4 a) {
+  vec4 r = a * 0.318309886;
+  r -= round(r);
+  vec4 z = r * r;
+  vec4 s = r * (3.14159265 + z * (-5.16771278 + z * (2.55016404 + z * (-0.59926453 + z * (0.08214589 - z * 0.00737043)))));
+  return s * s;
+}
+void main() {
+  int c = int(gl_WorkGroupID.y), at = int(gl_GlobalInvocationID.x);
+  if (at >= p.stride) return;
+  int i = c * p.stride + at;
+  if (at < HALO || at >= HALO + p.len) {
+    x[i] = f16vec4(0);
+    return;
+  }
+  vec4 alpha = params[p.outputs + c];
+  vec4 v = y[i] * affine[2 * c] + affine[2 * c + 1];
+  x[i] = f16vec4(v + sin_squared(alpha * v) / alpha);
+}

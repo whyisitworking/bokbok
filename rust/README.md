@@ -34,12 +34,26 @@ cargo build --release --target aarch64-apple-ios      # iPhone
 cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silicon
 ```
 
+### With the GPU
+
+Add `--features vulkan` to build in the Vulkan backend, 0.17 MB more and the one direct dependency (`ash`), and turn it on with
+`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the vocoder's convolutions to
+the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. The library loads Vulkan at run time, so an app
+with it also starts on phones without.
+
+The CPU does the work wherever the GPU cannot: without Vulkan 1.1, half-precision arithmetic, subgroups or large
+enough buffers, if a short self-test at the start gives wrong results, or if the GPU fails in the middle of a text. If
+it hangs, the CPU waits for 1 s and a tenth of the piece's duration at most before it does that piece itself. `KittenTts::accelerator` tells which is in
+use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 0.25 s, so open the engine early.
+
+After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
+
 ## Tools
 
 | Command | What it does |
 |---|---|
-| `kitten-say MODEL TEXT OUT.wav` | Speaks a text. `MODEL` is a path like `models/nano`, for `nano.ktw` and the files next to it. Options: `--voice`, `--speed`, `--threads`, `--precision fp32\|fp16\|fast`, `--seed` |
-| `kitten-bench MODEL.ktw CASES.ktin` | Times synthesis, by stage with `--profile`. `--batch` times overlapped chunks, `--pin` picks the CPUs and `--out` saves the audio for grading |
+| `kitten-say MODEL TEXT OUT.wav` | Speaks a text. `MODEL` is a path like `models/nano`, for `nano.ktw` and the files next to it. Options: `--voice`, `--speed`, `--threads`, `--precision fp32\|fp16\|fast`, `--accelerator cpu\|gpu`, `--seed` |
+| `kitten-bench MODEL.ktw CASES.ktin` | Times synthesis, by stage with `--profile`. `--accelerator gpu` uses the GPU, `--batch` times overlapped chunks, `--pin` picks the CPUs and `--out` saves the audio for grading |
 
 `engine/tools/run_engine.py make-inputs` writes the `.ktin` files, from the reference outputs.
 
@@ -53,7 +67,8 @@ runs it all.
   must match PyTorch closely enough that no sound changes length. Where the order of operations decides that,
   the code follows PyTorch's and says so.
 - **Little `unsafe`, in known places:** the convolution kernels, the tensor allocator, the thread pool, the
-  vector types, CPU pinning, the memory-mapped files and the C API. The network and the front end are safe code.
+  vector types, CPU pinning, the memory-mapped files, the Vulkan calls and the C API. The network and the
+  front end are safe code.
 - **One binary for every 64-bit phone.** Half-precision and int8 kernels are chosen at run time. Their
   instructions are written as inline assembly, because Rust's intrinsics for them are not stable yet.
 
@@ -70,6 +85,12 @@ KT_ACCELERATE=0 cargo test --release
 The second run is for Macs: it tests the kernels that phones use instead of Apple's matrix unit. The tests of synthesis
 need pico in `engine/models` and those of the front end need `en_frontend.ktf`; without them they pass without testing
 anything.
+
+With `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
+MoltenVK. Three variables help: `KT_REQUIRE_GPU=1` makes a missing GPU an error, `KT_MODELS` names another folder for
+the models, and `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked. For a phone, build the
+tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with
+`adb`.
 
 The comparisons with Python and PyTorch live in `engine/tests`. They need the reference outputs, which
 [`phase0/README.md`](../phase0/README.md#setup) and [`engine/README.md`](../engine/README.md#build-convert-test)

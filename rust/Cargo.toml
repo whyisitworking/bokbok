@@ -13,8 +13,12 @@ name = "kitten_oxide"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+# Vulkan bindings. Loads the system's library at run time, so that the app also starts where there is none
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"], optional = true }
 
 [features]
+# Runs the vocoder on the GPU, if asked to (see `Accelerator`)
+vulkan = ["dep:ash"]
 # Builds the programs that engine/tests/test_fe.py compares with Python
 probes = []
 

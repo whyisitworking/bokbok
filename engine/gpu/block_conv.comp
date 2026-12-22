@@ -1,0 +1,50 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// y = conv(x) [+ y], and each workgroup's sums and sums of squares of y for the next normalisation.
+// Products are summed in fp16 over the taps, then in fp32 over the channels.
+#ifndef STEPS
+#define STEPS 4
+#endif
+layout(local_size_x = 64) in;
+layout(binding = 0) uniform samplerBuffer x;
+layout(binding = 1) uniform samplerBuffer w;  // [out / 4][in / 4][tap][4 inputs], each 4 outputs
+layout(std430, binding = 2) buffer Y { vec4 y[]; };
+layout(std430, binding = 3) readonly buffer B { vec4 bias[]; };
+layout(std430, binding = 4) writeonly buffer M { vec4 moments[]; };
+void main() {
+  int co = int(gl_WorkGroupID.y), t = int(gl_GlobalInvocationID.x) * STEPS;
+  int pad = (K - 1) * p.dilation / 2;
+  vec4 sum[STEPS];
+  for (int j = 0; j < STEPS; ++j) sum[j] = bias[co];
+  int wi = co * C4 * K * 4;
+  for (int ci = 0; ci < C4; ++ci) {
+    f16vec4 a[STEPS];
+    for (int j = 0; j < STEPS; ++j) a[j] = f16vec4(0);
+    int xi = ci * p.stride + HALO + t - pad;
+    for (int k = 0; k < K; ++k, wi += 4, xi += p.dilation) {
+      f16mat4 m = f16mat4(f16vec4(texelFetch(w, wi)), f16vec4(texelFetch(w, wi + 1)),
+                          f16vec4(texelFetch(w, wi + 2)), f16vec4(texelFetch(w, wi + 3)));
+      for (int j = 0; j < STEPS; ++j) a[j] += m * f16vec4(texelFetch(x, xi + j));
+    }
+    for (int j = 0; j < STEPS; ++j) sum[j] += vec4(a[j]);
+  }
+  vec4 s = vec4(0), q = vec4(0);
+  int yi = co * p.stride + HALO + t;
+  for (int j = 0; j < STEPS; ++j) {
+    if (t + j < p.len) {
+      vec4 v = sum[j];
+      if (p.residual != 0) v += y[yi + j];
+      y[yi + j] = v;
+      s += v;
+      q += v * v;
+    }
+  }
+  s = subgroupAdd(s);
+  q = subgroupAdd(q);
+  if (gl_LocalInvocationIndex == 0) {
+    int at = 2 * int(gl_WorkGroupID.x * gl_NumWorkGroups.y + gl_WorkGroupID.y);
+    moments[at] = s;
+    moments[at + 1] = q;
+  }
+}

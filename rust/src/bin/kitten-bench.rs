@@ -9,14 +9,14 @@
 //! .ktout: "KTOU" u32 cases, then for each: u32 tokens, i32 duration.., u64 samples, f32 sample..
 //! ```
 use kitten_oxide::audio::SAMPLE_RATE;
-use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, STYLE_LEN};
+use kitten_oxide::{Accelerator, Audio, Chunk, Model, Precision, Synthesizer, STYLE_LEN};
 use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
 const USAGE: &str = "usage: kitten-bench MODEL.ktw CASES.ktin [--threads N] [--reps R] [--pin CPU,CPU..] \
-[--precision fp32|fp16|fast] [--out FILE.ktout] [--profile] [--batch]";
+[--precision fp32|fp16|fast] [--accelerator cpu|gpu] [--out FILE.ktout] [--profile] [--batch]";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -186,6 +186,7 @@ fn bench_batch(synthesizer: &mut Synthesizer, cases: &[Case], reps: usize) -> Re
 fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let (mut positional, mut threads, mut reps, mut output, mut batch) = (Vec::new(), 4, 3, None, false);
     let (mut cpus, mut precision, mut profile) = (Vec::new(), Precision::Exact, false);
+    let mut accelerator = Accelerator::Cpu;
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
@@ -196,6 +197,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             "--batch" => batch = true,
             "--profile" => profile = true,
             "--precision" => precision = value()?.parse()?,
+            "--accelerator" => accelerator = value()?.parse()?,
             option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
             _ => positional.push(arg),
         }
@@ -206,12 +208,20 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     synthesizer.pin(&cpus)?;
     synthesizer.set_precision(precision);
     synthesizer.set_profiling(profile);
-    println!("{threads} threads, {:?}", synthesizer.precision());
-    if batch {
-        return bench_batch(&mut synthesizer, &cases, reps);
+    let start = Instant::now();
+    synthesizer.set_accelerator(accelerator)?;
+    let ready = start.elapsed().as_secs_f64() * 1e3;
+    println!("{threads} threads, {:?}, {accelerator:?} ready in {ready:.0} ms", synthesizer.precision());
+    let results = if batch {
+        bench_batch(&mut synthesizer, &cases, reps)?;
+        Vec::new()
+    } else {
+        bench_cases(&mut synthesizer, &cases, reps)?
+    };
+    if synthesizer.accelerator() != accelerator {
+        return Err(format!("{accelerator:?} failed on the way").into());
     }
-    let results = bench_cases(&mut synthesizer, &cases, reps)?;
-    if let Some(path) = output {
+    if let Some(path) = output.filter(|_| !batch) {
         write_results(&path, &results)?;
     }
     if let Some(peak) = std::fs::read_to_string("/proc/self/status").ok().as_deref().and_then(peak_memory) {

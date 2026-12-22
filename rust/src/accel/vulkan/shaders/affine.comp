@@ -1,0 +1,22 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Folds the moments and the style into one gain and offset per channel.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer P { vec4 params[]; };  // bias, alpha, gain, offset
+layout(std430, binding = 1) readonly buffer M { vec4 moments[]; };
+layout(std430, binding = 2) writeonly buffer A { vec4 affine[]; };
+void main() {
+  int c = int(gl_GlobalInvocationID.x);
+  if (c >= p.outputs) return;
+  vec4 s = vec4(0), q = vec4(0);
+  for (int g = 0; g < p.groups; ++g) {
+    s += moments[2 * (g * p.outputs + c)];
+    q += moments[2 * (g * p.outputs + c) + 1];
+  }
+  vec4 mean = s / float(p.len);
+  vec4 variance = max(q / float(p.len) - mean * mean, 0.0);
+  vec4 gain = params[2 * p.outputs + c] * inversesqrt(variance + 1e-5);
+  affine[2 * c] = gain;
+  affine[2 * c + 1] = params[3 * p.outputs + c] - mean * gain;
+}

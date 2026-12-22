@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// y = conv(x) [+ y], and the moments of y for the next normalisation.
+//
+// The bulk of all work. Products are summed in half precision over the taps, then in single precision over the
+// channels. The steps of an invocation share the weights it loads: on an Adreno 830, four are 1.4 times faster than
+// two, and eight are slower again. So are weights in a uniform buffer, and more than one output group at a time.
+layout(local_size_x = WIDTH) in;
+layout(constant_id = 0) const int CHANNELS = 12;  // groups of four, in and out
+layout(constant_id = 1) const int TAPS = 11;
+layout(binding = 0) uniform samplerBuffer x;
+layout(binding = 1) uniform samplerBuffer weights;
+layout(std430, binding = 2) buffer Y { vec4 y[]; };
+layout(std430, binding = 3) readonly buffer P { vec4 params[]; };  // bias, alpha, gain, offset
+layout(std430, binding = 4) writeonly buffer M { vec4 moments[]; };
+#include "moments.glsl"
+void main() {
+  int c = int(gl_WorkGroupID.y), t = int(gl_WorkGroupID.x) * STEPS * WIDTH + int(gl_LocalInvocationID.x);
+  vec4 s = vec4(0), q = vec4(0);
+  if (t < p.len) {
+    vec4 sum[STEPS];
+    for (int j = 0; j < STEPS; ++j) sum[j] = params[c];
+    int w = c * CHANNELS * TAPS * 4;
+    for (int i = 0; i < CHANNELS; ++i) {
+      f16vec4 part[STEPS];
+      for (int j = 0; j < STEPS; ++j) part[j] = f16vec4(0);
+      int at = i * p.stride + HALO + t - p.pad;
+      for (int k = 0; k < TAPS; ++k, w += 4, at += p.dilation) {
+        f16mat4 m = f16mat4(f16vec4(texelFetch(weights, w)), f16vec4(texelFetch(weights, w + 1)),
+                            f16vec4(texelFetch(weights, w + 2)), f16vec4(texelFetch(weights, w + 3)));
+        for (int j = 0; j < STEPS; ++j) part[j] += m * f16vec4(texelFetch(x, at + j * WIDTH));
+      }
+      for (int j = 0; j < STEPS; ++j) sum[j] += vec4(part[j]);
+    }
+    int at = c * p.stride + HALO + t;
+    for (int j = 0; j < STEPS; ++j) {
+      if (t + j * WIDTH < p.len) {
+        vec4 v = sum[j];
+        if (p.flag != 0) v += y[at + j * WIDTH];
+        y[at + j * WIDTH] = v;
+        s += v;
+        q += v * v;
+      }
+    }
+  }
+  store_moments(s, q);
+}
