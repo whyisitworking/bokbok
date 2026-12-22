@@ -72,6 +72,10 @@ public final class KittenTTS: Sendable {
     /// ``KittenError/interrupted``; the speech does not resume by itself. It goes on in the background only if the app
     /// has the background mode for audio.
     ///
+    /// When it returns after the last sound, it has released the audio session. After ``stop()``, or when it throws, it
+    /// returns at once and the session is released a moment later: an app that then plays or records with a session of
+    /// its own should turn off `managesAudioSession`.
+    ///
     /// - Parameters:
     ///   - text: What to say. If there is nothing to say, this returns without an error.
     ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.

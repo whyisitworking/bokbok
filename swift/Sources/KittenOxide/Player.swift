@@ -6,7 +6,7 @@ protocol AudioOutput: Sendable {
     func start(onInterruption: @escaping @Sendable () -> Void) throws
     /// Returns once fewer than 2 pieces are waiting, or after `stop`.
     func enqueue(_ samples: [Float]) async
-    /// Returns once all has been heard, or after `stop`.
+    /// Returns once all has been heard and the audio session is free again, or at once after `stop`.
     func finish() async
     /// Silent at once. Releases every waiting call. Has to be called at the end too.
     func stop()
@@ -49,7 +49,7 @@ final class Player: AudioOutput, @unchecked Sendable {
     private var pieces: [Piece] = []
     /// When the first piece began to play.
     private var began = ContinuousClock.now
-    /// When the engine stopped by itself and dropped what it had.
+    /// When the engine was found to have stopped by itself. It has then dropped all pieces.
     private var halted: ContinuousClock.Instant?
     /// Counts the times that everything was scheduled anew: news of an earlier time is out of date.
     private var round = 0
@@ -106,11 +106,11 @@ final class Player: AudioOutput, @unchecked Sendable {
     func finish() async {
         await withCheckedContinuation { continuation in
             let waits = state.withLock { state in
-                if state.stopped || state.unheard == 0 { return false }
+                if state.stopped { return false }
                 state.waitingForEnd = continuation
                 return true
             }
-            if !waits { continuation.resume() }
+            if waits { queue.async { self.finishIfHeard() } } else { continuation.resume() }
         }
     }
 
@@ -150,14 +150,11 @@ final class Player: AudioOutput, @unchecked Sendable {
         }
     }
 
-    /// The node says that a piece has been played back, but it says so too of all that it drops when the engine stops
-    /// by itself. Only the time tells the two apart.
+    /// The node says that a piece has been played back. It says so too of all that it drops when the engine stops by
+    /// itself, but then the engine is not running any more.
     private func ended(round: Int, at now: ContinuousClock.Instant) {
-        guard round == self.round, halted == nil, !isStopped, let piece = pieces.first else { return }
-        let length = Duration.seconds(Double(piece.samples.count - piece.from) / Double(KittenTTS.sampleRate))
-        let late = now - began - length
-        // Late by the time that the sound takes to the ear; by much more if the app was suspended.
-        guard late > .milliseconds(-100), late < .seconds(3) else {
+        guard round == self.round, halted == nil, !pieces.isEmpty, let sound else { return }
+        guard sound.engine.isRunning else {
             halted = now
             return
         }
@@ -165,12 +162,17 @@ final class Player: AudioOutput, @unchecked Sendable {
         began = now
         let waiting = state.withLock { state in
             state.unheard -= 1
-            var waiting: [CheckedContinuation<Void, Never>?] = []
-            if state.unheard <= 2 { waiting.append(state.waitingForRoom.take()) }
-            if state.unheard == 0 { waiting.append(state.waitingForEnd.take()) }
-            return waiting
+            return state.unheard <= 2 ? state.waitingForRoom.take() : nil
         }
-        waiting.forEach { $0?.resume() }
+        waiting?.resume()
+        finishIfHeard()
+    }
+
+    /// Releases everything before `finish` returns: the app may then use the audio session for a sound of its own.
+    private func finishIfHeard() {
+        guard state.withLock({ $0.waitingForEnd != nil && $0.unheard == 0 }) else { return }
+        tearDown()
+        state.withLock { $0.waitingForEnd.take() }?.resume()
     }
 
     /// The output has changed, for example to Bluetooth, which stops the engine. Goes on from where it was.
@@ -179,8 +181,10 @@ final class Player: AudioOutput, @unchecked Sendable {
         if !pieces.isEmpty {
             // Rather a syllable twice than one lost.
             let heard = (halted ?? .now) - began - .milliseconds(200)
-            let samples = Int(heard / .seconds(1) * Double(KittenTTS.sampleRate))
-            pieces[0].from = min(pieces[0].from + max(samples, 0), pieces[0].samples.count - 1)
+            let from = pieces[0].from + max(Int(heard / .seconds(1) * Double(KittenTTS.sampleRate)), 0)
+            // The clock went on for far longer than the piece: the app was suspended, and nobody knows where.
+            guard from < pieces[0].samples.count + KittenTTS.sampleRate else { return interrupt() }
+            pieces[0].from = min(from, pieces[0].samples.count - 1)
         }
         round += 1
         halted = nil
@@ -193,13 +197,14 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     /// Every 2 seconds, checks that the sound goes on. The system need not say that it stopped it: since iOS 16, it
     /// does not when it suspends the app. Without this, `finish` could then wait forever.
-    private func watch(since last: AVAudioFramePosition?) {
-        queue.asyncAfter(deadline: .now() + 2) { [weak self] in
+    ///
+    /// Looks again before it gives up: the notice of a changed output, on which `restart` goes on, may be on its way.
+    private func watch(since last: AVAudioFramePosition?, again: Bool = false) {
+        queue.asyncAfter(deadline: .now() + (again ? 0.5 : 2)) { [weak self] in
             guard let self, !isStopped, let sound else { return }
-            guard halted == nil, sound.engine.isRunning,
-                  let time = sound.node.lastRenderTime?.sampleTime, time != last
-            else { return interrupt() }
-            watch(since: time)
+            let time = sound.engine.isRunning && halted == nil ? sound.node.lastRenderTime?.sampleTime : nil
+            if let time, time != last { return watch(since: time) }
+            again ? interrupt() : watch(since: last, again: true)
         }
     }
 

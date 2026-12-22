@@ -19,8 +19,8 @@ extension AllTests { @Suite struct SpeakTests {
             defer { returned.set() }
             return try await tts.speak(sentence)
         }
-        let output = await fakes.first()
-        await output.until { $0.finishing }
+        let output = try await fakes.first()
+        try await output.until { $0.finishing }
         try await Task.sleep(for: .milliseconds(100))
         #expect(!returned.isSet)
         output.releaseAll()
@@ -35,8 +35,8 @@ extension AllTests { @Suite struct SpeakTests {
         let fakes = Fakes { FakeOutput(consumes: false) }
         let tts = try await fakes.open()
         let speech = Task { try await tts.speak(text) }
-        let output = await fakes.first()
-        await output.until { $0.pieces == 2 }
+        let output = try await fakes.first()
+        try await output.until { $0.pieces == 2 }
         // Every piece goes to the output as soon as it has been computed.
         try await Task.sleep(for: .seconds(1))
         #expect(output.pieces <= 3)
@@ -85,9 +85,9 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(ContinuousClock.now - start < .milliseconds(50))
         // Late news from an old output does not touch a new speech.
         let next = Task { try await tts.speak(sentence) }
+        _ = try await output.fakes!.second()
         output.interrupt()
-        next.cancel()
-        _ = await next.result
+        #expect(try await next.value.audio > .zero)
     }
 
     @Test(arguments: Moment.allCases) func closeThrowsClosed(_ moment: Moment) async throws {
@@ -109,10 +109,10 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(output.stopped)
 
         // The old one is over, and all that it says from now on is ignored.
-        let newer = await output.fakes!.second()
+        let newer = try await output.fakes!.second()
         output.interrupt()
         speech.cancel()
-        await newer.until { $0.finishing }
+        try await newer.until { $0.finishing }
         try await Task.sleep(for: .milliseconds(50))
         #expect(!newer.stopped)
         newer.releaseAll()
@@ -151,7 +151,7 @@ extension AllTests { @Suite struct SpeakTests {
             guard case .audioOutput? = error as? KittenError else { return false }
             return true
         }
-        #expect(await fakes.first().stopped)
+        #expect(try await fakes.first().stopped)
     }
 
     @Test func stopEndsAStream() async throws {
@@ -181,7 +181,7 @@ extension AllTests { @Suite struct SpeakTests {
             let fakes = Fakes { FakeOutput() }
             let tts = try await fakes.open()
             try await tts.speak(sentence)
-            output = await fakes.first()
+            output = try await fakes.first()
             engine = tts.engine
         }
         // The last reference may go with a block of the engine's queue.
@@ -193,10 +193,18 @@ extension AllTests { @Suite struct SpeakTests {
     // MARK: With the real one, almost silent
 
     @Test func realPlayer() async throws {
-        let tts = try await KittenTTS(pico()) { quietPlayer() }
+        let player = quietPlayer()
+        let tts = try await KittenTTS(pico()) { player }
         let start = ContinuousClock.now
-        let result = try await tts.speak(sentence)
-        let took = ContinuousClock.now - start
+        let speech = Task {
+            let result = try await tts.speak(sentence)
+            return (result, ContinuousClock.now - start)
+        }
+        try await Task.sleep(for: .seconds(1))
+        let engine = try #require(player.audioEngine)
+        let (result, took) = try await speech.value
+        // The app may use the audio session from here on, so it must have been released. That comes after the engine.
+        #expect(!engine.isRunning)
         #expect(result.audio > .seconds(1))
         #expect(took >= result.audio)
         #expect(took < result.audio + result.firstAudio + .milliseconds(500))
@@ -255,6 +263,75 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(player.audioEngine == nil)
     }
 
+    // MARK: The real one alone, with silent pieces
+
+    @Test func playsPiecesInARow() async throws {
+        let playing = try Playing()
+        var returned: [Duration] = []
+        for _ in 0..<5 {
+            await playing.enqueue(0.4)
+            returned.append(playing.time)
+        }
+        await playing.player.finish()
+        // The third has to wait until the first has been heard.
+        for (time, expected) in zip(returned + [playing.time], [0, 0, 0.4, 0.8, 1.2, 2]) {
+            #expect(time >= .seconds(expected))
+            #expect(time < .seconds(expected + 0.35))
+        }
+        #expect(!playing.interrupted.isSet)
+    }
+
+    @Test func goesOnWithThePiecesAfterAChange() async throws {
+        let playing = try Playing()
+        let change = Task {
+            try await playing.sleep(until: 0.6)
+            playing.engine.stop()
+            playing.notifyOfChange()
+        }
+        for _ in 0..<5 { await playing.enqueue(0.4) }
+        await playing.player.finish()
+        try await change.value
+        #expect(playing.time >= .seconds(2))
+        #expect(playing.time < .seconds(3))
+        #expect(!playing.interrupted.isSet)
+    }
+
+    /// The regular check, after 2 to 2.2 s, finds an engine that has stopped, and the notice comes only then.
+    @Test func checkComesBeforeTheNoticeOfAChange() async throws {
+        let playing = try Playing()
+        for _ in 0..<2 { await playing.enqueue(1.5) }
+        try await playing.sleep(until: 1.7)
+        playing.engine.stop()
+        try await playing.sleep(until: 2.4)
+        playing.notifyOfChange()
+        await playing.player.finish()
+        #expect(!playing.interrupted.isSet)
+        #expect(playing.time >= .seconds(3))
+    }
+
+    /// On a busy phone, the news that a piece was heard may come late, and that of the next one on time.
+    @Test func lateNewsDoesNotEndTheSpeech() async throws {
+        let playing = try Playing()
+        await playing.enqueue(0.3)
+        playing.delayNews(by: 0.5)
+        for seconds in [0.2, 0.5, 1.5] { await playing.enqueue(seconds) }
+        await playing.player.finish()
+        #expect(!playing.interrupted.isSet)
+        #expect(playing.time >= .seconds(2.5))
+    }
+
+    /// As after a suspension: the engine has dropped the last piece, and says so when it could have been heard.
+    @Test func lateNewsOfADroppedPiece() async throws {
+        let playing = try Playing()
+        await playing.enqueue(0.2)
+        playing.delayNews(by: 1)
+        await playing.enqueue(0.6)
+        try await playing.sleep(until: 0.5)
+        playing.engine.stop()
+        await playing.player.finish()
+        #expect(playing.interrupted.isSet)
+    }
+
     #if os(iOS)
     @Test func systemInterruptions() async throws {
         let headphonesGone = AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
@@ -288,7 +365,7 @@ extension AllTests { @Suite struct SpeakTests {
         let tts = try await fakes.open()
         let text = moment == .finishing ? sentence : text
         let speech = Task { try await tts.speak(text) }
-        await output.until {
+        try await output.until {
             switch moment {
             case .computing: $0.pieces == 1
             case .full: $0.pieces == 2
@@ -315,6 +392,51 @@ extension AllTests { @Suite struct SpeakTests {
         }
     }
 } }
+
+/// A real player that has started, without a speech.
+private final class Playing: @unchecked Sendable {
+    let player = Player(managesAudioSession: true)
+    let engine: AVAudioEngine
+    let interrupted = Flag()
+    let start: ContinuousClock.Instant
+
+    init() throws {
+        let (player, interrupted) = (player, interrupted)
+        try player.start {
+            interrupted.set()
+            player.stop()
+        }
+        start = .now
+        engine = player.audioEngine!
+    }
+
+    deinit { player.stop() }
+
+    var time: Duration { ContinuousClock.now - start }
+
+    func enqueue(_ seconds: Double) async {
+        await player.enqueue([Float](repeating: 0, count: Int(seconds * 24_000)))
+    }
+
+    func sleep(until seconds: Double) async throws {
+        try await Task.sleep(until: start + .seconds(seconds))
+    }
+
+    func notifyOfChange() {
+        NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)
+    }
+
+    /// Holds up the thread on which the node reports, once all that is scheduled now has been heard.
+    func delayNews(by seconds: Double) {
+        _ = player.audioEngine // waits for the player's queue, so that this comes after the pieces before it
+        let node = engine.attachedNodes.compactMap { $0 as? AVAudioPlayerNode }.first!
+        let buffer = AVAudioPCMBuffer(pcmFormat: node.outputFormat(forBus: 0), frameCapacity: 240)!
+        buffer.frameLength = 240
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+            Thread.sleep(forTimeInterval: seconds)
+        }
+    }
+}
 
 private final class Flag: Sendable {
     private let value = OSAllocatedUnfairLock(initialState: false)
@@ -345,12 +467,23 @@ private final class Fakes: Sendable {
         }
     }
 
-    func first() async -> FakeOutput { await number(0) }
-    func second() async -> FakeOutput { await number(1) }
+    func first() async throws -> FakeOutput { try await number(0) }
+    func second() async throws -> FakeOutput { try await number(1) }
 
-    private func number(_ index: Int) async -> FakeOutput {
-        while all.count <= index { await Task.yield() }
+    private func number(_ index: Int) async throws -> FakeOutput {
+        try await wait { all.count > index }
         return all[index]
+    }
+}
+
+private struct WaitedTooLong: Error {}
+
+/// Waits for a condition, but not forever.
+private func wait(until condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !condition() {
+        if ContinuousClock.now > deadline { throw WaitedTooLong() }
+        try await Task.sleep(for: .milliseconds(1))
     }
 }
 
@@ -393,7 +526,7 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
     }
 
     func enqueue(_ samples: [Float]) async {
-        await wait { state in
+        await hold { state in
             state.pieces += 1
             state.samples += samples.count
             return !self.consumes && state.pieces >= 2
@@ -401,7 +534,7 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
     }
 
     func finish() async {
-        await wait { state in
+        await hold { state in
             state.finishing = true
             return self.holdsFinish
         }
@@ -422,11 +555,11 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         waiting.forEach { $0.resume() }
     }
 
-    func until(_ condition: @Sendable (State) -> Bool) async {
-        while !state.withLock({ condition($0) }) { await Task.yield() }
+    func until(_ condition: @Sendable (State) -> Bool) async throws {
+        try await wait { state.withLock { condition($0) } }
     }
 
-    private func wait(_ needed: @Sendable (inout State) -> Bool) async {
+    private func hold(_ needed: @Sendable (inout State) -> Bool) async {
         await withCheckedContinuation { continuation in
             let waits = state.withLock { state in
                 guard needed(&state), !state.stopped else { return false }
