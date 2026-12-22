@@ -1,0 +1,184 @@
+# Using the library in an app
+
+An app ships the library and three data files. The [quick start](../README.md#quick-start) downloads
+those of nano to `engine/models`; for pico, use `pico` in place of `nano` in its command.
+
+| File | nano | pico |
+|---|---|---|
+| Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB |
+| Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB |
+| Text processing data, `en_frontend.ktf` | 24.7 MB | the same file |
+
+Keep the three next to each other. `kt_tts_open("engine/models/nano", 2)` then finds them all.
+
+- Text can be any length. It comes back in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76: play them one after another.
+- Every step computes, so call the library from a thread of its own, not from the one that plays the sound.
+- Use as many threads as the phone has fast cores. The default is 2.
+- Speed goes from 0.5 to 4, and voice names ignore case.
+- Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
+  [`engine/licenses`](../engine/licenses) with the app.
+
+Rust apps use the crate directly, as in the [project README](../README.md#use-it-in-an-app).
+
+## Precision
+
+| Mode | What it does |
+|---|---|
+| `fp32` | The standard mode, closest to the original |
+| `fp16` | Computes the sound in half precision. The length of every sound stays the same |
+| `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
+
+`fast` leaves out whatever the CPU has no instructions for. On Apple devices every mode runs as `fp32`, which is
+quickest there. [Measurements](../engine/README.md#later-speed-work)
+
+## C
+
+Seven functions are all that most apps need. [`kitten_tts.h`](../engine/include/kitten_tts.h) describes them, and the
+parts behind them for more control.
+
+```c
+#include <stdio.h>
+#include "kitten_tts.h"
+
+int main(void) {
+    kt_tts *tts = kt_tts_open("engine/models/nano", 2);
+    if (!tts || kt_tts_start(tts, "Hello from C.", "eleanor", 1.0f) < 0)
+        return fprintf(stderr, "%s\n", kt_last_error()), 1;
+
+    const float *samples;
+    int64_t count;
+    int more;
+    while ((more = kt_tts_next(tts, &samples, &count)) > 0)
+        fwrite(samples, sizeof *samples, count, stdout); /* 24 kHz mono */
+    if (more < 0) fprintf(stderr, "%s\n", kt_last_error());
+    kt_tts_free(tts);
+    return more < 0;
+}
+```
+
+Saved as `say.c` in the root of the repository:
+
+```bash
+cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
+./say > hello.f32
+```
+
+## Kotlin
+
+There is no Android sample app yet. [Build `libkitten_oxide.so`](../rust/README.md#build), put it in
+`jniLibs/arm64-v8a`, and add this small library in C, `kitten_jni.c`:
+
+```c
+#include <jni.h>
+#include <stdlib.h>
+#include "kitten_tts.h"
+
+#define JNI(type, name) JNIEXPORT type JNICALL Java_com_example_KittenTts_##name
+
+static char *copy(JNIEnv *env, jbyteArray utf8) {
+    jsize length = (*env)->GetArrayLength(env, utf8);
+    char *text = calloc(length + 1, 1);
+    if (text) (*env)->GetByteArrayRegion(env, utf8, 0, length, (jbyte *)text);
+    return text;
+}
+
+JNI(jlong, open)(JNIEnv *env, jobject self, jbyteArray model, jint threads) {
+    char *path = copy(env, model);
+    kt_tts *tts = path ? kt_tts_open(path, threads) : NULL;
+    free(path);
+    return (jlong)tts;
+}
+
+JNI(jint, start)(JNIEnv *env, jobject self, jlong tts, jbyteArray utf8, jfloat speed) {
+    char *text = copy(env, utf8);
+    int result = text ? kt_tts_start((kt_tts *)tts, text, NULL, speed) : -1;
+    free(text);
+    return result;
+}
+
+/* The next piece, or null at the end or after an error. */
+JNI(jfloatArray, next)(JNIEnv *env, jobject self, jlong tts) {
+    const float *samples;
+    int64_t count;
+    if (kt_tts_next((kt_tts *)tts, &samples, &count) <= 0) return NULL;
+    jfloatArray piece = (*env)->NewFloatArray(env, (jsize)count);
+    if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
+    return piece;
+}
+
+JNI(void, close)(JNIEnv *env, jobject self, jlong tts) { kt_tts_free((kt_tts *)tts); }
+```
+
+```kotlin
+package com.example
+
+class KittenTts {
+    external fun open(model: ByteArray, threads: Int): Long  // 0 if it fails
+    external fun start(tts: Long, text: ByteArray, speed: Float): Int
+    external fun next(tts: Long): FloatArray?  // 24 kHz mono
+    external fun close(tts: Long)
+}
+```
+
+Pass strings as `text.toByteArray()`, because JNI's own string functions garble emoji. The library opens files by path,
+so copy the data files out of the APK's assets first.
+
+The C part compiles with NDK r29 and has been run from Java on a Mac. The Kotlin class has not run in an Android app.
+
+## Swift
+
+The [iOS demo](../examples/ios) is a complete app. Its [module map](../examples/ios/CKittenTTS/module.modulemap) makes
+the C API importable, and speaking is then:
+
+```swift
+import CKittenTTS
+
+guard let tts = kt_tts_open("engine/models/nano", 2),
+      kt_tts_start(tts, "Hello from Swift.", "eleanor", 1) == 0
+else { fatalError(String(cString: kt_last_error())) }
+
+var samples: UnsafePointer<Float>?
+var count: Int64 = 0
+while kt_tts_next(tts, &samples, &count) > 0 {
+    let piece = Array(UnsafeBufferPointer(start: samples, count: Int(count))) // 24 kHz mono
+    print(piece.count, "samples")
+}
+kt_tts_free(tts)
+```
+
+In an app, pass the full path of the model in the bundle, without the `.ktw`.
+
+## Convert the models yourself
+
+The [files on Hugging Face](https://huggingface.co/gareeeb/kitten-oxide) are KittenML's, converted by these commands.
+Run them in the root of the repository to make your own. They need
+[uv](https://docs.astral.sh/uv/getting-started/installation/) and about 1.2 GB of disk space.
+
+```bash
+uv venv -p 3.11 phase0/.venv
+uv pip install -p phase0/.venv/bin/python -r phase0/requirements.txt
+phase0/.venv/bin/python phase0/scripts/fetch_models.py --families nano
+phase0/.venv/bin/python engine/tools/convert_weights.py nano
+phase0/.venv/bin/python engine/tools/convert_frontend.py
+```
+
+For pico, use `pico` in place of `nano`.
+
+## Limits
+
+- It speaks English only.
+- The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with nano or pico.
+- Speech arrives in pieces that usually last up to 20 seconds (76 at most), and memory grows by about
+  4 MB for each second in a piece.
+- There are no ready-made Android or iOS packages yet.
+
+## Related projects
+
+- [KittenTTS](https://github.com/KittenML/KittenTTS): the original, in Python, with more models and languages.
+- [kittentts-rs](https://github.com/eugenehp/kittentts-rs) and
+  [kitten_tts_rs](https://github.com/second-state/kitten_tts_rs): Rust, on ONNX Runtime. The first also covers phones
+  and Windows, the second has an API server.
+- [quickwah](https://github.com/emerconn/quickwah): a Home Assistant voice assistant with its own pure-Rust engine for
+  nano and pico, including x86-64 kernels.
+
+None of these has been compared with this project on the same machine, except the original for accuracy.

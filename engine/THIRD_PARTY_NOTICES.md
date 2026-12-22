@@ -1,6 +1,6 @@
 # Third-party notices
 
-The engine library (`libkitten_tts`) and its front-end data file (`en_frontend.ktf`) contain code ported from,
+The library (`libkitten_oxide`, or `libkitten_tts` when built from C++) and its front-end data file (`en_frontend.ktf`) contain code ported from,
 and data taken from, the projects below. Ship this file and the texts in `licenses/` with any app that
 includes them, for example on an "Open-source licences" screen.
 

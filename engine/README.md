@@ -1,17 +1,17 @@
-# Kitten TTS native engine (Phase 2)
+# C++ reference engine
 
-> **The library now lives in [`rust/`](../rust/README.md)**, with the same C API, data files and results. This C++
-> version is what it was ported from and checked against. The converters, reference outputs and comparison tests
-> here serve both.
+The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it and has the same C API,
+data files and results. New work goes into the Rust library. This directory stays for two reasons: the engine is what
+the port is checked against, and the C header, model converters, measurements and comparison tests here serve both.
+The [project README](../README.md) introduces the models.
 
-A C++17 engine for the KittenTTS 2 **nano** and **pico** English models (`istftnet_mini_2` decoder), written
-for Android phones first and iOS next. It replaces ONNX Runtime with a fixed forward pass, its own NEON
-kernels and a C ABI. Everything is fp32. It also includes the English text front end (text → phonemes →
-tokens), ported from the Python package and producing identical output, so no Python is needed on the device.
+It runs the KittenTTS 2 **nano** and **pico** English models (`istftnet_mini_2` decoder) with a fixed forward pass and
+its own NEON kernels, in fp32 unless a [faster mode](#half-precision-vocoder) is chosen. The English text front end
+(text → phonemes → tokens) is a port of the Python package's.
 
-**Status:** both models pass the Phase 0 harness's strictest tier (`exact`): 12/12 golden chunks each,
-on the Mac and on an Android phone (Snapdragon 8 Elite). Durations are identical on every token, and the audio
-is 37–73 dB SNR against the PyTorch reference.
+Both models pass the `exact` tier of the [grader](../phase0/README.md#acceptance-tiers), 12 of 12 chunks each, on the
+Mac and on a Snapdragon 8 Elite phone. Durations are identical on every token, and the audio is 37–73 dB SNR against
+the PyTorch reference.
 
 ## Layout
 
@@ -23,6 +23,9 @@ is 37–73 dB SNR against the PyTorch reference.
 | `src/common.*`, `src/threadpool.*`, `src/weights.*` | Activations with halos, scratch allocator, thread pool, mmapped weights |
 | `tools/convert_weights.py` | PyTorch checkpoint → `models/<family>.ktw` + `<family>_en.ktv` voices |
 | `tools/run_engine.py` | ctypes driver: golden candidates for `compare.py`; `.ktin`/`.ktout` bundles for the phone |
+| `tools/ort_cli.cpp` | The same benchmark on ONNX Runtime |
+| `gpu/` | Vulkan compute trial of the vocoder convolutions |
+| `licenses/`, `THIRD_PARTY_NOTICES.md` | Notices to ship with an app |
 | `tools/kt_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
 | `tests/test_kernels.cpp`, `tests/test_engine.py` | Kernel unit tests + benchmark; engine-level tests against the goldens |
 | `baselines/` | Phone measurements (JSON lines from `kt_cli --json`) |
@@ -57,6 +60,7 @@ NDK=~/Library/Android/sdk/ndk/29.0.14206865
 cmake -S engine -B engine/build/android-arm64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 && cmake --build engine/build/android-arm64
 # run on a phone: bundle golden inputs, push, run, pull the audio back and grade it
+cd phase0
 .venv/bin/python ../engine/tools/run_engine.py make-inputs --family nano --out ../engine/out/nano.ktin
 adb push ../engine/build/android-arm64/kt_cli ../engine/models/nano.ktw ../engine/out/nano.ktin /data/local/tmp/kitten/
 adb shell "cd /data/local/tmp/kitten && ./kt_cli nano.ktw nano.ktin --threads 2 --pin 6,7 --out out.ktout"
@@ -68,16 +72,16 @@ adb pull /data/local/tmp/kitten/out.ktout ../engine/out/
 
 `KT_PROFILE=1` prints a per-stage profile in `kt_cli`. `KT_KERNEL=lane|dup` forces a micro-kernel variant.
 
-The stripped Android library is 580 KB with libc++ linked statically and kept private: only the 21 `kt_*`
-functions are exported. The weights are 65 MB for nano and
-28 MB for pico, mmapped, so loading takes under 1 ms.
+The stripped Android library is 1.42 MB with libc++ linked statically and kept private: only the 32 `kt_*` functions
+are exported. The weights are mmapped, so loading them takes a few milliseconds at most.
 
 ## Results
 
-RTF = compute time ÷ audio duration; lower is better. All runs use the 11 golden cases (12 chunks, 71.7 s of
-audio), take the median of the timed runs, and use the engine's own noise.
+RTF = compute time ÷ audio duration; lower is better. All runs use the 11 golden cases (12 chunks; 71.7 s of audio
+for nano, 68.0 s for pico), take the median of the timed runs, and use the engine's own noise. The phone runs are from
+2026-12-22.
 
-**Phone: OnePlus CPH2649, Snapdragon 8 Elite (8 Oryon cores, Android 16 / API 37)**
+**Phone: OnePlus, Snapdragon 8 Elite (8 Oryon cores)**
 
 | Model | 1 thread (prime core) | 2 threads (both prime cores) | 4 threads | 8 threads | Peak RSS (longest chunk) |
 |---|---|---|---|---|---|
@@ -90,8 +94,11 @@ audio), take the median of the timed runs, and use the engine's own noise.
   builds back to back (an A/B of the ARMv8.0 and ARMv8.2 builds under the same cap gave identical times).
 - A short sentence ("hello", 1.4 s of audio) takes 56 ms on the two prime cores (nano).
 - Peak RSS counts the 65 MB of mmapped weights. `baselines/*.jsonl` were recorded before the scratch allocator
-  started releasing unused blocks, so they show 234 MB (nano) where the current build peaks at 194 MB. Peak scratch is 72 MB for a 17.8 s chunk and scales with
-  chunk length.
+  started releasing unused blocks, so they show 234 MB (nano) where the current build peaks at 194 MB. Peak scratch
+  is 72 MB for a 17.8 s chunk and scales with chunk length.
+- The pico runs did not record the clock cap. pico was faster in a later session (0.058 and 0.030 on 1 and 2 threads,
+  see [nano or pico](#6-nano-or-pico-by-device)), so the phone was probably throttled more here.
+
 **Against ONNX Runtime on the same phone** (nano; ORT 1.32.0 Android with KittenML's int8 model, which
 computes in fp32). The two ran alternately, two rounds each, under the same `taskset` pinning, with the
 prime-core cap steady at 3.51 GHz throughout. Raw runs are in `baselines/snapdragon-8-elite-ort-vs-engine.jsonl`.
@@ -99,13 +106,13 @@ prime-core cap steady at 3.51 GHz throughout. Raw runs are in `baselines/snapdra
 | Threads | ORT RTF | Engine RTF | Speed-up | "hello" (1.4 s audio): ORT → engine | Peak RSS: ORT → engine |
 |---|---|---|---|---|---|
 | 1 (cpu7) | 0.152 | **0.127** | 1.20× | 305 → 114 ms | 357 → 188 MB |
-| 2 (cpu6-7) | 0.091 | **0.065** | 1.40× | 225 → 61 ms | 358 → 188 MB |
+| 2 (cpu6-7) | 0.091 | **0.065** | 1.40× | 226 → 61 ms | 358 → 189 MB |
 | 8 | 0.079 | **0.037** | 2.16× | 217–275 → 43–47 ms | 358 → 189 MB |
 
 - ORT's audio from the phone passes the `reduced` tier, 12/12. Its int8 weights shift a few durations by
   ±1 frame, as Phase 0 measured on the Mac. The engine's passes `exact`.
-- Short sentences gain most (3.7–5×). ORT pays a fixed per-call cost (dequantising weights, graph
-  dispatch) that the engine does not have.
+- Short sentences gain most (2.7× on 1 thread, 3.7× on 2 and about 5× on 8). ORT pays a fixed
+  per-call cost (dequantising weights, graph dispatch) that the engine does not have.
 - ORT barely scales past 2 threads on this phone (0.091 → 0.079); the engine goes from 0.065 to 0.037.
 - `tools/ort_cli.cpp` is the ORT harness. It reads the same `.ktin` bundles and writes the same `.ktout`.
   ORT comes from `third_party_dl/ort-android-1.32.0/`: Maven Central `onnxruntime-android-1.32.0.aar`,
@@ -113,17 +120,17 @@ prime-core cap steady at 3.51 GHz throughout. Raw runs are in `baselines/snapdra
   Build it with `aarch64-linux-android26-clang++ -O2 -std=c++17 -static-libstdc++ -I<aar>/headers
   tools/ort_cli.cpp -L<aar>/jni/arm64-v8a -lonnxruntime`, and run it on the phone with `LD_LIBRARY_PATH=.`.
 
-**Mac: Apple M5, same suite** (ORT figures are Phase 0's, nano int8, which computes in fp32)
+**Mac: Apple M5, same suite.** ONNX Runtime's figures are from `phase0/baselines/apple-m5.json`.
 
 | | 1 thread | 4 threads |
 |---|---|---|
-| this engine, nano | 0.0655 | **0.0200** |
-| ONNX Runtime 1.32, nano int8 | 0.0596 | 0.029 |
+| This engine, nano, Accelerate (the default on Apple) | **0.0194** | not recorded |
+| This engine, nano, NEON kernels only | 0.0655 | 0.0200 |
+| ONNX Runtime 1.32, nano int8 (computed in fp32) | 0.0617 | 0.0320 |
 
-At 4 threads the engine is 1.45× faster than ORT. At 1 thread it is about 10% slower, because ORT runs
-ALBERT's GEMMs on the M5's SME matrix unit (565–656 GMAC/s, measured in Phase 0) while this engine uses NEON
-(about 60 GMAC/s). Phones without SME (including the 8 Elite) do not have that path; Apple devices do (see
-"Next").
+On NEON alone, one thread is slightly slower than ONNX Runtime, which runs ALBERT's GEMMs on the M5's SME matrix unit
+(565–656 GMAC/s) against NEON's 60 or so. The engine now reaches that unit [through Accelerate](#3-matrix-units).
+The Snapdragon 8 Elite's cores have no such path in either runtime.
 
 **Where the time goes** (nano, phone, 1 thread): ALBERT 34%, generator stage 1 (48 ch, 4,800 frames/s)
 31%, generator stage 0 15%, harmonic source + STFT 4%, everything else under 3% each. The conv micro-kernel
@@ -164,7 +171,7 @@ runs at 52–63 GMAC/s on an unthrottled Oryon core, close to the 61 GMAC/s meas
   is capped at `KT_MAX_FRAMES` = 3,000 frames (75 s of audio, about 300 MB of scratch at the limit for nano).
   Callers should chunk by sentence, as the Python package already does; typical chunks are 2–25 s.
 
-## Phase 3: fp16 vocoder (opt-in)
+## Half-precision vocoder
 
 `kt_ctx_set_precision(ctx, KT_PRECISION_FP16_VOCODER)` (or `KT_PRECISION=fp16`) runs the generator's residual-block
 convolutions in fp16. Those are the `resblocks` and `noise_res` convs, about 55% of single-thread time.
@@ -204,7 +211,7 @@ extra conversion and flush passes eat the rest.
 per sample. That halves the source stage when no test tape is given (Mac: 217 → 103 ms over the suite); it still
 passes the `reduced` tier.
 
-## Speed work after Phase 3 (six items, in order)
+## Later speed work
 
 | # | Item | Result |
 |---|---|---|
@@ -215,7 +222,8 @@ passes the `reduced` tier.
 | 5 | **GPU vocoder (Adreno, Vulkan)** | Stopped at the feasibility gate. Spike in `gpu/`. |
 | 6 | **pico for low-end phones** | Measured; `FAST` degrades gracefully. |
 
-**1. int8 ALBERT.**
+### 1. int8 ALBERT
+
 - **Scheme:** weights int8 per output channel; activations int8 per token per group of 64 input channels (one
   scale per token was not enough: ALBERT has outlier channels). SMMLA 8×8 tiles; int32 sums per group, rescaled
   into fp32. The kernel lives in `src/kernels_i8.cpp`, built for ARMv8.6+i8mm and dispatched at run time.
@@ -225,7 +233,8 @@ passes the `reduced` tier.
 - **Simulation first:** Phase 0's emulator was extended with `--mode albert_int8` (env `KT_EMU_GROUP`,
   `KT_EMU_WGROUP`, `KT_EMU_SKIP`) to check this before writing the kernel.
 
-**2. Overlapping sentences.**
+### 2. Overlapping sentences
+
 - `kt_synthesize_batch` runs chunk i+1's front half (text, ALBERT, prosody) while chunk i's vocoder runs, on
   separate thread pools, and hands each chunk's audio to a callback as soon as it is ready.
 - The output is bit-identical to calling `kt_synthesize` chunk by chunk (tested).
@@ -235,7 +244,8 @@ passes the `reduced` tier.
   - 10 threads on the Mac: 1.25×, but only matching the best 8-thread run.
 - So it runs automatically at 6+ threads; `KT_PIPELINE=0|1` overrides.
 
-**3. Matrix units.**
+### 3. Matrix units
+
 - On Apple, each conv is computed as per-tap `cblas_sgemm` over the shifted rows of the input, with no im2col.
   Attention's QKᵀ and PVᵀ also go through it.
 - Accelerate measured 575–840 GMAC/s on ALBERT's projections and 190–630 on the vocoder convs, against about
@@ -245,13 +255,15 @@ passes the `reduced` tier.
 - **Android SME2** (Arm C1 cores, e.g. Dimensity 9500) would need KleidiAI's SME kernels; there is no such device
   here to test on.
 
-**4. Small vocoder wins.**
+### 4. Small vocoder wins
+
 - The harmonic source's `sin` is now a vectorised double-precision version, correctly rounded in 1.6M/1.6M tests.
 - AdaIN statistics are accumulated in the conv epilogue.
 - The upsamplers run in fp16 in the fp16 and fast modes. `conv_post` stays fp32: fp16 there feeds `exp()`
   and dropped pico to log-mel 0.988, below the `reduced` tier.
 
-**5. GPU vocoder.**
+### 5. GPU vocoder
+
 - On the Adreno 830, the dominant 48-channel k=11 conv reached 79–110 GMAC/s in fp32 (naive shader) and 95–165 in
   fp16 (shared-memory tiling, but fp16 accumulation with 3e-3 error).
 - That is roughly two CPU cores. Beating the CPU would need LiteRT-class tuning (about 300 GMAC/s effective) plus
@@ -259,7 +271,9 @@ passes the `reduced` tier.
   unmeasured battery benefit.
 - Pipeline compile is 40–80 ms per shader.
 
-**6. Device guidance (nano vs pico, phone measurements at a 2.65 GHz cap).**
+### 6. nano or pico, by device
+
+Phone measurements, RTF at a 2.65 GHz cap:
 
 | | 1 thread fp32 | 1 thread fast | 2 threads fp32 | 2 threads fast |
 |---|---|---|---|---|
@@ -300,17 +314,19 @@ Supporting pieces, each checked against Python on its own:
   Python 3.11's own Unicode 14 data (`tools/gen_unicode.py`). Every code point plus 200,000 random strings: 0
   mismatches.
 
-**Correctness.** The corpus (`tools/make_fe_corpus.py`) has 15,104 texts:
+**Correctness.** The corpus (`tools/make_fe_corpus.py`) has 15,111 texts:
 - Python's documentation;
 - words, names and phrases from `/usr/share/dict`;
 - the Phase 0 texts;
 - about 60 hand-written edge cases;
 - 6,000 templated lines of numbers, money, dates, times, units, phone numbers and contractions;
-- 300 long texts that need chunking.
+- 300 long texts that need chunking;
+- long links and codes.
 
 Every text is identical to Python at every stage: normalised text, spaCy tokens, tagger features, tags,
-misaki string, phonemes, fallback report, skipped and dropped symbols, chunks and token ids. That holds on the
-Mac, on the phone, and under ASan + UBSan. 7,276 of the texts reach the CMUdict/BART fallback.
+misaki string, phonemes, fallback report, skipped and dropped symbols, chunks and token ids. The Mac, the phone and
+an ASan + UBSan build were checked on an earlier corpus of 15,104 texts, 7,276 of which reach the CMUdict/BART
+fallback. The Rust library was checked on all 15,111, on both devices.
 `tests/test_fe.py` runs all four comparisons (about 2 minutes).
 
 The networks accumulate in float32, as numpy and PyTorch do: 8 partial sums per dot product, several
@@ -338,8 +354,7 @@ Getting there took three changes:
 At the same 2.65 GHz cap, the phone went from 1.6–1.8 s to 0.59 s for the 300 sentences (2.7×).
 
 **Size.**
-- **Library:** the front end adds about 830 KB to the stripped Android library (now 1.41 MB), most of it
-  Unicode tables.
+- **Library:** the front end accounts for about 830 KB of the stripped Android library, most of it Unicode tables.
 - **Data:** `en_frontend.ktf` is 24.7 MB and mmapped. That's the misaki and CMUdict lexicons (14 MB), the
   tagger (6.3 MB) and BART (3 MB).
 - **Memory:** peak resident memory of the whole test probe on the phone is 35 MB.
@@ -353,8 +368,8 @@ At the same 2.65 GHz cap, the phone went from 1.6–1.8 s to 0.59 s for the 300 
   took 6 s in both languages, and 6,000 characters didn't finish. No real word comes close to 80
   characters. (Until the Rust front end's review, this cut long links in two before they were recognised.)
 
-The goldens apply the same rule before calling Python. The corpus has since grown to 15,111 texts, with long
-links and codes among them.
+The goldens apply the same rule before calling Python.
+
 With these limits, the worst inputs found (10,000 characters of glued "ab-", "x1", digits, emoji, spaces,
 dots, or combining marks) take 0.02–1.1 s on the Mac, including process start-up.
 
@@ -408,7 +423,8 @@ After the fixes:
 - `test_fe.py` passes 4/4 and `test_engine.py` 14/14;
 - ASan + UBSan are clean on the corpus and the worst cases.
 
-The phone check was run before the fixes (15,104/15,104). It needs repeating once the phone is reconnected.
+The C++ front end's phone check (15,104/15,104) dates from before the fixes and was not repeated. The Rust front end,
+which has the fixes, matched on the phone on 2026-12-23.
 
 ## Review and hardening
 
@@ -430,18 +446,11 @@ The engine also runs clean under AddressSanitizer, UBSan and ThreadSanitizer, an
 `kt_last_error()` is per thread: Kotlin coroutine or JNI callers must read it on the thread that made the
 failing call.
 
-## Not done in Phase 2
+## Not done
 
-- **Chunked or streaming generator.** The instance norms in the generator need whole-utterance statistics,
-  so bounding memory independently of length needs a two-pass scheme. Today memory scales at about 4 MB per
-  second of audio.
-- **Fusing the AdaIN statistics into the conv epilogue.** Measured at about 6% of single-thread time on the
-  Mac.
-- **Other devices.** No x86 or iOS build yet, and no ORT int4 timing on the phone. The Android build targets
-  baseline ARMv8.0 (no `-march` flags), but it has only been run on the 8 Elite.
+- **Bounded memory.** The instance norms in the generator need whole-utterance statistics, so making memory
+  independent of length takes a two-pass scheme. Today it grows by about 4 MB per second of audio.
+- **SME2 kernels** (KleidiAI) for Android phones with Arm C1 cores.
+- **Other devices.** The Android build targets baseline ARMv8.0 (no `-march` flags) but has only run on the
+  Snapdragon 8 Elite. The Rust library also runs on an iPhone 14 Pro. x86-64 is out of scope.
 - **mini** (`istftnet` decoder) is not supported; the converter refuses it.
-
-## Next
-
-- KleidiAI SME2 kernels for Android phones with Arm C1 cores.
-- A two-pass chunked generator for bounded memory on long chunks.

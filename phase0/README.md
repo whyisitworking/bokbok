@@ -1,6 +1,6 @@
 # Kitten TTS 2 native port: Phase 0 (reference and test harness, English)
 
-Phase 0 builds the yardstick for the C++/Rust port: fp32 reference outputs ("goldens") for
+Phase 0 builds the yardstick for the Rust port: fp32 reference outputs ("goldens") for
 pico, nano and mini, a grader that checks a port against them, and ONNX Runtime baselines to beat.
 It covers only the English path: the espeak-free front end and the Apache-2.0 weights.
 
