@@ -28,6 +28,16 @@ The table names the C++ files; the Rust library in `rust/` is ported from them a
 | `src/fe/spacy.cpp` | spaCy 3.8 `spacy/tokenizer.pyx`, `spacy/lang/lex_attrs.py`; thinc 8 layers (`hashembed`, `maxout`, `layernorm`, `expand_window`) and the hash in `numpy_ops.pyx` | MIT (`licenses/MIT-spaCy.txt`) | © 2016-2024 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal | C++ port of the tokenizer algorithm and of the tok2vec + tagger forward pass. The tokenizer cache is omitted. |
 | `src/fe/tts_norm.cpp`, `src/fe/frontend.cpp`, `src/fe/misaki.cpp` (`Fallback`), `src/fe/bart.cpp` | KittenTTS `kittenml/kittentts2_tiny/frontend/` (`tts_norm.py`, `english.py`, `phonemize_v1.py`, `__init__.py`) | Apache-2.0 (`licenses/Apache-2.0-KittenTTS.txt`) | © KittenML | C++ port. Adds an input cap (10,000 code points) and breaks whitespace-free runs at 80 characters. |
 
+## Crates linked into the library
+
+These are linked in by the `vulkan` feature, so in the Android package. The Swift package does not link them.
+
+| Crate | Licence | Copyright |
+|---|---|---|
+| `ash` 0.38.0 | MIT (`licenses/MIT-ash.txt`), used from its "MIT OR Apache-2.0" | © 2016 ASH |
+| `libloading` 0.8.9 | ISC (`licenses/ISC-libloading.txt`) | © 2015 Simonas Kazlauskas |
+| `cfg-if` 1.0.5 | MIT (`licenses/MIT-cfg-if.txt`), used from its "MIT OR Apache-2.0" | © 2014 Alex Crichton |
+
 ## Data in `en_frontend.ktf`
 
 | Data | Source | Licence | Copyright |
