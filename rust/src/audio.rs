@@ -11,7 +11,8 @@ const MAX_FADE: usize = 120;
 /// to play.
 ///
 /// `keep_start` leaves the leading silence, as wanted for the first chunk of a text. Identical to what the
-/// KittenTTS Python package does to each chunk.
+/// KittenTTS Python package does to each chunk, but for NaN, which becomes silence here. The nano network overflows to
+/// NaN in some very long pauses, in PyTorch too.
 pub fn postprocess(samples: &mut [f32], durations: &[i32], keep_start: bool) -> Range<usize> {
     let (&[first, ..], &[.., last]) = (durations, durations) else { return 0..0 };
     let len = samples.len();
@@ -24,7 +25,7 @@ pub fn postprocess(samples: &mut [f32], durations: &[i32], keep_start: bool) -> 
     let range = if lead + trail + per_frame < len { lead..len - trail } else { 0..len };
 
     let speech = &mut samples[range.clone()];
-    speech.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
+    speech.iter_mut().for_each(|x| *x = if x.is_nan() { 0.0 } else { x.clamp(-1.0, 1.0) });
     fade(speech);
     range
 }
@@ -41,6 +42,30 @@ fn fade(speech: &mut [f32]) {
     }
 }
 
+/// The contents of a WAV file with these samples: mono, 16 bits.
+///
+/// The format counts bytes in 32 bits, enough for 24 hours. After that the header states the most it can.
+pub fn wav(samples: &[f32]) -> Vec<u8> {
+    const BYTES_PER_SAMPLE: u32 = 2;
+    let data_len = samples.len().saturating_mul(BYTES_PER_SAMPLE as usize);
+    let data_len = u32::try_from(data_len).unwrap_or(u32::MAX).min(u32::MAX - 36);
+    let mut file = Vec::with_capacity(44 + data_len as usize);
+    file.extend(b"RIFF");
+    file.extend((36 + data_len).to_le_bytes());
+    file.extend(b"WAVEfmt ");
+    file.extend(16u32.to_le_bytes());
+    file.extend(1u16.to_le_bytes()); // PCM
+    file.extend(1u16.to_le_bytes()); // channels
+    file.extend((SAMPLE_RATE as u32).to_le_bytes());
+    file.extend((SAMPLE_RATE as u32 * BYTES_PER_SAMPLE).to_le_bytes());
+    file.extend((BYTES_PER_SAMPLE as u16).to_le_bytes());
+    file.extend(16u16.to_le_bytes()); // bits per sample
+    file.extend(b"data");
+    file.extend(data_len.to_le_bytes());
+    file.extend(samples.iter().flat_map(|x| ((x * 32767.0).round() as i16).to_le_bytes()));
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +77,13 @@ mod tests {
         assert_eq!(range, 1200..5400);
         let speech = &samples[range];
         assert_eq!((speech[0], speech[500], *speech.last().unwrap()), (0.0, 1.0, 0.0));
+    }
+
+    #[test]
+    fn invalid_samples_become_playable() {
+        let mut samples = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5];
+        postprocess(&mut samples, &[1], true);
+        assert_eq!(samples, [0.0, 1.0, -1.0, 0.5]);
     }
 
     #[test]

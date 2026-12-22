@@ -19,14 +19,9 @@ struct Features {
 
 fn detect() -> Features {
     static FEATURES: OnceLock<Features> = OnceLock::new();
-    *FEATURES.get_or_init(|| {
-        #[cfg(target_arch = "aarch64")]
-        return Features {
-            fp16: std::arch::is_aarch64_feature_detected!("fp16"),
-            i8mm: std::arch::is_aarch64_feature_detected!("i8mm"),
-        };
-        #[cfg(not(target_arch = "aarch64"))]
-        Features { fp16: false, i8mm: false }
+    *FEATURES.get_or_init(|| Features {
+        fp16: std::arch::is_aarch64_feature_detected!("fp16"),
+        i8mm: std::arch::is_aarch64_feature_detected!("i8mm"),
     })
 }
 

@@ -1,4 +1,4 @@
-//! Vectorised `sin`, `exp` and `tanh`.
+//! Vectorised `sin`, its square, `exp` and `tanh`.
 //!
 //! The single-precision versions use Cephes polynomials and are within 1-2 ulp over the ranges the model
 //! produces. They serve Snake, GELU and softmax, which tolerate that; where PyTorch's exact rounding matters
@@ -6,7 +6,7 @@
 #![expect(clippy::excessive_precision, reason = "constants are quoted as published")]
 
 use crate::simd::{F32x4, F64x2};
-use std::f32::consts::{FRAC_2_PI, LOG2_E};
+use std::f32::consts::{FRAC_1_PI, LOG2_E};
 
 /// Evaluates a polynomial by Horner's rule, highest-order coefficient first.
 macro_rules! polynomial {
@@ -17,20 +17,21 @@ macro_rules! polynomial {
     }};
 }
 
-/// `sin(x)`, accurate for |x| below about 1e5 and bounded by 1 beyond.
+/// `sin(x)^2`, accurate for |x| below about 1e5 and within [0, 1] beyond.
+///
+/// The square repeats every half turn, so unlike the sine it needs neither the cosine nor the sign.
 #[inline(always)]
-pub(crate) fn sin(x: F32x4) -> F32x4 {
-    // x = quarter * pi/2 + r, with pi/2 split in three so that the product is exact enough.
-    let quarter = (x * F32x4::splat(FRAC_2_PI)).round();
-    let r = x.sub_mul(quarter, F32x4::splat(1.5703125));
-    let r = r.sub_mul(quarter, F32x4::splat(4.837512969970703125e-4));
-    let r = r.sub_mul(quarter, F32x4::splat(7.54978995489188216e-8));
+pub(crate) fn sin_squared(x: F32x4) -> F32x4 {
+    // x = half_turns * pi + r, with pi split in three so that the product is exact enough.
+    let half_turns = (x * F32x4::splat(FRAC_1_PI)).round();
+    let r = x.sub_mul(half_turns, F32x4::splat(3.140625));
+    let r = r.sub_mul(half_turns, F32x4::splat(9.67502593994140625e-4));
+    let r = r.sub_mul(half_turns, F32x4::splat(1.509957990978376432e-7));
     let z = r * r;
-    let sin = polynomial!(F32x4, z, [-1.9515295891e-4, 8.3321608736e-3, -1.6666654611e-1]);
-    let sin = r.add_mul(r * z, sin);
-    let cos = polynomial!(F32x4, z, [2.443315711809948e-5, -1.388731625493765e-3, 4.166664568298827e-2, -0.5, 1.0]);
-    // Quarter turns go sin, cos, -sin, -cos.
-    quarter.has_bit(0).select(cos, sin).negate_where(quarter.has_bit(1)).clamp(-1.0, 1.0)
+    // Fitted for the smallest largest error over [-pi/2, pi/2], which is 5e-9.
+    let p = polynomial!(F32x4, z, [2.6000332e-6, -1.98066056e-4, 8.33301716e-3, -1.66666571e-1]);
+    let sin = r.add_mul(r * z, p).clamp(-1.0, 1.0);
+    sin * sin
 }
 
 /// `exp(x)`, with x clamped to the range of finite, normal results.
@@ -132,8 +133,13 @@ mod tests {
     }
 
     #[test]
-    fn sin_is_accurate() {
-        assert!(worst(sin, [1.0, 0.5, -0.25, 0.01], |y, x| (y - x.sin()).abs()) < 2e-6);
+    fn sin_squared_is_accurate_and_bounded() {
+        let reference = |x: f32| f64::from(x).sin().powi(2) as f32;
+        assert!(worst(sin_squared, [1.0, 0.5, -0.25, 0.01], |y, x| (y - reference(x)).abs()) < 4e-7);
+        assert!(worst(sin_squared, [500.0; 4], |y, x| (y - reference(x)).abs()) < 4e-7);
+        assert!(
+            worst(sin_squared, [1e6, 1e12, 1e20, 1e30], |y, _| if (0.0..=1.0).contains(&y) { 0.0 } else { 1.0 }) == 0.0
+        );
     }
 
     #[test]

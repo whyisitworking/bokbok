@@ -1,0 +1,167 @@
+//! The simple API against the parts it is made of. Passes vacuously without the files in `engine/models`.
+use kitten_oxide::fe::Frontend;
+use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn models() -> Option<PathBuf> {
+    let models = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
+    let found = ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"].iter().all(|file| models.join(file).exists());
+    if !found {
+        eprintln!("skipped: no models in {}", models.display());
+    }
+    found.then_some(models)
+}
+
+/// Three pieces long.
+fn story() -> String {
+    "The kitten looked at the moon, and the moon looked back. Dr. Smith paid $5 for it in 1999. ".repeat(9)
+}
+
+/// What KittenTTS' Python does, from the parts: pieces, each after a pause, trimmed and faded.
+fn from_parts(models: &std::path::Path, text: &str, voice: &str, speed: f32) -> Vec<Vec<f32>> {
+    let voices = Voices::load(models.join("pico_en.ktv")).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::new(Model::load(models.join("pico.ktw")).unwrap()), 2).unwrap();
+    let result = Frontend::load(models.join("en_frontend.ktf")).unwrap().run(text.as_bytes()).unwrap();
+    let speak = |(i, tokens): (usize, &Vec<i32>)| {
+        let style = voices.style(voice, tokens.len()).unwrap();
+        let mut spoken = synthesizer.synthesize(Chunk { tokens, style }, speed).unwrap();
+        let playable = audio::postprocess(&mut spoken.samples, &spoken.durations, i == 0);
+        let mut samples = vec![0.0; if i == 0 { 0 } else { 3600 }];
+        samples.extend_from_slice(&spoken.samples[playable]);
+        samples
+    };
+    result.tokens.iter().enumerate().map(speak).collect()
+}
+
+#[test]
+fn speaks_exactly_what_the_parts_do() {
+    let Some(models) = models() else { return };
+    let text = story();
+    let expected = from_parts(&models, &text, "otis", 1.2);
+    assert!(expected.len() >= 3);
+    // Two threads speak piece by piece; six overlap the pieces.
+    for threads in [2, 6] {
+        let utterance = Utterance::new(&text).voice("Otis").speed(1.2);
+        let open = || KittenTts::builder().threads(threads).open(models.join("pico")).unwrap();
+        let mut tts = open();
+        let mut start = Duration::ZERO;
+        let mut pieces = Vec::new();
+        for speech in tts.stream(utterance.clone()).unwrap() {
+            let speech = speech.unwrap();
+            assert!(speech.start().abs_diff(start) < Duration::from_micros(1));
+            start += speech.duration();
+            pieces.push(speech.into_samples());
+        }
+        assert!(pieces == expected, "{threads} threads");
+        assert!(open().synthesize(utterance).unwrap().samples() == expected.concat(), "{threads} threads, whole");
+    }
+}
+
+#[test]
+fn a_stream_can_be_dropped_and_the_engine_used_again() {
+    let Some(models) = models() else { return };
+    for threads in [2, 6] {
+        let mut tts = KittenTts::builder().threads(threads).open(models.join("pico")).unwrap();
+        assert!(tts.stream(story()).unwrap().next().unwrap().is_ok());
+        assert!(!tts.synthesize("Hello.").unwrap().samples().is_empty());
+    }
+}
+
+#[test]
+fn every_listed_voice_can_be_used_and_the_first_is_the_default() {
+    let Some(models) = models() else { return };
+    let mut tts = KittenTts::open(models.join("pico")).unwrap();
+    let voices = tts.voices().clone();
+    for voice in voices.names() {
+        assert!(!tts.synthesize(Utterance::new("Hi.").voice(voice)).unwrap().samples().is_empty());
+    }
+    let first = voices.names().next().unwrap();
+    let speak = |utterance: Utterance| KittenTts::open(models.join("pico")).unwrap().synthesize(utterance).unwrap();
+    assert!(speak("Hi.".into()) == speak(Utterance::new("Hi.").voice(first)));
+}
+
+#[test]
+fn a_clone_speaks_like_the_original_at_the_same_time() {
+    let Some(models) = models() else { return };
+    let mut tts = KittenTts::builder().precision(Precision::Fastest).seed(7).open(models.join("pico")).unwrap();
+    let mut other = tts.try_clone().unwrap();
+    assert_eq!(other.precision(), tts.precision());
+    let theirs = std::thread::spawn(move || other.synthesize("Two at once.").unwrap());
+    assert!(tts.synthesize("Two at once.").unwrap() == theirs.join().unwrap());
+}
+
+#[test]
+fn mistakes_are_told_apart_before_anything_is_spoken() {
+    let Some(models) = models() else { return };
+    let mut tts = KittenTts::open(models.join("pico")).unwrap();
+    assert!(
+        matches!(tts.stream(Utterance::new("Hi.").voice("ottis")), Err(Error::UnknownVoice(name)) if name == "ottis")
+    );
+    for speed in [0.0, 0.49, 4.1, f32::NAN, f32::INFINITY] {
+        assert!(matches!(tts.stream(Utterance::new("Hi.").speed(speed)), Err(Error::InvalidSpeed(_))));
+    }
+    match KittenTts::open(models.join("tiger")) {
+        Err(Error::File { path, .. }) => assert!(path.ends_with("tiger_en.ktv"), "{path:?}"),
+        other => panic!("{other:?}"),
+    }
+    let [weights, voices, language] = ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"].map(|name| models.join(name));
+    match KittenTts::builder().open_files(&language, &voices, &language) {
+        Err(Error::InvalidFile { path, .. }) => assert_eq!(path, language),
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(KittenTts::builder().open_files(&weights, &weights, &language), Err(Error::InvalidFile { .. })));
+}
+
+#[test]
+fn nothing_to_say_is_silence() {
+    let Some(models) = models() else { return };
+    let mut tts = KittenTts::open(models.join("pico")).unwrap();
+    for text in ["", "  \n"] {
+        assert!(tts.synthesize(text).unwrap().samples().is_empty());
+        assert!(tts.stream(text).unwrap().next().is_none());
+    }
+}
+
+/// Pauses take far longer to speak than letters, so these run into the model's limit of 75 s a piece.
+#[test]
+fn text_full_of_pauses_is_spoken_to_the_end() {
+    let Some(models) = models() else { return };
+    let hesitant = "Well... I... um... I don't know... maybe... ".repeat(12);
+    let (dots, commas) = ("... ".repeat(120), ",".repeat(400));
+    for (model, voice) in [("pico", "otis"), ("nano", "danny"), ("nano", "eleanor")] {
+        let model = models.join(model);
+        if !model.with_extension("ktw").exists() {
+            continue;
+        }
+        let mut splits = 0;
+        // Six threads also meet the limit in the prosody worked out ahead.
+        for (threads, speed, text) in
+            [(2, 0.5, &hesitant), (6, 0.5, &hesitant), (6, 1.0, &dots), (2, 0.5, &dots), (2, 0.5, &commas)]
+        {
+            let mut tts = KittenTts::builder().threads(threads).open(&model).unwrap();
+            let text = format!("Hello there, this comes first. {text} And this is the rest of it.");
+            let utterance = Utterance::new(&text).voice(voice).speed(speed);
+            let mut pieces = 0;
+            for speech in tts.stream(utterance).unwrap() {
+                let speech = speech.unwrap();
+                assert!(speech.duration() <= Duration::from_millis(75_150));
+                assert!(speech.samples().iter().all(|x| (-1.0..=1.0).contains(x)), "{model:?} {voice} {speed}");
+                pieces += 1;
+            }
+            let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
+            splits += pieces - frontend.run(text.as_bytes()).unwrap().tokens.len();
+        }
+        assert!(splits > 0 || voice != "danny", "nothing was too long: the test needs slower text");
+    }
+}
+
+#[test]
+fn text_beyond_the_front_ends_limit_is_spoken_in_sections() {
+    let Some(models) = models() else { return };
+    let mut tts = KittenTts::builder().threads(8).open(models.join("pico")).unwrap();
+    let text = format!("Hello there.\n\n{}", " ".repeat(10_000)) + "Goodbye.";
+    let pieces: Vec<_> = tts.stream(text).unwrap().map(Result::unwrap).collect();
+    assert_eq!(pieces.len(), 2);
+}

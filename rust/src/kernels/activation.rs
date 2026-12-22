@@ -113,8 +113,7 @@ impl Snake {
     #[inline(always)]
     fn wide(&self, x: F32x4) -> F32x4 {
         let v = x * F32x4::splat(self.gain) + F32x4::splat(self.offset);
-        let s = math::sin(F32x4::splat(self.alpha) * v);
-        v + F32x4::splat(self.inverse_alpha) * (s * s)
+        v + F32x4::splat(self.inverse_alpha) * math::sin_squared(F32x4::splat(self.alpha) * v)
     }
 
     fn single(&self, x: f32) -> f32 {

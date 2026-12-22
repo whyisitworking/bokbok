@@ -9,9 +9,9 @@
 //!   count), `C` sub with the function `<group 0>` (arg = count), `X` split (arg = maxsplit)
 //! - `B <id> <op> <iterations> <string>`: time an operation; prints `B <ns per call> ..`
 //! - `K <iterations> <flags> <pattern>`: time compilation
-use kitten_tts::error::Result;
-use kitten_tts::fe::probe::regex::{Captures, Dialect, Options, Regex, Template};
-use kitten_tts::fe::probe::unicode::decode_utf8;
+use kitten_oxide::error::Result;
+use kitten_oxide::fe::probe::regex::{Captures, Dialect, Options, Regex, Template};
+use kitten_oxide::fe::probe::unicode::decode_utf8;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::hint::black_box;

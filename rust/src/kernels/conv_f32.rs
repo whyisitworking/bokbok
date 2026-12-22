@@ -2,7 +2,7 @@
 use super::conv::{assert_reads_stay_in_halo, Conv, Output, TileKernel, ROWS};
 use super::moments::Moments;
 use crate::pool::ThreadPool;
-use crate::tensor::Tensor;
+use crate::tensor::{Rows, RowsMut, Tensor};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
@@ -71,6 +71,30 @@ impl Conv<'_, ConvWeights<'_>> {
         assert_reads_stay_in_halo(x.len(), y.len(), w.taps, self.dilation, self.pad, STEPS);
         let kernel = F32Kernel { conv: self, x, tile };
         Output { bias: w.bias, epilogue: self.epilogue, collect_moments }.compute(pool, &kernel, y)
+    }
+}
+
+/// `y = w * x` on the calling thread, for matrices made on the fly: `packed` is `[out / 8][in][8]`, with one output
+/// per row of `y` and one input per row of `x`.
+pub(super) fn multiply(packed: &[f32], x: Rows, y: &mut RowsMut) {
+    let tile = tile_function();
+    let block_len = x.count() * ROWS;
+    let storage = x.storage();
+    // The last tile may end in the halo.
+    let reach = (x.count() - 1) * x.stride() + x.len().next_multiple_of(STEPS);
+    assert!(reach <= storage.len(), "matrix product leaves the halo");
+    let mut y: Vec<_> = y.iter_mut().collect();
+    assert!(packed.len() >= y.len().div_ceil(ROWS) * block_len && y.iter().all(|y| y.len() == x.len()));
+    for (weights, y) in packed.chunks_exact(block_len).zip(y.chunks_mut(ROWS)) {
+        for time in (0..x.len()).step_by(STEPS) {
+            let input = Input { start: storage[time..].as_ptr(), stride: x.stride(), channels: x.count(), dilation: 1 };
+            // SAFETY: `reach` covers every read.
+            let sums = unsafe { tile(weights, input) };
+            for (y, sums) in y.iter_mut().zip(&sums) {
+                let steps = time..y.len().min(time + STEPS);
+                y[steps.clone()].copy_from_slice(&sums[..steps.len()]);
+            }
+        }
     }
 }
 
@@ -160,7 +184,6 @@ fn time_tiles(tile: TileFunction) -> Duration {
 }
 
 /// Both micro-kernels: for every tap and input channel, 24 fused multiply-adds of 3 input vectors by 8 weights.
-#[cfg(target_arch = "aarch64")]
 macro_rules! neon_tile {
     ($(#[$doc:meta])* $name:ident, |$weights:ident| $load:expr, $multiply:ident) => {
         $(#[$doc])*
@@ -192,7 +215,6 @@ macro_rules! neon_tile {
     };
 }
 
-#[cfg(target_arch = "aarch64")]
 macro_rules! by_lane {
     ($sums:ident, $steps:ident, $w:ident, $($row:literal)+) => {$(
         for (sum, x) in $sums[$row].iter_mut().zip($steps) {
@@ -201,7 +223,6 @@ macro_rules! by_lane {
     )+};
 }
 
-#[cfg(target_arch = "aarch64")]
 macro_rules! by_broadcast {
     ($sums:ident, $steps:ident, $w:ident, $($row:literal)+) => {$(
         let w = vld1q_dup_f32(&$w[$row]);
@@ -211,39 +232,15 @@ macro_rules! by_broadcast {
     )+};
 }
 
-#[cfg(target_arch = "aarch64")]
 neon_tile! {
     /// Multiplies by one lane of a weight register.
     tile_by_lane, |w| [vld1q_f32(w.as_ptr()), vld1q_f32(w.as_ptr().add(4))], by_lane
 }
 
-#[cfg(target_arch = "aarch64")]
 neon_tile! {
     /// Broadcasts each weight to a register of its own.
     tile_by_broadcast, |w| w, by_broadcast
 }
-
-/// The portable version, for CPUs without NEON.
-///
-/// # Safety
-/// As for the NEON versions.
-#[cfg(not(target_arch = "aarch64"))]
-unsafe fn tile_by_lane(weights: &[f32], input: Input) -> [[f32; STEPS]; ROWS] {
-    let mut sums = [[0.0; STEPS]; ROWS];
-    for (tap, weights) in weights.chunks_exact(input.channels * ROWS).enumerate() {
-        for (i, weights) in weights.as_chunks::<ROWS>().0.iter().enumerate() {
-            // SAFETY: the caller's promise.
-            let steps = unsafe { &*input.start.add(tap * input.dilation + i * input.stride).cast::<[f32; STEPS]>() };
-            for (sums, w) in sums.iter_mut().zip(weights) {
-                sums.iter_mut().zip(steps).for_each(|(sum, x)| *sum += w * x);
-            }
-        }
-    }
-    sums
-}
-
-#[cfg(not(target_arch = "aarch64"))]
-use tile_by_lane as tile_by_broadcast;
 
 #[cfg(test)]
 pub(super) mod tests {

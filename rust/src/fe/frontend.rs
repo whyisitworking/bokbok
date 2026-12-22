@@ -23,7 +23,7 @@ const MAX_PHONEMES: usize = 350;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
 /// should be split by the caller. (The Python has no limit, but the same costs.)
-const MAX_CHARS: usize = 10_000;
+pub(crate) const MAX_CHARS: usize = 10_000;
 
 const START_TOKEN: i32 = 0;
 const END_TOKENS: [i32; 2] = [10, 0];
@@ -50,13 +50,13 @@ pub struct FeResult {
 /// The English front end.
 ///
 /// ```no_run
-/// use kitten_tts::fe::Frontend;
+/// use kitten_oxide::fe::Frontend;
 /// let mut frontend = Frontend::load("en_frontend.ktf")?;
 /// let result = frontend.run("Hello, world!".as_bytes())?;
 /// for (chunk, tokens) in result.chunks.iter().zip(&result.tokens) {
 ///     println!("{chunk}: {} tokens", tokens.len());
 /// }
-/// # Ok::<(), kitten_tts::error::Error>(())
+/// # Ok::<(), kitten_oxide::error::Error>(())
 /// ```
 pub struct Frontend {
     norm: TtsNorm,
@@ -76,11 +76,16 @@ struct Phonemes {
 impl Frontend {
     /// Loads the front end from its data file (`en_frontend.ktf`).
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let weights = Weights::open(path)?;
+        let path = path.as_ref();
+        Self::from_weights(&Weights::open(path)?).map_err(|e| e.in_file(path))
+    }
+
+    /// Loads the front end from its data file, opened before.
+    pub(crate) fn from_weights(weights: &Weights) -> Result<Self> {
         Ok(Frontend {
             norm: TtsNorm::new()?,
-            g2p: G2p::load(&weights)?,
-            symbols: SymbolTable::load(&weights)?,
+            g2p: G2p::load(weights)?,
+            symbols: SymbolTable::load(weights)?,
             sentence_break: Regex::new(r"(?<=[.!?…।])\s+|(?<=[。！？])")?,
         })
     }
@@ -105,6 +110,18 @@ impl Frontend {
         };
         let tokens = result.chunks.iter().map(|chunk| self.symbols.tokens(chunk)).collect();
         Ok(FeResult { tokens, ..result })
+    }
+
+    /// Splits a chunk in two, at the space nearest to its middle if it has one. `None` if it is too short to.
+    pub(crate) fn split_tokens(&self, tokens: &[i32]) -> Option<[Vec<i32>; 2]> {
+        let phonemes = tokens.strip_prefix(&[START_TOKEN])?.strip_suffix(&END_TOKENS)?;
+        let middle = phonemes.len() / 2;
+        let space = self.symbols.ids.get(&' ');
+        let spaces = (1..phonemes.len()).filter(|&i| Some(&phonemes[i]) == space);
+        let cut = spaces.min_by_key(|i| i.abs_diff(middle)).unwrap_or(middle);
+        let (first, second) = phonemes.split_at(cut);
+        let chunk = |phonemes: &[i32]| [&[START_TOKEN], phonemes, &END_TOKENS].concat();
+        (!first.is_empty()).then(|| [chunk(first), chunk(second)])
     }
 
     fn phonemize_sentences(&mut self, text: String, normalized: &[char]) -> FeResult {
@@ -258,6 +275,20 @@ mod tests {
         let mut list = vec![1, 2];
         extend_with_new(&mut list, vec![2, 3, 3]);
         assert_eq!(list, [1, 2, 3, 3]);
+    }
+
+    #[test]
+    fn long_chunks_split_near_the_middle() {
+        let Ok(frontend) = Frontend::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/en_frontend.ktf"))
+        else {
+            return;
+        };
+        let split = |text| frontend.split_tokens(&frontend.symbols.tokens(text));
+        let expected = |halves: [&str; 2]| Some(halves.map(|text| frontend.symbols.tokens(text)));
+        assert_eq!(split("a bit of it"), expected(["a bit", " of it"]));
+        assert_eq!(split("abcd"), expected(["ab", "cd"]));
+        assert_eq!(split("a"), None);
+        assert_eq!(split(""), None);
     }
 
     #[test]

@@ -3,28 +3,34 @@ use crate::check;
 use crate::error::{Error, Result};
 use crate::model::STYLE_LEN;
 use std::path::Path;
+use std::sync::Arc;
 
 const HEADER: usize = 16;
 const RECORD: usize = 48;
 const NAME: usize = 32;
 
-/// The voices of one model.
-#[derive(Debug, Clone)]
-pub struct Voices(Vec<Voice>);
+/// The voices of one model. Cheap to clone.
+#[derive(Clone)]
+pub struct Voices(Arc<[Voice]>);
 
-#[derive(Debug, Clone)]
 struct Voice {
     name: String,
     /// Indexed by the number of tokens minus one. Never empty.
     styles: Vec<[f32; STYLE_LEN]>,
 }
 
+impl std::fmt::Debug for Voices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.names()).finish()
+    }
+}
+
 impl Voices {
     /// Reads a file written by `engine/tools/convert_weights.py`.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path).map_err(|e| Error::new(format!("cannot open {}: {e}", path.display())))?;
-        Self::parse(&bytes)
+        let bytes = std::fs::read(path).map_err(|source| Error::File { path: path.to_owned(), source })?;
+        Self::parse(&bytes).map_err(|e| e.in_file(path))
     }
 
     fn parse(bytes: &[u8]) -> Result<Self> {
@@ -57,10 +63,10 @@ impl Voices {
         self.0.iter().map(|voice| voice.name.as_str())
     }
 
-    /// The style for a chunk of `tokens` tokens.
+    /// The style of a voice for a chunk of `tokens` tokens. Upper and lower case in `name` are the same.
     pub fn style(&self, name: &str, tokens: usize) -> Result<&[f32; STYLE_LEN]> {
-        let voice = self.0.iter().find(|voice| voice.name == name);
-        let voice = voice.ok_or_else(|| Error::new(format!("no voice {name}")))?;
+        let voice = self.0.iter().find(|voice| voice.name.eq_ignore_ascii_case(name));
+        let voice = voice.ok_or_else(|| Error::UnknownVoice(name.to_owned()))?;
         Ok(&voice.styles[tokens.saturating_sub(1).min(voice.styles.len() - 1)])
     }
 }
@@ -89,7 +95,8 @@ mod tests {
         assert_eq!(voices.style("anna", 1).unwrap()[0], 0.0);
         assert_eq!(voices.style("anna", 2).unwrap()[0], 256.0);
         assert_eq!(voices.style("anna", 500).unwrap()[0], 256.0);
-        assert!(voices.style("bob", 1).is_err());
+        assert_eq!(voices.style("Anna", 1).unwrap()[0], 0.0);
+        assert!(matches!(voices.style("bob", 1), Err(Error::UnknownVoice(name)) if name == "bob"));
     }
 
     #[test]

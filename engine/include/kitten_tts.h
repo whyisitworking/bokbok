@@ -1,8 +1,8 @@
 /* Kitten TTS 2 (pico / nano) native engine: C ABI.
  *
- * The engine runs the acoustic model + vocoder on phoneme tokens. Text -> phonemes -> tokens is the front
- * end's job (not part of this library yet). One kt_ctx is single-threaded from the caller's side: use one
- * context per thread that calls kt_synthesize. Contexts can share one kt_model.
+ * kt_tts turns text into speech. Behind it, a kt_frontend turns text into phoneme tokens and a kt_ctx runs the
+ * network on them. One kt_ctx is single-threaded from the caller's side: use one context per thread that calls
+ * kt_synthesize. Contexts can share one kt_model.
  *
  * Functions that can fail return NULL / a negative number and leave a message in kt_last_error(), which is
  * per calling thread: read it on the same thread, right after the failing call. NULL handles are accepted
@@ -34,6 +34,37 @@ typedef struct kt_voices kt_voices;
 
 /* Last error message of this thread ("" if none). */
 KT_API const char* kt_last_error(void);
+
+/* ---- text to speech: all that most apps need (Rust library only) ----
+ *
+ *     kt_tts* tts = kt_tts_open("models/nano", 2);
+ *     if (!tts || kt_tts_start(tts, "Hello there.", "eleanor", 1.0f) < 0) ... kt_last_error() ...
+ *     const float* samples; int64_t n;
+ *     while (kt_tts_next(tts, &samples, &n) > 0) play(samples, n);
+ *     kt_tts_free(tts);
+ *
+ * Use a kt_tts from one thread at a time, and not from the one that plays: every kt_tts_next computes. */
+typedef struct kt_tts kt_tts;
+/* model "dir/nano" opens dir/nano.ktw, dir/nano_en.ktv and dir/en_frontend.ktf. n_threads <= 0 picks the
+ * default (2); on phones, use as many as there are fast cores. NULL on error. */
+KT_API kt_tts* kt_tts_open(const char* model, int n_threads);
+KT_API void kt_tts_free(kt_tts* t);
+/* A KT_PRECISION_* mode, see below. Returns the mode in effect, which depends on the CPU, or -1. Ends the
+ * current text. */
+KT_API int kt_tts_set_precision(kt_tts* t, int mode);
+/* The voices. The first is the default. The name is NULL if i is out of range. */
+KT_API int kt_tts_voice_count(const kt_tts* t);
+KT_API const char* kt_tts_voice_name(const kt_tts* t, int i);
+/* Begins a text (UTF-8, any length), replacing the current one. voice: a name, or NULL for the default. speed:
+ * 0.5 to 4, 1 is normal. Returns 0, or -1, for example if there is no such voice; then the current text goes on. */
+KT_API int kt_tts_start(kt_tts* t, const char* utf8_text, const char* voice, float speed);
+/* Speaks the next piece: 24 kHz mono in [-1, 1], to be played right after the one before. Usually up to 20 s,
+ * longer at low speed or with many pauses, but never more than 76 s.
+ * Returns 1, 0 at the end of the text, or -1, which also ends it. The samples stay valid until the next call of
+ * kt_tts_next or kt_tts_free. To stop early, just stop calling. */
+KT_API int kt_tts_next(kt_tts* t, const float** samples, int64_t* n_samples);
+
+/* ==== The parts behind it, for more control ==== */
 
 /* ---- model ---- */
 /* Data files are mapped, not read: do not modify one while it is loaded. To update it, write a new file and

@@ -59,13 +59,16 @@ impl Weights {
     /// Maps a file and checks its table of contents. The file must not change while it is open, see the
     /// [module docs](self).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let file = Mapping::open(path.as_ref())?;
-        let path = path.as_ref().display();
+        let path = path.as_ref();
+        Self::parse(Mapping::open(path)?).map_err(|e| e.in_file(path))
+    }
+
+    fn parse(file: Mapping) -> Result<Self> {
         let bytes = file.bytes();
-        check!(bytes.len() >= HEADER && bytes.starts_with(b"KTW1"), "not a KTW1 file: {path}");
-        check!(u32_at(bytes, 4) == 1, "unsupported KTW1 version: {path}");
+        check!(bytes.len() >= HEADER && bytes.starts_with(b"KTW1"), "not a KTW1 file");
+        check!(u32_at(bytes, 4) == 1, "unsupported KTW1 version");
         let count = u32_at(bytes, 8);
-        check!(count <= (bytes.len() - HEADER) / RECORD, "truncated table of contents: {path}");
+        check!(count <= (bytes.len() - HEADER) / RECORD, "truncated table of contents");
         let table = bytes[HEADER..].as_chunks::<RECORD>().0;
         let records = table[..count].iter().map(|entry| Record::parse(entry, bytes.len())).collect::<Result<_>>()?;
         Ok(Self { file: Arc::new(file), records })
@@ -215,10 +218,10 @@ impl Mapping {
         const MAP_PRIVATE: c_int = 2;
         const MAP_FAILED: usize = usize::MAX;
 
-        let failed = |e: std::io::Error| Error::new(format!("cannot open {}: {e}", path.display()));
+        let failed = |source| Error::File { path: path.to_owned(), source };
         let file = File::open(path).map_err(failed)?;
         let len = file.metadata().map_err(failed)?.len() as usize;
-        check!(len > 0, "{} is empty", path.display());
+        check!(len > 0, "the file is empty");
         // SAFETY: asks for a new mapping of an open file; the mapping does not need the file to stay open.
         let start = unsafe { mmap(std::ptr::null_mut(), len, PROT_READ, MAP_PRIVATE, file.as_raw_fd(), 0) };
         if start.addr() == MAP_FAILED {

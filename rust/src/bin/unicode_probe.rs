@@ -1,6 +1,6 @@
 //! Reads NUL-separated UTF-8 strings on stdin and writes, for each, the NUL-separated results of lower,
 //! upper, capitalize, nfkc, nfkd and nfd, and a line of flags. Run by `engine/tests/fe/test_unicode.py`.
-use kitten_tts::fe::probe::unicode::{self, all};
+use kitten_oxide::fe::probe::unicode::{self, all};
 use std::io::Write;
 
 mod probe_support;

@@ -2,8 +2,8 @@
 //! `engine/tests/test_engine.py`, which needs its reference outputs.
 //!
 //! The tests need the converted model files in `engine/models`, and pass vacuously without them.
-use kitten_tts::error::Result;
-use kitten_tts::{Audio, Chunk, Model, Precision, Synthesizer, Voices, SAMPLES_PER_FRAME};
+use kitten_oxide::error::Result;
+use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, Voices, SAMPLES_PER_FRAME};
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
@@ -94,11 +94,11 @@ fn a_batch_equals_its_chunks_one_by_one() {
         delivered.push(audio);
         true
     });
-    assert_eq!(count, Ok(4));
+    assert_eq!(count.unwrap(), 4);
     assert!(delivered == expected.unwrap());
 
     let count = synthesizer.synthesize_batch(&chunks, 1.0, |i, _| i < 1);
-    assert_eq!(count, Ok(2), "stops when told to");
+    assert_eq!(count.unwrap(), 2, "stops when told to");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn stopping_a_batch_hides_what_comes_after() {
     let bad = Chunk { tokens: &[0, 9999, 0], ..good };
     for threads in [2, 6] {
         let count = files.synthesizer(threads).synthesize_batch(&[good, bad], 1.0, |_, _| false);
-        assert_eq!(count, Ok(1), "{threads} threads");
+        assert_eq!(count.unwrap(), 1, "{threads} threads");
     }
 }
 

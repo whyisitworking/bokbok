@@ -141,9 +141,13 @@ impl Model {
     ///
     /// The file is mapped, not read, so it must not change while the model exists; see [`crate::weights`].
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
-        let weights = Weights::open(path)?;
-        let config = Config::load(&weights)?;
-        let loader = Loader::new(&weights);
+        let path = path.as_ref();
+        Self::from_weights(&Weights::open(path)?).map_err(|e| e.in_file(path))
+    }
+
+    fn from_weights(weights: &Weights) -> Result<Self> {
+        let config = Config::load(weights)?;
+        let loader = Loader::new(weights);
         Ok(Self {
             config,
             text_encoder: TextEncoder::load(&loader.scope("te"), &config)?,
@@ -165,7 +169,9 @@ impl Model {
     ) -> Result<Prosody> {
         let config = &self.config;
         check!((2..=config.max_tokens).contains(&tokens.len()), "token count out of range");
-        check!((0.1..=10.0).contains(&speed), "speed must be in [0.1, 10]");
+        if !(0.1..=10.0).contains(&speed) {
+            return Err(Error::InvalidSpeed(speed));
+        }
         let tokens: Vec<usize> = tokens
             .iter()
             .map(|&token| usize::try_from(token).ok().filter(|&token| token < config.vocabulary))

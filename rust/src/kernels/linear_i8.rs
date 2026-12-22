@@ -146,7 +146,6 @@ impl TileKernel<TOKENS> for Int8Kernel<'_> {
 ///
 /// # Safety
 /// The CPU must have FEAT_I8MM.
-#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon,i8mm")]
 unsafe fn tile(weights: &[i8], inputs: [&[i8]; TOKENS / 2], peaks: &Tensor, time: usize) -> [[f32; TOKENS]; ROWS] {
     use std::arch::aarch64::*;
@@ -205,15 +204,6 @@ unsafe fn tile(weights: &[i8], inputs: [&[i8]; TOKENS / 2], peaks: &Tensor, time
         }
     }
     out
-}
-
-/// Never reached: `run` refuses CPUs without the instructions.
-///
-/// # Safety
-/// None.
-#[cfg(not(target_arch = "aarch64"))]
-unsafe fn tile(_: &[i8], _: [&[i8]; TOKENS / 2], _: &Tensor, _: usize) -> [[f32; TOKENS]; ROWS] {
-    unreachable!("int8 kernels need aarch64")
 }
 
 #[cfg(test)]

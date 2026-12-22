@@ -28,7 +28,7 @@ ENGINE = ROOT / "engine"
 
 
 def lib_path():
-    if os.environ.get("KT_LIB"):     # e.g. rust/target/release/libkitten_tts.dylib
+    if os.environ.get("KT_LIB"):     # e.g. rust/target/release/libkitten_oxide.dylib
         return Path(os.environ["KT_LIB"])
     for p in (ENGINE / "build" / "mac" / "libkitten_tts.dylib", ENGINE / "build" / "host" / "libkitten_tts.so"):
         if p.exists():

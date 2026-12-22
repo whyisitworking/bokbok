@@ -1,8 +1,7 @@
 //! `ProsodyPredictor`: the duration of every token, then pitch and energy over the resulting frames.
 use super::layers::{ConvLayer, HalfPower, Loader, LstmLayer, ResidualBlock, StyleProjection};
 use super::{Config, Prosody, Runtime, MAX_FRAMES};
-use crate::check;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::kernels::{layer_norm, sigmoid, Conv};
 use crate::tensor::Tensor;
 
@@ -55,7 +54,9 @@ impl ProsodyPredictor {
         let durations = self.durations(rt, &encoded, speed);
         rt.stage_done("duration_head");
         let frames = durations.iter().map(|&n| n as usize).fold(0, usize::saturating_add);
-        check!(frames <= MAX_FRAMES, "utterance too long for one call (split the text into shorter chunks)");
+        if frames > MAX_FRAMES {
+            return Err(Error::TooLong);
+        }
 
         let per_frame = repeat(rt, &encoded, &durations, frames);
         drop(encoded);

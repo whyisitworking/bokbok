@@ -2,7 +2,7 @@
 //! data files it must refuse.
 //!
 //! The tests need the converted `en_frontend.ktf` in `engine/models`, and pass vacuously without it.
-use kitten_tts::fe::{Frontend, Source};
+use kitten_oxide::fe::{Frontend, Source};
 use std::path::PathBuf;
 
 /// The texts with their expected output, picked by `tools/make_frontend_fixture.py`.
@@ -132,7 +132,7 @@ fn damaged_records_are_errors() {
     }
 }
 
-/// Where the contents of a record start; `kitten_tts::weights` describes the file format.
+/// Where the contents of a record start; `kitten_oxide::weights` describes the file format.
 fn record_offset(file: &[u8], name: &str) -> usize {
     let entries = file[16..].as_chunks::<128>().0;
     let entry = entries.iter().find(|entry| entry.starts_with(name.as_bytes()) && entry[name.len()] == 0).unwrap();

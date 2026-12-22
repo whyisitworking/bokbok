@@ -6,7 +6,6 @@ use crate::kernels;
 use crate::model::{Model, Noise, Observer, Prosody, Runtime, STYLE_LEN};
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::thread::ScopedJoinHandle;
 
 /// Threads from which overlapping two chunks beats giving each the whole pool in turn. Measured on a Snapdragon
 /// 8 Elite: 1.8 times faster with 8 threads, slower with 4.
@@ -17,6 +16,7 @@ pub const MAX_THREADS: usize = 64;
 
 /// The trade between speed and fidelity to the original model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Precision {
     /// Single precision throughout: matches the PyTorch original to about -40 dB or better.
     #[default]
@@ -210,9 +210,7 @@ impl Synthesizer {
         speed: f32,
         mut on_audio: impl FnMut(usize, Audio) -> bool,
     ) -> Result<usize> {
-        let threads = self.runtime.pool.threads();
-        let overlap = self.overlap.unwrap_or(threads >= MIN_THREADS_TO_OVERLAP);
-        if overlap && threads > 1 && chunks.len() > 1 {
+        if self.overlaps() && chunks.len() > 1 {
             let mut halves = self.take_halves()?;
             let delivered = self.synthesize_overlapped(&mut halves, chunks, speed, on_audio);
             self.halves = Some(halves);
@@ -229,49 +227,85 @@ impl Synthesizer {
 
     fn synthesize_overlapped(
         &mut self,
-        [front, back]: &mut [Runtime; 2],
+        halves: &mut [Runtime; 2],
         chunks: &[Chunk],
         speed: f32,
         mut on_audio: impl FnMut(usize, Audio) -> bool,
     ) -> Result<usize> {
-        let model = &*self.model;
-        let predict = |runtime: &mut Runtime, chunk: &Chunk| -> Result<Prosody> {
-            let prosody = model.predict(runtime, chunk.tokens, chunk.style, speed);
-            runtime.scratch.end_round();
-            prosody
-        };
-        let mut delivered = 0;
-        let mut prosody = predict(front, &chunks[0])?;
+        let mut prosody = predict(&self.model, &mut halves[0], &chunks[0], speed)?;
         for (i, chunk) in chunks.iter().enumerate() {
-            let (go_on, next) = std::thread::scope(|scope| {
-                let next = chunks.get(i + 1).map(|next| {
-                    let thread = std::thread::Builder::new().name("kitten-front".into());
-                    thread.spawn_scoped(scope, || predict(front, next))
-                });
-                back.scratch.reset_peak();
-                let samples = model.render(back, &prosody, chunk.style, Noise::Seed(self.seed));
-                self.seed = Noise::next_seed(self.seed);
-                self.peak_bytes = back.scratch.peak_bytes();
-                back.scratch.end_round();
-                let go_on = samples.map(|samples| {
-                    delivered += 1;
-                    let durations = std::mem::take(&mut prosody.durations);
-                    on_audio(i, Audio { samples, durations })
-                });
-                let join = |thread: ScopedJoinHandle<_>| thread.join().unwrap_or_else(|panic| resume_unwind(panic));
-                (go_on, next.map(|next| next.map(join)))
-            });
-            self.peak_bytes += front.scratch.peak_bytes();
+            let next = chunks.get(i + 1);
+            let (go_on, next) = self.overlap(halves, chunk, prosody, next, speed, |audio| on_audio(i, audio))?;
             // Whether there is more to do comes before whether it failed: the caller may not want it.
-            if !go_on? {
-                break;
-            }
             match next {
-                Some(next) => prosody = next.map_err(|e| Error::new(format!("cannot start a thread: {e}")))??,
-                None => break,
+                Some(next) if go_on => prosody = next?,
+                _ => return Ok(i + 1),
             }
         }
-        Ok(delivered)
+        Ok(chunks.len())
+    }
+
+    /// Speaks one chunk of a series, and with enough threads also works out the prosody of the `next` one, to be
+    /// passed back as `ready` with it. The audio is the same as from calling [`Synthesizer::synthesize`] for each.
+    pub(crate) fn synthesize_ahead(
+        &mut self,
+        chunk: Chunk,
+        ready: Option<Prosody>,
+        next: Option<Chunk>,
+        speed: f32,
+    ) -> Result<(Audio, Option<Result<Prosody>>)> {
+        if ready.is_none() && (next.is_none() || !self.overlaps()) {
+            return Ok((self.synthesize(chunk, speed)?, None));
+        }
+        let mut halves = self.take_halves()?;
+        let mut audio = Audio::default();
+        let next = ready
+            .map_or_else(|| predict(&self.model, &mut halves[0], &chunk, speed), Ok)
+            .and_then(|prosody| {
+                self.overlap(&mut halves, &chunk, prosody, next.as_ref(), speed, |spoken| audio = spoken)
+            })
+            .map(|((), next)| next);
+        self.halves = Some(halves);
+        Ok((audio, next?))
+    }
+
+    /// Whether to work on two chunks at once.
+    pub(crate) fn overlaps(&self) -> bool {
+        let threads = self.runtime.pool.threads();
+        threads > 1 && self.overlap.unwrap_or(threads >= MIN_THREADS_TO_OVERLAP)
+    }
+
+    /// Renders `chunk` and hands it to `deliver` while working out the prosody of `next`. Returns what `deliver`
+    /// returned, and that prosody.
+    fn overlap<T>(
+        &mut self,
+        [front, back]: &mut [Runtime; 2],
+        chunk: &Chunk,
+        prosody: Prosody,
+        next: Option<&Chunk>,
+        speed: f32,
+        deliver: impl FnOnce(Audio) -> T,
+    ) -> Result<(T, Option<Result<Prosody>>)> {
+        let model = &*self.model;
+        let (delivered, next) = std::thread::scope(|scope| {
+            let next = next.map(|next| {
+                let thread = std::thread::Builder::new().name("kitten-front".into());
+                thread.spawn_scoped(scope, || predict(model, front, next, speed))
+            });
+            back.scratch.reset_peak();
+            let samples = model.render(back, &prosody, chunk.style, Noise::Seed(self.seed));
+            self.seed = Noise::next_seed(self.seed);
+            self.peak_bytes = back.scratch.peak_bytes();
+            back.scratch.end_round();
+            let delivered = samples.map(|samples| deliver(Audio { samples, durations: prosody.durations }));
+            let next = next.map(|thread| {
+                let thread = thread.map_err(|e| Error::new(format!("cannot start a thread: {e}")))?;
+                thread.join().unwrap_or_else(|panic| resume_unwind(panic))
+            });
+            (delivered, next)
+        });
+        self.peak_bytes += front.scratch.peak_bytes();
+        Ok((delivered?, next))
     }
 
     /// Runtimes for the two halves of the network, which together have as many threads as the main one.
@@ -298,4 +332,11 @@ impl Synthesizer {
         }
         Ok(halves)
     }
+}
+
+/// The first half of the network, on a runtime that does nothing else.
+fn predict(model: &Model, runtime: &mut Runtime, chunk: &Chunk, speed: f32) -> Result<Prosody> {
+    let prosody = model.predict(runtime, chunk.tokens, chunk.style, speed);
+    runtime.scratch.end_round();
+    prosody
 }

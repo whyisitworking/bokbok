@@ -263,6 +263,15 @@ impl<T: Element> Tensor<T> {
         self.storage_mut()[..channels * stride].chunks_exact_mut(stride).map(move |row| &mut row[PAD..PAD + len])
     }
 
+    /// A few consecutive rows.
+    pub(crate) fn row_range(&self, rows: Range<usize>) -> Rows<'_, T> {
+        Rows {
+            rows: &self.storage()[rows.start * self.stride..rows.end * self.stride],
+            len: self.len,
+            stride: self.stride,
+        }
+    }
+
     /// The rows in groups of `size` (the last group may be smaller), for tasks that each own a few.
     pub fn row_groups_mut(&mut self, size: usize) -> impl Iterator<Item = RowsMut<'_, T>> {
         let (len, stride, channels) = (self.len, self.stride, self.channels);
@@ -304,6 +313,41 @@ impl<T: Element> Drop for Tensor<T> {
     }
 }
 
+/// Shared access to a few consecutive rows of a [`Tensor`].
+#[derive(Clone, Copy)]
+pub(crate) struct Rows<'a, T: Element = f32> {
+    rows: &'a [T],
+    len: usize,
+    stride: usize,
+}
+
+impl<'a, T: Element> Rows<'a, T> {
+    /// Number of rows.
+    pub fn count(self) -> usize {
+        self.rows.len() / self.stride
+    }
+
+    /// Elements per row.
+    pub fn len(self) -> usize {
+        self.len
+    }
+
+    /// Distance between the starts of consecutive rows, in elements.
+    pub fn stride(self) -> usize {
+        self.stride
+    }
+
+    /// Row `i` from its first element on, with at least [`PAD`] zeros behind it.
+    pub fn padded_row(self, i: usize) -> &'a [T] {
+        &self.rows[i * self.stride..][PAD..self.stride]
+    }
+
+    /// Everything from the first element of the first row to the end of the last row's halo.
+    pub fn storage(self) -> &'a [T] {
+        &self.rows[PAD..]
+    }
+}
+
 /// Exclusive access to a few consecutive rows of a [`Tensor`].
 pub struct RowsMut<'a, T: Element = f32> {
     rows: &'a mut [T],
@@ -312,6 +356,11 @@ pub struct RowsMut<'a, T: Element = f32> {
 }
 
 impl<T: Element> RowsMut<'_, T> {
+    /// The same rows, for reading.
+    pub(crate) fn as_rows(&self) -> Rows<'_, T> {
+        Rows { rows: self.rows, len: self.len, stride: self.stride }
+    }
+
     /// The rows in order.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut [T]> {
         let len = self.len;

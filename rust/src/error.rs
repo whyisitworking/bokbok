@@ -1,9 +1,39 @@
-//! The crate's one error type. Every failure is something to report rather than handle, so it is a message.
+//! What can go wrong.
 use std::fmt;
+use std::path::{Path, PathBuf};
 
-/// What went wrong, for a developer to read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(String);
+/// Why something failed.
+///
+/// An app can act on the named cases, such as a voice that does not exist. The rest is for a developer to read.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Error {
+    /// A file could not be read or written.
+    #[non_exhaustive]
+    File {
+        /// The file.
+        path: PathBuf,
+        /// What the system said.
+        source: std::io::Error,
+    },
+    /// A file is not what it should be: damaged, or of another kind.
+    #[non_exhaustive]
+    InvalidFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+    },
+    /// The model has no voice of this name.
+    UnknownVoice(String),
+    /// A speed outside the range that was allowed.
+    InvalidSpeed(f32),
+    /// Speech longer than one synthesis can make, see [`MAX_FRAMES`](crate::MAX_FRAMES). Only for those who
+    /// cut text into chunks themselves; a [`KittenTts`](crate::KittenTts) splits it further.
+    TooLong,
+    /// Anything else, as a message.
+    Other(String),
+}
 
 /// A result with this crate's [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;
@@ -11,16 +41,32 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
     /// An error with this message.
     pub fn new(message: impl Into<String>) -> Self {
-        Self(message.into())
+        Self::Other(message.into())
+    }
+
+    /// Blames a file for an error found while reading its contents.
+    pub(crate) fn in_file(self, path: &Path) -> Self {
+        match self {
+            Self::Other(reason) => Self::InvalidFile { path: path.to_owned(), reason },
+            named => named,
+        }
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "kitten: {}", self.0)
+        match self {
+            Self::File { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::InvalidFile { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::UnknownVoice(name) => write!(f, "no voice {name:?}"),
+            Self::InvalidSpeed(speed) => write!(f, "speed {speed} is out of range"),
+            Self::TooLong => f.write_str("speech too long for one call: split the text into shorter chunks"),
+            Self::Other(message) => f.write_str(message),
+        }
     }
 }
 
+// Without a `source`, since the message already includes it.
 impl std::error::Error for Error {}
 
 /// Returns an [`Error`] with a formatted message from the current function unless the condition holds.

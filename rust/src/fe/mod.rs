@@ -28,6 +28,7 @@ pub(crate) mod unicode;
 #[rustfmt::skip] // generated
 mod unicode_tables;
 
+pub(crate) use frontend::MAX_CHARS;
 pub use frontend::{FeResult, Frontend};
 pub use misaki::{FallbackWord, Source};
 

@@ -87,11 +87,9 @@ impl TileKernel<STEPS> for HalfKernel<'_> {
 /// What is lost is smaller than the rounding error of the format. Rust code may run in this mode because it only
 /// affects arithmetic on halves, which the compiler never generates here.
 struct FlushSubnormals {
-    #[cfg(target_arch = "aarch64")]
     previous: u64,
 }
 
-#[cfg(target_arch = "aarch64")]
 impl FlushSubnormals {
     fn enter() -> Self {
         /// FPCR.FZ16: flush-to-zero for half precision only; other arithmetic is unaffected.
@@ -107,7 +105,6 @@ impl FlushSubnormals {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
 impl Drop for FlushSubnormals {
     fn drop(&mut self) {
         // SAFETY: restores the value read in `enter`.
@@ -115,18 +112,10 @@ impl Drop for FlushSubnormals {
     }
 }
 
-#[cfg(not(target_arch = "aarch64"))]
-impl FlushSubnormals {
-    fn enter() -> Self {
-        Self {}
-    }
-}
-
 /// `sums[row][column] += steps[column] * weights[row]` in half precision, for 8 rows of 3 registers.
 ///
 /// Written as assembly because the intrinsics need the unstable `f16` type. The registers are left to the
 /// compiler, except that indexed multiplies can only take the weights from v0-v15.
-#[cfg(target_arch = "aarch64")]
 macro_rules! multiply_add_halves {
     ($sums:ident, $steps:ident, $weights:ident; $($name:ident = $row:literal, $column:literal;)+) => {
         std::arch::asm!(
@@ -145,7 +134,6 @@ macro_rules! multiply_add_halves {
 /// # Safety
 /// The CPU must have FEAT_FP16, and every step read, `start + tap * dilation + channel * stride + (0..24)`, must
 /// be inside one allocation.
-#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "neon,fp16")]
 unsafe fn tile(
     weights: &[u16],
@@ -195,7 +183,6 @@ unsafe fn tile(
 }
 
 /// Moves half-precision partial sums into the single-precision totals.
-#[cfg(target_arch = "aarch64")]
 #[inline(always)]
 fn flush(sums: &mut [[std::arch::aarch64::uint16x8_t; STEPS / 8]; ROWS], totals: &mut [[f32; STEPS]; ROWS]) {
     use std::arch::aarch64::*;
@@ -214,15 +201,6 @@ fn flush(sums: &mut [[std::arch::aarch64::uint16x8_t; STEPS / 8]; ROWS], totals:
             }
         }
     }
-}
-
-/// Never reached: `compute` refuses CPUs without half precision.
-///
-/// # Safety
-/// None.
-#[cfg(not(target_arch = "aarch64"))]
-unsafe fn tile(_: &[u16], _: *const u16, _: usize, _: usize, _: usize) -> [[f32; STEPS]; ROWS] {
-    unreachable!("half-precision kernels need aarch64")
 }
 
 #[cfg(test)]

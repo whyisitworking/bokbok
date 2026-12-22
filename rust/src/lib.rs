@@ -1,23 +1,21 @@
 //! On-device text to speech with KittenTTS 2 (nano and pico), written for phones.
 //!
 //! ```no_run
-//! use kitten_tts::{audio, fe::Frontend, Chunk, Model, Synthesizer, Voices};
-//! use std::sync::Arc;
+//! use kitten_oxide::{KittenTts, Utterance};
 //!
-//! # fn main() -> kitten_tts::error::Result<()> {
-//! let mut frontend = Frontend::load("en_frontend.ktf")?;
-//! let voices = Voices::load("nano_en.ktv")?;
-//! let mut synthesizer = Synthesizer::new(Arc::new(Model::load("nano.ktw")?), 2)?;
+//! let mut tts = KittenTts::open("models/nano")?;
+//! tts.synthesize("Hello from Rust.")?.write_wav("hello.wav")?;
 //!
-//! for (i, tokens) in frontend.run("Hello there.".as_bytes())?.tokens.iter().enumerate() {
-//!     let style = voices.style("eleanor", tokens.len())?;
-//!     let mut speech = synthesizer.synthesize(Chunk { tokens, style }, 1.0)?;
-//!     let playable = audio::postprocess(&mut speech.samples, &speech.durations, i == 0);
-//!     // play(&speech.samples[playable]);
+//! let story = Utterance::new("Once upon a time...").voice("otis").speed(1.2);
+//! for speech in tts.stream(story)? {
+//!     let samples = speech?.into_samples(); // 24 kHz mono, ready to play
 //! }
-//! # Ok(())
-//! # }
+//! # Ok::<(), kitten_oxide::Error>(())
 //! ```
+//!
+//! [`KittenTts`] is all most apps need. The parts it is made of are public too, for phonemes of your own, blended
+//! voices or pinned threads: a [`Frontend`](fe::Frontend) turns text into tokens, [`Voices`] has a style for them, a
+//! [`Synthesizer`] speaks them, and [`audio::postprocess`] makes the result fit to play.
 //!
 //! Other languages use the C API in `kitten_tts.h`, implemented by the `capi` module.
 //!
@@ -25,6 +23,7 @@
 //!
 //! | Module | What it does |
 //! |---|---|
+//! | [`KittenTts`] | text to speech, with everything below |
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
@@ -40,6 +39,9 @@
 //! devices too, and `KT_KERNEL=lane` or `dup` forces one of the two single-precision kernels. The C API reads a
 //! few more, listed in `capi`.
 
+#[cfg(not(target_arch = "aarch64"))]
+compile_error!("kitten-oxide runs on 64-bit Arm only (aarch64): Android, iOS, Apple silicon Macs and arm64 Linux");
+
 pub mod audio;
 mod capi;
 mod cpu;
@@ -52,10 +54,14 @@ mod pool;
 mod simd;
 mod synthesizer;
 mod tensor;
+mod tts;
 mod voices;
 pub mod weights;
 
+pub use audio::SAMPLE_RATE;
 pub(crate) use error::check;
+pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};
 pub use synthesizer::{Audio, Chunk, Precision, Synthesizer, MAX_THREADS};
+pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, SPEEDS};
 pub use voices::Voices;

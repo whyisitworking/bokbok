@@ -8,8 +8,8 @@
 //!         u64 noise values, f32 noise..
 //! .ktout: "KTOU" u32 cases, then for each: u32 tokens, i32 duration.., u64 samples, f32 sample..
 //! ```
-use kitten_tts::audio::SAMPLE_RATE;
-use kitten_tts::{Audio, Chunk, Model, Precision, Synthesizer, STYLE_LEN};
+use kitten_oxide::audio::SAMPLE_RATE;
+use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, STYLE_LEN};
 use std::error::Error;
 use std::process::ExitCode;
 use std::sync::Arc;

@@ -15,6 +15,7 @@ use crate::error::{Error, Result};
 use crate::fe::{FeResult, Frontend};
 use crate::model::{Model, STYLE_LEN};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
+use crate::tts::{KittenTts, Reading, Speech, Utterance};
 use crate::voices::Voices;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -25,6 +26,15 @@ use std::sync::Arc;
 const DEFAULT_THREADS: usize = 4;
 
 pub struct KtModel(Arc<Model>);
+
+/// The simple API: an engine, and what it is reading.
+pub struct KtTts {
+    tts: KittenTts,
+    voices: Vec<CString>,
+    reading: Option<Reading>,
+    /// The latest piece, which the caller may still be looking at.
+    speech: Speech,
+}
 
 /// A context. Callbacks hold a pointer to it while a synthesis is running on it, so nothing here may borrow it
 /// as a whole: [`enter`] lends out the synthesizer to one call at a time, and the audio is borrowed by itself.
@@ -97,7 +107,7 @@ fn guard<T>(failure: T, f: impl FnOnce() -> Result<T>) -> T {
             set_last_error("");
             return value;
         }
-        Ok(Err(error)) => error.to_string(),
+        Ok(Err(error)) => format!("kitten: {error}"),
         Err(panic) => {
             let detail = panic.downcast_ref::<String>().map(String::as_str);
             let detail = detail.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
@@ -171,6 +181,101 @@ where
 #[no_mangle]
 pub extern "C" fn kt_last_error() -> *const c_char {
     LAST_ERROR.with_borrow(|last| last.as_ptr())
+}
+
+// ---- text to speech ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_open(model: *const c_char, n_threads: c_int) -> *mut KtTts {
+    guard(ptr::null_mut(), || {
+        // SAFETY: by the header's contract, here and in all functions below.
+        let model = unsafe { path(model) }?;
+        let mut options = KittenTts::builder();
+        if let Some(threads) = usize::try_from(n_threads).ok().filter(|&n| n > 0) {
+            options = options.threads(threads);
+        }
+        let tts = options.open(model)?;
+        let voices = tts.voices().names().map(c_string).collect();
+        Ok(into_handle(KtTts { tts, voices, reading: None, speech: Speech::default() }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_free(tts: *mut KtTts) {
+    // SAFETY: by the header's contract.
+    unsafe { free(tts) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_set_precision(tts: *mut KtTts, mode: c_int) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
+        let precision = precision(mode)?;
+        // What was worked out ahead belongs to the old precision.
+        tts.reading = None;
+        tts.tts.set_precision(precision);
+        Ok(tts.tts.precision() as c_int)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_voice_count(tts: *const KtTts) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe { tts.as_ref() }.map_or(0, |tts| tts.voices.len() as c_int)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_voice_name(tts: *const KtTts, i: c_int) -> *const c_char {
+    // SAFETY: by the header's contract.
+    let tts = unsafe { tts.as_ref() };
+    let name = tts.and_then(|tts| tts.voices.get(usize::try_from(i).ok()?));
+    name.map_or(ptr::null(), |name| name.as_ptr())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_start(
+    tts: *mut KtTts,
+    utf8_text: *const c_char,
+    voice: *const c_char,
+    speed: f32,
+) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (tts, input) = unsafe { (tts.as_mut().ok_or_else(null)?, text(utf8_text)?) };
+        let mut utterance = Utterance::new(input.to_string_lossy()).speed(speed);
+        if !voice.is_null() {
+            // SAFETY: by the header's contract.
+            utterance = utterance.voice(unsafe { text(voice) }?.to_string_lossy());
+        }
+        tts.reading = Some(Reading::new(utterance, tts.tts.voices())?);
+        Ok(0)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_next(tts: *mut KtTts, samples: *mut *const f32, n_samples: *mut i64) -> c_int {
+    let publish = |speech: &[f32]| {
+        // SAFETY: valid for writes by the header's contract.
+        let data = unsafe { export(Some(speech), n_samples) };
+        if !samples.is_null() {
+            // SAFETY: as above.
+            unsafe { samples.write(data) };
+        }
+    };
+    publish(&[]);
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
+        tts.speech = Speech::default();
+        // Put back only after success, so that neither an error nor a panic is followed by more of the text.
+        let Some(mut reading) = tts.reading.take() else { return Ok(0) };
+        let Some(speech) = reading.next(&mut tts.tts) else { return Ok(0) };
+        tts.speech = speech?;
+        tts.reading = Some(reading);
+        publish(tts.speech.samples());
+        Ok(1)
+    })
 }
 
 // ---- model and context ----
@@ -262,15 +367,21 @@ pub unsafe extern "C" fn kt_profile(ctx: *const KtCtx) -> *const c_char {
 
 // ---- options ----
 
-const PRECISIONS: [Precision; 3] = [Precision::Exact, Precision::HalfVocoder, Precision::Fastest];
+fn precision(mode: c_int) -> Result<Precision> {
+    match mode {
+        0 => Ok(Precision::Exact),
+        1 => Ok(Precision::HalfVocoder),
+        2 => Ok(Precision::Fastest),
+        _ => Err(Error::new("unknown precision mode")),
+    }
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let ctx = unsafe { enter(ctx) }?;
-        let precision = usize::try_from(mode).ok().and_then(|mode| PRECISIONS.get(mode));
-        let &precision = precision.ok_or_else(|| Error::new("unknown precision mode"))?;
+        let precision = precision(mode)?;
         check!(precision != Precision::HalfVocoder || cpu::has_fp16(), "fp16 is not available on this CPU");
         ctx.synthesizer.set_precision(precision);
         Ok(0)
@@ -576,7 +687,40 @@ mod tests {
             assert_eq!(kt_synthesize(ptr::null_mut(), ptr::null(), 0, ptr::null(), 1.0), -1);
             assert!(kt_wav(ptr::null(), ptr::null_mut()).is_null());
             assert_eq!(kt_voices_count(ptr::null()), 0);
+            assert!(kt_tts_open(ptr::null(), 2).is_null());
+            assert_eq!(kt_tts_next(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), -1);
+            assert_eq!(kt_tts_start(ptr::null_mut(), c"Hi.".as_ptr(), ptr::null(), 1.0), -1);
+            kt_tts_free(ptr::null_mut());
             kt_model_free(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn speaks_a_text_through_the_simple_api() {
+        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/pico");
+        if !std::path::Path::new(&format!("{model}.ktw")).exists() {
+            return;
+        }
+        let mut expected = KittenTts::open(model).unwrap();
+        let expected = expected.synthesize(Utterance::new("Hello. Is it you?").voice("otis")).unwrap();
+        let model = c_string(model);
+        let (mut samples, mut count) = (ptr::null(), 0);
+        // SAFETY: the engine is alive, and the samples are read before the next call.
+        unsafe {
+            let tts = kt_tts_open(model.as_ptr(), 0);
+            assert!(!tts.is_null(), "{}", last_error());
+            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0, "nothing to say yet");
+            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), c"nobody".as_ptr(), 1.0), -1);
+            assert_eq!(last_error(), "kitten: no voice \"nobody\"");
+            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 9.0), -1);
+            assert_eq!(kt_tts_start(tts, c"Hello. Is it you?".as_ptr(), c"OTIS".as_ptr(), 1.0), 0);
+            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 1);
+            assert!(std::slice::from_raw_parts(samples, count as usize) == expected.samples());
+            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0);
+            assert!(samples.is_null() && count == 0);
+            assert!(!kt_tts_voice_name(tts, 0).is_null() && kt_tts_voice_name(tts, kt_tts_voice_count(tts)).is_null());
+            assert_eq!((kt_tts_set_precision(tts, 0), kt_tts_set_precision(tts, 3)), (0, -1));
+            kt_tts_free(tts);
         }
     }
 

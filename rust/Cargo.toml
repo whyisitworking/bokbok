@@ -1,13 +1,14 @@
 [package]
-name = "kitten-tts"
+name = "kitten-oxide"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
+license = "Apache-2.0"
 description = "On-device KittenTTS 2 (nano, pico): text front end, acoustic model and vocoder"
 publish = false
 
 [lib]
-name = "kitten_tts"
+name = "kitten_oxide"
 # cdylib: the C API for Android; staticlib: iOS; rlib: Rust apps and this crate's own tools and tests
 crate-type = ["cdylib", "staticlib", "rlib"]
 
