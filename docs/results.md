@@ -23,6 +23,28 @@ How this was measured:
 
 [All results](../engine/README.md#results) · [Raw data](../engine/baselines)
 
+## GPU
+
+The optional [GPU mode](apps.md#gpu) against the CPU, on the same phone in the same session. Times faster than real time,
+for about 70 seconds of speech; higher is better.
+
+| | CPU | GPU | GPU, overlapping pieces |
+|---|---|---|---|
+| nano | 15 to 17× | 33× | 37× |
+| pico | 31 to 32× | 60 to 61× | 66× |
+
+One word takes 32 ms with nano instead of 67, and 20 ms with pico instead of 37.
+
+- **How this was measured:** a phone with a Snapdragon 8 Elite (Adreno 830), 2026-12-23, `fast` mode, two threads, plugged
+  in, from the command line. The phone held its fast cores to 1.69 GHz, so do not compare these with the figures above.
+  On a cool phone the CPU is quicker and the gain smaller.
+- **Accuracy:** on the GPU in standard mode, nano passes the `exact` tier for 12 of 12 chunks. pico passes `reduced` for 12
+  of 12 and `exact` for 4 of 12.
+- **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `kt_synthesize_batch` in the C API.
+- **Not tested:** other phones and GPUs, use inside an app, battery use, and a cool phone.
+
+[Details](../engine/README.md#5-gpu-vocoder)
+
 ## Accuracy
 
 The library is compared with KittenTTS' own Python and PyTorch code. Results of 2026-12-23:

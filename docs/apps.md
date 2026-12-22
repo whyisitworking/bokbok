@@ -31,6 +31,27 @@ Rust apps use the crate directly, as in the [project README](../README.md#use-it
 `fast` leaves out whatever the CPU has no instructions for. On Apple devices every mode runs as `fp32`, which is
 quickest there. [Measurements](../engine/README.md#later-speed-work)
 
+## GPU
+
+On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default. To use
+it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds less than 0.2 MB and one dependency,
+and turn it on:
+
+```rust
+use kitten_oxide::{Accelerator, KittenTts};
+
+let mut tts = KittenTts::builder().accelerator(Accelerator::Gpu).open("engine/models/nano")?;
+```
+
+```c
+kt_tts_set_accelerator(tts, KT_ACCELERATOR_GPU); /* returns the one in use from now on */
+```
+
+- **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
+- **Do it early.** Preparing the GPU takes about 0.3 s.
+- **Try it on your phones.** It was about [twice as fast](results.md#gpu) on a Snapdragon 8 Elite, the only phone tested.
+  Battery use and use inside an app have not been measured. iPhones and Macs stay on the CPU.
+
 ## C
 
 Seven functions are all that most apps need. [`kitten_tts.h`](../engine/include/kitten_tts.h) describes them, and the

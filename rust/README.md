@@ -1,6 +1,7 @@
 # kitten-oxide
 
-The Rust library: English text to 24 kHz speech with KittenTTS 2 nano and pico, without dependencies. The
+The Rust library: English text to 24 kHz speech with KittenTTS 2 nano and pico, without dependencies unless you
+turn on the [GPU](#with-the-gpu). The
 [project README](../README.md) has the quick start and supported platforms, and
 [Using the library in an app](../docs/apps.md) has examples in C, Kotlin and Swift, and the limits. This page is about building the library for a device, its structure and its tests.
 

@@ -7,8 +7,9 @@
 
 # kitten-oxide
 
-**English text to speech that runs on a phone's own CPU.**<br>
-No network, no dependencies. Written in Rust, with a C API for Swift and Kotlin.
+**English text to speech that runs on the phone itself.**<br>
+No network, no dependencies, and an optional GPU mode for Android.<br>
+Written in Rust, with a C API for Swift and Kotlin.
 
 Listen: [Eleanor](docs/audio/nano-eleanor.mp3) · [Otis](docs/audio/nano-otis-numbers.mp3) · [Grace](docs/audio/nano-grace-read.mp3) · [Eleanor on pico](docs/audio/pico-eleanor.mp3)
 
@@ -53,7 +54,10 @@ afplay hello.wav
 ## Speed
 
 nano speaks about 15 times faster than real time on a Snapdragon 8 Elite and 39 times on an iPhone 14 Pro, with two
-threads. [How that was measured, and how closely it matches the original](docs/results.md)
+threads on the CPU. [How that was measured, and how closely it matches the original](docs/results.md)
+
+On Android, the optional [GPU mode](docs/apps.md#gpu) uses Vulkan. Side by side on the Snapdragon phone, it was about
+twice as fast as the CPU. That is the only phone it has been tested on.
 
 ## Platforms
 
