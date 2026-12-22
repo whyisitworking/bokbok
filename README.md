@@ -11,9 +11,9 @@
 No network, no dependencies, and an optional GPU mode for Android.<br>
 Written in Rust, with a C API for Swift and Kotlin.
 
-Listen: [Eleanor](docs/audio/nano-eleanor.mp3) · [Otis](docs/audio/nano-otis-numbers.mp3) · [Grace](docs/audio/nano-grace-read.mp3) · [Eleanor on pico](docs/audio/pico-eleanor.mp3)
-
 </div>
+
+https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
 ```rust
 use kitten_oxide::{KittenTts, Utterance};
