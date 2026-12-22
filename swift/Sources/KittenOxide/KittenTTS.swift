@@ -54,7 +54,8 @@ public final class KittenTTS: Sendable {
     ///
     /// The speech begins with the first step of the loop, and the loop is also what throws: ``KittenError`` for a voice
     /// or speed that does not exist, ``KittenError/interrupted`` when a newer text takes over, ``KittenError/closed``
-    /// after ``close()``, and `CancellationError` when the task is cancelled.
+    /// after ``close()``, and `CancellationError` when the task is cancelled. A request with an unknown voice or a
+    /// wrong speed does not end the current speech.
     ///
     /// - Parameters:
     ///   - text: What to say. Text with nothing to say gives no pieces, or silence.

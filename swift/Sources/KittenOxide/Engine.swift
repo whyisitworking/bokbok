@@ -90,7 +90,8 @@ final class Engine: Sendable {
             }
             return known
         }
-        let text = text.replacingOccurrences(of: "\0", with: "") // C would take it for the end
+        // C would take a NUL for the end. By scalar: a search in the string misses a NUL before a combining accent.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\0" }))
 
         let (request, interrupted) = state.withLock { state in
             state.newest += 1

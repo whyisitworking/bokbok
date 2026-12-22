@@ -19,6 +19,9 @@ mkdir -p "$work/include/CKittenOxide"
 cp "$root/engine/include/kitten_tts.h" "$root/swift/CKittenOxide/module.modulemap" "$work/include/CKittenOxide/"
 
 command -v cargo >/dev/null || { echo "error: cargo not found. Install Rust from https://rustup.rs" >&2; exit 1; }
+command -v rustup >/dev/null || {
+    echo "error: rustup not found. It installs the Rust targets for iPhone: https://rustup.rs" >&2; exit 1
+}
 set --
 for target in aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin; do
     if ! rustup target list --installed | grep -qx "$target"; then

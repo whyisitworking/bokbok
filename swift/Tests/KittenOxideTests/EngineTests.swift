@@ -8,6 +8,9 @@ import Testing
     /// At least 4 pieces.
     let text = String(repeating: "One more sentence about the kitten and the moon. ", count: 40)
 
+    /// For answers that must not wait for the piece that is being computed. The rest of that takes far longer.
+    let answerLimit = Duration.milliseconds(50)
+
     @Test func sameSamplesAsTheCApi() async throws {
         let tts = try await KittenTTS(pico())
         #expect(try await pieces(tts.stream("Hello there.")) == speakWithTheCApi("Hello there."))
@@ -50,8 +53,11 @@ import Testing
     @Test func newestWinsWhileComputing() async throws {
         let tts = try await KittenTTS(pico())
         let first = try await computing(tts)
-        #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
+        let start = ContinuousClock.now
+        async let second = pieces(tts.stream("Hello there."))
         await #expect(throws: KittenError.interrupted) { try await first.value }
+        #expect(ContinuousClock.now - start < answerLimit)
+        #expect(try await !second.isEmpty)
     }
 
     @Test func abandonedStreamDoesNotBlock() async throws {
@@ -63,8 +69,10 @@ import Testing
     @Test func cancelEndsWithCancellation() async throws {
         let tts = try await KittenTTS(pico())
         let speech = try await computing(tts)
+        let start = ContinuousClock.now
         speech.cancel()
         await #expect(throws: CancellationError.self) { try await speech.value }
+        #expect(ContinuousClock.now - start < answerLimit)
         #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
     }
 
@@ -88,6 +96,11 @@ import Testing
         // The text goes on after a NUL, where C would end it.
         let fresh = try await KittenTTS(pico())
         #expect(try await pieces(fresh.stream("Hello\u{0} there.")) == speakWithTheCApi("Hello there."))
+
+        // The same with an accent after the NUL: Foundation's search does not find such a NUL.
+        let text = "Hello\u{0}\u{301} there my friend."
+        let whole = try await pieces(tts.stream("Hello\u{301} there my friend.")).joined().count
+        #expect(try await abs(pieces(tts.stream(text)).joined().count - whole) < whole / 5)
     }
 
     @Test func badInput() async throws {
