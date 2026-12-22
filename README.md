@@ -26,10 +26,12 @@ It runs [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, with ten voic
 
 ## Quick start
 
-You need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later. In a clone of this repository, download
-nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide):
+You need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later. Clone the repository, then
+download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide):
 
 ```bash
+git clone https://github.com/whyisitworking/kitten-oxide
+cd kitten-oxide
 curl -fL --create-dirs --output-dir engine/models --remote-name-all \
   "https://huggingface.co/gareeeb/kitten-oxide/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
 ```
