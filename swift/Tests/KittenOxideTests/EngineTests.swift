@@ -3,8 +3,10 @@ import Foundation
 import Testing
 @testable import KittenOxide
 
-/// Serialized, because some cases measure time.
-@Suite(.serialized) struct EngineTests {
+/// One test at a time in all suites, because some of them measure time.
+@Suite(.serialized) enum AllTests {}
+
+extension AllTests { @Suite struct EngineTests {
     /// At least 4 pieces.
     let text = String(repeating: "One more sentence about the kitten and the moon. ", count: 40)
 
@@ -187,7 +189,7 @@ import Testing
         for try await piece in stream { pieces.append(piece) }
         return pieces
     }
-}
+} }
 
 /// The folder with the model files.
 func models() -> URL {

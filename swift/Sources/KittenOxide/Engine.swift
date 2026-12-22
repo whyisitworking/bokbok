@@ -21,18 +21,44 @@ final class Engine: Sendable {
     private let queue: DispatchQueue
     private let state = OSAllocatedUnfairLock(initialState: State())
 
+    /// One text to speak.
+    final class Request: @unchecked Sendable {
+        /// Whether `endCurrent` ended it. Under the engine's lock.
+        fileprivate var stopped = false
+    }
+
+    /// How a request ended: successfully by `endCurrent`, otherwise by a newer request or by `close`.
+    typealias Ending = Result<Void, any Error>
+
     private struct State {
         var closed = false
-        /// The number of the newest request. 0 is none.
-        var newest = 0
+        var newest: Request?
         /// Whether the newest request is over: cancelled, ended, failed or read to the end.
         var over = true
         /// The call that waits for the queue. It always belongs to the newest request, which is not over.
         var waiting: Waiting?
+        /// Tells the owner of the newest request that something else ended it, even if it has been read to the end.
+        var onEnd: (@Sendable (Ending) -> Void)?
+
+        /// Takes both, to be called without the lock.
+        mutating func takeOwner() -> Owner {
+            defer { onEnd = nil }
+            return Owner(waiting: takeWaiting(), onEnd: onEnd)
+        }
 
         mutating func takeWaiting() -> Waiting? {
             defer { waiting = nil }
             return waiting
+        }
+    }
+
+    private struct Owner: Sendable {
+        let waiting: Waiting?
+        let onEnd: (@Sendable (Ending) -> Void)?
+
+        func tell(_ ending: Ending) {
+            onEnd?(ending) // first, since it silences the sound
+            waiting?.resume(with: ending.map { nil })
         }
     }
 
@@ -77,9 +103,13 @@ final class Engine: Sendable {
         }
     }
 
-    /// Begins a text and returns the number of the request. Ends the one before, unless the voice or the speed is
-    /// wrong.
-    func begin(text: String, voice: String?, speed: Float) async throws -> Int {
+    /// Begins a text. Ends the request before, unless the voice or the speed is wrong.
+    ///
+    /// `onEnd` is called at most once, when something else ends the request: a newer one, `endCurrent` or `close`. The
+    /// caller then has to call `end`, if this did not throw.
+    func begin(
+        text: String, voice: String?, speed: Float, onEnd: (@Sendable (Ending) -> Void)? = nil
+    ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw KittenError.closed }
         guard (0.5...4).contains(speed) else { throw KittenError.speedOutOfRange(speed) }
@@ -93,21 +123,30 @@ final class Engine: Sendable {
         // C would take a NUL for the end. By scalar: a search in the string misses a NUL before a combining accent.
         let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\0" }))
 
-        let (request, interrupted) = state.withLock { state in
-            state.newest += 1
+        let request = Request()
+        let old = try state.withLock { state in
+            if state.closed { throw KittenError.closed }
+            let old = state.takeOwner()
+            state.newest = request
             state.over = false
-            return (state.newest, state.takeWaiting())
+            state.onEnd = onEnd
+            return old
         }
-        interrupted?.resume(throwing: KittenError.interrupted)
-        _ = try await onQueue(for: request) { tts in
-            guard kt_tts_start(tts, text, known, speed) == 0 else { throw KittenError.engine(lastError()) }
-            return nil
+        old.tell(.failure(KittenError.interrupted))
+        do {
+            _ = try await onQueue(for: request) { tts in
+                guard kt_tts_start(tts, text, known, speed) == 0 else { throw KittenError.engine(lastError()) }
+                return nil
+            }
+        } catch {
+            end(request)
+            throw error
         }
         return request
     }
 
     /// Computes the next piece of a request, or returns nil at the end. One call at a time.
-    func next(_ request: Int) async throws -> Piece? {
+    func next(_ request: Request) async throws -> Piece? {
         let piece = try await onQueue(for: request) { tts in
             var samples: UnsafePointer<Float>?
             var count: Int64 = 0
@@ -118,30 +157,46 @@ final class Engine: Sendable {
             let computing = ContinuousClock.now - start
             return Piece(samples: Array(UnsafeBufferPointer(start: samples, count: Int(count))), computing: computing)
         }
-        if piece == nil { end(request) }
+        if piece == nil { end(request, with: .success(nil)) }
         return piece
     }
 
-    /// Ends a request, if it is still the newest: `next` then returns nil, also a call that is waiting.
-    func end(_ request: Int) {
-        end(request, with: .success(nil))
+    /// Ends a request, if it is still the newest: `next` then returns nil, also a call that is waiting. `onEnd` is not
+    /// called any more.
+    func end(_ request: Request) {
+        let owner = state.withLock { state -> Owner? in
+            guard state.newest === request else { return nil }
+            state.over = true
+            return state.takeOwner()
+        }
+        owner?.waiting?.resume(returning: nil)
+    }
+
+    /// Ends the newest request, whichever it is. Its `next` returns nil from now on, also after a newer request.
+    func endCurrent() {
+        let owner = state.withLock { state in
+            state.newest?.stopped = true
+            state.over = true
+            return state.takeOwner()
+        }
+        owner.tell(.success(()))
     }
 
     /// Ends everything and returns at once. The memory is freed after the running native call.
     func close() {
-        let (first, waiting) = state.withLock { state in
+        let (first, owner) = state.withLock { state in
             defer { state.closed = true }
-            return (!state.closed, state.takeWaiting())
+            return (!state.closed, state.takeOwner())
         }
-        waiting?.resume(throwing: KittenError.closed)
+        owner.tell(.failure(KittenError.closed))
         if first {
             queue.async { [handle] in kt_tts_free(handle.tts) }
         }
     }
 
-    private func end(_ request: Int, with result: Result<Piece?, any Error>) {
+    private func end(_ request: Request, with result: Result<Piece?, any Error>) {
         let waiting = state.withLock { state -> Waiting? in
-            guard state.newest == request else { return nil }
+            guard state.newest === request else { return nil }
             state.over = true
             return state.takeWaiting()
         }
@@ -150,7 +205,7 @@ final class Engine: Sendable {
 
     /// Runs `work` on the queue and waits for it, until the request ends.
     private func onQueue(
-        for request: Int, _ work: @escaping @Sendable (OpaquePointer) throws -> Piece?
+        for request: Request, _ work: @escaping @Sendable (OpaquePointer) throws -> Piece?
     ) async throws -> Piece? {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -158,7 +213,8 @@ final class Engine: Sendable {
                     // Checked under the lock: a later cancellation then finds the continuation.
                     if Task.isCancelled { return .failure(CancellationError()) }
                     if state.closed { return .failure(KittenError.closed) }
-                    if state.newest != request { return .failure(KittenError.interrupted) }
+                    if request.stopped { return .success(nil) }
+                    if state.newest !== request { return .failure(KittenError.interrupted) }
                     if state.over { return .success(nil) }
                     precondition(state.waiting == nil, "two calls at once for one request")
                     state.waiting = continuation
@@ -174,11 +230,11 @@ final class Engine: Sendable {
 
     /// On the queue. While somebody waits for this request, the engine is open: `close` takes the waiting call before
     /// it queues the freeing.
-    private func answer(_ request: Int, with work: (OpaquePointer) throws -> Piece?) {
-        guard state.withLock({ $0.newest == request && $0.waiting != nil }) else { return }
+    private func answer(_ request: Request, with work: (OpaquePointer) throws -> Piece?) {
+        guard state.withLock({ $0.newest === request && $0.waiting != nil }) else { return }
         let result = Result { try work(handle.tts) }
         let waiting = state.withLock { state -> Waiting? in
-            guard state.newest == request else { return nil }
+            guard state.newest === request else { return nil }
             if case .failure = result { state.over = true }
             return state.takeWaiting()
         }

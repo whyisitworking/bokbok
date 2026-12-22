@@ -1,10 +1,11 @@
 import Foundation
+import os
 
 /// Turns English text into speech, on the device.
 ///
 /// ```swift
 /// let tts = try await KittenTTS(KittenModelFiles(path: "/some/folder/nano"))
-/// for try await samples in tts.stream("Hello there.") { play(samples) }
+/// try await tts.speak("Hello there.")
 /// ```
 ///
 /// It says one text at a time: a new one ends the current one. To speak two at once, open two.
@@ -36,6 +37,7 @@ public final class KittenTTS: Sendable {
     public let voices: [String]
 
     let engine: Engine
+    private let makeOutput: @Sendable () -> any AudioOutput
 
     /// Opens a model.
     ///
@@ -43,10 +45,78 @@ public final class KittenTTS: Sendable {
     ///   - files: Where the model is.
     ///   - threads: How many threads compute, 1 to 64. As many as there are fast cores is best: iPhones have two.
     ///   - precision: The trade between speed and fidelity.
+    ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:)`` activates an audio session for speech, which
+    ///     lowers the sound of other apps, and releases it at the end. Turn it off if the app has a session of its own,
+    ///     for example because it also records or plays music. It has no effect on macOS.
     /// - Throws: ``KittenError/modelMissing(file:)`` or ``KittenError/modelDamaged(_:)``.
-    public init(_ files: KittenModelFiles, threads: Int = 2, precision: Precision = .exact) async throws {
+    public convenience init(
+        _ files: KittenModelFiles, threads: Int = 2, precision: Precision = .exact, managesAudioSession: Bool = true
+    ) async throws {
+        try await self.init(files, threads: threads, precision: precision) {
+            Player(managesAudioSession: managesAudioSession)
+        }
+    }
+
+    init(
+        _ files: KittenModelFiles, threads: Int = 2, precision: Precision = .exact,
+        makeOutput: @escaping @Sendable () -> any AudioOutput
+    ) async throws {
         engine = try await Engine.open(files, threads: threads, precision: precision)
         voices = engine.voices
+        self.makeOutput = makeOutput
+    }
+
+    /// Speaks a text of any length aloud, and returns when the last of it has been heard, or after ``stop()``.
+    ///
+    /// Cancelling the task silences it at once. So does an incoming call or unplugged headphones, which throws
+    /// ``KittenError/interrupted``; the speech does not resume by itself. It goes on in the background only if the app
+    /// has the background mode for audio.
+    ///
+    /// - Parameters:
+    ///   - text: What to say. If there is nothing to say, this returns without an error.
+    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
+    ///   - speed: 0.5 to 4. 1 is normal.
+    /// - Returns: How long it was and how fast it was computed.
+    /// - Throws: ``KittenError`` for a voice or speed that does not exist, which does not end the current speech;
+    ///   ``KittenError/interrupted``, also when a newer text takes over; ``KittenError/audioOutput(_:)`` when the sound
+    ///   cannot be played; ``KittenError/closed`` after ``close()``; and `CancellationError`.
+    @discardableResult
+    public func speak(_ text: String, voice: String? = nil, speed: Float = 1) async throws -> SpeechResult {
+        let called = ContinuousClock.now
+        let speech = Speech(output: makeOutput())
+        return try await withTaskCancellationHandler {
+            let request = try await engine.begin(text: text, voice: voice, speed: speed) { speech.end($0) }
+            defer { engine.end(request) }
+            var (samples, computing) = (0, Duration.zero)
+            var firstAudio: Duration?
+            do {
+                while let piece = try await engine.next(request), !speech.hasEnded {
+                    if firstAudio == nil {
+                        try speech.start { [engine] in engine.end(request) }
+                        firstAudio = ContinuousClock.now - called
+                    }
+                    computing += piece.computing
+                    samples += piece.samples.count
+                    await speech.output.enqueue(piece.samples)
+                }
+                if firstAudio != nil { await speech.output.finish() }
+            } catch {
+                speech.end(.failure(error))
+            }
+            // Without effect if something has ended it before.
+            try speech.end(.success(())).get()
+            return SpeechResult(
+                audio: .seconds(Double(samples) / Double(Self.sampleRate)), computing: computing,
+                firstAudio: firstAudio ?? .zero)
+        } onCancel: {
+            speech.end(.failure(CancellationError()))
+        }
+    }
+
+    /// Ends the current speech and silences it at once: ``speak(_:voice:speed:)`` returns, and an open stream ends
+    /// without an error.
+    public func stop() {
+        engine.endCurrent()
     }
 
     /// Speaks a text of any length, piece by piece. A piece usually lasts up to 20 seconds, and is computed when it is
@@ -72,6 +142,52 @@ public final class KittenTTS: Sendable {
     }
 }
 
+/// What ``KittenTTS/speak(_:voice:speed:)`` did.
+public struct SpeechResult: Sendable, Equatable {
+    /// The length of the speech. After ``KittenTTS/stop()``, of the part that was ready to be played.
+    public let audio: Duration
+    /// How long it took to compute.
+    public let computing: Duration
+    /// The time from the call until the first sound was ready to be played.
+    public let firstAudio: Duration
+}
+
+/// A running `speak`: its output, and how it ended. The first ending counts, and stops the output.
+private final class Speech: Sendable {
+    let output: any AudioOutput
+    private let ending = OSAllocatedUnfairLock<Engine.Ending?>(initialState: nil)
+
+    init(output: any AudioOutput) {
+        self.output = output
+    }
+
+    var hasEnded: Bool { ending.withLock { $0 != nil } }
+
+    /// `onInterruption` is called when the system stops the sound, after the speech has ended.
+    func start(onInterruption: @escaping @Sendable () -> Void) throws {
+        do {
+            try output.start { [weak self] in
+                self?.end(.failure(KittenError.interrupted))
+                onInterruption()
+            }
+        } catch {
+            throw KittenError.audioOutput(error.localizedDescription)
+        }
+    }
+
+    /// Returns the ending that counts.
+    @discardableResult
+    func end(_ new: Engine.Ending) -> Engine.Ending {
+        let (first, ending) = ending.withLock { ending in
+            if let ending { return (false, ending) }
+            ending = new
+            return (true, new)
+        }
+        if first { output.stop() }
+        return ending
+    }
+}
+
 /// Pieces of speech: 24 kHz mono samples in -1 to 1. Made by ``KittenTTS/stream(_:voice:speed:)``. Each loop over it
 /// speaks the text anew.
 public struct SpeechStream: AsyncSequence, Sendable {
@@ -88,8 +204,8 @@ public struct SpeechStream: AsyncSequence, Sendable {
 
     public struct AsyncIterator: AsyncIteratorProtocol {
         let stream: SpeechStream
-        /// The engine's number of this speech, from the first step on.
-        private(set) var request: Int?
+        /// From the first step on.
+        private(set) var request: Engine.Request?
         private var over = false
 
         init(stream: SpeechStream) {
