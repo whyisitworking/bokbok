@@ -1,0 +1,16 @@
+{
+  "_doc": "Synthesis goldens: English cases run through the full pipeline for every family. `full` dumps every stage tensor; otherwise only the I/O set (tokens, style, durations, dur_raw, F0, N, noise, wav, audio). Each chunk i uses noise seed `seed + i`.",
+  "cases": [
+    {"id": "hello",        "text": "Hello there.", "voice": "Eleanor", "speed": 1.0, "seed": 1, "full": true},
+    {"id": "names",        "text": "Kevin and Diego met Søren Klein at the café.", "voice": "Otis", "speed": 1.0, "seed": 2, "full": true},
+    {"id": "numbers",      "text": "On Dec. 22nd, 2026 at 3:45 pm, the price rose 12.5% to $1,299.99.", "voice": "Grace", "speed": 1.0, "seed": 3, "full": true},
+    {"id": "question",     "text": "Wait, are you sure that's the right address?", "voice": "Max", "speed": 1.0, "seed": 4, "full": false},
+    {"id": "oov",          "text": "The zorblax quantifier flimbled across Xyloquent's pipeline.", "voice": "Iris", "speed": 1.0, "seed": 5, "full": false},
+    {"id": "abbrev",       "text": "Dr. Smith lives at 221B Baker St., near the U.K. Parliament.", "voice": "Vincent", "speed": 1.0, "seed": 6, "full": false},
+    {"id": "fast",         "text": "Speaking a little faster changes every single duration.", "voice": "Martha", "speed": 1.25, "seed": 7, "full": false},
+    {"id": "slow",         "text": "Speaking slowly stretches the frames.", "voice": "Danny", "speed": 0.8, "seed": 8, "full": false},
+    {"id": "punct",        "text": "Well... (honestly) — I don't know; maybe? Yes!", "voice": "Serena", "speed": 1.0, "seed": 9, "full": false},
+    {"id": "one_word",     "text": "Okay.", "voice": "Edith", "speed": 1.0, "seed": 10, "full": false},
+    {"id": "long_chunked", "text": "The quick brown fox jumps over the lazy dog, and then it runs into the forest where the trees are tall and the light is dim. Nobody knows exactly where it goes after that, but people in the village like to tell stories about it. Some say it guards a hidden spring; others say it simply sleeps in a hollow log until morning. Either way, the children leave small gifts at the edge of the woods every autumn, hoping the fox will notice. It never does, of course, but the tradition continues year after year, and nobody seems to mind at all.", "voice": "Eleanor", "speed": 1.0, "seed": 11, "full": false}
+  ]
+}

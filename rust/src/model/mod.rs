@@ -1,0 +1,212 @@
+//! The KittenTTS 2 network, as used by nano and pico: phoneme tokens in, waveform out.
+//!
+//! ```text
+//! tokens ─┬─ TextEncoder ────────────────────────────┐
+//!         └─ Bert ── ProsodyPredictor ─ durations ───┤ (repeat each token's features for its duration)
+//!                          └─ pitch, energy ─────────┴─ Decoder ── Generator ── waveform
+//! ```
+//!
+//! Each module is a type that loads its weights, checking their shapes, and runs on a [`Runtime`]. Comments on
+//! rounding refer to the PyTorch original (`kittentts2_tiny` in the KittenTTS repository): the order of
+//! operations follows it wherever that decides the result.
+mod bert;
+mod decoder;
+mod generator;
+mod layers;
+mod prosody;
+mod runtime;
+mod source;
+mod spectral;
+mod text_encoder;
+
+pub(crate) use runtime::{Observer, Runtime};
+pub(crate) use source::Noise;
+
+use crate::check;
+use crate::error::{Error, Result};
+use crate::kernels::Conv;
+use crate::tensor::Tensor;
+use crate::weights::Weights;
+use bert::Bert;
+use decoder::Decoder;
+use generator::Generator;
+use layers::{ConvLayer, Loader};
+use prosody::ProsodyPredictor;
+use std::path::Path;
+use text_encoder::TextEncoder;
+
+/// Length of a voice's style vector for one text length.
+pub const STYLE_LEN: usize = 256;
+
+/// Waveform samples per duration frame.
+pub const SAMPLES_PER_FRAME: usize = 600;
+
+/// Longest utterance in duration frames, 40 to the second: 75 s. The generator keeps whole-utterance tensors
+/// (about 100 KB per frame for nano), so this bounds one call to roughly 300 MB.
+pub const MAX_FRAMES: usize = 3000;
+
+/// Layer sizes, from the weight file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Config {
+    pub hidden: usize,
+    pub style: usize,
+    pub vocabulary: usize,
+    pub duration_bins: usize,
+    pub layers: usize,
+    pub text_kernel: usize,
+    pub decoder_channels: usize,
+    pub bert_embedding: usize,
+    pub bert_hidden: usize,
+    pub bert_layers: usize,
+    pub bert_heads: usize,
+    pub bert_ffn: usize,
+    pub max_tokens: usize,
+}
+
+impl Config {
+    fn load(weights: &Weights) -> Result<Self> {
+        let record = weights.i32("config")?;
+        let sizes: Vec<usize> = record.iter().filter_map(|&n| usize::try_from(n).ok()).collect();
+        let &[hidden, style, vocabulary, duration_bins, layers, text_kernel, decoder_channels, bert_embedding, bert_hidden, bert_layers, bert_heads, bert_ffn, max_tokens, fft, hop] =
+            sizes.as_slice()
+        else {
+            return Err(Error::new("bad config record"));
+        };
+        check!(style == STYLE_LEN / 2 && fft == spectral::FFT && hop == spectral::HOP, "unsupported model geometry");
+        check!(
+            sizes.iter().all(|&size| size > 0)
+                && bert_hidden % bert_heads == 0
+                && bert_hidden % 64 == 0
+                && bert_ffn % 64 == 0
+                && bert_embedding % 64 == 0
+                && hidden % 2 == 0
+                && decoder_channels % 4 == 0
+                && layers <= 8
+                && bert_layers <= 48
+                && text_kernel % 2 == 1
+                && text_kernel < 32,
+            "unsupported model geometry"
+        );
+        Ok(Self {
+            hidden,
+            style,
+            vocabulary,
+            duration_bins,
+            layers,
+            text_kernel,
+            decoder_channels,
+            bert_embedding,
+            bert_hidden,
+            bert_layers,
+            bert_heads,
+            bert_ffn,
+            max_tokens,
+        })
+    }
+}
+
+/// A loaded voice model. Cheap to share between threads behind an `Arc`; the weights stay on disk until used.
+pub struct Model {
+    config: Config,
+    text_encoder: TextEncoder,
+    bert: Bert,
+    bert_projection: ConvLayer,
+    prosody: ProsodyPredictor,
+    decoder: Decoder,
+    generator: Generator,
+}
+
+impl std::fmt::Debug for Model {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Model").field("config", &self.config).finish_non_exhaustive()
+    }
+}
+
+/// What the first half of the network hands to the second. Owned, so that the halves can run on different
+/// threads.
+pub(crate) struct Prosody {
+    /// Frames per token.
+    pub durations: Vec<i32>,
+    pub frames: usize,
+    /// Text features repeated to frames, one row after another.
+    pub text: Vec<f32>,
+    /// Two values per frame.
+    pub pitch: Vec<f32>,
+    /// Two values per frame.
+    pub energy: Vec<f32>,
+}
+
+impl Model {
+    /// Opens a `.ktw` file written by `engine/tools/convert_weights.py`.
+    ///
+    /// The file is mapped, not read, so it must not change while the model exists; see [`crate::weights`].
+    pub fn load(path: impl AsRef<Path>) -> Result<Self> {
+        let weights = Weights::open(path)?;
+        let config = Config::load(&weights)?;
+        let loader = Loader::new(&weights);
+        Ok(Self {
+            config,
+            text_encoder: TextEncoder::load(&loader.scope("te"), &config)?,
+            bert: Bert::load(&loader.scope("bert"), &config)?,
+            bert_projection: loader.conv("bert_enc", [config.hidden, config.bert_hidden, 1])?,
+            prosody: ProsodyPredictor::load(&loader, &config)?,
+            decoder: Decoder::load(&loader.scope("dec"), &config)?,
+            generator: Generator::load(&loader.scope("gen"), &config)?,
+        })
+    }
+
+    /// The first half: how long to hold each token, and at what pitch and energy.
+    pub(crate) fn predict(
+        &self,
+        rt: &mut Runtime,
+        tokens: &[i32],
+        style: &[f32; STYLE_LEN],
+        speed: f32,
+    ) -> Result<Prosody> {
+        let config = &self.config;
+        check!((2..=config.max_tokens).contains(&tokens.len()), "token count out of range");
+        check!((0.1..=10.0).contains(&speed), "speed must be in [0.1, 10]");
+        let tokens: Vec<usize> = tokens
+            .iter()
+            .map(|&token| usize::try_from(token).ok().filter(|&token| token < config.vocabulary))
+            .collect::<Option<_>>()
+            .ok_or_else(|| Error::new("token id out of range"))?;
+        // The voice vector is two: timbre for the decoder, speaking style for the predictor.
+        let speaking_style = &style[config.style..];
+
+        rt.start_profile();
+        let text = self.text_encoder.run(rt, &tokens);
+        rt.stage_done("text_encoder");
+        rt.observe("t_en", &text);
+        let bert = self.bert.run(rt, &tokens);
+        rt.stage_done("albert");
+        rt.observe_transposed("bert", &bert);
+        let mut features = Tensor::new(&rt.scratch, config.hidden, tokens.len());
+        Conv::new(self.bert_projection.singles()).run(&mut rt.pool, &bert, &mut features);
+        drop(bert);
+        rt.observe("d_en", &features);
+        self.prosody.run(rt, features, &text, speaking_style, speed)
+    }
+
+    /// The second half: prosody to waveform.
+    pub(crate) fn render(
+        &self,
+        rt: &mut Runtime,
+        prosody: &Prosody,
+        style: &[f32; STYLE_LEN],
+        noise: Noise,
+    ) -> Result<Vec<f32>> {
+        let timbre = &style[..self.config.style];
+        rt.continue_profile();
+        let frames = prosody.frames;
+        let text = Tensor::from_rows(&rt.scratch, self.config.hidden, frames, |c, row| {
+            row.copy_from_slice(&prosody.text[c * frames..][..frames]);
+        });
+        let features = self.decoder.run(rt, text, &prosody.pitch, &prosody.energy, timbre);
+        rt.stage_done("decoder");
+        rt.observe("dec_decode", &features);
+        let wav = self.generator.run(rt, features, &prosody.pitch, timbre, noise)?;
+        rt.observe_slice("wav", &wav, &[wav.len()]);
+        Ok(wav)
+    }
+}

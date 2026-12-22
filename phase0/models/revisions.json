@@ -1,0 +1,35 @@
+{
+  "pico": {
+    "repo": "KittenML/kitten-tts-2-pico",
+    "revision": "a5632deac7d92f6178db814d933eba746a97f2dc",
+    "files": [
+      "kitten_tts_2_pico_en.onnx",
+      "kitten_tts_2_pico_en.safetensors",
+      "kitten_tts_2_pico_en_int4.onnx",
+      "vocab.json",
+      "voices_en.npz"
+    ]
+  },
+  "nano": {
+    "repo": "KittenML/kitten-tts-2-nano",
+    "revision": "0843ae614780b04e4260c91b601e374c4b81250d",
+    "files": [
+      "kitten_tts_2_nano_en.onnx",
+      "kitten_tts_2_nano_en.safetensors",
+      "kitten_tts_2_nano_en_int4.onnx",
+      "vocab.json",
+      "voices_en.npz"
+    ]
+  },
+  "mini": {
+    "repo": "KittenML/kitten-tts-2-mini",
+    "revision": "8e89ae2a718ee4bb893c67d67657e520e6112faf",
+    "files": [
+      "kitten_tts_2_mini.onnx",
+      "kitten_tts_2_mini.safetensors",
+      "kitten_tts_2_mini_int4.onnx",
+      "vocab.json",
+      "voices_en.npz"
+    ]
+  }
+}

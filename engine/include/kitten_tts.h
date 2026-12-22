@@ -1,0 +1,148 @@
+/* Kitten TTS 2 (pico / nano) native engine: C ABI.
+ *
+ * The engine runs the acoustic model + vocoder on phoneme tokens. Text -> phonemes -> tokens is the front
+ * end's job (not part of this library yet). One kt_ctx is single-threaded from the caller's side: use one
+ * context per thread that calls kt_synthesize. Contexts can share one kt_model.
+ *
+ * Functions that can fail return NULL / a negative number and leave a message in kt_last_error(), which is
+ * per calling thread: read it on the same thread, right after the failing call. NULL handles are accepted
+ * everywhere (they fail or do nothing). A kt_model must outlive every kt_ctx made from it.
+ */
+#ifndef KITTEN_TTS_H
+#define KITTEN_TTS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32)
+#define KT_API __declspec(dllexport)
+#else
+#define KT_API __attribute__((visibility("default")))
+#endif
+
+#define KT_SAMPLE_RATE 24000
+#define KT_STYLE_DIM 256
+#define KT_MAX_FRAMES 3000 /* 75 s of audio per call; about 300 MB of scratch at the limit (nano) */
+
+typedef struct kt_model kt_model;
+typedef struct kt_ctx kt_ctx;
+typedef struct kt_voices kt_voices;
+
+/* Last error message of this thread ("" if none). */
+KT_API const char* kt_last_error(void);
+
+/* ---- model ---- */
+/* Data files are mapped, not read: do not modify one while it is loaded. To update it, write a new file and
+ * rename it over the old one. */
+KT_API kt_model* kt_model_load(const char* ktw_path);
+KT_API void kt_model_free(kt_model* m);
+
+/* ---- context ---- */
+/* n_threads <= 0 picks a default (4); at most 64. On phones, the number of fast cores is usually best. */
+KT_API kt_ctx* kt_ctx_new(kt_model* m, int n_threads);
+KT_API void kt_ctx_free(kt_ctx* c);
+/* Pin the context's worker threads to the given CPU ids, worker i to cpus[i % n] (Android/Linux; a no-op
+ * returning 0 elsewhere). The thread that calls kt_synthesize also does work and is never pinned by the
+ * engine: pin it yourself if wanted. Returns 0, or -1 if the OS refused (e.g. a CPU outside the app's set). */
+KT_API int kt_ctx_pin(kt_ctx* c, const int* cpus, int n);
+
+/* Run the network on one chunk of tokens ([0] + ids + [10, 0], 2..512 tokens; speed in [0.1, 10]).
+ * One call may produce at most KT_MAX_FRAMES duration frames (40 per second of audio): chunk text by
+ * sentence, as the Python package does.
+ * style: 256 floats (the voice pack row for this token count; see kt_voices_style).
+ * Returns the number of samples (= 600 * sum(durations)), or -1 on error.
+ * The raw waveform and durations stay valid until the next call on this context. */
+KT_API int64_t kt_synthesize(kt_ctx* c, const int32_t* tokens, int n_tokens, const float* style, float speed);
+KT_API const float* kt_wav(const kt_ctx* c, int64_t* n_samples);
+
+/* Several chunks (e.g. the sentences of a paragraph). With 6+ threads they are pipelined: while the vocoder
+ * renders chunk i, the text and prosody networks already run on chunk i+1, on a separate share of the
+ * context's threads (1.78x on a Snapdragon 8 Elite at 8 threads). With fewer threads the chunks run one at a
+ * time on the whole pool, which is faster there. KT_PIPELINE=0|1 overrides the choice. on_audio is
+ * called on the calling thread for each chunk, in order, as soon as its audio is ready; inside it, kt_wav and
+ * kt_durations return that chunk; no other function may be called on c there, and the callback must not throw.
+ * Return nonzero from on_audio to continue, 0 to stop. The result equals
+ * calling kt_synthesize chunk by chunk with the same seed. Returns the number of chunks delivered, or -1. */
+typedef int (*kt_audio_fn)(void* user, int chunk);
+KT_API int kt_synthesize_batch(kt_ctx* c, int n_chunks, const int32_t* const* tokens, const int* n_tokens,
+                               const float* const* styles, float speed, kt_audio_fn on_audio, void* user);
+KT_API const int32_t* kt_durations(const kt_ctx* c, int* n_tokens);
+
+/* Host post-processing of one chunk, identical to the Python package: clip to [-1, 1], trim the pad
+ * frames (the first one too unless keep_start), 5 ms fades. Writes at most n samples to out and returns
+ * the length. out may equal wav. */
+KT_API int64_t kt_postprocess(const float* wav, int64_t n, const int32_t* durations, int n_tokens,
+                              int keep_start, float* out);
+
+/* Peak scratch memory of the last kt_synthesize, in bytes (weights are mmapped and not counted). */
+KT_API size_t kt_peak_scratch_bytes(const kt_ctx* c);
+/* With KT_PROFILE set in the environment: per-stage times (ms) of the last kt_synthesize, as
+ * "stage=ms;stage=ms;...". Empty otherwise. Valid until the next call on this context. */
+KT_API const char* kt_profile(const kt_ctx* c);
+/* Release cached scratch memory back to the system. */
+KT_API void kt_ctx_trim(kt_ctx* c);
+
+/* ---- precision ---- */
+#define KT_PRECISION_FP32 0         /* everything fp32 (default; matches PyTorch in the `exact` tier) */
+#define KT_PRECISION_FP16_VOCODER 1 /* vocoder resblock convs in fp16 with fp32 accumulation flushes */
+#define KT_PRECISION_FAST 2         /* fastest available: fp16 vocoder (FEAT_FP16) + int8 ALBERT (FEAT_I8MM);
+                                       durations may differ by +-1 frame. Never refused: missing features
+                                       fall back to fp32 parts (see kt_ctx_get_precision). */
+/* Returns 0, or -1 if the mode is unknown or is FP16_VOCODER and the CPU lacks ARMv8.2 FEAT_FP16.
+ * The environment variable KT_PRECISION=fp16|fast sets the mode for new contexts. */
+KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
+/* The mode actually in effect: KT_PRECISION_FAST may become FP16_VOCODER or FP32 on CPUs without I8MM/FP16,
+ * and on Apple (Accelerate) every mode runs as FP32, which is fastest there. */
+KT_API int kt_ctx_get_precision(const kt_ctx* c);
+/* 1 if this CPU has fp16 arithmetic / int8 matrix multiply. */
+KT_API int kt_fp16_supported(void);
+KT_API int kt_i8mm_supported(void);
+
+/* ---- randomness ---- */
+/* Seed of the decoder's noise for the next kt_synthesize calls (default 0; each call advances it). */
+KT_API void kt_set_seed(kt_ctx* c, uint64_t seed);
+
+/* ---- English text front end ----
+ * Text -> phoneme token chunks, exactly as KittenTTS' Python front end for nano / pico (tts_norm, misaki
+ * with spaCy's tagger, CMUdict and the BART fallback, 350-phoneme chunks). Data: en_frontend.ktf.
+ * A kt_frontend is not thread-safe: use one per thread. */
+typedef struct kt_frontend kt_frontend;
+KT_API kt_frontend* kt_frontend_load(const char* ktf_path);
+KT_API void kt_frontend_free(kt_frontend* f);
+/* Run on NUL-terminated UTF-8 text of at most 10,000 code points (about 10 minutes of speech; split longer
+ * text by paragraph). Returns the number of chunks (0 for text with nothing to say), or -1. Runs of more
+ * than 80 characters without whitespace, links apart, are broken with a space every 80 characters. Results stay valid
+ * until the next call on f. On Android, convert Java strings to UTF-8 in Java/Kotlin
+ * (getBytes(UTF_8)), not with JNI GetStringUTFChars, whose "modified UTF-8" mangles emoji. */
+KT_API int kt_frontend_run(kt_frontend* f, const char* utf8_text);
+/* Token ids of chunk i ([0] + ids + [10, 0]), ready for kt_synthesize. */
+KT_API const int32_t* kt_frontend_tokens(const kt_frontend* f, int chunk, int* n_tokens);
+/* The phonemes of chunk i, and the normalised text, as UTF-8 (for display and debugging). */
+KT_API const char* kt_frontend_phonemes(const kt_frontend* f, int chunk);
+KT_API const char* kt_frontend_text(const kt_frontend* f);
+
+/* ---- voices ---- */
+KT_API kt_voices* kt_voices_load(const char* ktv_path);
+KT_API void kt_voices_free(kt_voices* v);
+KT_API int kt_voices_count(const kt_voices* v);
+/* NULL if i is out of range. */
+KT_API const char* kt_voices_name(const kt_voices* v, int i);
+/* Copies the style row for a chunk of n_tokens tokens into out[256]. Returns 0, or -1 if no such voice. */
+KT_API int kt_voices_style(const kt_voices* v, const char* name, int n_tokens, float* out);
+
+/* ---- test hooks (used by the golden-test harness) ---- */
+/* Use this sine noise (N(0,1), [S][9] row major, S = 600 * sum(durations)) for the next kt_synthesize only.
+ * If its length does not match, kt_synthesize fails. The data is copied. */
+KT_API int kt_set_noise(kt_ctx* c, const float* sine_noise, int64_t n);
+/* No function may be called on c from the callback. Called at every stage boundary with the stage tensor in the reference (PyTorch) layout. */
+typedef void (*kt_dump_fn)(void* user, const char* stage, const float* data, int ndim, const int64_t* shape);
+KT_API int kt_set_dump(kt_ctx* c, kt_dump_fn fn, void* user);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* KITTEN_TTS_H */

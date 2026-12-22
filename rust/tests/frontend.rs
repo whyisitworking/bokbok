@@ -1,0 +1,140 @@
+//! The front end on a few hundred of the texts that `engine/tests/test_fe.py` checks stage by stage, and on inputs and
+//! data files it must refuse.
+//!
+//! The tests need the converted `en_frontend.ktf` in `engine/models`, and pass vacuously without it.
+use kitten_tts::fe::{Frontend, Source};
+use std::path::PathBuf;
+
+/// The texts with their expected output, picked by `tools/make_frontend_fixture.py`.
+const GOLDENS: &str = include_str!("data/frontend.txt");
+
+fn data_file() -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models/en_frontend.ktf");
+    if !std::fs::exists(&path).unwrap_or(false) {
+        eprintln!("skipped: no {}", path.display());
+        return None;
+    }
+    Some(path)
+}
+
+fn frontend() -> Option<Frontend> {
+    Some(Frontend::load(data_file()?).unwrap())
+}
+
+#[derive(Default)]
+struct Golden<'a> {
+    text: &'a str,
+    chunks: Vec<&'a str>,
+    tokens: Vec<Vec<i32>>,
+}
+
+fn goldens() -> Vec<Golden<'static>> {
+    let mut goldens: Vec<Golden> = Vec::new();
+    for line in GOLDENS.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let (field, value) = line.split_once(": ").unwrap();
+        if field == "text" {
+            goldens.push(Golden { text: value, ..Golden::default() });
+            continue;
+        }
+        let golden = goldens.last_mut().unwrap();
+        match field {
+            "phonemes" => golden.chunks.push(value),
+            "tokens" => golden.tokens.push(value.split(' ').map(|id| id.parse().unwrap()).collect()),
+            _ => panic!("unknown field {field}"),
+        }
+    }
+    goldens
+}
+
+#[test]
+fn output_is_the_same_as_in_python() {
+    let Some(mut frontend) = frontend() else { return };
+    let goldens = goldens();
+    assert!(goldens.len() > 300);
+    for golden in goldens {
+        let result = frontend.run(golden.text.as_bytes()).unwrap();
+        assert_eq!(result.chunks, golden.chunks, "phonemes of {:?}", golden.text);
+        assert_eq!(result.tokens, golden.tokens, "tokens of {:?}", golden.text);
+    }
+}
+
+#[test]
+fn unknown_words_are_reported_with_their_source() {
+    let Some(mut frontend) = frontend() else { return };
+    let result = frontend.run("Saumya Kory's 漢".as_bytes()).unwrap();
+    let sources: Vec<(&str, String)> =
+        result.fallback.iter().map(|word| (word.word.as_str(), word.source.to_string())).collect();
+    // from the last word to the first
+    assert_eq!(sources, [("Kory's", Source::CmuDict.to_string()), ("Saumya", Source::Bart.to_string())]);
+    assert_eq!(result.skipped, ["漢"]);
+}
+
+#[test]
+fn any_bytes_are_text() {
+    let Some(mut frontend) = frontend() else { return };
+    for nothing_to_say in [&b""[..], b" \t\r\n", b"\x01\x02"] {
+        assert!(frontend.run(nothing_to_say).unwrap().tokens.is_empty(), "{nothing_to_say:?}");
+    }
+    let expected = frontend.run("one \u{FFFD} two".as_bytes()).unwrap();
+    assert_eq!(frontend.run(b"one \xFF two").unwrap(), expected);
+}
+
+#[test]
+fn text_has_a_longest_length_in_characters() {
+    let Some(mut frontend) = frontend() else { return };
+    for word in ["word ", "wörd "] {
+        let longest = word.repeat(2000);
+        assert!(frontend.run(longest.as_bytes()).is_ok());
+        assert!(frontend.run((longest + ".").as_bytes()).is_err());
+    }
+}
+
+/// Writes a data file that is damaged in some way, and tries to load it.
+fn loads(name: &str, bytes: &[u8]) -> bool {
+    // The process id keeps concurrent test runs apart.
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{}-{name}", std::process::id()));
+    std::fs::write(&path, bytes).unwrap();
+    let result = Frontend::load(&path);
+    std::fs::remove_file(&path).unwrap();
+    result.is_ok()
+}
+
+#[test]
+fn truncated_files_are_errors() {
+    let Some(path) = data_file() else { return };
+    let whole = std::fs::read(path).unwrap();
+    for len in [0, 3, 16, 1000, whole.len() / 2, whole.len() / 10 * 9] {
+        assert!(!loads("truncated.ktf", &whole[..len]), "{len} bytes");
+    }
+}
+
+#[test]
+fn damaged_records_are_errors() {
+    let Some(path) = data_file() else { return };
+    let whole = std::fs::read(path).unwrap();
+    assert!(loads("whole.ktf", &whole));
+    let damages: [(&str, &[u8]); 7] = [
+        // string tables: the magic, the number of entries, the first offset
+        ("lex.gold", b"STB2"),
+        ("lex.cmu", b"STB1\xFF\xFF\xFF\xFF"),
+        ("vocab", b"STB1\x02\x00\x00\x00\xFF\xFF\xFF\x7F"),
+        // patterns with an open group, and nested without end
+        ("spacy.prefix_search", b"(("),
+        ("spacy.infix_finditer", &[b'('; 1000]),
+        ("tagger.labels", b"\n\n"),
+        ("bart.max_len", &[0; 4]),
+    ];
+    for (record, bytes) in damages {
+        let mut damaged = whole.clone();
+        let start = record_offset(&whole, record);
+        damaged[start..][..bytes.len()].copy_from_slice(bytes);
+        assert!(!loads("damaged.ktf", &damaged), "{record}");
+    }
+}
+
+/// Where the contents of a record start; `kitten_tts::weights` describes the file format.
+fn record_offset(file: &[u8], name: &str) -> usize {
+    let entries = file[16..].as_chunks::<128>().0;
+    let entry = entries.iter().find(|entry| entry.starts_with(name.as_bytes()) && entry[name.len()] == 0).unwrap();
+    u64::from_le_bytes(entry[104..112].try_into().unwrap()) as usize
+}

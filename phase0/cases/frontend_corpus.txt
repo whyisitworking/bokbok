@@ -1,0 +1,43 @@
+# Front-end goldens: one input per line (blank lines and lines starting with # are skipped).
+# Covers text normalisation (numbers, dates, times, money, units, abbreviations), lexicon words,
+# CMUdict names, BART out-of-vocabulary words, punctuation, casing and Unicode folding.
+Hello world.
+The quick brown fox jumps over the lazy dog.
+I read the book yesterday, and I will read it again tomorrow.
+She wanted to record a new record.
+Live music is live tonight.
+It's 7:05 am on Monday, January 1st, 2024.
+The meeting is at 15:30.
+Call me at 555-0142.
+He was born in 1987 and moved here in the '90s.
+We sold 1,234,567 units in Q3.
+The temperature dropped to -12.5 degrees.
+It costs $4.99, or €3.50, or £2.
+Increase it by 250% please.
+Version 2.0.1 ships on 12/24/2026.
+The 3rd, 21st, 42nd and 100th entries.
+Dr. Jones and Mr. Smith met Mrs. Lee at St. Mary's.
+The U.S. and the E.U. signed the deal.
+NASA launched the rocket; the FBI investigated.
+Kevin, Paul and Diego went to see Klein.
+Siobhan and Nguyen visited Saoirse in Dún Laoghaire.
+Søren ate crème brûlée at the café in Zürich.
+Schrödinger's cat is both alive and dead.
+The blorptastic snarfwidget was quixotically repurposed.
+Xylophonists rarely antidisestablishmentarianize.
+Wait... what?!
+Well — honestly — I don't know.
+"Quoted speech," she said, "is tricky."
+(Parenthetical remarks) are spoken with commas.
+Hyphenated well-known state-of-the-art words.
+Email me at hello@example.com or visit example.org.
+I'm, you're, we've, they'd, it'll, shan't.
+THIS IS ALL CAPS.
+the end
+5 km is about 3.1 miles.
+She ran 26.2 miles in 3h 15m.
+Room 101, floor 4B.
+iPhone, GitHub and macOS are brand names.
+A B C D E F G.
+Emoji 🙂 and symbols ★ should be skipped.
+Twenty-two thousand, four hundred and six.

@@ -1,0 +1,49 @@
+[package]
+name = "kitten-tts"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.90"
+description = "On-device KittenTTS 2 (nano, pico): text front end, acoustic model and vocoder"
+publish = false
+
+[lib]
+name = "kitten_tts"
+# cdylib: the C API for Android; staticlib: iOS; rlib: Rust apps and this crate's own tools and tests
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+
+[features]
+# Builds the programs that engine/tests/test_fe.py compares with Python
+probes = []
+
+[[bin]]
+name = "fe_probe"
+required-features = ["probes"]
+
+[[bin]]
+name = "regex_probe"
+required-features = ["probes"]
+
+[[bin]]
+name = "unicode_probe"
+required-features = ["probes"]
+
+[[bin]]
+name = "n2w_probe"
+required-features = ["probes"]
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "warn"
+missing_safety_doc = "warn"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+debug = 1
+# Panics must unwind, so the C API can report them instead of aborting the host app.
+panic = "unwind"

@@ -1,0 +1,53 @@
+#version 450
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : enable
+// Dilated 1-D conv v2: workgroup = 16 output channels x 256 time steps; input channels processed in blocks of
+// CB, with the block's input rows (256 + halo) and weights staged in shared memory. Thread: 16 co x 4 t.
+#ifdef FP16
+#define T float16_t
+#else
+#define T float
+#endif
+#define CB 16
+#define TW 256
+#define HMAX 64
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer X { float x[]; };
+layout(std430, binding = 1) readonly buffer W { float w[]; };
+layout(std430, binding = 2) writeonly buffer Y { float y[]; };
+layout(push_constant) uniform P { int Cin, Cout, K, dil, pad, L, ldx, padx; } p;
+shared T xs[CB][TW + HMAX];
+shared T wsh[16][CB][11];
+void main() {
+  int co0 = int(gl_WorkGroupID.y) * 16;
+  int tw0 = int(gl_WorkGroupID.x) * TW;
+  int lid = int(gl_LocalInvocationID.x);
+  int span = TW + (p.K - 1) * p.dil;
+  T acc[64];
+  for (int i = 0; i < 64; ++i) acc[i] = T(0);
+  for (int c0 = 0; c0 < p.Cin; c0 += CB) {
+    barrier();
+    for (int i = lid; i < CB * span; i += 64) {
+      int c = i / span, u = i % span;
+      xs[c][u] = T(x[(c0 + c) * p.ldx + p.padx + tw0 + u - p.pad]);
+    }
+    for (int i = lid; i < 16 * CB * p.K; i += 64) {
+      int r = i / (CB * p.K), rem = i % (CB * p.K), c = rem / p.K, k = rem % p.K;
+      wsh[r][c][k] = T(w[((co0 + r) * p.Cin + c0 + c) * p.K + k]);
+    }
+    barrier();
+    for (int c = 0; c < CB; ++c)
+      for (int k = 0; k < p.K; ++k) {
+        int u = lid * 4 + k * p.dil;
+        T x0 = xs[c][u], x1 = xs[c][u + 1], x2 = xs[c][u + 2], x3 = xs[c][u + 3];
+        for (int r = 0; r < 16; ++r) {
+          T wv = wsh[r][c][k];
+          acc[r * 4 + 0] += wv * x0; acc[r * 4 + 1] += wv * x1;
+          acc[r * 4 + 2] += wv * x2; acc[r * 4 + 3] += wv * x3;
+        }
+      }
+  }
+  int t0 = tw0 + lid * 4;
+  for (int r = 0; r < 16; ++r)
+    for (int j = 0; j < 4; ++j)
+      if (t0 + j < p.L) y[(co0 + r) * p.L + t0 + j] = float(acc[r * 4 + j]);
+}

@@ -1,0 +1,620 @@
+//! The C API declared in `kitten_tts.h`, for Kotlin, Swift and everything else.
+//!
+//! Every function here checks its pointers for null and reports errors through `kt_last_error`. No panic
+//! crosses the boundary. What cannot be checked is the caller's side of the contract, which the header spells
+//! out: handles must come from this library and still be alive, and a handle must not be used from two threads
+//! at once.
+//!
+//! New contexts take options from the environment, for tests and measurements: `KT_PRECISION=fp16` or `fast`,
+//! `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the stages.
+
+use crate::audio;
+use crate::check;
+use crate::cpu;
+use crate::error::{Error, Result};
+use crate::fe::{FeResult, Frontend};
+use crate::model::{Model, STYLE_LEN};
+use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
+use crate::voices::Voices;
+use std::cell::{Cell, RefCell};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+use std::sync::Arc;
+
+const DEFAULT_THREADS: usize = 4;
+
+pub struct KtModel(Arc<Model>);
+
+/// A context. Callbacks hold a pointer to it while a synthesis is running on it, so nothing here may borrow it
+/// as a whole: [`enter`] lends out the synthesizer to one call at a time, and the audio is borrowed by itself.
+pub struct KtCtx {
+    busy: Cell<bool>,
+    synthesizer: Synthesizer,
+    /// The latest result.
+    audio: Audio,
+    profile: CString,
+}
+
+/// A context's synthesizer, for the duration of one call.
+struct Entered<'a> {
+    busy: &'a Cell<bool>,
+    synthesizer: &'a mut Synthesizer,
+}
+
+impl Drop for Entered<'_> {
+    fn drop(&mut self) {
+        self.busy.set(false);
+    }
+}
+
+/// Fails if a call on this context is already running, which means that a callback made this one.
+unsafe fn enter<'a>(ctx: *mut KtCtx) -> Result<Entered<'a>> {
+    check!(!ctx.is_null(), "null argument");
+    // SAFETY: not null, and alive by the header's contract.
+    let busy = unsafe { &(*ctx).busy };
+    check!(!busy.replace(true), "a callback may only call kt_wav and kt_durations on its context");
+    // SAFETY: as above, and `busy` was clear, so nobody else has borrowed the synthesizer.
+    Ok(Entered { busy, synthesizer: unsafe { &mut (*ctx).synthesizer } })
+}
+
+pub struct KtVoices {
+    voices: Voices,
+    names: Vec<CString>,
+}
+
+pub struct KtFrontend {
+    frontend: Frontend,
+    text: CString,
+    phonemes: Vec<CString>,
+    tokens: Vec<Vec<i32>>,
+}
+
+type AudioCallback = unsafe extern "C" fn(user: *mut c_void, chunk: c_int) -> c_int;
+type DumpCallback =
+    unsafe extern "C" fn(user: *mut c_void, stage: *const c_char, data: *const f32, ndim: c_int, shape: *const i64);
+
+// ---- errors ----
+
+thread_local! {
+    static LAST_ERROR: RefCell<CString> = RefCell::default();
+}
+
+fn set_last_error(message: &str) {
+    LAST_ERROR.with_borrow_mut(|last| *last = c_string(message));
+}
+
+/// Without any NUL bytes, which C would take for the end.
+fn c_string(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// Runs `f`; on an error or a panic, records the message and returns `failure`.
+fn guard<T>(failure: T, f: impl FnOnce() -> Result<T>) -> T {
+    // Whatever a panic interrupts is either dropped or, like the thread pool, built to survive it.
+    let message = match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(value)) => {
+            set_last_error("");
+            return value;
+        }
+        Ok(Err(error)) => error.to_string(),
+        Err(panic) => {
+            let detail = panic.downcast_ref::<String>().map(String::as_str);
+            let detail = detail.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
+            format!("kitten: internal error: {detail}")
+        }
+    };
+    set_last_error(&message);
+    failure
+}
+
+fn null() -> Error {
+    Error::new("null argument")
+}
+
+unsafe fn text<'a>(pointer: *const c_char) -> Result<&'a CStr> {
+    check!(!pointer.is_null(), "null argument");
+    // SAFETY: not null, and a C string by the header's contract.
+    Ok(unsafe { CStr::from_ptr(pointer) })
+}
+
+unsafe fn path<'a>(pointer: *const c_char) -> Result<&'a str> {
+    // SAFETY: passed on to the caller.
+    unsafe { text(pointer) }?.to_str().map_err(|_| Error::new("path is not UTF-8"))
+}
+
+unsafe fn slice<'a, T>(pointer: *const T, len: c_int) -> Result<&'a [T]> {
+    let len = usize::try_from(len).map_err(|_| Error::new("negative length"))?;
+    if len == 0 {
+        return Ok(&[]);
+    }
+    check!(!pointer.is_null(), "null argument");
+    // SAFETY: not null, and `len` elements long by the header's contract.
+    Ok(unsafe { std::slice::from_raw_parts(pointer, len) })
+}
+
+unsafe fn chunk<'a>(tokens: *const i32, count: c_int, style: *const f32) -> Result<Chunk<'a>> {
+    // SAFETY: `style` points to STYLE_LEN floats by the header's contract; passed on for `tokens`.
+    let (tokens, style) = unsafe { (slice(tokens, count)?, style.cast::<[f32; STYLE_LEN]>().as_ref()) };
+    Ok(Chunk { tokens, style: style.ok_or_else(null)? })
+}
+
+fn into_handle<T>(value: T) -> *mut T {
+    Box::into_raw(Box::new(value))
+}
+
+unsafe fn free<T>(handle: *mut T) {
+    if !handle.is_null() {
+        // SAFETY: made by `into_handle`, and freed once by the header's contract.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Writes a length and returns a pointer to the data; null for null handles and empty data.
+unsafe fn export<T, N>(data: Option<&[T]>, count: *mut N) -> *const T
+where
+    N: TryFrom<usize> + Default,
+{
+    let data = data.unwrap_or_default();
+    if !count.is_null() {
+        // Written without looking: C variables passed here are usually uninitialised.
+        // SAFETY: not null, so valid for writes by the header's contract.
+        unsafe { count.write(N::try_from(data.len()).unwrap_or_default()) };
+    }
+    if data.is_empty() {
+        ptr::null()
+    } else {
+        data.as_ptr()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kt_last_error() -> *const c_char {
+    LAST_ERROR.with_borrow(|last| last.as_ptr())
+}
+
+// ---- model and context ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_model_load(ktw_path: *const c_char) -> *mut KtModel {
+    // SAFETY: by the header's contract, here and in all functions below.
+    guard(ptr::null_mut(), || Ok(into_handle(KtModel(Arc::new(Model::load(unsafe { path(ktw_path) }?)?)))))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_model_free(model: *mut KtModel) {
+    // SAFETY: by the header's contract.
+    unsafe { free(model) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_new(model: *mut KtModel, n_threads: c_int) -> *mut KtCtx {
+    guard(ptr::null_mut(), || {
+        // SAFETY: by the header's contract.
+        let model = unsafe { model.as_ref() }.ok_or_else(null)?;
+        let threads = usize::try_from(n_threads).ok().filter(|&n| n > 0).unwrap_or(DEFAULT_THREADS);
+        let mut synthesizer = Synthesizer::new(Arc::clone(&model.0), threads)?;
+        let option = |name| std::env::var(name).ok();
+        if let Some(precision) = option("KT_PRECISION") {
+            synthesizer.set_precision(precision.parse()?);
+        }
+        if let Some(overlap) = option("KT_PIPELINE") {
+            synthesizer.set_overlap(overlap != "0");
+        }
+        synthesizer.set_profiling(option("KT_PROFILE").is_some());
+        Ok(into_handle(KtCtx {
+            busy: Cell::new(false),
+            synthesizer,
+            audio: Audio::default(),
+            profile: CString::default(),
+        }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_free(ctx: *mut KtCtx) {
+    // SAFETY: by the header's contract.
+    unsafe { free(ctx) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_pin(ctx: *mut KtCtx, cpus: *const c_int, n: c_int) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (ctx, cpus) = unsafe { (enter(ctx)?, slice(cpus, n)?) };
+        // Numbers no system accepts stand in for negative ones, so that they fail exactly where pinning exists.
+        let cpus: Vec<usize> = cpus.iter().map(|&cpu| usize::try_from(cpu).unwrap_or(usize::MAX)).collect();
+        ctx.synthesizer.pin(&cpus)?;
+        Ok(0)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_trim(ctx: *mut KtCtx) {
+    guard((), || {
+        // SAFETY: by the header's contract.
+        unsafe { enter(ctx) }?.synthesizer.trim();
+        Ok(())
+    });
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_peak_scratch_bytes(ctx: *const KtCtx) -> usize {
+    // SAFETY: by the header's contract, here and below.
+    guard(0, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.peak_bytes()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_profile(ctx: *const KtCtx) -> *const c_char {
+    guard(c"".as_ptr(), || {
+        let ctx = ctx.cast_mut();
+        // SAFETY: by the header's contract.
+        let entered = unsafe { enter(ctx) }?;
+        let stages = entered.synthesizer.stage_times().iter();
+        let profile = c_string(&stages.map(|(stage, ms)| format!("{stage}={ms:.3};")).collect::<String>());
+        // SAFETY: as above; only this function touches the field, and it does not run twice at once.
+        Ok(unsafe {
+            (*ctx).profile = profile;
+            (*ctx).profile.as_ptr()
+        })
+    })
+}
+
+// ---- options ----
+
+const PRECISIONS: [Precision; 3] = [Precision::Exact, Precision::HalfVocoder, Precision::Fastest];
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let ctx = unsafe { enter(ctx) }?;
+        let precision = usize::try_from(mode).ok().and_then(|mode| PRECISIONS.get(mode));
+        let &precision = precision.ok_or_else(|| Error::new("unknown precision mode"))?;
+        check!(precision != Precision::HalfVocoder || cpu::has_fp16(), "fp16 is not available on this CPU");
+        ctx.synthesizer.set_precision(precision);
+        Ok(0)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_ctx_get_precision(ctx: *const KtCtx) -> c_int {
+    // SAFETY: by the header's contract.
+    guard(-1, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.precision() as c_int))
+}
+
+#[no_mangle]
+pub extern "C" fn kt_fp16_supported() -> c_int {
+    c_int::from(cpu::has_fp16())
+}
+
+#[no_mangle]
+pub extern "C" fn kt_i8mm_supported() -> c_int {
+    c_int::from(cpu::has_i8mm())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_set_seed(ctx: *mut KtCtx, seed: u64) {
+    guard((), || {
+        // SAFETY: by the header's contract.
+        unsafe { enter(ctx) }?.synthesizer.set_seed(seed);
+        Ok(())
+    });
+}
+
+// ---- synthesis ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_synthesize(
+    ctx: *mut KtCtx,
+    tokens: *const i32,
+    n_tokens: c_int,
+    style: *const f32,
+    speed: f32,
+) -> i64 {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let entered = unsafe { enter(ctx) }?;
+        // SAFETY: nothing borrows the audio for longer than a call, and none is running. Cleared first, so that a
+        // failure does not leave the previous result behind.
+        unsafe { (*ctx).audio = Audio::default() };
+        // SAFETY: by the header's contract.
+        let audio = entered.synthesizer.synthesize(unsafe { chunk(tokens, n_tokens, style) }?, speed)?;
+        let samples = audio.samples.len();
+        // SAFETY: as above.
+        unsafe { (*ctx).audio = audio };
+        Ok(samples as i64)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_synthesize_batch(
+    ctx: *mut KtCtx,
+    n_chunks: c_int,
+    tokens: *const *const i32,
+    n_tokens: *const c_int,
+    styles: *const *const f32,
+    speed: f32,
+    on_audio: Option<AudioCallback>,
+    user: *mut c_void,
+) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let entered = unsafe { enter(ctx) }?;
+        // SAFETY: nothing borrows the audio for longer than a call, and none is running while this does.
+        let publish = |audio| unsafe { (*ctx).audio = audio };
+        publish(Audio::default());
+        let on_audio = on_audio.ok_or_else(null)?;
+        // SAFETY: by the header's contract.
+        let (tokens, counts, styles) =
+            unsafe { (slice(tokens, n_chunks)?, slice(n_tokens, n_chunks)?, slice(styles, n_chunks)?) };
+        let chunks = tokens.iter().zip(counts).zip(styles);
+        // SAFETY: by the header's contract.
+        let chunks = chunks.map(|((&tokens, &count), &style)| unsafe { chunk(tokens, count, style) });
+        let chunks: Vec<_> = chunks.collect::<Result<_>>()?;
+        let delivered = entered.synthesizer.synthesize_batch(&chunks, speed, |i, audio| {
+            publish(audio);
+            // SAFETY: the callback is the caller's, called as the header promises.
+            unsafe { on_audio(user, i as c_int) != 0 }
+        });
+        if delivered.is_err() {
+            publish(Audio::default());
+        }
+        Ok(delivered? as c_int)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_wav(ctx: *const KtCtx, n_samples: *mut i64) -> *const f32 {
+    // SAFETY: by the header's contract. Borrows only the audio, since this may run inside a batch callback.
+    let audio = if ctx.is_null() { None } else { Some(unsafe { &(*ctx).audio }) };
+    // SAFETY: by the header's contract.
+    unsafe { export(audio.map(|audio| &*audio.samples), n_samples) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_durations(ctx: *const KtCtx, n_tokens: *mut c_int) -> *const i32 {
+    // SAFETY: as in `kt_wav`.
+    let audio = if ctx.is_null() { None } else { Some(unsafe { &(*ctx).audio }) };
+    // SAFETY: by the header's contract.
+    unsafe { export(audio.map(|audio| &*audio.durations), n_tokens) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_postprocess(
+    wav: *const f32,
+    n: i64,
+    durations: *const i32,
+    n_tokens: c_int,
+    keep_start: c_int,
+    out: *mut f32,
+) -> i64 {
+    let Some(n) = usize::try_from(n).ok().filter(|&n| n > 0) else { return 0 };
+    if wav.is_null() || out.is_null() || durations.is_null() || n_tokens <= 0 {
+        return 0;
+    }
+    guard(0, || {
+        // SAFETY: both have room for `n` samples by the header's contract; `copy` allows them to be the same.
+        let (samples, durations) = unsafe {
+            ptr::copy(wav, out, n);
+            (std::slice::from_raw_parts_mut(out, n), slice(durations, n_tokens)?)
+        };
+        let speech = audio::postprocess(samples, durations, keep_start != 0);
+        samples.copy_within(speech.clone(), 0);
+        Ok(speech.len() as i64)
+    })
+}
+
+// ---- voices ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_voices_load(ktv_path: *const c_char) -> *mut KtVoices {
+    guard(ptr::null_mut(), || {
+        // SAFETY: by the header's contract.
+        let voices = Voices::load(unsafe { path(ktv_path) }?)?;
+        let names = voices.names().map(c_string).collect();
+        Ok(into_handle(KtVoices { voices, names }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_voices_free(voices: *mut KtVoices) {
+    // SAFETY: by the header's contract.
+    unsafe { free(voices) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_voices_count(voices: *const KtVoices) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe { voices.as_ref() }.map_or(0, |voices| voices.names.len() as c_int)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_voices_name(voices: *const KtVoices, i: c_int) -> *const c_char {
+    guard(ptr::null(), || {
+        // SAFETY: by the header's contract.
+        let voices = unsafe { voices.as_ref() }.ok_or_else(null)?;
+        let name = usize::try_from(i).ok().and_then(|i| voices.names.get(i));
+        Ok(name.ok_or_else(|| Error::new("voice index out of range"))?.as_ptr())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_voices_style(
+    voices: *const KtVoices,
+    name: *const c_char,
+    n_tokens: c_int,
+    out: *mut f32,
+) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (voices, name) = unsafe { (voices.as_ref().ok_or_else(null)?, text(name)?) };
+        check!(!out.is_null(), "null argument");
+        let tokens = usize::try_from(n_tokens).unwrap_or(0);
+        let style = voices.voices.style(&name.to_string_lossy(), tokens)?;
+        // SAFETY: not null, and room for STYLE_LEN floats by the header's contract.
+        unsafe { out.cast::<[f32; STYLE_LEN]>().write(*style) };
+        Ok(0)
+    })
+}
+
+// ---- English front end ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_load(ktf_path: *const c_char) -> *mut KtFrontend {
+    guard(ptr::null_mut(), || {
+        // SAFETY: by the header's contract.
+        let frontend = Frontend::load(unsafe { path(ktf_path) }?)?;
+        Ok(into_handle(KtFrontend { frontend, text: CString::default(), phonemes: Vec::new(), tokens: Vec::new() }))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_free(frontend: *mut KtFrontend) {
+    // SAFETY: by the header's contract.
+    unsafe { free(frontend) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_run(frontend: *mut KtFrontend, utf8_text: *const c_char) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (frontend, input) = unsafe { (frontend.as_mut().ok_or_else(null)?, text(utf8_text)?) };
+        frontend.text = CString::default();
+        frontend.phonemes.clear();
+        frontend.tokens.clear();
+        let FeResult { text, chunks, tokens, .. } = frontend.frontend.run(input.to_bytes())?;
+        frontend.text = c_string(&text);
+        frontend.phonemes = chunks.iter().map(|chunk| c_string(chunk)).collect();
+        frontend.tokens = tokens;
+        Ok(frontend.tokens.len() as c_int)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_tokens(
+    frontend: *const KtFrontend,
+    chunk: c_int,
+    n_tokens: *mut c_int,
+) -> *const i32 {
+    // SAFETY: by the header's contract.
+    let frontend = unsafe { frontend.as_ref() };
+    let tokens = frontend.and_then(|frontend| frontend.tokens.get(usize::try_from(chunk).ok()?));
+    // SAFETY: by the header's contract.
+    unsafe { export(tokens.map(Vec::as_slice), n_tokens) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_phonemes(frontend: *const KtFrontend, chunk: c_int) -> *const c_char {
+    // SAFETY: by the header's contract.
+    let frontend = unsafe { frontend.as_ref() };
+    let phonemes = frontend.and_then(|frontend| frontend.phonemes.get(usize::try_from(chunk).ok()?));
+    phonemes.map_or(ptr::null(), |phonemes| phonemes.as_ptr())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_frontend_text(frontend: *const KtFrontend) -> *const c_char {
+    // SAFETY: by the header's contract.
+    unsafe { frontend.as_ref() }.map_or(ptr::null(), |frontend| frontend.text.as_ptr())
+}
+
+// ---- test hooks ----
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let ctx = unsafe { enter(ctx) }?;
+        let n = usize::try_from(n).ok().filter(|&n| n > 0).ok_or_else(|| Error::new("bad noise length"))?;
+        check!(!noise.is_null(), "null argument");
+        // SAFETY: `n` values long by the header's contract.
+        ctx.synthesizer.set_test_noise(unsafe { std::slice::from_raw_parts(noise, n) }.to_vec());
+        Ok(0)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_set_dump(ctx: *mut KtCtx, callback: Option<DumpCallback>, user: *mut c_void) -> c_int {
+    /// The caller's pointer, which it gets back on the thread that calls `kt_synthesize`.
+    struct User(*mut c_void);
+    // SAFETY: only passed back to the caller, never used here.
+    unsafe impl Send for User {}
+
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let ctx = unsafe { enter(ctx) }?;
+        let user = User(user);
+        ctx.synthesizer.set_observer(callback.map(|callback| -> crate::model::Observer {
+            Box::new(move |stage, values, shape| {
+                let user = &user;
+                let (stage, shape) = (c_string(stage), shape.iter().map(|&n| n as i64).collect::<Vec<_>>());
+                // SAFETY: the callback is the caller's; everything passed lives until it returns.
+                unsafe { callback(user.0, stage.as_ptr(), values.as_ptr(), shape.len() as c_int, shape.as_ptr()) }
+            })
+        }));
+        Ok(0)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn last_error() -> String {
+        // SAFETY: always a valid C string.
+        unsafe { CStr::from_ptr(kt_last_error()) }.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn null_handles_and_bad_arguments_are_errors() {
+        // SAFETY: null is allowed everywhere.
+        unsafe {
+            assert!(kt_model_load(ptr::null()).is_null());
+            assert!(last_error().contains("null"));
+            assert!(kt_model_load(c"/no/such/file".as_ptr()).is_null());
+            assert!(last_error().contains("/no/such/file"));
+            assert_eq!(kt_synthesize(ptr::null_mut(), ptr::null(), 0, ptr::null(), 1.0), -1);
+            assert!(kt_wav(ptr::null(), ptr::null_mut()).is_null());
+            assert_eq!(kt_voices_count(ptr::null()), 0);
+            kt_model_free(ptr::null_mut());
+        }
+    }
+
+    #[test]
+    fn a_panic_becomes_an_error() {
+        assert_eq!(guard(-1, || panic!("broken invariant")), -1);
+        assert_eq!(last_error(), "kitten: internal error: broken invariant");
+    }
+
+    #[test]
+    fn a_callback_can_read_audio_but_not_reenter() {
+        unsafe extern "C" fn on_audio(ctx: *mut c_void, _chunk: c_int) -> c_int {
+            let ctx = ctx.cast::<KtCtx>();
+            let mut samples = 0i64;
+            // SAFETY: the context is alive; these calls are what is being tested.
+            unsafe {
+                assert!(!kt_wav(ctx, &mut samples).is_null() && samples > 0);
+                assert_eq!(kt_ctx_get_precision(ctx), -1);
+                assert_eq!(kt_synthesize(ctx, ptr::null(), 0, ptr::null(), 1.0), -1);
+                // The refused call must not have cleared the audio.
+                assert!(!kt_wav(ctx, &mut samples).is_null());
+            }
+            1
+        }
+        let models = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models");
+        let Ok(model) = Model::load(format!("{models}/pico.ktw")) else { return };
+        let voices = Voices::load(format!("{models}/pico_en.ktv")).unwrap();
+        let tokens = [0, 50, 83, 54, 156, 31, 4, 10, 0];
+        let style = voices.style(voices.names().next().unwrap(), tokens.len()).unwrap();
+        let model = into_handle(KtModel(Arc::new(model)));
+        // SAFETY: all handles are alive and all arrays have the lengths given.
+        unsafe {
+            let ctx = kt_ctx_new(model, 2);
+            let (tokens, count, style) = (tokens.as_ptr(), tokens.len() as c_int, style.as_ptr());
+            assert_eq!(kt_synthesize_batch(ctx, 1, &tokens, &count, &style, 1.0, Some(on_audio), ctx.cast()), 1);
+            assert_eq!(kt_ctx_get_precision(ctx), 0, "usable again after the batch");
+            kt_ctx_free(ctx);
+            kt_model_free(model);
+        }
+    }
+}

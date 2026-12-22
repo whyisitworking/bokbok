@@ -1,0 +1,32 @@
+# Build output
+/engine/build/
+/engine/gpu/vk_conv_bench
+target/
+
+# Weights and data files. Fetched from the Hub at the revisions in
+# phase0/models/revisions.json, or converted from them by engine/tools/convert*.py.
+/phase0/models/*
+!/phase0/models/revisions.json
+/engine/models/
+
+# Reference outputs, about 470 MB. Rebuilt by phase0/scripts/make_goldens.py and
+# engine/tools/make_fe_goldens.py; the manifests that describe them are kept.
+/phase0/goldens/**/*.npz
+/engine/tests/fe/goldens.jsonl
+
+# What the engines wrote when they were run
+/engine/out/
+
+# Downloaded packages (ONNX Runtime for Android)
+/third_party_dl/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Tools and OS
+.omc/
+.claude/settings.local.json
+.DS_Store

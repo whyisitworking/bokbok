@@ -1,0 +1,1992 @@
+{
+ "family": "mini",
+ "model": {
+  "repo": "KittenML/kitten-tts-2-mini",
+  "revision": "8e89ae2a718ee4bb893c67d67657e520e6112faf",
+  "files": [
+   "kitten_tts_2_mini.onnx",
+   "kitten_tts_2_mini.safetensors",
+   "kitten_tts_2_mini_int4.onnx",
+   "vocab.json",
+   "voices_en.npz"
+  ]
+ },
+ "versions": {
+  "python": "3.11.15",
+  "torch": "2.16.0",
+  "transformers": "5.27.1",
+  "misaki": "0.9.4",
+  "onnxruntime": "1.32.0",
+  "numpy": "2.4.6",
+  "machine": "arm64",
+  "system": "Darwin",
+  "upstream": "KittenML/KittenTTS@7dbd28f"
+ },
+ "stages": {
+  "tokens": "int64 [T]            [0] + vocab ids + [10, 0]",
+  "style": "f32   [1,256]        voice pack row min(T-1, 509); [:, :128] decoder, [:, 128:] prosody",
+  "t_en": "f32   [1,H,T]        text_encoder (CNN + BiLSTM)",
+  "bert": "f32   [1,T,Hb]       ALBERT last hidden state",
+  "d_en": "f32   [1,H,T]        bert_encoder(bert), transposed",
+  "d": "f32   [1,T,H+128]    predictor.text_encoder (DurationEncoder, style concatenated)",
+  "dur_lstm": "f32   [1,T,H]        predictor.lstm output",
+  "dur_logits": "f32   [1,T,50]       predictor.duration_proj",
+  "dur_raw": "f32   [T]            sum(sigmoid(dur_logits)) / speed, before rounding",
+  "durations": "int64 [T]            max(1, round(dur_raw))",
+  "en": "f32   [1,H+128,F]    d^T @ alignment",
+  "asr": "f32   [1,H,F]        t_en @ alignment",
+  "shared_lstm": "f32   [1,F,H]        predictor.shared output",
+  "F0": "f32   [1,2F]         predicted F0 (Hz), 80 Hz frames",
+  "N": "f32   [1,2F]         predicted energy",
+  "dec_encode": "f32   [1,C,F]        decoder.encode",
+  "dec_decode": "f32   [1,C,2F]       output of the last decoder.decode block (upsampled)",
+  "har_source": "f32   [1,S,1]        m_source sine_merge (tanh(Linear(9 harmonics)))",
+  "har": "f32   [1,22,S/5+1]   STFT magnitude(11) + phase(11) of har_source",
+  "gen_up0": "f32   [1,C/2,20F]    generator stage 0 output (after resblock average)",
+  "gen_up1": "f32   [1,C/4,120F+1] generator stage 1 output",
+  "conv_post": "f32   [1,22,120F+1]  conv_post output (11 log-magnitude + 11 phase pre-sin)",
+  "wav": "f32   [S]            raw model waveform (what the ONNX graph returns)",
+  "audio": "f32   [n]            after host post-processing of this chunk (clip, trim, 5 ms fades)"
+ },
+ "cases": {
+  "hello": {
+   "text": "Hello there.",
+   "voice": "Eleanor",
+   "speed": 1.0,
+   "seed": 1,
+   "full": true,
+   "voice_key": "eleanor",
+   "normalised": "Hello there.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "həlˈO ðˈɛɹ.",
+     "n_tokens": 14,
+     "frames": 54,
+     "samples": 32400,
+     "style_row": 13
+    }
+   ],
+   "audio_samples": 32400,
+   "keys": {
+    "audio": [
+     [
+      32400
+     ],
+     "float32"
+    ],
+    "c0.t_en": [
+     [
+      1,
+      512,
+      14
+     ],
+     "float32"
+    ],
+    "c0.bert": [
+     [
+      1,
+      14,
+      768
+     ],
+     "float32"
+    ],
+    "c0.d_en": [
+     [
+      1,
+      512,
+      14
+     ],
+     "float32"
+    ],
+    "c0.d": [
+     [
+      1,
+      14,
+      640
+     ],
+     "float32"
+    ],
+    "c0.dur_lstm": [
+     [
+      1,
+      14,
+      512
+     ],
+     "float32"
+    ],
+    "c0.dur_logits": [
+     [
+      1,
+      14,
+      50
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      14
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      14
+     ],
+     "int64"
+    ],
+    "c0.en": [
+     [
+      1,
+      640,
+      54
+     ],
+     "float32"
+    ],
+    "c0.shared_lstm": [
+     [
+      1,
+      54,
+      512
+     ],
+     "float32"
+    ],
+    "c0.F0": [
+     [
+      1,
+      108
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      108
+     ],
+     "float32"
+    ],
+    "c0.asr": [
+     [
+      1,
+      512,
+      54
+     ],
+     "float32"
+    ],
+    "c0.dec_encode": [
+     [
+      1,
+      1024,
+      54
+     ],
+     "float32"
+    ],
+    "c0.dec_decode": [
+     [
+      1,
+      512,
+      108
+     ],
+     "float32"
+    ],
+    "c0.har_source": [
+     [
+      1,
+      32400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.har": [
+     [
+      1,
+      22,
+      6481
+     ],
+     "float32"
+    ],
+    "c0.gen_up0": [
+     [
+      1,
+      256,
+      1080
+     ],
+     "float32"
+    ],
+    "c0.gen_up1": [
+     [
+      1,
+      128,
+      6481
+     ],
+     "float32"
+    ],
+    "c0.conv_post": [
+     [
+      1,
+      22,
+      6481
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      32400
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      32400,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      32400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      14
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      32400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      32400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      14
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      32400
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      14
+     ],
+     "int64"
+    ]
+   }
+  },
+  "names": {
+   "text": "Kevin and Diego met Søren Klein at the café.",
+   "voice": "Otis",
+   "speed": 1.0,
+   "seed": 2,
+   "full": true,
+   "voice_key": "otis",
+   "normalised": "Kevin and Diego met Søren Klein at the café.",
+   "fallback": [
+    [
+     "café",
+     "kəfˈA",
+     "CMUdict"
+    ],
+    [
+     "Klein",
+     "klˈIn",
+     "CMUdict"
+    ],
+    [
+     "Søren",
+     "sˈɔɹən",
+     "BART"
+    ],
+    [
+     "Diego",
+     "diˈAɡO",
+     "CMUdict"
+    ],
+    [
+     "Kevin",
+     "kˈɛvən",
+     "CMUdict"
+    ]
+   ],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "kˈɛvən ænd diˈAɡO mˈɛt sˈɔɹən klˈIn æt ðə kəfˈA.",
+     "n_tokens": 51,
+     "frames": 142,
+     "samples": 85200,
+     "style_row": 50
+    }
+   ],
+   "audio_samples": 82800,
+   "keys": {
+    "audio": [
+     [
+      82800
+     ],
+     "float32"
+    ],
+    "c0.t_en": [
+     [
+      1,
+      512,
+      51
+     ],
+     "float32"
+    ],
+    "c0.bert": [
+     [
+      1,
+      51,
+      768
+     ],
+     "float32"
+    ],
+    "c0.d_en": [
+     [
+      1,
+      512,
+      51
+     ],
+     "float32"
+    ],
+    "c0.d": [
+     [
+      1,
+      51,
+      640
+     ],
+     "float32"
+    ],
+    "c0.dur_lstm": [
+     [
+      1,
+      51,
+      512
+     ],
+     "float32"
+    ],
+    "c0.dur_logits": [
+     [
+      1,
+      51,
+      50
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      51
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      51
+     ],
+     "int64"
+    ],
+    "c0.en": [
+     [
+      1,
+      640,
+      142
+     ],
+     "float32"
+    ],
+    "c0.shared_lstm": [
+     [
+      1,
+      142,
+      512
+     ],
+     "float32"
+    ],
+    "c0.F0": [
+     [
+      1,
+      284
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      284
+     ],
+     "float32"
+    ],
+    "c0.asr": [
+     [
+      1,
+      512,
+      142
+     ],
+     "float32"
+    ],
+    "c0.dec_encode": [
+     [
+      1,
+      1024,
+      142
+     ],
+     "float32"
+    ],
+    "c0.dec_decode": [
+     [
+      1,
+      512,
+      284
+     ],
+     "float32"
+    ],
+    "c0.har_source": [
+     [
+      1,
+      85200,
+      1
+     ],
+     "float32"
+    ],
+    "c0.har": [
+     [
+      1,
+      22,
+      17041
+     ],
+     "float32"
+    ],
+    "c0.gen_up0": [
+     [
+      1,
+      256,
+      2840
+     ],
+     "float32"
+    ],
+    "c0.gen_up1": [
+     [
+      1,
+      128,
+      17041
+     ],
+     "float32"
+    ],
+    "c0.conv_post": [
+     [
+      1,
+      22,
+      17041
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      85200
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      85200,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      85200,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      51
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      82800
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      85800
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      51
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      85800
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      51
+     ],
+     "int64"
+    ]
+   }
+  },
+  "numbers": {
+   "text": "On Dec. 22nd, 2026 at 3:45 pm, the price rose 12.5% to $1,299.99.",
+   "voice": "Grace",
+   "speed": 1.0,
+   "seed": 3,
+   "full": true,
+   "voice_key": "grace",
+   "normalised": "On December twenty-second, twenty twenty-six at three forty-five PM, the price rose twelve point five percent to one thousand, two hundred and ninety-nine dollars and ninety-nine cents.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "ˌɔn disˈɛmbəɹ twˌɛntisˈɛkənd, twˈɛnti twˈɛntisˌɪks æt θɹˈi fˌɔɹTifˈIv pˌiˈɛm, ðə pɹˈIs ɹˈOz twˈɛlv pˈYnt fˈIv pəɹsˈɛnt tə wˈʌn θˈWzᵊnd, tˈu hˈʌndɹəd ænd nˈIndinˌIn dˈɑləɹz ænd nˈIndinˌIn sˈɛnts.",
+     "n_tokens": 197,
+     "frames": 426,
+     "samples": 255600,
+     "style_row": 196
+    }
+   ],
+   "audio_samples": 251400,
+   "keys": {
+    "audio": [
+     [
+      251400
+     ],
+     "float32"
+    ],
+    "c0.t_en": [
+     [
+      1,
+      512,
+      197
+     ],
+     "float32"
+    ],
+    "c0.bert": [
+     [
+      1,
+      197,
+      768
+     ],
+     "float32"
+    ],
+    "c0.d_en": [
+     [
+      1,
+      512,
+      197
+     ],
+     "float32"
+    ],
+    "c0.d": [
+     [
+      1,
+      197,
+      640
+     ],
+     "float32"
+    ],
+    "c0.dur_lstm": [
+     [
+      1,
+      197,
+      512
+     ],
+     "float32"
+    ],
+    "c0.dur_logits": [
+     [
+      1,
+      197,
+      50
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      197
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      197
+     ],
+     "int64"
+    ],
+    "c0.en": [
+     [
+      1,
+      640,
+      426
+     ],
+     "float32"
+    ],
+    "c0.shared_lstm": [
+     [
+      1,
+      426,
+      512
+     ],
+     "float32"
+    ],
+    "c0.F0": [
+     [
+      1,
+      852
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      852
+     ],
+     "float32"
+    ],
+    "c0.asr": [
+     [
+      1,
+      512,
+      426
+     ],
+     "float32"
+    ],
+    "c0.dec_encode": [
+     [
+      1,
+      1024,
+      426
+     ],
+     "float32"
+    ],
+    "c0.dec_decode": [
+     [
+      1,
+      512,
+      852
+     ],
+     "float32"
+    ],
+    "c0.har_source": [
+     [
+      1,
+      255600,
+      1
+     ],
+     "float32"
+    ],
+    "c0.har": [
+     [
+      1,
+      22,
+      51121
+     ],
+     "float32"
+    ],
+    "c0.gen_up0": [
+     [
+      1,
+      256,
+      8520
+     ],
+     "float32"
+    ],
+    "c0.gen_up1": [
+     [
+      1,
+      128,
+      51121
+     ],
+     "float32"
+    ],
+    "c0.conv_post": [
+     [
+      1,
+      22,
+      51121
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      255600
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      255600,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      255600,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      197
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      251400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      256800
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      197
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      258600
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      197
+     ],
+     "int64"
+    ]
+   }
+  },
+  "question": {
+   "text": "Wait, are you sure that's the right address?",
+   "voice": "Max",
+   "speed": 1.0,
+   "seed": 4,
+   "full": false,
+   "voice_key": "max",
+   "normalised": "Wait, are you sure that's the right address?",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "wˈAt, ɑɹ ju ʃˈʊɹ ðˈæts ðə ɹˈIt ədɹˈɛs?",
+     "n_tokens": 41,
+     "frames": 135,
+     "samples": 81000,
+     "style_row": 40
+    }
+   ],
+   "audio_samples": 80400,
+   "keys": {
+    "audio": [
+     [
+      80400
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      41
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      41
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      270
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      270
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      81000
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      81000,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      81000,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      41
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      80400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      81000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      41
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      80400
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      41
+     ],
+     "int64"
+    ]
+   }
+  },
+  "oov": {
+   "text": "The zorblax quantifier flimbled across Xyloquent's pipeline.",
+   "voice": "Iris",
+   "speed": 1.0,
+   "seed": 5,
+   "full": false,
+   "voice_key": "iris",
+   "normalised": "The zorblax quantifier flimbled across Xyloquent's pipeline.",
+   "fallback": [
+    [
+     "Xyloquent's",
+     "zˈIləkwənts",
+     "BART"
+    ],
+    [
+     "flimbled",
+     "flˈɪmbᵊld",
+     "BART"
+    ],
+    [
+     "zorblax",
+     "zˈɔɹblæks",
+     "BART"
+    ]
+   ],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "ðə zˈɔɹblæks kwˈɑntəfˌIəɹ flˈɪmbᵊld əkɹˈɔs zˈIləkwənts pˈIplˌIn.",
+     "n_tokens": 67,
+     "frames": 172,
+     "samples": 103200,
+     "style_row": 66
+    }
+   ],
+   "audio_samples": 98400,
+   "keys": {
+    "audio": [
+     [
+      98400
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      67
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      67
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      344
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      344
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      103200
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      103200,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      103200,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      67
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      98400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      103200
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      67
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      103200
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      67
+     ],
+     "int64"
+    ]
+   }
+  },
+  "abbrev": {
+   "text": "Dr. Smith lives at 221B Baker St., near the U.K. Parliament.",
+   "voice": "Vincent",
+   "speed": 1.0,
+   "seed": 6,
+   "full": false,
+   "voice_key": "vincent",
+   "normalised": "Doctor Smith lives at two hundred and twenty-one billion Baker Street, near the U. K. Parliament.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "dˈɑktəɹ smˈɪθ lˈɪvz æt tˈu hˈʌndɹəd ænd twˌɛntiwˈʌn bˈɪljən bˈAkəɹ stɹˈit, nˌɪɹ ðə jˈu kˈA pˈɑɹləmᵊnt.",
+     "n_tokens": 105,
+     "frames": 239,
+     "samples": 143400,
+     "style_row": 104
+    }
+   ],
+   "audio_samples": 141000,
+   "keys": {
+    "audio": [
+     [
+      141000
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      105
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      105
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      478
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      478
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      143400
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      143400,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      143400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      105
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      141000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      143400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      105
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      145200
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      105
+     ],
+     "int64"
+    ]
+   }
+  },
+  "fast": {
+   "text": "Speaking a little faster changes every single duration.",
+   "voice": "Martha",
+   "speed": 1.25,
+   "seed": 7,
+   "full": false,
+   "voice_key": "martha",
+   "normalised": "Speaking a little faster changes every single duration.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "spˈikɪŋ ɐ lˈɪTᵊl fˈæstəɹ ʧˈAnʤᵻz ˈɛvəɹi sˈɪŋɡᵊl dʊɹˈAʃən.",
+     "n_tokens": 60,
+     "frames": 119,
+     "samples": 71400,
+     "style_row": 59
+    }
+   ],
+   "audio_samples": 69000,
+   "keys": {
+    "audio": [
+     [
+      69000
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      60
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      60
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      238
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      238
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      71400
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      71400,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      71400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      60
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      69000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      71400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      60
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      71400
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      60
+     ],
+     "int64"
+    ]
+   }
+  },
+  "slow": {
+   "text": "Speaking slowly stretches the frames.",
+   "voice": "Danny",
+   "speed": 0.8,
+   "seed": 8,
+   "full": false,
+   "voice_key": "danny",
+   "normalised": "Speaking slowly stretches the frames.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "spˈikɪŋ slˈOli stɹˈɛʧᵻz ðə fɹˈAmz.",
+     "n_tokens": 37,
+     "frames": 136,
+     "samples": 81600,
+     "style_row": 36
+    }
+   ],
+   "audio_samples": 81000,
+   "keys": {
+    "audio": [
+     [
+      81000
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      37
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      37
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      272
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      272
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      81600
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      81600,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      81600,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      37
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      81000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      81600
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      37
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      82200
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      37
+     ],
+     "int64"
+    ]
+   }
+  },
+  "punct": {
+   "text": "Well... (honestly) — I don't know; maybe? Yes!",
+   "voice": "Serena",
+   "speed": 1.0,
+   "seed": 9,
+   "full": false,
+   "voice_key": "serena",
+   "normalised": "Well... (honestly) - I don't know; maybe? Yes!",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "wˈɛl... (ˈɑnəstli) — ˌI dˈOnt nˈO; mˈAbi? jˈɛs!",
+     "n_tokens": 50,
+     "frames": 119,
+     "samples": 71400,
+     "style_row": 49
+    }
+   ],
+   "audio_samples": 69600,
+   "keys": {
+    "audio": [
+     [
+      69600
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      50
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      50
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      238
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      238
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      71400
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      71400,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      71400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      50
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      69600
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      71400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      50
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      72000
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      50
+     ],
+     "int64"
+    ]
+   }
+  },
+  "one_word": {
+   "text": "Okay.",
+   "voice": "Edith",
+   "speed": 1.0,
+   "seed": 10,
+   "full": false,
+   "voice_key": "edith",
+   "normalised": "Okay.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "ˌOkˈA.",
+     "n_tokens": 9,
+     "frames": 45,
+     "samples": 27000,
+     "style_row": 8
+    }
+   ],
+   "audio_samples": 27000,
+   "keys": {
+    "audio": [
+     [
+      27000
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      9
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      9
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      90
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      90
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      27000
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      27000,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      27000,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      9
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      27000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      27000
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      9
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      27000
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      9
+     ],
+     "int64"
+    ]
+   }
+  },
+  "long_chunked": {
+   "text": "The quick brown fox jumps over the lazy dog, and then it runs into the forest where the trees are tall and the light is dim. Nobody knows exactly where it goes after that, but people in the village like to tell stories about it. Some say it guards a hidden spring; others say it simply sleeps in a hollow log until morning. Either way, the children leave small gifts at the edge of the woods every autumn, hoping the fox will notice. It never does, of course, but the tradition continues year after year, and nobody seems to mind at all.",
+   "voice": "Eleanor",
+   "speed": 1.0,
+   "seed": 11,
+   "full": false,
+   "voice_key": "eleanor",
+   "normalised": "The quick brown fox jumps over the lazy dog, and then it runs into the forest where the trees are tall and the light is dim. Nobody knows exactly where it goes after that, but people in the village like to tell stories about it. Some say it guards a hidden spring; others say it simply sleeps in a hollow log until morning. Either way, the children leave small gifts at the edge of the woods every autumn, hoping the fox will notice. It never does, of course, but the tradition continues year after year, and nobody seems to mind at all.",
+   "fallback": [],
+   "skipped": [],
+   "dropped": [],
+   "chunks": [
+    {
+     "phonemes": "ðə kwˈɪk bɹˈWn fˈɑks ʤˈʌmps ˈOvəɹ ðə lˈAzi dˈɔɡ, ænd ðˈɛn ɪt ɹˈʌnz ˈɪntu ðə fˈɔɹəst wˌɛɹ ðə tɹˈiz ɑɹ tˈɔl ænd ðə lˈIt ɪz dˈɪm. nˈObˌɑdi nˈOz ɪɡzˈæktli wˌɛɹ ɪt ɡˈOz ˈæftəɹ ðˈæt, bˌʌt pˈipᵊl ɪn ðə vˈɪlɪʤ lˈIk tə tˈɛl stˈɔɹiz əbˈWt ɪt. sˌʌm sˈA ɪt ɡˈɑɹdz ɐ hˈɪdᵊn spɹˈɪŋ; ˈʌðəɹz sˈA ɪt sˈɪmpli slˈips ɪn ɐ hˈɑlO lˈɔɡ ˌʌntˈɪl mˈɔɹnɪŋ.",
+     "n_tokens": 333,
+     "frames": 714,
+     "samples": 428400,
+     "style_row": 332
+    },
+    {
+     "phonemes": "ˈiðəɹ wˈA, ðə ʧˈɪldɹᵊn lˈiv smˈɔl ɡˈɪfts æt ði ˈɛʤ ʌv ðə wˈʊdz ˈɛvəɹi ˈɔTəm, hˈOpɪŋ ðə fˈɑks wɪl nˈOTəs. ˌɪt nˈɛvəɹ dˈʌz, ʌv kˈɔɹs, bˌʌt ðə tɹədˈɪʃən kəntˈɪnjuz jˈɪɹ ˈæftəɹ jˈɪɹ, ænd nˈObˌɑdi sˈimz tə mˈInd æt ˈɔl.",
+     "n_tokens": 217,
+     "frames": 504,
+     "samples": 302400,
+     "style_row": 216
+    }
+   ],
+   "audio_samples": 709800,
+   "keys": {
+    "audio": [
+     [
+      709800
+     ],
+     "float32"
+    ],
+    "c0.dur_raw": [
+     [
+      333
+     ],
+     "float32"
+    ],
+    "c0.durations": [
+     [
+      333
+     ],
+     "int64"
+    ],
+    "c0.F0": [
+     [
+      1,
+      1428
+     ],
+     "float32"
+    ],
+    "c0.N": [
+     [
+      1,
+      1428
+     ],
+     "float32"
+    ],
+    "c0.wav": [
+     [
+      428400
+     ],
+     "float32"
+    ],
+    "c0.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.sine": [
+     [
+      1,
+      428400,
+      9
+     ],
+     "float32"
+    ],
+    "c0.noise.source": [
+     [
+      1,
+      428400,
+      1
+     ],
+     "float32"
+    ],
+    "c0.tokens": [
+     [
+      333
+     ],
+     "int64"
+    ],
+    "c0.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c0.audio": [
+     [
+      422400
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.wav": [
+     [
+      427800
+     ],
+     "float32"
+    ],
+    "c0.ort_int8.durations": [
+     [
+      333
+     ],
+     "int64"
+    ],
+    "c0.ort_int4.wav": [
+     [
+      428400
+     ],
+     "float32"
+    ],
+    "c0.ort_int4.durations": [
+     [
+      333
+     ],
+     "int64"
+    ],
+    "c1.dur_raw": [
+     [
+      217
+     ],
+     "float32"
+    ],
+    "c1.durations": [
+     [
+      217
+     ],
+     "int64"
+    ],
+    "c1.F0": [
+     [
+      1,
+      1008
+     ],
+     "float32"
+    ],
+    "c1.N": [
+     [
+      1,
+      1008
+     ],
+     "float32"
+    ],
+    "c1.wav": [
+     [
+      302400
+     ],
+     "float32"
+    ],
+    "c1.noise.rand_ini": [
+     [
+      1,
+      9
+     ],
+     "float32"
+    ],
+    "c1.noise.sine": [
+     [
+      1,
+      302400,
+      9
+     ],
+     "float32"
+    ],
+    "c1.noise.source": [
+     [
+      1,
+      302400,
+      1
+     ],
+     "float32"
+    ],
+    "c1.tokens": [
+     [
+      217
+     ],
+     "int64"
+    ],
+    "c1.style": [
+     [
+      1,
+      256
+     ],
+     "float32"
+    ],
+    "c1.audio": [
+     [
+      283800
+     ],
+     "float32"
+    ],
+    "c1.ort_int8.wav": [
+     [
+      302400
+     ],
+     "float32"
+    ],
+    "c1.ort_int8.durations": [
+     [
+      217
+     ],
+     "int64"
+    ],
+    "c1.ort_int4.wav": [
+     [
+      304800
+     ],
+     "float32"
+    ],
+    "c1.ort_int4.durations": [
+     [
+      217
+     ],
+     "int64"
+    ]
+   }
+  }
+ }
+}

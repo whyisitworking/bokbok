@@ -1,0 +1,32 @@
+#version 450
+// Dilated 1-D conv, fp32: y[co][t] = b[co] + sum_{ci,k} w[co][ci][k] * x[ci][t + k*dil - pad]
+// One workgroup = 8 output channels x 256 time steps (64 threads x 4); weights for the 8 channels in shared memory.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer X { float x[]; };
+layout(std430, binding = 1) readonly buffer W { float w[]; };
+layout(std430, binding = 2) writeonly buffer Y { float y[]; };
+layout(push_constant) uniform P { int Cin, Cout, K, dil, pad, L, ldx, padx; } p;
+shared float ws[8 * 96 * 11];
+void main() {
+  int cb = int(gl_WorkGroupID.y) * 8;
+  int nw = 8 * p.Cin * p.K;
+  for (int i = int(gl_LocalInvocationID.x); i < nw; i += 64) ws[i] = w[cb * p.Cin * p.K + i];
+  barrier();
+  int t0 = int(gl_GlobalInvocationID.x) * 4;
+  float acc[32];
+  for (int i = 0; i < 32; ++i) acc[i] = 0.0;
+  for (int ci = 0; ci < p.Cin; ++ci) {
+    for (int k = 0; k < p.K; ++k) {
+      int base = ci * p.ldx + p.padx + t0 + k * p.dil - p.pad;
+      float x0 = x[base], x1 = x[base + 1], x2 = x[base + 2], x3 = x[base + 3];
+      for (int r = 0; r < 8; ++r) {
+        float wv = ws[(r * p.Cin + ci) * p.K + k];
+        acc[r * 4 + 0] += wv * x0; acc[r * 4 + 1] += wv * x1;
+        acc[r * 4 + 2] += wv * x2; acc[r * 4 + 3] += wv * x3;
+      }
+    }
+  }
+  for (int r = 0; r < 8; ++r)
+    for (int j = 0; j < 4; ++j)
+      if (t0 + j < p.L) y[(cb + r) * p.L + t0 + j] = acc[r * 4 + j];
+}

@@ -1,0 +1,252 @@
+//! misaki's `G2P`: from text to one phoneme string.
+//!
+//! A word is looked up as a whole first, then in ever smaller pieces if it has several [parts](super::word::Part).
+//! Words are handled from the last to the first, because the sound of "the" and "to" depends on what follows.
+use super::fallback::{Fallback, FallbackWord};
+use super::lexicon::{is_infinitive_to, Lexicon};
+use super::phonology::{is_consonant, is_pause, is_vowel, respell_taps, Emphasis, PRIMARY};
+use super::split::Splitter;
+use super::word::{written, Context, Part};
+use crate::error::Result;
+use crate::fe::unicode;
+use crate::weights::Weights;
+use std::collections::BTreeSet;
+
+/// Characters that may be silent inside a word.
+fn is_joiner(c: char) -> bool {
+    "',-._‘’/".contains(c)
+}
+
+/// The result of [`G2p::pronounce`].
+#[derive(Clone, Debug, Default)]
+pub struct Pronunciation {
+    /// The phonemes of the whole text, with spaces and punctuation.
+    pub phonemes: String,
+    /// Words that were not in the lexicon, from the last to the first.
+    pub fallback: Vec<FallbackWord>,
+    /// Text that nothing could pronounce: characters, and whole words of nothing else.
+    pub skipped: Vec<String>,
+}
+
+/// The grapheme-to-phoneme converter.
+pub struct G2p {
+    splitter: Splitter,
+    lexicon: Lexicon,
+    fallback: Fallback,
+}
+
+impl G2p {
+    /// Loads everything from the front end's data file.
+    pub fn load(weights: &Weights) -> Result<Self> {
+        Ok(G2p {
+            splitter: Splitter::load(weights)?,
+            lexicon: Lexicon::load(weights)?,
+            fallback: Fallback::load(weights)?,
+        })
+    }
+
+    /// Pronounces `text`.
+    pub fn pronounce(&mut self, text: &[char]) -> Pronunciation {
+        let mut words = self.splitter.words(unicode::trim_start(text));
+        let mut speaker =
+            Speaker { lexicon: &self.lexicon, fallback: &mut self.fallback, result: Pronunciation::default() };
+        let mut context = Context::default();
+        for word in words.iter_mut().rev() {
+            context = match &mut word[..] {
+                [part] => speaker.say_word(part, context),
+                parts => speaker.say_parts(parts, context),
+            };
+        }
+        let mut result = speaker.result;
+        for word in &words {
+            result.phonemes += &respell_taps(&joined_phonemes(word));
+            if word.last().is_some_and(|part| part.space_after) {
+                result.phonemes.push(' ');
+            }
+        }
+        result
+    }
+}
+
+/// Pronounces the words of one text.
+struct Speaker<'g> {
+    lexicon: &'g Lexicon,
+    fallback: &'g mut Fallback,
+    /// What the fallback did so far.
+    result: Pronunciation,
+}
+
+impl Speaker<'_> {
+    fn say_word(&mut self, word: &mut Part, context: Context) -> Context {
+        if word.phonemes.is_none() {
+            word.phonemes = self.lexicon.pronounce(word, &context).or_else(|| self.ask_fallback(&word.text));
+        }
+        context_before(word, word.phonemes.as_deref(), context)
+    }
+
+    /// Pronounces a word of several parts: finds the longest run up to the end that the lexicon knows, then
+    /// goes on with what is left before it. If some part is unknown, the whole word goes to the fallback.
+    fn say_parts(&mut self, parts: &mut [Part], mut context: Context) -> Context {
+        let (mut start, mut end) = (0, parts.len());
+        while start < end {
+            let run = &mut parts[start..end];
+            let merged = if run.iter().any(Part::is_settled) { None } else { Part::merged(run) };
+            let known = merged.and_then(|merged| Some((self.lexicon.pronounce(&merged, &context)?, merged)));
+            if let Some((phonemes, merged)) = known {
+                context = context_before(&merged, Some(&phonemes), context);
+                say_together(run, Some(phonemes));
+                (start, end) = (0, start);
+            } else if start + 1 < end {
+                start += 1;
+            } else {
+                end -= 1;
+                start = 0;
+                let part = &mut parts[end];
+                if part.phonemes.is_some() {
+                    continue;
+                }
+                if !part.text.chars().all(is_joiner) {
+                    let phonemes = self.ask_fallback(&written(parts));
+                    say_together(parts, phonemes);
+                    return context;
+                }
+                part.phonemes = Some(String::new());
+            }
+        }
+        balance_stress(parts);
+        context
+    }
+
+    fn ask_fallback(&mut self, word: &str) -> Option<String> {
+        let answer = self.fallback.pronounce(word);
+        self.result.skipped.extend(answer.skipped);
+        let phonemes = answer.word.as_ref().map(|word| word.phonemes.clone());
+        self.result.fallback.extend(answer.word);
+        phonemes
+    }
+}
+
+/// Gives the phonemes of a run of parts to the first one; the others are silent.
+fn say_together(parts: &mut [Part], phonemes: Option<String>) {
+    if let Some((first, others)) = parts.split_first_mut() {
+        first.phonemes = phonemes;
+        others.iter_mut().for_each(|part| part.phonemes = Some(String::new()));
+    }
+}
+
+/// The context for the word before `word` (`token_context`).
+fn context_before(word: &Part, phonemes: Option<&str>, context: Context) -> Context {
+    let first_sound = phonemes.unwrap_or_default().chars().find_map(|c| {
+        if is_pause(c) {
+            Some(None)
+        } else if is_vowel(c) || is_consonant(c) {
+            Some(Some(is_vowel(c)))
+        } else {
+            None
+        }
+    });
+    Context {
+        vowel_follows: first_sound.unwrap_or(context.vowel_follows),
+        to_follows: is_infinitive_to(&word.text, word.tag),
+    }
+}
+
+/// Whether the parts of a word are heard as separate words: it has a space or a slash inside, or mixes
+/// letters, digits and other characters.
+fn is_spoken_apart(text: &str) -> bool {
+    if text.contains([' ', '/']) {
+        return true;
+    }
+    let kinds: BTreeSet<u8> = text
+        .chars()
+        .filter(|&c| !is_joiner(c))
+        .map(|c| match c {
+            _ if unicode::is_alpha(c) => 0,
+            '0'..='9' => 1,
+            _ => 2,
+        })
+        .collect();
+    kinds.len() > 1
+}
+
+/// `resolve_tokens`: settles silent parts, and keeps a compound from having too many primary stresses.
+fn balance_stress(parts: &mut [Part]) {
+    let is_apart = is_spoken_apart(&written(parts));
+    let last = parts.len().saturating_sub(1);
+    for (i, part) in parts.iter_mut().enumerate() {
+        if part.phonemes.is_some() {
+            part.space_before_phonemes = is_apart && i > 0;
+        } else if i == last && part.text.chars().all(is_pause) && part.text.chars().count() == 1 {
+            part.phonemes = Some(part.text.clone());
+        } else if part.text.chars().all(is_joiner) {
+            part.phonemes = Some(String::new());
+        }
+    }
+    if is_apart {
+        return;
+    }
+    // (has primary stress, weight, index) of the parts that are heard
+    let mut heard: Vec<(bool, usize, usize)> = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        if let Some(phonemes) = part.phonemes.as_deref().filter(|phonemes| !phonemes.is_empty()) {
+            heard.push((phonemes.contains(PRIMARY), stress_weight(phonemes), i));
+        }
+    }
+    // a single letter keeps its stress: "T-shirt"
+    if let [(.., first), (.., second)] = heard[..] {
+        if parts[first].text.chars().count() == 1 {
+            reduce_stress(&mut parts[second]);
+            return;
+        }
+    }
+    let stressed = heard.iter().filter(|part| part.0).count();
+    if heard.len() < 2 || stressed <= heard.len().div_ceil(2) {
+        return;
+    }
+    heard.sort_unstable();
+    heard.iter().take(heard.len() / 2).for_each(|&(.., i)| reduce_stress(&mut parts[i]));
+}
+
+fn reduce_stress(part: &mut Part) {
+    part.phonemes = part.phonemes.as_deref().map(|phonemes| Emphasis::Reduced.apply(phonemes));
+}
+
+/// How much there is to hear in a part; diphthongs and affricates count twice.
+fn stress_weight(phonemes: &str) -> usize {
+    phonemes.chars().map(|c| if "AIOQWYʤʧ".contains(c) { 2 } else { 1 }).sum()
+}
+
+/// The phonemes of all parts of a word.
+fn joined_phonemes(word: &[Part]) -> String {
+    let mut joined = String::new();
+    for part in word {
+        let phonemes = part.phonemes.as_deref().unwrap_or_default();
+        let ends_open = joined.chars().next_back().is_some_and(|c| !unicode::is_space(c));
+        if part.space_before_phonemes && ends_open && !phonemes.is_empty() {
+            joined.push(' ');
+        }
+        joined += phonemes;
+    }
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::word::Tag;
+    use super::*;
+
+    #[test]
+    fn mixed_words_are_spoken_apart() {
+        assert!(is_spoken_apart("and/or") && is_spoken_apart("B2B") && is_spoken_apart("C#"));
+        assert!(!is_spoken_apart("mother-in-law") && !is_spoken_apart("2-3"));
+    }
+
+    #[test]
+    fn context_skips_marks_and_stops_at_pauses() {
+        let word = Part::new("to".to_string(), Tag::TO, true);
+        let context = context_before(&word, Some("ˈæpəl"), Context::default());
+        assert_eq!((context.vowel_follows, context.to_follows), (Some(true), true));
+        assert_eq!(context_before(&word, Some(","), context).vowel_follows, None);
+        assert_eq!(context_before(&word, Some(""), context).vowel_follows, Some(true));
+    }
+}
