@@ -302,7 +302,7 @@ extension AllTests { @Suite struct SpeakTests {
         for _ in 0..<2 { await playing.enqueue(1.5) }
         try await playing.sleep(until: 1.7)
         playing.engine.stop()
-        try await playing.sleep(until: 2.4)
+        try await playing.sleep(until: 2.3)
         playing.notifyOfChange()
         await playing.player.finish()
         #expect(!playing.interrupted.isSet)

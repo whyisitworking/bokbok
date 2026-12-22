@@ -199,12 +199,14 @@ final class Player: AudioOutput, @unchecked Sendable {
     /// does not when it suspends the app. Without this, `finish` could then wait forever.
     ///
     /// Looks again before it gives up: the notice of a changed output, on which `restart` goes on, may be on its way.
-    private func watch(since last: AVAudioFramePosition?, again: Bool = false) {
-        queue.asyncAfter(deadline: .now() + (again ? 0.5 : 2)) { [weak self] in
+    /// `failed` is the round of the first look. If `restart` came in between, its sound may not have moved yet.
+    private func watch(since last: AVAudioFramePosition?, failed: Int? = nil) {
+        queue.asyncAfter(deadline: .now() + (failed == nil ? 2 : 0.5)) { [weak self] in
             guard let self, !isStopped, let sound else { return }
             let time = sound.engine.isRunning && halted == nil ? sound.node.lastRenderTime?.sampleTime : nil
             if let time, time != last { return watch(since: time) }
-            again ? interrupt() : watch(since: last, again: true)
+            guard let failed else { return watch(since: last, failed: round) }
+            failed == round ? interrupt() : watch(since: nil)
         }
     }
 
