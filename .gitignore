@@ -2,6 +2,9 @@
 /engine/build/
 /engine/gpu/vk_conv_bench
 target/
+/swift/Artifacts/
+/.build/
+/.swiftpm/
 
 # Weights and data files. Fetched from the Hub at the revisions in
 # phase0/models/revisions.json, or converted from them by engine/tools/convert*.py.
