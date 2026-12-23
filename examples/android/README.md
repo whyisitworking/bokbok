@@ -47,14 +47,25 @@ timing is shown.
 
 ## Status
 
-This version has run in emulators with Android 8 and 15, on 2026-12-23, but not yet on a phone. The emulators have no GPU
-that the library can use. The picture and the timings are from the version before it, which had its own copy of the
-Kotlin code and a library built without full link-time optimisation: its release build on a OnePlus 13 (Snapdragon 8
-Elite) with Android 17, the same day. nano on two threads, 4.18 s of speech, medians of four runs each, taking turns:
+This version has run on a OnePlus 13 (Snapdragon 8 Elite) with Android 17, and in emulators with Android 8 and 15, on
+2026-12-23. The figures are from the release build on the phone: nano on two threads, 4.17 s of speech, medians of four
+runs each, CPU and Vulkan taking turns. The battery was full and the phone at 30 °C. The first speech after opening the
+model is not counted.
 
-| Mode | CPU | Vulkan |
-|---|---|---|
-| Standard | 513 ms | 237 ms |
-| Fast | 339 ms | 152 ms |
+| Mode | | CPU | Vulkan |
+|---|---|---|---|
+| Standard | Computing | 185 ms | 122 ms |
+| | First audio after | 219 ms | 149 ms |
+| | Memory of the app | 178 MB | 230 MB |
+| Fast | Computing | 136 ms | 102 ms |
+| | First audio after | 165 ms | 131 ms |
+| | Memory of the app | 183 MB | 246 MB |
+
+Memory is the highest of three readings (total PSS) while speaking a long text. It covers the whole app, and Vulkan was
+measured after the CPU in the same process, so part of its figure may be left over from before.
+
+An earlier version took 513 ms on the CPU and 237 ms through Vulkan in standard mode on the same day. The two were not
+measured under the same conditions, so the difference is not a measure of the library's progress. The picture shows that
+earlier version.
 
 The phone sets its own clock speed, so expect other numbers on another day. No other phone has been tried.
