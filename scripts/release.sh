@@ -30,6 +30,7 @@ check_version rust/Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo
 check_version android/build.gradle.kts "$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)"
 
 scripts/make-licences.sh --check
+sources=$(scripts/library-sources.sh)
 
 # The library contains parts of Rust's standard library, and the notices list the crates that come with it.
 rust=$("${RUSTC:-rustc}" --version) || fail "rustc does not run. Install Rust from https://rustup.rs"
@@ -70,7 +71,8 @@ checksum=$(swift package compute-checksum "$zip")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -e "s|^let libraryURL = \".*\"\$|let libraryURL = \"$url\"|" \
-    -e "s|^let libraryChecksum = \".*\"\$|let libraryChecksum = \"$checksum\"|" Package.swift > "$work/Package.swift"
+    -e "s|^let libraryChecksum = \".*\"\$|let libraryChecksum = \"$checksum\"|" \
+    -e "s|^// Hash of its sources: .*|// Hash of its sources: $sources|" Package.swift > "$work/Package.swift"
 
 # The tests used the library in swift/Artifacts. Customers have none, so ask Swift what they get: here there is only the
 # manifest.
@@ -81,20 +83,24 @@ for expected in "$url" "$(swift package compute-checksum "$zip")"; do
         *) fail "Package.swift would not name $expected. Look at its libraryURL and libraryChecksum" ;;
     esac
 done
+grep -qxF "// Hash of its sources: $sources" "$work/Package.swift" ||
+    fail "Package.swift has no line for the hash of the library's sources"
+[ "$(scripts/library-sources.sh)" = "$sources" ] || fail "there was a commit in the meantime. Run this again"
 cat "$work/Package.swift" > Package.swift
 
 cat <<END
 
 Release $version is ready, and nothing is published. Next:
 1. Try it as a customer would: tests/customer/swift/run.sh, and tests/customer/android/run.sh with an emulator.
-2. Commit Package.swift and push it to main.
+2. Commit Package.swift and bring it to main. There, run: scripts/library-sources.sh --check
+   It fails if main has other sources than the ones this library was made from. Then push.
 3. On GitHub, draft a release on that commit, with the new tag $version and this very file attached. Save it as a draft:
    $root/$zip
    Its checksum, now in Package.swift, is
    $checksum
-4. On GitHub, Actions > Release > Run workflow, on main, with $version: first as a dry run, then without. It builds and
-   uploads the Android packages itself, and publishes the draft. That makes the tag, so there is never a tag without
-   its file.
+4. On GitHub, Actions > Release > Run workflow, on main, with $version: first as a dry run, then without. It builds,
+   signs and uploads the Android packages itself. Once Maven Central has accepted them, it publishes the draft. That
+   makes the tag, so there is never a tag without its file.
 5. Publish the Android packages at https://central.sonatype.com/publishing/deployments. This cannot be undone.
 Running this script again makes another file with another checksum. If you do, undo the change to Package.swift first,
 and attach the new file.

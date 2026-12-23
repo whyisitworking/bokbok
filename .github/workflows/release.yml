@@ -1,12 +1,13 @@
 # Publishes a release that scripts/release.sh has prepared. Its last lines say what comes before and after.
 #
-# Actions > Release > Run workflow, on main, with the version. A dry run does all the checks, uploads and publishes
-# nothing, and keeps the Android packages as an artifact. Otherwise it
-#   1. uploads the Android packages, signed, to Maven Central, where they wait until somebody publishes them at
-#      https://central.sonatype.com/publishing/deployments
+# Actions > Release > Run workflow, on main, with the version. It builds, checks and signs everything, and tries the
+# secrets. A dry run stops there, and keeps the Android packages, not signed, as an artifact. Otherwise it
+#   1. uploads the Android packages to Maven Central, and waits until they are accepted. They stay hidden until somebody
+#      publishes them at https://central.sonatype.com/publishing/deployments
 #   2. publishes the draft release with the Swift library, which makes the tag.
 #
-# If it fails after the upload, use "Re-run failed jobs". A new run would upload once more: drop one of the two then.
+# If it fails, "Re-run failed jobs" goes on where it stopped. If the upload had begun, look at the page above first and
+# drop what is there, or there will be two.
 #
 # Not tested here: whatever needs a device (the androidTest folders and tests/customer/android), and the Swift package,
 # which scripts/release.sh tests on the Mac that makes its library.
@@ -44,7 +45,7 @@ env:
 
 jobs:
   check:
-    name: Version and notices
+    name: Version, secrets and notices
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -68,8 +69,20 @@ jobs:
             echo "::error::The tag $VERSION exists already"
             exit 1
           fi
+      - name: Secrets
+        env: # only whether they are there
+          FOUND: >-
+            ${{ secrets.MAVEN_CENTRAL_USERNAME != '' }} ${{ secrets.MAVEN_CENTRAL_PASSWORD != '' }}
+            ${{ secrets.SIGNING_KEY != '' }} ${{ secrets.SIGNING_KEY_PASSWORD != '' }}
+        run: |
+          if [ "$FOUND" != "true true true true" ]; then
+            echo "::error::A secret is missing. The top of release.yml names the four, in this order: $FOUND"
+            exit 1
+          fi
       - name: Notices
         run: scripts/make-licences.sh --check
+      - name: The Swift library is made from these sources
+        run: scripts/library-sources.sh --check
 
   draft:
     name: Draft release
@@ -137,7 +150,7 @@ jobs:
     name: Android packages
     needs: [draft, test]
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,7 +165,37 @@ jobs:
           name: maven
           path: dist/maven
           if-no-files-found: error
+      - name: Sign
+        working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        # Without cargo, a daemon or a stored configuration, which would all see the secrets. The Rust library is there.
+        run: |
+          rm -rf build/signed
+          ./gradlew --no-daemon --no-configuration-cache publishAllPublicationsToSignedRepository \
+            -x :kitten-oxide:buildRustLibrary
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --quiet --import <<< "$ORG_GRADLE_PROJECT_signingInMemoryKey"
+          count=0
+          while read -r signature; do
+            gpg --batch --quiet --verify "$signature" "${signature%.asc}"
+            count=$((count + 1))
+          done < <(find build/signed -name '*.asc')
+          if [ "$count" -ne 10 ]; then
+            echo "::error::There should be 10 signatures, five for each package, and there are $count"
+            exit 1
+          fi
+      - name: Try the token of Maven Central
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: scripts/maven-central.sh unpublished "$VERSION"
+      # The build stops before the upload if a file differs from the checked one in dist/maven.
       - name: Upload to Maven Central
+        id: upload
         if: ${{ !inputs.dry-run }}
         working-directory: android
         env:
@@ -160,27 +203,27 @@ jobs:
           ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        # Without cargo, a daemon or a stored configuration, which would all see the secrets. The Rust library is there.
         run: |
-          for name in mavenCentralUsername mavenCentralPassword signingInMemoryKey signingInMemoryKeyPassword; do
-            variable=ORG_GRADLE_PROJECT_$name
-            if [ -z "${!variable}" ]; then
-              echo "::error::The secret for $name is not set. The top of release.yml lists the four"
-              exit 1
-            fi
-          done
-          ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :kitten-oxide:buildRustLibrary
-      - name: The uploaded packages are the checked ones
+          if ! ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :kitten-oxide:buildRustLibrary |
+            tee "$RUNNER_TEMP/upload.log"; then
+            echo "::error::The upload failed. If https://central.sonatype.com/publishing/deployments shows it, drop it there"
+            exit 1
+          fi
+          id=$(sed -n 's/.*deployment id: \([0-9a-f-]\{36\}\)$/\1/p' "$RUNNER_TEMP/upload.log")
+          if [[ ! $id =~ ^[0-9a-f-]{36}$ ]]; then
+            echo "::error::Gradle did not name one deployment. Drop what is at https://central.sonatype.com/publishing/deployments"
+            exit 1
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Wait until Maven Central accepts it
         if: ${{ !inputs.dry-run }}
+        env:
+          ID: ${{ steps.upload.outputs.id }}
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
-          for name in kitten-oxide kitten-oxide-download; do
-            if ! cmp "android/$name/build/outputs/aar/$name-release.aar" \
-              "dist/maven/io/github/whyisitworking/$name/$VERSION/$name-$VERSION.aar"; then
-              echo "::error::$name was built again and differs. Drop the upload at https://central.sonatype.com/publishing/deployments"
-              exit 1
-            fi
-          done
-          echo "::notice::Uploaded. Publish it at https://central.sonatype.com/publishing/deployments"
+          scripts/maven-central.sh wait "$ID"
+          echo "::notice::Accepted. Publish it at https://central.sonatype.com/publishing/deployments"
 
   release:
     name: GitHub release
@@ -199,10 +242,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          scripts/check-draft.sh "$VERSION" # once more: the draft can have changed since
-          gh release edit "$VERSION" --draft=false --target "$GITHUB_SHA"
-          tagged=$(gh api "repos/$GH_REPO/commits/$VERSION" --jq .sha)
+          # An earlier attempt of this job can have published it. Then only the tag is left to check.
+          if [ "$(gh release view "$VERSION" --json isDraft --jq .isDraft)" != false ]; then
+            scripts/check-draft.sh "$VERSION" # once more: the draft can have changed since
+            tag=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$VERSION")
+            if [ -n "$tag" ]; then
+              echo "::error::Somebody has made the tag $VERSION in the meantime. Delete it, and run this job again"
+              exit 1
+            fi
+            gh release edit "$VERSION" --draft=false --target "$GITHUB_SHA"
+          fi
+          for _ in 1 2 3 4 5; do # GitHub can need a moment
+            tagged=$(gh api "repos/$GH_REPO/commits/tags/$VERSION" --jq .sha) && break
+            tagged=
+            sleep "${POLL_SECONDS:-5}"
+          done
           if [ "$tagged" != "$GITHUB_SHA" ]; then
-            echo "::error::The tag $VERSION is on $tagged, not on the checked commit $GITHUB_SHA"
+            echo "::error::The tag $VERSION is on '$tagged', not on the checked commit $GITHUB_SHA"
             exit 1
           fi

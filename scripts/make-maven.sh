@@ -87,4 +87,6 @@ one_line "$work/kitten-oxide-download/kitten-oxide-download-$version.module" | g
     "\"module\":\"kitten-oxide\",\"version\":{\"requires\":\"$version\"}" ||
     fail "the module file of kitten-oxide-download does not depend on kitten-oxide $version"
 
-echo "dist/maven has both Android packages in version $version, checked. libkitten_oxide.so: $size bytes."
+echo "dist/maven has both Android packages in version $version, checked. libkitten_oxide.so: $size bytes. SHA-256:"
+(cd "$group" && shasum -a 256 "kitten-oxide/$version/kitten-oxide-$version.aar" \
+    "kitten-oxide-download/$version/kitten-oxide-download-$version.aar")

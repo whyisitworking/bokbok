@@ -2,9 +2,10 @@
 import Foundation
 import PackageDescription
 
-// The library of the latest release. scripts/release.sh fills in both. A checksum of zeros means there is none yet.
+// The library of the latest release. scripts/release.sh fills in all three. A checksum of zeros means there is none yet.
 let libraryURL = "https://github.com/whyisitworking/kitten-oxide/releases/download/0.1.0/CKittenOxide.xcframework.zip"
 let libraryChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
+// Hash of its sources: none
 
 // In a clone, the library that scripts/build-xcframework.sh built comes first.
 let localLibrary = "swift/Artifacts/CKittenOxide.xcframework"

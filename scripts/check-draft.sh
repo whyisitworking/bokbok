@@ -17,9 +17,13 @@ file=CKittenOxide.xcframework.zip
 grep -qF "/releases/download/$version/$file\"" Package.swift ||
     fail "Package.swift does not name the library of $version. Commit what scripts/release.sh wrote"
 
-draft=$(gh release view "$version" --json isDraft --jq .isDraft) ||
+found=$(gh release view "$version" --json isDraft,assets --jq '"\(.isDraft) \([.assets[].name] | join(" "))"') ||
     fail "there is no draft release with the tag $version. The end of scripts/release.sh says how to make it"
-[ "$draft" = true ] || fail "the release $version is not a draft any more"
+case $found in
+    "true $file") ;;
+    true*) fail "the draft must have one file, $file, and has: ${found#true}" ;;
+    *) fail "the release $version is not a draft any more" ;;
+esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
