@@ -26,7 +26,7 @@ pub(crate) struct DecoderInputs {
     pub skip: Tensor,
 }
 
-#[cfg(any(all(feature = "metal", target_os = "macos"), test))]
+#[cfg(test)]
 impl DecoderInputs {
     pub fn copy(&self, rt: &Runtime) -> Self {
         let copy =

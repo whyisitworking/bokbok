@@ -26,9 +26,7 @@ pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
-pub(crate) use layers::ConvLayer;
-#[cfg(all(feature = "vulkan", not(all(feature = "metal", target_os = "macos"))))]
-pub(crate) use layers::{AdaIn, ResidualBlock};
+pub(crate) use layers::{AdaIn, ConvLayer, ResidualBlock};
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]

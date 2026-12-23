@@ -1,5 +1,5 @@
 //! What the GPU backends share.
-use crate::model::{ConvLayer, SnakeBlock, SnakeConv, Stage};
+use crate::model::{ConvLayer, ResidualBlock, SnakeBlock, SnakeConv, Stage, VocoderCore};
 use std::time::Duration;
 
 /// Of the last stage.
@@ -28,7 +28,19 @@ pub fn layers(block: &SnakeBlock) -> impl Iterator<Item = (&SnakeConv, usize)> {
     block.rounds.iter().flat_map(|round| [(&round.dilated, round.dilation), (&round.plain, 1)])
 }
 
-/// The convolutions that every backend does in half precision.
+/// What a [`ResidualBlock`] multiplies the sum of its two branches by. Here it is part of their weights.
+pub const RESIDUAL_SCALE: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Of the decoder, in the order they run.
+pub fn residual_blocks(core: &VocoderCore) -> impl Iterator<Item = &ResidualBlock> {
+    [&core.decoder.encode].into_iter().chain(&core.decoder.decode)
+}
+
+pub fn residual_convs(block: &ResidualBlock) -> impl Iterator<Item = &ConvLayer> {
+    [&block.conv1, &block.conv2].into_iter().chain(&block.shortcut)
+}
+
+/// The convolutions of a stage that every backend does in half precision.
 pub fn big_convs(stage: &Stage) -> impl Iterator<Item = &ConvLayer> {
     blocks(stage).flat_map(layers).map(|(layer, _)| &layer.conv).chain(&stage.upsample.phases)
 }

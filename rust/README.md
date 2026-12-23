@@ -52,7 +52,7 @@ use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 
 After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 
 **On a Mac,** add `--features metal` instead, and turn it on the same way. It needs macOS 26, and makes speech about 1.8 times
-as fast on an M5, the only Mac tested. The decoder stays on the CPU there. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
+as fast on an M5, the only Mac tested. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
 as fast, pico 2.2 times. It adds 0.10 MB, three direct dependencies with Apple's
 interfaces (`objc2`, `objc2-foundation` and `objc2-metal`) and no build tools: macOS compiles the kernels, the
 `.metal` files in `src/accel/metal`, when the engine opens. That takes about 0.6 s the first time and up to 0.08 s from

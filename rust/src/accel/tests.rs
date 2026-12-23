@@ -862,8 +862,7 @@ mod gpu {
                 assert_eq!((found.channels(), found.len()), (22, 120 * frames + 1));
                 let expected = core.run(rt, inputs, &STYLE);
                 let ratio = signal_to_noise(&expected, &found);
-                // On a Mac, the CPU does the decoder.
-                if frames == 2 && !cfg!(all(feature = "metal", target_os = "macos")) {
+                if frames == 2 {
                     // The decoder's first normalisations have two values to go by, and amplify any rounding: with some
                     // seeds, the CPU's own result changes as much if its inputs are rounded to half precision.
                     assert!(ratio > 12.0, "{name}, {frames} frames: {ratio:.1} dB");

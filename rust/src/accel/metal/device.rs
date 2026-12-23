@@ -85,6 +85,7 @@ pub struct Push {
     pub shift: i32,
     pub flag: i32,
     pub groups: i32,
+    pub width: i32,
     pub scale: f32,
 }
 
@@ -244,7 +245,7 @@ impl Dispatch<'_> {
             unsafe { encoder.setBuffer_offset_atIndex(Some(&buffer.raw), *offset, i) };
         }
         let push = NonNull::from(&self.push).cast();
-        // SAFETY: copies `Push` out of a live reference to it. It has eight fields of four bytes, so no padding.
+        // SAFETY: copies `Push` out of a live reference to it. All its fields have four bytes, so there is no padding.
         unsafe { encoder.setBytes_length_atIndex(push, size_of::<Push>(), self.bindings.len()) };
         let size = |[width, height]: [usize; 2]| MTLSize { width, height, depth: 1 };
         match self.grid {
@@ -305,7 +306,7 @@ pub mod tests {
 
     /// Kernels that add `scale` to every number, one per invocation or 32 per SIMD group.
     const SOURCE: &str = "
-        struct Push { int len, dilation, pad, stride, shift, flag, groups; float scale; };
+        struct Push { int len, dilation, pad, stride, shift, flag, groups, width; float scale; };
         kernel void one(device float* x [[buffer(0)]], constant Push& p [[buffer(1)]],
                         uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
           x[id.y * grid.x + id.x] += p.scale;

@@ -103,7 +103,9 @@ template <int CHANNELS, int FEATURES>
   matmul2d<averaging, execution_simdgroup> average;
   auto sum = average.template get_destination_cooperative_tensor<Weights, Rows, float>();
   #pragma clang loop unroll(full)
-  for (ushort i = 0; i < sum.get_capacity(); ++i) sum[i] = 0;
+  for (ushort i = 0; i < sum.get_capacity(); ++i) {
+    if (sum.is_valid_element(i)) sum[i] = 0;
+  }
   for (int k = 0; k < keys; k += KEYS) {
     Weights some(weights + k, extents<int, KEYS, TILE>(), array<int, 2>{1, keys});
     Rows values(x + k * 3 * CHANNELS + 2 * CHANNELS, extents<int, FEATURES, KEYS>(), strides);

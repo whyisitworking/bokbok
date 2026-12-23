@@ -163,9 +163,10 @@ KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 KT_API int kt_ctx_get_precision(const kt_ctx* c);
 /* ---- accelerator (Rust library only) ---- */
 #define KT_ACCELERATOR_CPU 0 /* the default */
-#define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the precision mode.
-                                Vulkan (feature `vulkan`, for Android): also the decoder, and with KT_PRECISION_FAST
-                                ALBERT, except for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
+#define KT_ACCELERATOR_GPU 1 /* the decoder and the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the
+                                precision mode.
+                                Vulkan (feature `vulkan`, for Android): with KT_PRECISION_FAST also ALBERT, except
+                                for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
                                 texel buffers large enough for 20 s of speech (longer pieces that do not fit run on
                                 the CPU).
                                 Metal (feature `metal`, for Macs): with KT_PRECISION_FAST also ALBERT, for
