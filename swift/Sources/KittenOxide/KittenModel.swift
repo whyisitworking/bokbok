@@ -1,17 +1,28 @@
 import CKittenOxide
 import Foundation
 
-/// The models there are. Both speak English.
+/// The models there are. All speak English.
+///
+/// Start with ``nano``. ``mini`` and ``kokoro`` need about eight times the computing of nano,
+/// and more memory. How fast they are on an iPhone has not been measured: try them on the oldest one that you support.
+/// On a Mac with an M5 and one thread, mini was 8 times faster than real time, and Kokoro 13 times.
 ///
 /// Minor versions may add models, so a `switch` needs an `@unknown default`.
 #if hasAttribute(nonexhaustive)
 @nonexhaustive
 #endif
 public enum KittenModel: String, CaseIterable, Sendable {
-    /// The better sound.
+    /// Better sound than pico, and still fast. 95 MB, 10 voices.
     case nano
-    /// The smaller and faster one.
+    /// The smallest and fastest. 55 MB, 4 voices.
     case pico
+    /// The largest of the KittenTTS models. 355 MB, 11 voices.
+    case mini
+    /// Kokoro, another family of voices, such as `af_heart`. 364 MB, 28 voices.
+    ///
+    /// The first letter of a voice tells its accent, American or British, and the second whether it is female or male.
+    /// The British voices, `bf_` and `bm_`, read American pronunciations too, since the text is always turned into those.
+    case kokoro
 }
 
 /// Where the files of a model are.
@@ -82,8 +93,8 @@ extension KittenModel {
     public static let defaultSource = URL(
         string: "https://huggingface.co/gareeeb/kitten-oxide/resolve/\(ModelStore.standard.revision)/tts/")!
 
-    /// The size of the model in bytes: 95 MB for nano, 55 MB for pico. 25 MB of each are a file that both use, which is
-    /// downloaded once.
+    /// The size of the model in bytes: 95 MB for nano, 55 MB for pico, 355 MB for mini and 364 MB for Kokoro. 25 MB
+    /// of each are a file that all of them use, which is downloaded once.
     public var downloadSize: Int64 { ModelStore.standard.downloadSize(self) }
 
     /// Whether the model has been downloaded completely. Looks at the names and sizes of the files, and does not use
@@ -119,8 +130,8 @@ extension KittenModel {
         try await ModelStore.standard.download(self, from: source, progress: progress)
     }
 
-    /// Deletes what has been downloaded of the model. The file that both models use stays if the other model is
-    /// complete or being downloaded.
+    /// Deletes what has been downloaded of the model. The file that all models use stays while another
+    /// model is complete or being downloaded.
     ///
     /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
     /// go on speaking. Cancelling the task that calls this does not stop it.
@@ -167,6 +178,24 @@ extension ModelStore {
                     ModelFile(
                         name: "pico_en.ktv", size: 2_089_168,
                         sha256: "22fef11eda324a9ad05ffb8213c035613f8e8f03081e627f7909728a840eaeed"),
+                    frontend,
+                ],
+                .mini: [
+                    ModelFile(
+                        name: "mini.ktw", size: 324_604_544,
+                        sha256: "6f77a0df06b50b4fe8a9af51fc26c6226c033ab7ba0af1f4ddec6055ad7eb0c1"),
+                    ModelFile(
+                        name: "mini_en.ktv", size: 5_745_184,
+                        sha256: "a921b825b855d099451399af8a682f53e2870298bdff5f80b658013cd15e27a3"),
+                    frontend,
+                ],
+                .kokoro: [
+                    ModelFile(
+                        name: "kokoro.ktw", size: 324_604_736,
+                        sha256: "09ff7d780c2ada4c4e2ee495937239f2ac268c00b8e16659523b7dd66488b630"),
+                    ModelFile(
+                        name: "kokoro_en.ktv", size: 14_681_424,
+                        sha256: "98e7822b8f9b39fd96a39532ad9fb72858a62b93b2cc797228c7d2ff69d02ca0"),
                     frontend,
                 ],
             ])

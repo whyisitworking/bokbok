@@ -235,6 +235,17 @@ extension AllTests { @Suite struct EngineTests {
         #expect(try await pieces(third.stream("Hello there.")) == speakWithTheCApi("Hello there."))
     }
 
+    /// The large models, from the real files.
+    @Test(arguments: [(KittenModel.mini, 11, "eleanor"), (.kokoro, 28, "af_heart")])
+    func speaksWithTheLargeModels(_ model: KittenModel, voices: Int, first: String) async throws {
+        let tts = try await KittenTTS(KittenModelFiles(url: models().appendingPathComponent(model.rawValue)))
+        #expect(tts.voices.count == voices)
+        #expect(tts.voices.first == first)
+        let samples = try await pieces(tts.stream("Hello there.")).joined()
+        #expect(samples.count > KittenTTS.sampleRate / 2)
+        #expect(samples.contains { abs($0) > 0.05 })
+    }
+
     /// In the package's API this is a matter of a `for` loop on the main actor, which has to compile too.
     @MainActor @Test func speaksFromTheMainActor() async throws {
         var samples = 0

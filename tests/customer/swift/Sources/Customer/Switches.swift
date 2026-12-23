@@ -5,7 +5,7 @@ import KittenOxide
 
 #if CLOSED_SWITCHES
 func closed(_ model: KittenModel) {
-    switch model { case .nano, .pico: break }
+    switch model { case .nano, .pico, .mini, .kokoro: break }
 }
 
 func closed(_ precision: KittenTTS.Precision) {

@@ -8,6 +8,8 @@ extension AllTests { @Suite struct ModelStoreTests {
     let shared = Fake("en_frontend.ktf", 200_000)
     let nano = [Fake("nano.ktw", 400_000), Fake("nano_en.ktv", 30_000)]
     let pico = [Fake("pico.ktw", 300_000), Fake("pico_en.ktv", 20_000)]
+    let mini = [Fake("mini.ktw", 350_000), Fake("mini_en.ktv", 25_000)]
+    let kokoro = [Fake("kokoro.ktw", 360_000), Fake("kokoro_en.ktv", 60_000)]
     let folder = Folder()
 
     // MARK: Downloading
@@ -25,7 +27,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         try expectWhole(pico + [shared])
         #expect(folder.names("r1") == ["en_frontend.ktf", "pico.ktw", "pico_en.ktv"])
         #expect(store.isDownloaded(.pico))
-        #expect(!store.isDownloaded(.nano))
+        for model in KittenModel.allCases where model != .pico { #expect(!store.isDownloaded(model)) }
         #expect(log.all.first == DownloadProgress(received: 0, total: 520_000))
         #expect(log.all.last?.fraction == 1)
         #expect(log.neverFalls)
@@ -329,7 +331,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         try expectWhole(pico + [shared])
     }
 
-    @Test func twoModelsOneSharedFile() async throws {
+    @Test func allModelsOneSharedFile() async throws {
         let store = makeStore()
         let server = try await serve { [answer] request in
             var response = answer(request)
@@ -337,14 +339,14 @@ extension AllTests { @Suite struct ModelStoreTests {
             return response
         }
         let calls = KittenModel.allCases.map { model in Task { try await store.download(model, from: server.url) } }
-        try await wait { store.callers(of: "en_frontend.ktf") == 2 && server.held == 1 }
+        try await wait { store.callers(of: "en_frontend.ktf") == 4 && server.held == 1 }
         server.release()
         for call in calls { _ = try await call.value }
         #expect(server.requests.filter { $0.name == "en_frontend.ktf" }.count == 1)
-        try expectWhole(nano + pico + [shared])
+        try expectWhole(all + [shared])
     }
 
-    /// Many callers of both models come and go while the models are deleted: nobody waits forever, and what is there is
+    /// Many callers of all models come and go while the models are deleted: nobody waits forever, and what is there is
     /// whole.
     @Test(.timeLimit(.minutes(1))) func callersComeAndGo() async throws {
         let (store, server) = (makeStore(), try await serve())
@@ -353,7 +355,7 @@ extension AllTests { @Suite struct ModelStoreTests {
                 for caller in 0..<8 {
                     group.addTask {
                         let call = Task {
-                            try await store.download(caller % 2 == 0 ? .nano : .pico, from: server.url)
+                            try await store.download(KittenModel.allCases[caller % 4], from: server.url)
                         }
                         if caller < 5 {
                             try? await Task.sleep(for: .microseconds(Int.random(in: 0...12_000)))
@@ -368,18 +370,18 @@ extension AllTests { @Suite struct ModelStoreTests {
                 }
                 group.addTask {
                     try? await Task.sleep(for: .microseconds(Int.random(in: 0...12_000)))
-                    await #expect(throws: Never.self) { try await store.deleteDownload(Bool.random() ? .nano : .pico) }
+                    await #expect(throws: Never.self) { try await store.deleteDownload(.allCases.randomElement()!) }
                 }
             }
-            try expectWhole((nano + pico + [shared]).filter { folder.names("r1").contains($0.name) })
+            try expectWhole((all + [shared]).filter { folder.names("r1").contains($0.name) })
             for model in KittenModel.allCases { try await store.deleteDownload(model) }
             #expect(folder.names("r1") == [])
         }
         for model in KittenModel.allCases { _ = try await store.download(model, from: server.url) }
-        try expectWhole(nano + pico + [shared])
+        try expectWhole(all + [shared])
     }
 
-    // MARK: Two models, two revisions
+    // MARK: Several models, two revisions
 
     @Test func sharedFile() async throws {
         let (store, server) = (makeStore(), try await serve())
@@ -393,6 +395,46 @@ extension AllTests { @Suite struct ModelStoreTests {
         try await store.deleteDownload(.pico)
         #expect(folder.names("r1") == [])
         try await store.deleteDownload(.pico)
+    }
+
+    /// Whichever goes first, the shared file goes with the last.
+    @Test func sharedFileOfFourModels() async throws {
+        let own = [KittenModel.nano: nano, .pico: pico, .mini: mini, .kokoro: kokoro]
+        for order in [KittenModel.allCases, KittenModel.allCases.reversed(), [.mini, .nano, .kokoro, .pico]] {
+            let (store, server) = (makeStore(), try await serve())
+            for model in order { _ = try await store.download(model, from: server.url) }
+            #expect(server.requests.count == 9)
+            for (index, model) in order.enumerated() {
+                try await store.deleteDownload(model)
+                let left = order[(index + 1)...]
+                #expect(KittenModel.allCases.filter(store.isDownloaded) == KittenModel.allCases.filter(left.contains))
+                let files = left.flatMap { own[$0]! } + (left.isEmpty ? [] : [shared])
+                #expect(folder.names("r1") == files.map(\.name).sorted())
+            }
+        }
+    }
+
+    /// Two are there, one is on its way, and the fourth was never wanted.
+    @Test func sharedFileStaysForADownloadAmongFour() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        for model in [KittenModel.nano, .mini] { _ = try await store.download(model, from: server.url) }
+        server.answer { [answer] request in
+            var response = answer(request)
+            response.holdsAfter = 10_000
+            return response
+        }
+        let call = Task { try await store.download(.kokoro, from: server.url) }
+        try await wait { server.held == 1 }
+        try await store.deleteDownload(.nano)
+        try await store.deleteDownload(.mini)
+        #expect(folder.names("r1").contains("en_frontend.ktf"))
+        server.answer(answer)
+        server.release()
+        _ = try await call.value
+        #expect(server.requests.filter { $0.name == "en_frontend.ktf" }.count == 1)
+        try expectWhole(kokoro + [shared])
+        try await store.deleteDownload(.kokoro)
+        #expect(folder.names("r1") == [])
     }
 
     @Test func deleteEndsTheDownload() async throws {
@@ -504,6 +546,8 @@ extension AllTests { @Suite struct ModelStoreTests {
     @Test func theReleasedFiles() throws {
         #expect(KittenModel.nano.downloadSize == 95_324_080)
         #expect(KittenModel.pico.downloadSize == 55_120_656)
+        #expect(KittenModel.mini.downloadSize == 355_001_888)
+        #expect(KittenModel.kokoro.downloadSize == 363_938_320)
         #expect(
             KittenModel.defaultSource.absoluteString
                 == "https://huggingface.co/gareeeb/kitten-oxide/resolve/9672350e9a2836e80733143200a02042ee682576/tts/")
@@ -533,8 +577,11 @@ extension AllTests { @Suite struct ModelStoreTests {
     typealias Response = TestServer.Response
 
     private var files: [String: Data] {
-        Dictionary(uniqueKeysWithValues: (nano + pico + [shared]).map { ($0.name, $0.data) })
+        Dictionary(uniqueKeysWithValues: (all + [shared]).map { ($0.name, $0.data) })
     }
+
+    /// Without the shared one.
+    private var all: [Fake] { nano + pico + mini + kokoro }
 
     /// What a good server says.
     private var answer: @Sendable (TestServer.Request) -> Response {
@@ -559,7 +606,9 @@ extension AllTests { @Suite struct ModelStoreTests {
     ) -> ModelStore {
         ModelStore(
             root: folder.url, revision: revision,
-            files: (files ?? [.nano: nano + [shared], .pico: pico + [shared]]).mapValues { $0.map(\.file) },
+            files: (files ?? [
+                .nano: nano + [shared], .pico: pico + [shared], .mini: mini + [shared], .kokoro: kokoro + [shared],
+            ]).mapValues { $0.map(\.file) },
             freeSpace: freeSpace)
     }
 
