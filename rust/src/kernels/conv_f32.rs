@@ -32,7 +32,10 @@ impl ConvWeights<'_> {
     /// Unpacks to `[tap][out][in]`.
     pub fn to_row_major(self) -> Vec<f32> {
         let index = |k| (0..self.out_channels).flat_map(move |o| (0..self.in_channels).map(move |i| (o, i, k)));
-        (0..self.taps).flat_map(index).map(|(o, i, k)| self.at(o, i, k)).collect()
+        // `collect` does not know the length, and would leave a trail of outgrown buffers in the allocator.
+        let mut weights = Vec::with_capacity(self.taps * self.out_channels * self.in_channels);
+        weights.extend((0..self.taps).flat_map(index).map(|(o, i, k)| self.at(o, i, k)));
+        weights
     }
 }
 

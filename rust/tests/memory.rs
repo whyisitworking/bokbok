@@ -1,0 +1,36 @@
+//! What repeated opening and closing leaves behind. In a process of its own, since the system counts for all of it.
+//! Passes vacuously without the files in `engine/models`.
+#![cfg(target_os = "macos")]
+use kitten_oxide::KittenTts;
+use std::ffi::c_int;
+use std::path::Path;
+
+unsafe extern "C" {
+    /// Of libproc, which every program on macOS has.
+    fn proc_pid_rusage(pid: c_int, flavor: c_int, buffer: *mut [u64; 12]) -> c_int;
+}
+
+/// What counts against an app's memory limit, in MB.
+fn footprint() -> u64 {
+    let mut usage = [0; 12];
+    // SAFETY: flavor 0 fills in a `rusage_info_v0`, which has this size: a UUID, then 64-bit numbers.
+    assert_eq!(unsafe { proc_pid_rusage(std::process::id() as c_int, 0, &mut usage) }, 0);
+    usage[9] / 1_000_000 // `ri_phys_footprint`
+}
+
+/// Copies of the weights that grow as they are made leave their old buffers with the system's allocator. It then
+/// kept some 10 MB more with every engine.
+#[test]
+fn opening_again_and_again_levels_off() {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/models/nano");
+    if !model.with_extension("ktw").exists() {
+        eprintln!("skipped: no {}", model.display());
+        return;
+    }
+    let footprint_after = |rounds| {
+        (0..rounds).for_each(|_| drop(KittenTts::open(&model).unwrap().synthesize("Hello there.").unwrap()));
+        footprint()
+    };
+    let (early, late) = (footprint_after(5), footprint_after(35));
+    assert!(late < early + 80, "{early} MB after 5 engines, {late} MB after 40");
+}
