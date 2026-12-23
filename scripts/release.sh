@@ -40,8 +40,8 @@ noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/T
 crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
 and run scripts/make-licences.sh. Or build with Rust $noticed"
 
-# Some of the Rust tests look nowhere else, and pass without testing anything if there are no models.
-export KT_MODELS="$root/engine/models"
+# Without KT_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
+export KT_MODELS="$root/engine/models" KT_REQUIRE_MODELS=1
 for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
     [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
@@ -52,6 +52,9 @@ mkdir dist
 # The Android packages. These tests need no device; those that do are in the androidTest folders.
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/kitten-oxide/build.gradle.kts)
+GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" rust/src/accel/vulkan/shaders/build.sh --check ||
+    fail "the compiled shaders for the GPU do not match their sources, or NDK $ndk is not installed"
 (cd android && ./gradlew testDebugUnitTest)
 scripts/make-maven.sh "$version"
 

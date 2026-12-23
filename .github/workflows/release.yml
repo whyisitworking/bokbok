@@ -145,6 +145,8 @@ jobs:
           done < "$RUNNER_TEMP/models"
           shasum -a 256 --check "$RUNNER_TEMP/models"
       - name: Rust
+        env:
+          KT_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
           cargo test --release --locked --manifest-path rust/Cargo.toml
           KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use

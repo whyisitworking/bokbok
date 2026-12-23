@@ -123,7 +123,8 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
   [a worker of WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
   can call it and keep the process alive.
 - **If opening throws `modelDamaged`** (Kotlin: `ModelDamaged`), call `deleteDownload` and offer the download again.
-  Otherwise `download` finds the same files and returns them. After any other error, keep the files.
+  Otherwise `download` finds the same files and returns them. Do the same if speaking fails with `engine` (Kotlin: `Engine`)
+  and the message "the model made no valid sound: its file may be damaged". After any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
