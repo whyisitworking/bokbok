@@ -19,9 +19,7 @@ import io.github.whyisitworking.kittenoxide.download.deleteDownload
 import io.github.whyisitworking.kittenoxide.download.download
 import io.github.whyisitworking.kittenoxide.download.isDownloaded
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.IOException
 import kotlin.time.Duration
 
@@ -83,6 +81,9 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
 
     val canSpeak get() = tts != null && request.text.isNotBlank()
 
+    /** Not while another engine is being opened. */
+    val canChoose get() = tts != null && !isSpeaking
+
     private var tts by mutableStateOf<KittenTts?>(null)
     private var opening: Job? = null
     private var speech: Job? = null
@@ -111,13 +112,13 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun choose(accelerator: Accelerator) {
-        if (isSpeaking || accelerator == this.accelerator) return
+        if (!canChoose || accelerator == this.accelerator) return
         this.accelerator = accelerator
         open()
     }
 
     fun chooseFast(isFast: Boolean) {
-        if (isSpeaking || isFast == this.isFast) return
+        if (!canChoose || isFast == this.isFast) return
         this.isFast = isFast
         timings.clear()
         open()
@@ -125,15 +126,16 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
 
     /** The options belong to an open engine, so another option needs another engine. */
     private fun open() {
-        val previous = opening
-        previous?.cancel()
+        opening?.cancel()
         tts?.close()
         tts = null
         gpuProblem = null
         error = null
+        if (state != State.Downloading && !nano.isDownloaded(app)) {
+            state = State.NotDownloaded // `download` below would fetch the files without asking
+            return
+        }
         opening = viewModelScope.launch {
-            // One after another, also if this one is cancelled in its turn.
-            withContext(NonCancellable) { previous?.join() }
             try {
                 // Returns at once if the files are there.
                 val files = nano.download(app) { progress = it }
@@ -169,24 +171,33 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         isSpeaking = true
         error = null
         timings -= accelerator
+        reportGpuFailure(tts)
         val request = request
         val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
             try {
                 val result = tts.speak(request.text, request.voice, request.speed)
                 Log.i("KittenDemo", "$inUse fast=$isFast $result")
-                if (inUse == Accelerator.GPU && !result.usedGpu && result.audio > Duration.ZERO) {
-                    gpuProblem = "Vulkan failed on the way, and the CPU took over. There is no timing for such a mix."
-                } else if (result.audio > Duration.ZERO && request == this@SpeechModel.request) {
-                    timings[inUse] = result // unless the text or the voice has changed since
+                val isMixed = inUse == Accelerator.GPU && !result.usedGpu
+                // Not if the text or the voice has changed since.
+                if (result.audio > Duration.ZERO && !isMixed && request == this@SpeechModel.request) {
+                    timings[inUse] = result
                 }
             } catch (_: KittenException.Interrupted) {
                 // A phone call, or headphones that were unplugged. Nothing to explain.
             } catch (e: KittenException) {
                 error = e.message
             } finally {
+                reportGpuFailure(tts)
                 isSpeaking = false
             }
+        }
+    }
+
+    /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
+    private fun reportGpuFailure(tts: KittenTts) {
+        if (accelerator == Accelerator.GPU && tts.accelerator == Accelerator.CPU && gpuProblem == null) {
+            gpuProblem = "Vulkan failed on the way, and the CPU took over."
         }
     }
 

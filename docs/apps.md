@@ -88,9 +88,14 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 ## Kotlin
 
 The [Android demo](../examples/android) is a complete app. It uses the libraries in [`android`](../android), which are not
-published yet: one speaks, the other downloads the models. Speaking is then, in a coroutine:
+published yet: one speaks, the other downloads the models. The download is large, so ask the user first, with the size in
+bytes from `KittenModel.NANO.downloadSize`. Then, in a coroutine:
 
 ```kotlin
+import io.github.whyisitworking.kittenoxide.KittenModel
+import io.github.whyisitworking.kittenoxide.KittenTts
+import io.github.whyisitworking.kittenoxide.download.download
+
 val tts = KittenTts.open(context, KittenModel.NANO.download(context))
 tts.speak("Hello from Kotlin.")
 tts.close()

@@ -116,7 +116,7 @@ private fun Speech(model: SpeechModel) {
         Switch(
             checked = model.isFast,
             onCheckedChange = model::chooseFast,
-            enabled = !model.isSpeaking,
+            enabled = model.canChoose,
             modifier = Modifier.semantics { contentDescription = "Fast mode" },
         )
     }
@@ -126,7 +126,7 @@ private fun Speech(model: SpeechModel) {
                 selected = model.accelerator == accelerator,
                 onClick = { model.choose(accelerator) },
                 shape = SegmentedButtonDefaults.itemShape(index, Accelerator.entries.size),
-                enabled = !model.isSpeaking,
+                enabled = model.canChoose,
             ) { Text(accelerator.label) }
         }
     }
