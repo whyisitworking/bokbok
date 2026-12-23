@@ -11,10 +11,20 @@ class ReleasedFilesTest {
     @Test fun sizesAndSource() {
         assertEquals(95_324_080, KittenModel.NANO.downloadSize)
         assertEquals(55_120_656, KittenModel.PICO.downloadSize)
+        assertEquals(355_001_888, KittenModel.MINI.downloadSize)
+        assertEquals(363_938_320, KittenModel.KOKORO.downloadSize)
         assertEquals(
             "https://huggingface.co/gareeeb/kitten-oxide/resolve/9672350e9a2836e80733143200a02042ee682576/tts/",
             DEFAULT_SOURCE,
         )
+    }
+
+    @Test fun everyModelHasItsThreeFiles() {
+        for (model in KittenModel.entries) {
+            val name = model.name.lowercase()
+            assertEquals(
+                listOf("$name.ktw", "${name}_en.ktv", "en_frontend.ktf"), RELEASED_FILES.getValue(model).map { it.name })
+        }
     }
 
     /** The models that the other tests use are those of the release. */

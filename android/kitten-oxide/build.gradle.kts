@@ -80,10 +80,11 @@ val copyRustLibrary by tasks.registering(Copy::class) {
     into(generated.map { it.dir("jniLibs/arm64-v8a") })
 }
 
+val modelFolder = repository.resolve(providers.environmentVariable("KT_MODELS").getOrElse("engine/models"))
+
 val copyTestModel by tasks.registering {
     description = "Puts pico into the tests, from the folder KT_MODELS."
-    val folder = repository.resolve(providers.environmentVariable("KT_MODELS").getOrElse("engine/models"))
-    val models = listOf("pico.ktw", "pico_en.ktv", "en_frontend.ktf").map { File(folder, it) }
+    val models = listOf("pico.ktw", "pico_en.ktv", "en_frontend.ktf").map { File(modelFolder, it) }
     val output = generated.map { it.dir("testAssets/models") }
     inputs.files(models)
     outputs.dir(output)
@@ -97,8 +98,30 @@ val copyTestModel by tasks.registering {
     }
 }
 
+// With several devices, ANDROID_SERIAL has to name one, for Gradle as for adb.
+val adb = androidComponents.sdkComponents.adb.get().asFile.path
+val largeModels = "/data/local/tmp/kitten-oxide-models" // as in LargeModelsTest
+
+val pushLargeModels by tasks.registering(Exec::class) {
+    description = "Puts mini and Kokoro onto the device. Inside the tests, they would take up their 670 MB several times."
+    val models = listOf("mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf")
+    commandLine(
+        listOf("sh", "-ec", "adb=\$1; to=\$2; shift 2; \"\$adb\" shell mkdir -p \"\$to\"; \"\$adb\" push \"\$@\" \"\$to/\"")
+            + listOf("sh", adb, largeModels) + models.map { File(modelFolder, it).path }
+    )
+}
+
+val removeLargeModels by tasks.registering(Exec::class) {
+    description = "Takes mini and Kokoro off the device again."
+    commandLine(adb, "shell", "rm", "-rf", largeModels)
+}
+
 tasks.named("preBuild") { dependsOn(copyRustLibrary) }
 tasks.matching { it.name == "preDebugAndroidTestBuild" }.configureEach { dependsOn(copyTestModel) }
+tasks.matching { it.name == "connectedDebugAndroidTest" }.configureEach {
+    dependsOn(pushLargeModels)
+    finalizedBy(removeLargeModels)
+}
 
 dependencies {
     api(libs.kotlinx.coroutines.core)

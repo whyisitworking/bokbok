@@ -2,6 +2,8 @@ package io.github.whyisitworking.kittenoxide.download
 
 import io.github.whyisitworking.kittenoxide.KittenException
 import io.github.whyisitworking.kittenoxide.KittenModel
+import io.github.whyisitworking.kittenoxide.KittenModel.KOKORO
+import io.github.whyisitworking.kittenoxide.KittenModel.MINI
 import io.github.whyisitworking.kittenoxide.KittenModel.NANO
 import io.github.whyisitworking.kittenoxide.KittenModel.PICO
 import io.github.whyisitworking.kittenoxide.download.TestServer.Response
@@ -39,7 +41,9 @@ class ModelStoreTest {
     private val shared = Fake("en_frontend.ktf", 200_000)
     private val nano = listOf(Fake("nano.ktw", 400_000), Fake("nano_en.ktv", 30_000))
     private val pico = listOf(Fake("pico.ktw", 300_000), Fake("pico_en.ktv", 20_000))
-    private val files = (nano + pico + shared).associate { it.name to it.data }
+    private val mini = listOf(Fake("mini.ktw", 500_000), Fake("mini_en.ktv", 25_000))
+    private val kokoro = listOf(Fake("kokoro.ktw", 500_000), Fake("kokoro_en.ktv", 40_000))
+    private val files = (nano + pico + mini + kokoro + shared).associate { it.name to it.data }
 
     private val root = Files.createTempDirectory("ModelStoreTest").toFile()
     private val servers = mutableListOf<TestServer>()
@@ -407,20 +411,20 @@ class ModelStoreTest {
         assertEquals(3, server.requests.size)
     }
 
-    @Test fun twoModelsOneSharedFile() = test {
+    @Test fun allModelsOneSharedFile() = test {
         val (store, server) = store() to serve {
             good(it).copy(holdsAfter = if (it.name == "en_frontend.ktf") 10_000 else null)
         }
         val calls = KittenModel.entries.map { async { store.download(it, server.url) } }
-        until { store.callers("en_frontend.ktf") == 2 && server.held == 1 }
+        until { store.callers("en_frontend.ktf") == 4 && server.held == 1 }
         server.release()
         calls.forEach { it.await() }
         assertEquals(1, server.requests.count { it.name == "en_frontend.ktf" })
-        assertWhole(nano + pico + shared)
+        assertWhole(nano + pico + mini + kokoro + shared)
     }
 
     /**
-     * Many callers of both models come and go while the models are deleted: nobody waits for ever, and what is there is
+     * Many callers of all models come and go while the models are deleted: nobody waits for ever, and what is there is
      * whole.
      */
     @Test fun callersComeAndGo() = test {
@@ -429,7 +433,7 @@ class ModelStoreTest {
             supervisorScope {
                 val calls = List(8) { caller ->
                     async {
-                        val call = async { store.download(if (caller % 2 == 0) NANO else PICO, server.url) }
+                        val call = async { store.download(KittenModel.entries[caller % 4], server.url) }
                         if (caller < 5) {
                             delay(Random.nextInt(13).milliseconds)
                             call.cancel()
@@ -446,15 +450,15 @@ class ModelStoreTest {
                 }
                 calls.forEach { it.await() }
             }
-            assertWhole((nano + pico + shared).filter { it.name in names("r1") })
+            assertWhole((nano + pico + mini + kokoro + shared).filter { it.name in names("r1") })
             KittenModel.entries.forEach { store.deleteDownload(it) }
             assertEquals(emptyList<String>(), names("r1"))
         }
         KittenModel.entries.forEach { store.download(it, server.url) }
-        assertWhole(nano + pico + shared)
+        assertWhole(nano + pico + mini + kokoro + shared)
     }
 
-    // Two models, two revisions
+    // Several models, several revisions
 
     @Test fun sharedFile() = test {
         val (store, server) = store() to serve()
@@ -468,6 +472,46 @@ class ModelStoreTest {
         store.deleteDownload(PICO)
         assertEquals(emptyList<String>(), names("r1"))
         store.deleteDownload(PICO)
+    }
+
+    /** It stays until the last of the models that need it is gone, whichever that is. */
+    @Test fun sharedFileOfFourModels() = test {
+        val own = mapOf(NANO to nano, PICO to pico, MINI to mini, KOKORO to kokoro)
+        for (last in KittenModel.entries) {
+            val (store, server) = store() to serve()
+            KittenModel.entries.forEach { store.download(it, server.url) }
+            assertEquals(9, server.requests.size)
+            val left = KittenModel.entries.toMutableList()
+            for (model in KittenModel.entries - last) {
+                store.deleteDownload(model)
+                left -= model
+                assertFalse(store.isDownloaded(model))
+                assertEquals((left.flatMap { own.getValue(it) } + shared).map { it.name }.sorted(), names("r1"))
+                assertTrue(left.all(store::isDownloaded))
+            }
+            store.deleteDownload(last)
+            assertEquals(emptyList<String>(), names("r1"))
+        }
+    }
+
+    /** Only one of the other three needs it, and has not got further than its first bytes. */
+    @Test fun sharedFileStaysForAnyOtherDownload() = test {
+        for (other in KittenModel.entries - MINI) {
+            val (store, server) = store() to serve()
+            store.download(MINI, server.url)
+            server.answer = { good(it).copy(holdsAfter = 10_000) }
+            val call = async { store.download(other, server.url) }
+            until { server.held == 1 }
+            store.deleteDownload(MINI)
+            assertTrue("en_frontend.ktf" in names("r1"))
+            server.answer = ::good
+            server.release()
+            call.await()
+            assertEquals(1, server.requests.count { it.name == "en_frontend.ktf" })
+            assertTrue(store.isDownloaded(other))
+            store.deleteDownload(other)
+            assertEquals(emptyList<String>(), names("r1"))
+        }
     }
 
     @Test fun deleteEndsTheDownload() = test {
@@ -527,7 +571,7 @@ class ModelStoreTest {
     /** Pico has not been updated yet, and will need the shared file, which nano has moved. */
     @Test fun deleteKeepsWhatAnOldModelNeeds() = test {
         val server = serve()
-        KittenModel.entries.forEach { store().download(it, server.url) }
+        listOf(NANO, PICO).forEach { store().download(it, server.url) }
         val new = store("r2")
         new.download(NANO, server.url)
         new.deleteDownload(NANO)
@@ -540,7 +584,7 @@ class ModelStoreTest {
     /** Nano was updated to the second revision and took the shared file along. Pico has stayed at the first. */
     @Test fun deleteKeepsTheSharedFileOfAThirdRevision() = test {
         val server = serve()
-        KittenModel.entries.forEach { store().download(it, server.url) }
+        listOf(NANO, PICO).forEach { store().download(it, server.url) }
         store("r2").download(NANO, server.url)
         val new = store("r3")
         new.deleteDownload(NANO)
@@ -575,14 +619,14 @@ class ModelStoreTest {
         assertEquals(emptyList<String>(), names("r1"))
     }
 
-    /** With both models at the new revision, nobody needs an old shared file, although it is another one. */
+    /** With all models at the new revision, nobody needs an old shared file, although it is another one. */
     @Test fun oldSharedFilesDoNotStay() = test {
         val server = serve()
-        KittenModel.entries.forEach { store().download(it, server.url) }
+        listOf(NANO, PICO).forEach { store().download(it, server.url) }
         val changed = Fake("en_frontend.ktf", 200_000, seed = 1)
         val new = store("r2", mapOf(NANO to nano + changed, PICO to pico + changed))
         server.answer = { Response.file(changed.data, it) }
-        KittenModel.entries.forEach { new.download(it, server.url) }
+        listOf(NANO, PICO).forEach { new.download(it, server.url) }
         assertEquals(6, server.requests.size)
         assertEquals(listOf("r2"), names(""))
     }
@@ -619,7 +663,8 @@ class ModelStoreTest {
 
     private fun store(
         revision: String = "r1",
-        files: Map<KittenModel, List<Fake>> = mapOf(NANO to nano + shared, PICO to pico + shared),
+        files: Map<KittenModel, List<Fake>> =
+            mapOf(NANO to nano, PICO to pico, MINI to mini, KOKORO to kokoro).mapValues { it.value + shared },
         freeSpace: Long = Long.MAX_VALUE, timeout: Duration = 30.seconds,
     ) = ModelStore(root, revision, files.mapValues { (_, fakes) -> fakes.map { it.file } }, timeout) { freeSpace }
 
