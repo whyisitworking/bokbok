@@ -16,7 +16,7 @@ endif()
 # explicit FMA intrinsics either way.
 set(KT_FLAGS -fno-math-errno -ffp-contract=off -fvisibility=hidden $<$<CONFIG:Release>:-O3>)
 # No -march above the ABI baseline: the library must run on every arm64-v8a phone (ARMv8.0, e.g. Cortex-A53).
-# ARMv8.2 code (fp16, dotprod) will go into separately compiled kernels picked at run time (Phase 3).
+# ARMv8.2 code is in kernels_fp16.cpp and kernels_i8.cpp, picked at run time.
 
 add_library(kitten_core OBJECT
   src/common.cpp src/threadpool.cpp src/weights.cpp src/kernels.cpp src/kernels_fp16.cpp src/kernels_i8.cpp
