@@ -136,9 +136,11 @@ class PlayerTest {
             withTimeout(60.seconds) {
                 while (player.track == null) delay(10.milliseconds)
                 var last = 0
-                // To the end, after which the player gives everything back. The track then goes back to 0 first.
+                // To the end, after which the player gives everything back. Just before, the track goes back to 0 and
+                // then throws.
                 while (true) {
-                    last = maxOf(last, player.track?.playbackHeadPosition ?: break)
+                    val track = player.track ?: break
+                    last = maxOf(last, runCatching { track.playbackHeadPosition }.getOrDefault(0))
                     delay(5.milliseconds)
                 }
                 assertTrue("$last of $length", last >= length * 0.95)
