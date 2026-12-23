@@ -48,7 +48,7 @@ extension AllTests { @Suite struct EngineTests {
         var first = tts.stream(text).makeAsyncIterator()
         #expect(try await first.next() != nil)
         #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
-        await #expect(throws: KittenError.interrupted) { try await first.next() }
+        await #expect(throws: KittenError.replaced) { try await first.next() }
         #expect(try await first.next() == nil)
     }
 
@@ -57,7 +57,7 @@ extension AllTests { @Suite struct EngineTests {
         let first = try await computing(tts)
         let start = ContinuousClock.now
         async let second = pieces(tts.stream("Hello there."))
-        await #expect(throws: KittenError.interrupted) { try await first.value }
+        await #expect(throws: KittenError.replaced) { try await first.value }
         #expect(ContinuousClock.now - start < answerLimit)
         #expect(try await !second.isEmpty)
     }
@@ -138,6 +138,69 @@ extension AllTests { @Suite struct EngineTests {
         try FileManager.default.removeItem(at: folder.appendingPathComponent("pico.ktw"))
         try Data(count: 100).write(to: folder.appendingPathComponent("pico.ktw"))
         await #expect(throws: KittenError.modelDamaged("pico.ktw: not a KTW1 file")) { try await KittenTTS(files) }
+    }
+
+    /// The files may be good: whoever takes this for damage deletes them, and downloads them again.
+    @Test func systemErrorsAreNotDamage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] {
+            try FileManager.default.copyItem(
+                at: models().appendingPathComponent(name).resolvingSymlinksInPath(),
+                to: folder.appendingPathComponent(name))
+        }
+        for name in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] {
+            let path = folder.appendingPathComponent(name).path
+            try #require(chmod(path, 0) == 0)
+            await #expect(throws: KittenError.engine("\(name): Permission denied (os error 13)")) {
+                try await KittenTTS(KittenModelFiles(path: folder.appendingPathComponent("pico").path))
+            }
+            try #require(chmod(path, 0o600) == 0)
+        }
+
+        var limit = rlimit()
+        try #require(getrlimit(RLIMIT_NOFILE, &limit) == 0)
+        var none = rlimit(rlim_cur: 0, rlim_max: limit.rlim_max)
+        try #require(setrlimit(RLIMIT_NOFILE, &none) == 0)
+        defer { setrlimit(RLIMIT_NOFILE, &limit) }
+        await #expect(throws: KittenError.engine("en_frontend.ktf: Too many open files (os error 24)")) {
+            try await KittenTTS(pico())
+        }
+    }
+
+    @Test func openingErrors() {
+        let files = KittenModelFiles(path: "/a: b/nano")
+        for (message, error) in [
+            ("kitten: /a: b/nano.ktw: not a KTW1 file", KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
+            ("kitten: /a: b/nano_en.ktv: bad voices header", .modelDamaged("nano_en.ktv: bad voices header")),
+            ("kitten: /a: b/nano.ktw: Cannot allocate memory (os error 12)",
+                .engine("nano.ktw: Cannot allocate memory (os error 12)")),
+            ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)",
+                .engine("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
+        ] {
+            #expect(files.openingError(message) == error)
+        }
+    }
+
+    @Test func emptyFilesAreDamaged() async throws {
+        for (name, reason) in [
+            ("pico.ktw", "the file is empty"), ("pico_en.ktv", "not a .ktv file"),
+            ("en_frontend.ktf", "the file is empty"),
+        ] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for other in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] where other != name {
+                try FileManager.default.createSymbolicLink(
+                    at: folder.appendingPathComponent(other),
+                    withDestinationURL: models().appendingPathComponent(other))
+            }
+            try Data().write(to: folder.appendingPathComponent(name))
+            await #expect(throws: KittenError.modelDamaged("\(name): \(reason)")) {
+                try await KittenTTS(KittenModelFiles(path: folder.appendingPathComponent("pico").path))
+            }
+        }
     }
 
     @Test func twoEngines() async throws {

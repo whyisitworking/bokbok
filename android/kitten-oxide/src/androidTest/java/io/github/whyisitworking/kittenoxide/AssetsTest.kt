@@ -121,6 +121,11 @@ class AssetsTest {
         assertWhole()
     }
 
+    @Test fun cannotCopy() = test {
+        root.writeText("a file where the folder should be")
+        assertThrows<KittenException.Storage> { PICO.fromAssets(context, "models") }
+    }
+
     private fun assertWhole() {
         assertEquals(names, folder.list()!!.sorted())
         for (name in names) assertArrayEquals(name, checksum(File(models, name)), checksum(File(folder, name)))

@@ -95,7 +95,7 @@ internal class Engine(
                 this.onEnd = onEnd
             }
         }
-        old.tell(Result.failure(KittenException.Interrupted()))
+        old.tell(Result.failure(KittenException.Replaced()))
         try {
             onThread(request) {
                 model.start(text, known, speed)
@@ -174,7 +174,7 @@ internal class Engine(
             when {
                 closed -> Result.failure(KittenException.Closed())
                 request.stopped -> Result.success(null)
-                request !== newest -> Result.failure(KittenException.Interrupted())
+                request !== newest -> Result.failure(KittenException.Replaced())
                 over -> Result.success(null)
                 else -> {
                     check(waiting == null) { "two calls at once for one request" }
@@ -233,7 +233,7 @@ internal class Engine(
             files.check()
             // More than 64 would be an error.
             val tts = Native.open(files.path.path.toByteArray(), threads.coerceIn(1, 64))
-            if (tts == 0L) throw KittenException.ModelDamaged(files.withoutFolder(lastError()))
+            if (tts == 0L) throw files.openingError(lastError())
             try {
                 val voices = generateSequence(0) { it + 1 }.map { Native.voiceName(tts, it) }
                     .takeWhile { it != null }.map { it!!.decodeToString() }.toList()

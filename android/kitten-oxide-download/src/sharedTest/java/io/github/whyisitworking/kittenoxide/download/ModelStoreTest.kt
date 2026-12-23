@@ -592,6 +592,12 @@ class ModelStoreTest {
         assertEquals(listOf("pico.ktw"), names("assets-1"))
     }
 
+    @Test fun deletingFails() = test {
+        write(ByteArray(1), "r1/pico.ktw/file") // a folder that is not empty cannot be deleted like a file
+        val error = assertThrows<KittenException.Storage> { store().deleteDownload(PICO) }
+        assertTrue(error.message!!, "pico.ktw" in error.message!!)
+    }
+
     // Helpers
 
     /** What a good server says. */

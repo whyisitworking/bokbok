@@ -128,10 +128,10 @@ class SpeakTest {
         assertThrows<KittenException.Closed> { tts.speak(SENTENCE) }
     }
 
-    @Test fun newSpeakInterruptsTheOld() = atEveryMoment { output, speech ->
+    @Test fun newSpeakReplacesTheOld() = atEveryMoment { output, speech ->
         val newer = prepare(FakeOutput(holdsFinish = true))
         val second = async { tts.speak(SENTENCE) }
-        soon { assertThrows<KittenException.Interrupted> { speech.await() } }
+        soon { assertThrows<KittenException.Replaced> { speech.await() } }
         assertTrue(output.stopped)
 
         // The old one is over, and all that it says from now on is ignored.
@@ -145,11 +145,11 @@ class SpeakTest {
         assertEquals(newer.audio, second.await().audio)
     }
 
-    @Test fun newStreamInterruptsSpeak() = atEveryMoment { output, speech ->
+    @Test fun newStreamReplacesSpeak() = atEveryMoment { output, speech ->
         model.release()
         assertEquals(1, tts.stream(SENTENCE).toList().size)
         assertTrue(output.stopped)
-        assertThrows<KittenException.Interrupted> { speech.await() }
+        assertThrows<KittenException.Replaced> { speech.await() }
     }
 
     @Test fun badInputDoesNotEndTheCurrentSpeech() = test {

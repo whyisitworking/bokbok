@@ -87,7 +87,7 @@ final class Engine: Sendable {
                     try files.check()
                     // More than 64 would be an error.
                     guard let tts = kt_tts_open(files.path, Int32(min(max(threads, 1), 64))) else {
-                        throw KittenError.modelDamaged(files.withoutFolder(lastError()))
+                        throw files.openingError(lastError())
                     }
                     let voices = (0..<kt_tts_voice_count(tts)).compactMap { i in
                         kt_tts_voice_name(tts, i).map { String(cString: $0) }
@@ -132,7 +132,7 @@ final class Engine: Sendable {
             state.onEnd = onEnd
             return old
         }
-        old.tell(.failure(KittenError.interrupted))
+        old.tell(.failure(KittenError.replaced))
         do {
             _ = try await onQueue(for: request) { tts in
                 guard kt_tts_start(tts, text, known, speed) == 0 else { throw KittenError.engine(lastError()) }
@@ -214,7 +214,7 @@ final class Engine: Sendable {
                     if Task.isCancelled { return .failure(CancellationError()) }
                     if state.closed { return .failure(KittenError.closed) }
                     if request.stopped { return .success(nil) }
-                    if state.newest !== request { return .failure(KittenError.interrupted) }
+                    if state.newest !== request { return .failure(KittenError.replaced) }
                     if state.over { return .success(nil) }
                     precondition(state.waiting == nil, "two calls at once for one request")
                     state.waiting = continuation

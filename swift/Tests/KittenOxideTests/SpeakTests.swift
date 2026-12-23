@@ -100,11 +100,11 @@ extension AllTests { @Suite struct SpeakTests {
         await #expect(throws: KittenError.closed) { try await tts.speak(sentence) }
     }
 
-    @Test(arguments: Moment.allCases) func newSpeakInterruptsTheOld(_ moment: Moment) async throws {
+    @Test(arguments: Moment.allCases) func newSpeakReplacesTheOld(_ moment: Moment) async throws {
         let (tts, output, speech) = try await speaking(at: moment, next: FakeOutput(holdsFinish: true))
         let start = ContinuousClock.now
         let second = Task { try await tts.speak(sentence) }
-        await #expect(throws: KittenError.interrupted) { try await speech.value }
+        await #expect(throws: KittenError.replaced) { try await speech.value }
         #expect(ContinuousClock.now - start < .milliseconds(50))
         #expect(output.stopped)
 
@@ -119,10 +119,10 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(try await second.value.audio == .seconds(Double(newer.samples) / 24_000))
     }
 
-    @Test func newStreamInterruptsSpeak() async throws {
+    @Test func newStreamReplacesSpeak() async throws {
         let (tts, output, speech) = try await speaking(at: .finishing)
         for try await _ in tts.stream(sentence) { #expect(output.stopped) }
-        await #expect(throws: KittenError.interrupted) { try await speech.value }
+        await #expect(throws: KittenError.replaced) { try await speech.value }
     }
 
     @Test func badInputDoesNotEndTheCurrentSpeech() async throws {
@@ -346,6 +346,20 @@ extension AllTests { @Suite struct SpeakTests {
             try await Task.sleep(for: .milliseconds(700))
             NotificationCenter.default.post(name: name, object: nil, userInfo: info)
             await #expect(throws: KittenError.interrupted) { try await speech.value }
+        }
+    }
+
+    @Test(arguments: [true, false]) func audioSession(isManaged: Bool) async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.ambient, mode: .default, options: .mixWithOthers)
+        let tts = try await KittenTTS(pico()) { Player(managesAudioSession: isManaged, volume: 0.001) }
+        let speech = Task { try await tts.speak(sentence) }
+        try await Task.sleep(for: .seconds(1))
+        for _ in ["during", "after"] {
+            #expect(session.category == (isManaged ? .playback : .ambient))
+            #expect(session.mode == (isManaged ? .spokenAudio : .default))
+            #expect(session.categoryOptions.contains(.duckOthers) == isManaged)
+            _ = try await speech.value
         }
     }
     #endif

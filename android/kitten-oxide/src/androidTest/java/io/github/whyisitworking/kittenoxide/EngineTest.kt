@@ -74,7 +74,7 @@ class EngineTest {
         val tts = open()
         var pieces = 0
         var secondCompleted = false
-        assertThrows<KittenException.Interrupted> {
+        assertThrows<KittenException.Replaced> {
             tts.stream(text).collect {
                 pieces++
                 secondCompleted = tts.stream("Hello there.").toList().isNotEmpty()
@@ -88,7 +88,7 @@ class EngineTest {
         val tts = open()
         val first = computing(tts)
         val second = async(Dispatchers.Default) { tts.stream("Hello there.").toList() }
-        val waited = measureTime { assertThrows<KittenException.Interrupted> { first.await() } }
+        val waited = measureTime { assertThrows<KittenException.Replaced> { first.await() } }
         assertTrue("$waited", waited < answerLimit)
         assertTrue(second.await().isNotEmpty())
     }
@@ -155,7 +155,7 @@ class EngineTest {
                 if (i == 150) tts.close()
                 try {
                     request.await()
-                } catch (_: KittenException.Interrupted) {
+                } catch (_: KittenException.Replaced) {
                 } catch (_: KittenException.Closed) {
                 } catch (_: CancellationException) {
                 }
@@ -218,6 +218,42 @@ class EngineTest {
             File(folder, "pico.ktw").writeBytes(ByteArray(100))
             val damaged = assertThrows<KittenException.ModelDamaged> { open(files) }
             assertTrue(damaged.message!!, damaged.message!!.endsWith(": pico.ktw: not a KTW1 file"))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /** The files may be good: whoever takes this for damage deletes them, and downloads them again. */
+    @Test fun systemErrorsAreNotDamage() = test {
+        val folder = File(context.cacheDir, "unreadable").apply { deleteRecursively(); mkdirs() }
+        try {
+            val names = models.list()!!
+            for (name in names) File(models, name).copyTo(File(folder, name))
+            for (name in names) {
+                val file = File(folder, name)
+                assertTrue(file.setReadable(false))
+                val error = assertThrows<KittenException.Engine> { open(KittenModelFiles(File(folder, "pico"))) }
+                assertTrue(error.message!!, error.message!!.endsWith(": $name: Permission denied (os error 13)"))
+                assertTrue(file.setReadable(true))
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun emptyFilesAreDamaged() = test {
+        val folder = File(context.cacheDir, "empty")
+        try {
+            for (empty in models.list()!!) {
+                folder.deleteRecursively()
+                folder.mkdirs()
+                for (name in models.list()!!) {
+                    if (name != empty) Os.symlink(File(models, name).path, File(folder, name).path)
+                }
+                File(folder, empty).createNewFile()
+                val error = assertThrows<KittenException.ModelDamaged> { open(KittenModelFiles(File(folder, "pico"))) }
+                assertTrue(error.message!!, ": $empty: " in error.message!!)
+            }
         } finally {
             folder.deleteRecursively()
         }

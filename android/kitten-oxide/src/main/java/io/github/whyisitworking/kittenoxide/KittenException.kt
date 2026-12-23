@@ -1,7 +1,12 @@
 package io.github.whyisitworking.kittenoxide
 
-/** Why speaking failed. Cancelling a coroutine throws `CancellationException` instead. */
-public sealed class KittenException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+/**
+ * Why something failed. Cancelling a coroutine throws `CancellationException` instead.
+ *
+ * Minor versions may add classes, so a `when` needs an `else`.
+ */
+public abstract class KittenException internal constructor(message: String, cause: Throwable? = null) :
+    Exception(message, cause) {
     /** The device or the app is not 64-bit Arm. See [KittenTts.isSupported]. */
     public class UnsupportedDevice internal constructor() :
         KittenException("The speech engine needs a 64-bit Arm device.")
@@ -10,7 +15,10 @@ public sealed class KittenException(message: String, cause: Throwable? = null) :
     public class ModelMissing internal constructor(public val file: String) :
         KittenException("The model file $file is missing.")
 
-    /** A file of the model is damaged or cannot be read. The message says which and why. */
+    /**
+     * A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
+     * `deleteDownload`, and download it again.
+     */
     public class ModelDamaged internal constructor(message: String) :
         KittenException("The model cannot be opened: $message")
 
@@ -22,8 +30,11 @@ public sealed class KittenException(message: String, cause: Throwable? = null) :
     public class SpeedOutOfRange internal constructor(public val speed: Float) :
         KittenException("The speed $speed is not between 0.5 and 4.")
 
-    /** A newer request took over, or the system stopped the sound. */
+    /** The system stopped the sound, for example for a call, or because the headphones were unplugged. */
     public class Interrupted internal constructor() : KittenException("The speech was interrupted.")
+
+    /** A newer call of [KittenTts.speak] or [KittenTts.stream] took over. */
+    public class Replaced internal constructor() : KittenException("A newer text took over.")
 
     /** The engine has been closed. */
     public class Closed internal constructor() : KittenException("The speech engine has been closed.")
@@ -36,7 +47,14 @@ public sealed class KittenException(message: String, cause: Throwable? = null) :
     public class Download(message: String, cause: Throwable? = null) :
         KittenException("The model could not be downloaded: $message", cause)
 
-    /** Anything else that the library reports. */
+    /**
+     * The model's files could not be copied or deleted, for example because there is not enough free space. Public for
+     * the package `kitten-oxide-download`, which throws it.
+     */
+    public class Storage(message: String, cause: Throwable? = null) :
+        KittenException("The model's files could not be copied or deleted: $message", cause)
+
+    /** Anything else that the library reports, also when the system lacks something to open a model. */
     public class Engine internal constructor(message: String) :
         KittenException("The speech engine failed: $message")
 }

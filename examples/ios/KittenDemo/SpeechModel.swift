@@ -68,7 +68,6 @@ final class SpeechModel: ObservableObject {
             } catch {
                 if case KittenError.modelDamaged = error {
                     // Otherwise the next download would find these files, and return them again.
-                    // Any failure to open counts as damage, so this may also delete good files.
                     try? nano.deleteDownload()
                     state = .damaged(error.localizedDescription)
                 } else {
@@ -93,8 +92,8 @@ final class SpeechModel: ObservableObject {
         Task {
             do {
                 result = try await tts.speak(text, voice: voice, speed: speed)
-            } catch KittenError.interrupted {
-                // A phone call, or headphones that were unplugged. Nothing to explain.
+            } catch KittenError.interrupted, KittenError.replaced {
+                // A phone call, headphones that were unplugged, or a newer text. Nothing to explain.
             } catch {
                 self.error = error.localizedDescription
             }

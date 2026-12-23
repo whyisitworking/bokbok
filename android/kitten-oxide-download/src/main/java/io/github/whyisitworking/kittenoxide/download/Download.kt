@@ -8,7 +8,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -17,7 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
  * @property received With what was already on the device.
  * @property total The size of the whole model.
  */
-public data class DownloadProgress(val received: Long, val total: Long) {
+@ConsistentCopyVisibility
+public data class DownloadProgress internal constructor(val received: Long, val total: Long) {
     /** 0 to 1. */
     val fraction: Float get() = if (total > 0) (received.toDouble() / total).toFloat() else 1f
 }
@@ -69,7 +69,7 @@ public suspend fun KittenModel.download(
  * A download of this model that is under way ends with [CancellationException]. An engine that has the model open can
  * go on speaking.
  *
- * @throws IOException If a file cannot be deleted.
+ * @throws KittenException.Storage If a file cannot be deleted.
  */
 public suspend fun KittenModel.deleteDownload(context: Context): Unit =
     withContext(Dispatchers.IO) { store(context) }.deleteDownload(this)

@@ -20,7 +20,6 @@ import io.github.whyisitworking.kittenoxide.download.download
 import io.github.whyisitworking.kittenoxide.download.isDownloaded
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import java.io.IOException
 import kotlin.time.Duration
 
 /** What to say. */
@@ -150,10 +149,9 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 state = State.Ready
             } catch (e: KittenException.ModelDamaged) {
                 // Otherwise the next download would find these files, and return them again.
-                // Any failure to open counts as damage, so this may also delete good files.
                 try {
                     nano.deleteDownload(app)
-                } catch (_: IOException) {
+                } catch (_: KittenException.Storage) {
                     // Then the next download ends here again.
                 }
                 state = State.Damaged(e.message.orEmpty())
@@ -185,6 +183,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 }
             } catch (_: KittenException.Interrupted) {
                 // A phone call, or headphones that were unplugged. Nothing to explain.
+            } catch (_: KittenException.Replaced) {
+                // A newer text. Nothing to explain either.
             } catch (e: KittenException) {
                 error = e.message
             } finally {

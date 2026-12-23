@@ -461,7 +461,32 @@ extension AllTests { @Suite struct ModelStoreTests {
         #expect(folder.names("") == [])
     }
 
+    @Test func deletingFails() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        _ = try await store.download(.pico, from: server.url)
+        let path = folder.url.appendingPathComponent("r1").path
+        try #require(chmod(path, 0o500) == 0)
+        defer { chmod(path, 0o700) }
+        #expect {
+            try store.deleteDownload(.pico)
+        } throws: { error in
+            guard case .storage(let message)? = error as? KittenError else { return false }
+            return message.contains("pico")
+        }
+    }
+
     // MARK: The public side
+
+    /// Mac apps without a sandbox share the folder that this is in.
+    @Test func eachAppHasAFolder() {
+        var folder = URL.applicationSupportDirectory
+        #if os(macOS)
+        #expect(ModelStore.folderOfTheApp(identifier: "com.example.app", process: "App").lastPathComponent
+            == "com.example.app")
+        folder.appendPathComponent(Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName)
+        #endif
+        #expect(ModelStore.standard.root.path == folder.appendingPathComponent("kitten-oxide").path)
+    }
 
     @Test func theReleasedFiles() throws {
         #expect(KittenModel.nano.downloadSize == 95_324_080)

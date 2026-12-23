@@ -31,8 +31,8 @@ no_network='(version 1) (allow default) (deny network*)'
 
 echo "With the network:"
 "$app"
-[ -d "$work/home/Library/Application Support/kitten-oxide" ] || {
-    echo "error: the model is not in the test's own home. Look in ~/Library/Application Support/kitten-oxide" >&2; exit 1
+[ -d "$work/home/Library/Application Support/Customer/kitten-oxide" ] || { # by the name of the process
+    echo "error: the model is not in the test's own home. Look in ~/Library/Application Support/Customer" >&2; exit 1
 }
 
 echo "Without the network:"

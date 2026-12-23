@@ -1,6 +1,8 @@
 import Foundation
 
 /// The models there are. Both speak English.
+///
+/// Minor versions may add models, so a `switch` needs a `default`.
 public enum KittenModel: String, CaseIterable, Sendable {
     /// The better sound.
     case nano
@@ -32,14 +34,16 @@ public struct KittenModelFiles: Sendable, Equatable {
         }
     }
 
-    /// The library's message about a file, from its name on. The whole path fills the screen of a phone.
-    func withoutFolder(_ message: String) -> String {
+    /// What the library's message about a failed opening means. If it names a file, that is damaged, unless the system
+    /// refused to open it: such a message ends with the system's number. All else is not about the files.
+    func openingError(_ message: String) -> KittenError {
         for name in names {
-            if let start = message.range(of: "\(name): ", options: .backwards)?.lowerBound {
-                return String(message[start...])
-            }
+            guard let start = message.range(of: "\(name): ", options: .backwards)?.lowerBound else { continue }
+            // The whole path would fill the screen of a phone.
+            let reason = String(message[start...])
+            return reason.contains("(os error ") ? .engine(reason) : .modelDamaged(reason)
         }
-        return message
+        return .engine(message)
     }
 }
 
@@ -95,8 +99,9 @@ extension KittenModel {
     /// app says, nothing about the app or the user is sent.
     ///
     /// Every file is checked before it is used. The files go to the app's Application Support folder, and are not part
-    /// of backups. If the download fails or its task is cancelled, the next call goes on where it stopped. It does not
-    /// go on while the app is suspended.
+    /// of backups. Mac apps can share that folder, so there they go to one with the app's bundle identifier in it. If
+    /// the download fails or its task is cancelled, the next call goes on where it stopped. It does not go on while the
+    /// app is suspended.
     ///
     /// Several calls at once share one download. It uses the source of the first, and ends when all of them have been
     /// cancelled. If it fails, it fails for all of them.
@@ -119,18 +124,30 @@ extension KittenModel {
     /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
     /// go on speaking.
     ///
-    /// - Throws: The error of the file system if a file cannot be deleted.
+    /// - Throws: ``KittenError/storage(_:)`` if a file cannot be deleted.
     public func deleteDownload() throws { try ModelStore.standard.deleteDownload(self) }
 }
 
 extension ModelStore {
+    /// On the Mac, all apps without a sandbox have the same Application Support folder. Without one each, they would
+    /// delete each other's models.
+    static func folderOfTheApp(
+        identifier: String? = Bundle.main.bundleIdentifier, process: String = ProcessInfo.processInfo.processName
+    ) -> URL {
+        #if os(macOS)
+        .applicationSupportDirectory.appendingPathComponent(identifier ?? process, isDirectory: true)
+        #else
+        .applicationSupportDirectory
+        #endif
+    }
+
     /// The files of this release.
     static let standard: ModelStore = {
         let frontend = ModelFile(
             name: "en_frontend.ktf", size: 24_652_160,
             sha256: "6531494be33b3129aa4268a2ec0fe75adca10223af69df591a4562f9157ab3b6")
         return ModelStore(
-            root: .applicationSupportDirectory.appendingPathComponent("kitten-oxide", isDirectory: true),
+            root: folderOfTheApp().appendingPathComponent("kitten-oxide", isDirectory: true),
             revision: "9672350e9a2836e80733143200a02042ee682576",
             files: [
                 .nano: [

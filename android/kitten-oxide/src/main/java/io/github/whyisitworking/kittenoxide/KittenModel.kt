@@ -17,7 +17,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
-/** The models there are. Both speak English. */
+/** The models there are. Both speak English. Minor versions may add models, so a `when` needs an `else`. */
 public enum class KittenModel {
     /** The better sound. */
     NANO,
@@ -41,10 +41,15 @@ public class KittenModelFiles(public val path: File) {
         names.firstOrNull { !path.resolveSibling(it).exists() }?.let { throw KittenException.ModelMissing(it) }
     }
 
-    /** The library's message about a file, from its name on. The whole path fills the screen of a phone. */
-    internal fun withoutFolder(message: String): String {
-        val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 } ?: 0
-        return message.substring(start)
+    /**
+     * What the library's message about a failed opening means. If it names a file, that is damaged, unless the system
+     * refused to open it: such a message ends with the system's number. All else is not about the files.
+     */
+    internal fun openingError(message: String): KittenException {
+        val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 }
+            ?: return KittenException.Engine(message)
+        val reason = message.substring(start) // the whole path would fill the screen of a phone
+        return if ("(os error " in reason) KittenException.Engine(reason) else KittenException.ModelDamaged(reason)
     }
 }
 
@@ -56,9 +61,16 @@ public class KittenModelFiles(public val path: File) {
  * model then takes up its space twice. Later calls return at once.
  *
  * @throws KittenException.ModelMissing With the name of the first file that is not there.
- * @throws IOException If a file cannot be copied, for example because there is not enough free space.
+ * @throws KittenException.Storage If a file cannot be copied, for example because there is not enough free space.
  */
 public suspend fun KittenModel.fromAssets(context: Context, folder: String = "kitten"): KittenModelFiles =
+    try {
+        copyAssets(context, folder)
+    } catch (e: IOException) {
+        throw KittenException.Storage(e.toString(), e)
+    }
+
+private suspend fun KittenModel.copyAssets(context: Context, folder: String): KittenModelFiles =
     withContext(Dispatchers.IO) {
         val root = File(context.noBackupFilesDir, "kitten-oxide")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime

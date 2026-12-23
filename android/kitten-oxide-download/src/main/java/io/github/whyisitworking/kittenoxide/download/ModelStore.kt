@@ -355,7 +355,7 @@ internal class ModelStore(
         }
     }
 
-    private fun deleteFiles(model: KittenModel) {
+    private fun deleteFiles(model: KittenModel) = try {
         val othersNeedShared = calls.any { it.model != model && it.job.isActive } ||
             others(model).keys.any { other -> (oldFolders() + folder).any { hasOwn(it, other) } }
         val names = if (othersNeedShared) ownNames(model) else files.getValue(model).map { it.name }
@@ -365,6 +365,8 @@ internal class ModelStore(
             delete(folder, name)
         }
         removeOldRevisions(model, othersNeedShared)
+    } catch (e: IOException) {
+        throw KittenException.Storage(e.toString(), e)
     }
 
     private fun others(model: KittenModel) = files.filterKeys { it != model }

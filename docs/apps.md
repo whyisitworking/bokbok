@@ -9,10 +9,11 @@ model if you ask them to. The speech is made on the device, in English only.
 ## Swift
 
 For iOS 16.4 or macOS 13.3 and later, on Arm, with Xcode 16 or later. In Xcode, choose File > Add Package Dependencies and
-enter `https://github.com/whyisitworking/kitten-oxide`. In a `Package.swift`, add both lines:
+enter `https://github.com/whyisitworking/kitten-oxide`, with the rule Up to Next Minor Version. In a `Package.swift`, add
+both lines:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0") // for the package
+.package(url: "https://github.com/whyisitworking/kitten-oxide", .upToNextMinor(from: "0.1.0")) // for the package
 .product(name: "KittenOxide", package: "kitten-oxide") // for the target
 ```
 
@@ -44,8 +45,8 @@ dependencies {
 }
 ```
 
-The second one only downloads models. Leave it out if the [app contains the model](#a-model-inside-the-app). Then, in a
-coroutine:
+The second one only downloads models. Leave it out if the [app contains the model](#a-model-inside-the-app), and
+otherwise use the same version of both. Then, in a coroutine:
 
 ```kotlin
 import io.github.whyisitworking.kittenoxide.KittenModel
@@ -79,12 +80,13 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
 
 - `speak` returns when the last sound has been heard, or after `stop`. Text can be any length.
-- An engine says one text at a time. A new one ends the current one, whose `speak` throws `interrupted` (Kotlin:
-  `Interrupted`). To queue texts, wait for each call.
-- On a phone, an incoming call or unplugged headphones also end it with `interrupted`. It does not resume by itself.
-  Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the engine with
-  `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
-- All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation and errors of the file system.
+- An engine says one text at a time. A new one ends the current one, whose `speak` or `stream` throws `replaced` (Kotlin:
+  `Replaced`). To queue texts, wait for each call.
+- On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`). It does not
+  resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
+  engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
+- All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
+  models and options: give a `switch` a `default`, and a `when` an `else`.
 
 ## Models
 
@@ -104,7 +106,7 @@ nano sounds better; pico is smaller and [about twice as fast](results.md#speed).
 | Is it there? | `KittenModel.nano.isDownloaded()` | `KittenModel.NANO.isDownloaded(context)` |
 | Size in bytes | `KittenModel.nano.downloadSize` | `KittenModel.NANO.downloadSize` |
 | Download it, or find it | `try await KittenModel.nano.download()` | `KittenModel.NANO.download(context)` |
-| Delete it | `try KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)`, can throw `IOException` |
+| Delete it | `try KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
 
 In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.download`. The last two suspend.
 
@@ -117,7 +119,7 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
   [a worker of WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
   can call it and keep the process alive.
 - **If opening throws `modelDamaged`** (Kotlin: `ModelDamaged`), call `deleteDownload` and offer the download again.
-  Otherwise `download` finds the same files and returns them.
+  Otherwise `download` finds the same files and returns them. After any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
@@ -134,7 +136,7 @@ val files = KittenModel.NANO.download(context, "https://example.com/kitten")
 
 ### A model inside the app
 
-The app never uses the network, and is larger by the size of the model. Get the three files as in the
+The library then never uses the network, and the app is larger by the size of the model. Get the three files as in the
 [quick start](../README.md#quick-start); for pico, use `pico` in place of `nano` in its command.
 
 **Swift:** add the files to the app's target, so that they are at the top of its resources.
@@ -251,8 +253,8 @@ iPhones and Macs stay on the CPU. In C and Rust, the library has to be [built fo
 
 ## Precision
 
-An option for opening the engine, as is `threads`: 2, unless you name another number. As many as the phone has fast cores
-is best.
+`precision` is an option for opening the engine. So is `threads`, which is 2 unless you name another number. As many as
+the phone has fast cores is best.
 
 | Swift, Kotlin | Rust | [Results](results.md) | What it does |
 |---|---|---|---|

@@ -305,7 +305,7 @@ struct ModelStore: Sendable {
             }
             guard let done else { continue }
             done.abandoned.forEach { $0.end() }
-            return try done.result.get()
+            do { return try done.result.get() } catch { throw KittenError.storage(error.localizedDescription) }
         }
     }
 

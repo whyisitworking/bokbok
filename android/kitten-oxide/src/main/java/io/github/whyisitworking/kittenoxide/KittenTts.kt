@@ -15,7 +15,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-/** The trade between speed and fidelity. */
+/** The trade between speed and fidelity. Minor versions may add some, so a `when` needs an `else`. */
 public enum class Precision {
     /** Everything in 32-bit floating point. */
     EXACT,
@@ -27,14 +27,15 @@ public enum class Precision {
     FAST,
 }
 
-/** What does the heaviest part of the work. */
+/** What does the heaviest part of the work. Minor versions may add some, so a `when` needs an `else`. */
 public enum class Accelerator {
     /** Works everywhere. */
     CPU,
 
     /**
-     * The graphics processor, through Vulkan. Faster on some phones, but keeps up to about 170 MB of memory for nano.
-     * With [Precision.FAST] it also computes the text model for longer texts. If it fails, the CPU takes over.
+     * The graphics processor, through Vulkan. Faster on some phones, but takes more memory: with nano and
+     * [Precision.FAST], 183 MB at the peak instead of 150 MB. In that mode it also computes the text model for longer
+     * texts. If it fails, the CPU takes over.
      */
     GPU,
 }
@@ -73,9 +74,9 @@ public class KittenTts internal constructor(
      * When it returns or throws, it has given the audio focus back.
      *
      * Throws [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
-     * [KittenException.Interrupted], also when a newer text takes over, or when the system refuses the audio focus, for
-     * example during a call; [KittenException.AudioOutput] when the sound cannot be played; [KittenException.Closed]
-     * after [close].
+     * [KittenException.Interrupted], also when the system refuses the audio focus, for example during a call;
+     * [KittenException.Replaced] when a newer text takes over; [KittenException.AudioOutput] when the sound cannot be
+     * played; [KittenException.Closed] after [close].
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
@@ -140,7 +141,7 @@ public class KittenTts internal constructor(
      *
      * The speech begins when the flow is collected, and anew each time. Collecting is also what throws:
      * [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
-     * [KittenException.Interrupted] when a newer text takes over; [KittenException.Closed] after [close].
+     * [KittenException.Replaced] when a newer text takes over; [KittenException.Closed] after [close].
      *
      * @param text What to say. Text with nothing to say gives no pieces, or silence.
      * @param voice One of [voices], in upper or lower case, or null for the first.
@@ -178,8 +179,9 @@ public class KittenTts internal constructor(
             context.resources.openRawResource(R.raw.kitten_oxide_licences).use { it.readBytes().decodeToString() }
 
         /**
-         * Opens a model. Throws [KittenException.UnsupportedDevice], [KittenException.ModelMissing] or
-         * [KittenException.ModelDamaged].
+         * Opens a model. Throws [KittenException.UnsupportedDevice], [KittenException.ModelMissing],
+         * [KittenException.ModelDamaged], or [KittenException.Engine] if the system lacks something, such as memory.
+         * The files are good then.
          *
          * Call it directly, from any thread: it does not block. Inside `withContext`, cancelling at the last moment
          * could lose an engine that has just been opened, and its memory with it.
@@ -215,7 +217,8 @@ public class KittenTts internal constructor(
  * @property firstAudio The time from the call until the first sound was ready to be played.
  * @property usedGpu Whether the GPU did every piece.
  */
-public data class SpeechResult(
+@ConsistentCopyVisibility
+public data class SpeechResult internal constructor(
     val audio: Duration, val computing: Duration, val firstAudio: Duration, val usedGpu: Boolean,
 )
 

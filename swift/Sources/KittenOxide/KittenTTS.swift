@@ -12,6 +12,8 @@ import os
 public final class KittenTTS: Sendable {
     /// The trade between speed and fidelity. On Apple devices the exact mode is the fastest, so all three run as
     /// that one.
+    ///
+    /// Minor versions may add cases, so a `switch` needs a `default`.
     public enum Precision: Sendable {
         /// Everything in 32-bit floating point.
         case exact
@@ -48,7 +50,8 @@ public final class KittenTTS: Sendable {
     ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:)`` activates an audio session for speech, which
     ///     lowers the sound of other apps, and releases it at the end. Turn it off if the app has a session of its own,
     ///     for example because it also records or plays music. It has no effect on macOS.
-    /// - Throws: ``KittenError/modelMissing(file:)`` or ``KittenError/modelDamaged(_:)``.
+    /// - Throws: ``KittenError/modelMissing(file:)``, ``KittenError/modelDamaged(_:)``, or ``KittenError/engine(_:)``
+    ///   if the system lacks something, such as memory. The files are good then.
     public convenience init(
         _ files: KittenModelFiles, threads: Int = 2, precision: Precision = .exact, managesAudioSession: Bool = true
     ) async throws {
@@ -82,8 +85,9 @@ public final class KittenTTS: Sendable {
     ///   - speed: 0.5 to 4. 1 is normal.
     /// - Returns: How long it was and how fast it was computed.
     /// - Throws: ``KittenError`` for a voice or speed that does not exist, which does not end the current speech;
-    ///   ``KittenError/interrupted``, also when a newer text takes over; ``KittenError/audioOutput(_:)`` when the sound
-    ///   cannot be played; ``KittenError/closed`` after ``close()``; and `CancellationError`.
+    ///   ``KittenError/interrupted`` when the system stops the sound; ``KittenError/replaced`` when a newer text takes
+    ///   over; ``KittenError/audioOutput(_:)`` when the sound cannot be played; ``KittenError/closed`` after
+    ///   ``close()``; and `CancellationError`.
     @discardableResult
     public func speak(_ text: String, voice: String? = nil, speed: Float = 1) async throws -> SpeechResult {
         let called = ContinuousClock.now
@@ -127,7 +131,7 @@ public final class KittenTTS: Sendable {
     /// asked for. Played one right after another, the pieces are the whole speech.
     ///
     /// The speech begins with the first step of the loop, and the loop is also what throws: ``KittenError`` for a voice
-    /// or speed that does not exist, ``KittenError/interrupted`` when a newer text takes over, ``KittenError/closed``
+    /// or speed that does not exist, ``KittenError/replaced`` when a newer text takes over, ``KittenError/closed``
     /// after ``close()``, and `CancellationError` when the task is cancelled. A request with an unknown voice or a
     /// wrong speed does not end the current speech.
     ///

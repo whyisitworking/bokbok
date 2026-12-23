@@ -1,24 +1,31 @@
 import Foundation
 
-/// Why speaking failed. Cancelling a task throws `CancellationError` instead.
+/// Why something failed. Cancelling a task throws `CancellationError` instead.
+///
+/// Minor versions may add cases, so a `switch` needs a `default`.
 public enum KittenError: LocalizedError, Equatable {
     /// The model has no file of this name in its folder.
     case modelMissing(file: String)
-    /// A file of the model is damaged or cannot be read. The message says which and why.
+    /// A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
+    /// ``KittenModel/deleteDownload()``, and download it again.
     case modelDamaged(String)
     /// The model has no voice of this name.
     case unknownVoice(String)
     /// The speed is not in 0.5 to 4.
     case speedOutOfRange(Float)
-    /// A newer request took over, or the system stopped the sound.
+    /// The system stopped the sound, for example for a call, or because the headphones were unplugged.
     case interrupted
+    /// A newer call of ``KittenTTS/speak(_:voice:speed:)`` or ``KittenTTS/stream(_:voice:speed:)`` took over.
+    case replaced
     /// The engine has been closed.
     case closed
     /// The sound could not be played.
     case audioOutput(String)
     /// The model could not be downloaded.
     case download(String)
-    /// Anything else that the library reports.
+    /// The model's files could not be deleted.
+    case storage(String)
+    /// Anything else that the library reports, also when the system lacks something to open a model.
     case engine(String)
 
     public var errorDescription: String? {
@@ -28,9 +35,11 @@ public enum KittenError: LocalizedError, Equatable {
         case .unknownVoice(let name): "There is no voice “\(name)”."
         case .speedOutOfRange(let speed): "The speed \(speed) is not between 0.5 and 4."
         case .interrupted: "The speech was interrupted."
+        case .replaced: "A newer text took over."
         case .closed: "The speech engine has been closed."
         case .audioOutput(let message): "The sound could not be played: \(message)"
         case .download(let message): "The model could not be downloaded: \(message)"
+        case .storage(let message): "The model's files could not be deleted: \(message)"
         case .engine(let message): "The speech engine failed: \(message)"
         }
     }

@@ -104,7 +104,8 @@ tts.close()
 - **Threads.** All native calls of an engine run on one background thread of its own. Nothing computes on the main
   thread or on the shared pools of Swift concurrency and coroutines.
 - **One text at a time (call).** The newest request wins: a new `speak` or `stream` ends the current one, which throws
-  `interrupted`. This cannot deadlock on a stream that nobody finishes reading. Apps that want a queue await each call.
+  `replaced`. That is an error of its own, so that an app can tell its own newer text from a phone call. This cannot
+  deadlock on a stream that nobody finishes reading. Apps that want a queue await each call.
 - **On demand.** `stream` computes a piece only when asked for it. `speak` stays at most two pieces ahead of the sound,
   so a long book does not fill the memory.
 - **Stopping.** Cancelling the task or coroutine, or calling `stop`, silences playback at once. The piece being computed
@@ -123,7 +124,9 @@ tts.close()
   The samples show it, and apps can log it.
 - **Text.** Any length, passed as UTF-8 bytes, with NUL characters removed. Empty text is silent success.
 - **Errors.** One error type per platform: unsupported device, missing or damaged model, unknown voice, speed out of
-  range, interrupted, audio output failed, download failed, engine error with the library's message.
+  range, interrupted by the system, replaced by a newer text, audio output failed, download failed, files not copied or
+  deleted (`storage`), engine error with the library's message. No error of the file system gets out as it is. A model
+  counts as damaged only if the library names a file and the system did open it: apps delete damaged models.
 - **Unsupported devices.** `KittenTts.isSupported` on Android is false where the arm64 library cannot load; opening then
   throws an ordinary exception.
 - **Licences.** `engine/THIRD_PARTY_NOTICES.md` first gains the Rust crates that the `vulkan` feature links in (`ash` and
@@ -161,7 +164,9 @@ the size and SHA-256 of every file built in. For the first release that is revis
 | `pico_en.ktv` | 2089168 | `22fef11eda324a9ad05ffb8213c035613f8e8f03081e627f7909728a840eaeed` |
 
 - Nano is 95 MB and pico 55 MB. They share the 25 MB `en_frontend.ktf`, which is downloaded once.
-- Files go to a folder named after the revision, in Application Support (excluded from backup) or `noBackupFilesDir`.
+- Files go to a folder named after the revision, in Application Support (excluded from backup) or `noBackupFilesDir`. Mac
+  apps without a sandbox share Application Support, so on macOS the path also has the app's bundle identifier, or the name
+  of the process if there is none. Otherwise apps would delete each other's models.
 - Each file downloads to a partial file, resumes with an HTTP range request, is checked against its hash, and only then
   gets its final name. A server that ignores the range restarts the file. A wrong hash deletes it and throws.
 - If the model is already there, `download` returns without using the network. Later launches check names and sizes, not
