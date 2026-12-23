@@ -30,7 +30,7 @@ def main():
     if p.returncode != 0:
         print("probe failed with", p.returncode)
         sys.exit(1)
-    got = [json.loads(l) for l in p.stdout.decode().splitlines()]
+    got = [json.loads(l) for l in p.stdout.decode().rstrip("\n").split("\n")]
     assert len(got) == len(gold), (len(got), len(gold))
     bad = collections.Counter()
     shown = collections.Counter()
