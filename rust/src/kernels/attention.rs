@@ -141,7 +141,9 @@ mod tests {
         const HEADS: usize = 2;
         let scratch = Scratch::new();
         let mut noise = Noise(5);
-        for (head_width, tokens) in [(16, 1), (16, 7), (16, 8), (16, 12), (16, 13), (12, 40), (16, 97)] {
+        for (head_width, tokens) in
+            [(16, 1), (16, 5), (16, 7), (16, 8), (16, 9), (16, 12), (16, 13), (12, 40), (16, 97)]
+        {
             let width = HEADS * head_width;
             let x = Tensor::from_rows(&scratch, 3 * width, tokens, |_, row| row.fill_with(|| noise.next()));
             for threads in [1, 3] {
