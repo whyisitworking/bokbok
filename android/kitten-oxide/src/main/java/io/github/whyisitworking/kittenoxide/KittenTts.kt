@@ -181,7 +181,7 @@ public class KittenTts internal constructor(
         /**
          * Opens a model. Throws [KittenException.UnsupportedDevice], [KittenException.ModelMissing],
          * [KittenException.ModelDamaged], or [KittenException.Engine] if the system lacks something, such as memory.
-         * The files are good then.
+         * The files are probably good then.
          *
          * Call it directly, from any thread: it does not block. Inside `withContext`, cancelling at the last moment
          * could lose an engine that has just been opened, and its memory with it.

@@ -51,7 +51,7 @@ public final class KittenTTS: Sendable {
     ///     lowers the sound of other apps, and releases it at the end. Turn it off if the app has a session of its own,
     ///     for example because it also records or plays music. It has no effect on macOS.
     /// - Throws: ``KittenError/modelMissing(file:)``, ``KittenError/modelDamaged(_:)``, or ``KittenError/engine(_:)``
-    ///   if the system lacks something, such as memory. The files are good then.
+    ///   if the system lacks something, such as memory. The files are probably good then.
     public convenience init(
         _ files: KittenModelFiles, threads: Int = 2, precision: Precision = .exact, managesAudioSession: Bool = true
     ) async throws {

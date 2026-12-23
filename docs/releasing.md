@@ -59,7 +59,8 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
    then publishes the draft, which makes the tag. The Swift package is now public.
 7. **Compare the two runs.** The step "Build and check" ends with the SHA-256 of both packages. They should be those of
    the rehearsal, since the same commit in the same folder gives the same files. If they differ, GitHub's machines have
-   changed in between: test the artifact `maven` of this run as in step 5, and go on only if that passes. The sums from
+   changed in between: test the artifact `maven` of this run as in step 5, and go on only if that passes. Otherwise drop the
+   deployment, and release the correction as the next version. The sums from
    your Mac always differ, because one of the libraries depends on the folder it is built in.
 8. **Publish the Android packages** at <https://central.sonatype.com/publishing/deployments>. This cannot be undone.
 9. **Try the real addresses.** The scripts of step 2 use local files, so make a new app for each platform with the lines from
