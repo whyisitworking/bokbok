@@ -89,9 +89,7 @@ internal class Player(
     private var still = 0
     private var stuck = 0
 
-    /** How many times it has looked whether the last sound has been heard, and the frame that was heard last time. */
-    private var ending = 0
-    private var lastHeard: Int? = null
+    private val ending = EndOfSound(INTERVAL)
 
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = interrupt()
@@ -196,10 +194,7 @@ internal class Player(
         } else {
             null
         }
-        val end = position - (played - length).toInt()
-        return hasBeenHeard(end, heard, lastHeard, System.nanoTime(), INTERVAL * ending++).also {
-            lastHeard = heard?.frame
-        }
+        return ending.isHeard(position - (played - length).toInt(), heard, System.nanoTime())
     }
 
     /** Returns whether the track is full, or null if it is dead, for example after a change of the output. */
@@ -279,24 +274,41 @@ internal class Player(
 internal class PlayedFrame(val frame: Int, val time: Long)
 
 /**
- * Whether the frame [end] has been heard, once the track has played it: a headset is some way behind the track.
- *
- * [last] is what the output says about itself. Without it, or if it is old or has gone back from [previous], for
- * example after a change of the output, a short wait has to do. The differences are also right when the count has
- * started again.
+ * Finds out when the last frame has been heard, once the track has played it: a headset is some way behind the track.
+ * Is asked at every [interval], and counts these and not the time, since the player's thread may be held up.
  */
-internal fun hasBeenHeard(end: Int, last: PlayedFrame?, previous: Int?, now: Long, waited: Duration): Boolean {
-    if (waited >= LONGEST_DELAY) return true
-    val age = if (last == null) Duration.INFINITE else (now - last.time).nanoseconds
-    if (last == null || age.absoluteValue > 1.seconds || (previous != null && last.frame - previous < 0)) {
-        return waited >= USUAL_DELAY
-    }
-    val heard = last.frame + (age / 1.seconds * KittenTts.SAMPLE_RATE).toInt()
-    return heard - end >= 0
-}
+internal class EndOfSound(private val interval: Duration) {
+    private var looks = 0
 
-private val USUAL_DELAY = 250.milliseconds
-private val LONGEST_DELAY = 2.seconds
+    /** How many looks in a row the output has said nothing usable about itself. */
+    private var lost = 0
+    private var previous: Int? = null
+
+    /**
+     * Whether the frame [end] has been heard.
+     *
+     * [last] is what the output says about itself. If it says nothing, or if that is old or has gone back, for example
+     * after a change of the output, a short wait has to do. The differences are also right when the count has started
+     * again.
+     */
+    fun isHeard(end: Int, last: PlayedFrame?, now: Long): Boolean {
+        if (interval * looks++ >= LONGEST_DELAY) return true
+        val before = previous
+        previous = last?.frame
+        val age = if (last == null) Duration.INFINITE else (now - last.time).nanoseconds
+        if (last == null || age.absoluteValue > 1.seconds || (before != null && last.frame - before < 0)) {
+            return interval * lost++ >= USUAL_DELAY
+        }
+        lost = 0
+        val heard = last.frame + (age / 1.seconds * KittenTts.SAMPLE_RATE).toInt()
+        return heard - end >= 0
+    }
+
+    private companion object {
+        val USUAL_DELAY = 250.milliseconds
+        val LONGEST_DELAY = 2.seconds
+    }
+}
 
 /**
  * The audio focus of all players together. With one each, two engines that speak at once would take it from each other.
