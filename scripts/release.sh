@@ -42,7 +42,7 @@ and run scripts/make-licences.sh. Or build with Rust $noticed"
 
 # Some of the Rust tests look nowhere else, and pass without testing anything if there are no models.
 export KT_MODELS="$root/engine/models"
-for file in {nano,pico,mini,kokoro}{.ktw,_en.ktv} en_frontend.ktf; do
+for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
     [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
 

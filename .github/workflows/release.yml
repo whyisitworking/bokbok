@@ -133,8 +133,8 @@ jobs:
           source=android/kitten-oxide-download/src/main/java/io/github/whyisitworking/kittenoxide/download/Download.kt
           revision=$(sed -n 's/.*REVISION = "\([0-9a-f]*\)"$/\1/p' "$source")
           sed -n 's/.*ModelFile("\([a-z_.]*\)", [0-9_]*, "\([0-9a-f]*\)").*/\2  \1/p' "$source" > "$RUNNER_TEMP/models"
-          if [ -z "$revision" ] || [ "$(wc -l < "$RUNNER_TEMP/models")" -ne 5 ]; then
-            echo "::error::Cannot read the revision and the five files from $source"
+          if [ -z "$revision" ] || [ "$(wc -l < "$RUNNER_TEMP/models")" -ne 9 ]; then
+            echo "::error::Cannot read the revision and the nine files from $source"
             exit 1
           fi
           mkdir -p engine/models

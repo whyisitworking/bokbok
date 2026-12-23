@@ -23,7 +23,7 @@ These steps are for 0.1.0. For another version, first change it in `rust/Cargo.t
 `Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to another
 revision, also correct the link to it in [the app guide](apps.md#downloading).
 
-1. **Build and test,** with all changes committed and all five model files in `engine/models`:
+1. **Build and test,** with all changes committed and all nine model files in `engine/models`:
 
    ```bash
    scripts/release.sh 0.1.0
