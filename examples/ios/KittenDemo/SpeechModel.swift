@@ -9,6 +9,8 @@ final class SpeechModel: ObservableObject {
         /// Without a progress until the first bytes.
         case downloading(DownloadProgress?)
         case failed(String)
+        /// The files could not be opened, and have to be downloaded again.
+        case damaged(String)
         case loading
         case ready
     }
@@ -31,7 +33,7 @@ final class SpeechModel: ObservableObject {
 
     init() {
         state = .notDownloaded
-        // Otherwise wait for the button: the user decides about a large download.
+        // Open at once if the model is there; if not, the user decides about the large download.
         if nano.isDownloaded() {
             state = .loading
             open()
@@ -64,7 +66,13 @@ final class SpeechModel: ObservableObject {
             } catch is CancellationError {
                 state = .notDownloaded
             } catch {
-                state = .failed(error.localizedDescription)
+                if case KittenError.modelDamaged = error {
+                    // Otherwise the next download would find these files, and return them again.
+                    try? nano.deleteDownload()
+                    state = .damaged(error.localizedDescription)
+                } else {
+                    state = .failed(error.localizedDescription)
+                }
             }
         }
     }

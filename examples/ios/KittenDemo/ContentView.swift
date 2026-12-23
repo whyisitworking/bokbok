@@ -94,6 +94,11 @@ private struct SetupSection: View {
                 ErrorLabel(message)
                 Button("Retry", systemImage: "arrow.clockwise") { model.download() }
             }
+        case .damaged(let message):
+            Section {
+                ErrorLabel(message)
+                Button("Download again (\(size))", systemImage: "arrow.down.circle") { model.download() }
+            }
         case .loading:
             Section { ProgressView("Opening the voices").frame(maxWidth: .infinity) }
         case .ready:
@@ -128,7 +133,10 @@ private struct TimingSection: View {
         } header: {
             Text("Timing")
         } footer: {
-            Text("nano on two threads. A simulator uses the Mac's processor, so only a real iPhone gives iPhone numbers.")
+            Text("""
+                nano on two threads. Shown once the speech has been heard; after Stop, for the part that was ready. \
+                A simulator uses the Mac's processor, so only a real iPhone gives iPhone numbers.
+                """)
         }
     }
 
@@ -142,13 +150,17 @@ private struct TimingSection: View {
 private struct LicencesView: View {
     @Environment(\.dismiss) private var dismiss
 
+    /// In parts, because the text is too long to lay out at once.
+    private let paragraphs = KittenTTS.licences.components(separatedBy: "\n\n")
+
     var body: some View {
         NavigationStack {
             ScrollView {
-                Text(KittenTTS.licences)
-                    .font(.footnote)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    ForEach(paragraphs.indices, id: \.self) { Text(paragraphs[$0]) }
+                }
+                .font(.footnote)
+                .padding()
             }
             .navigationTitle("Licences")
             .toolbar { Button("Done") { dismiss() } }
