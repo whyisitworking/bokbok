@@ -3,7 +3,8 @@
 //! A [`Tensor`] holds `channels` rows of `len` time steps, one row per channel. Every row has [`PAD`] zeros on
 //! both sides, so a convolution can read past either end without bounds checks or edge cases. Only the `len`
 //! real elements can be written through the public API, so the halos stay zero.
-use std::alloc::{alloc_zeroed, dealloc, Layout};
+use crate::weights::{mmap, munmap, MAP_FAILED};
+use std::ffi::c_int;
 use std::marker::PhantomData;
 use std::ops::Range;
 use std::ptr::NonNull;
@@ -30,12 +31,13 @@ impl Element for f32 {}
 impl Element for u16 {}
 impl Element for i8 {}
 
-/// A cache-line aligned heap block, zeroed when first allocated.
+/// Lines per slab, 256 MB: one slab then does for all but extremely long texts.
+const SLAB: usize = (256 << 20) / LINE;
+
+/// Memory lent to one tensor: whole cache lines of a [`Slab`].
 struct Block {
     ptr: NonNull<u8>,
     lines: usize,
-    /// The round this block was last handed out in, see [`Scratch::end_round`].
-    round: u64,
 }
 
 // SAFETY: a block is uniquely owned plain memory.
@@ -44,34 +46,98 @@ unsafe impl Send for Block {}
 unsafe impl Sync for Block {}
 
 impl Block {
-    fn layout(lines: usize) -> Layout {
-        Layout::from_size_align(lines * LINE, LINE).expect("tensor size overflows")
-    }
-
-    fn new(lines: usize) -> Self {
-        let layout = Self::layout(lines);
-        // A panic rather than an abort: the C API reports it, and the app lives on.
-        // SAFETY: callers never ask for zero lines, so the layout has a non-zero size.
-        let ptr = NonNull::new(unsafe { alloc_zeroed(layout) }).expect("out of memory");
-        Self { ptr, lines, round: 0 }
-    }
-
     fn bytes(&self) -> usize {
         self.lines * LINE
     }
 }
 
-impl Drop for Block {
+/// A large range of zeroed memory that blocks are cut from, lowest address first.
+///
+/// It comes straight from the system, which only provides its pages once they are written. Filling it from the
+/// bottom therefore keeps its cost near the most memory in use at once, however large the range is.
+/// (`std::alloc` would write all of it, to zero it.)
+struct Slab {
+    ptr: NonNull<u8>,
+    lines: usize,
+    /// The gaps between blocks, in lines: sorted, not empty, and never adjacent.
+    free: Vec<Range<usize>>,
+    /// The end of the highest block of this round, see [`Scratch::end_round`].
+    used: usize,
+    /// The end of the highest block ever: what the slab costs.
+    touched: usize,
+}
+
+// SAFETY: a slab is uniquely owned plain memory; the blocks cut from it do not overlap.
+unsafe impl Send for Slab {}
+
+impl Slab {
+    /// `None` if the system refuses.
+    fn new(lines: usize) -> Option<Self> {
+        const PROT_READ_WRITE: c_int = 1 | 2;
+        const MAP_PRIVATE: c_int = 2;
+        const MAP_ANONYMOUS: c_int = if cfg!(target_vendor = "apple") { 0x1000 } else { 0x20 };
+
+        let bytes = lines.checked_mul(LINE).expect("tensor size overflows");
+        // SAFETY: asks for new memory, which starts at a page and so at a cache line.
+        let ptr = unsafe { mmap(std::ptr::null_mut(), bytes, PROT_READ_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) };
+        if ptr.addr() == MAP_FAILED {
+            return None;
+        }
+        let ptr = NonNull::new(ptr.cast())?;
+        Some(Self { ptr, lines, free: std::iter::once(0..lines).collect(), used: 0, touched: 0 })
+    }
+
+    /// Cuts a block from the lowest gap that is large enough.
+    fn take(&mut self, lines: usize) -> Option<Block> {
+        let i = self.free.iter().position(|gap| gap.len() >= lines)?;
+        let gap = &mut self.free[i];
+        let start = gap.start;
+        gap.start += lines;
+        if gap.start == gap.end {
+            self.free.remove(i);
+        }
+        self.used = self.used.max(start + lines);
+        self.touched = self.touched.max(self.used);
+        // SAFETY: the gap held `lines` lines from `start` on, all inside the slab.
+        Some(Block { ptr: unsafe { self.ptr.add(start * LINE) }, lines })
+    }
+
+    /// Takes back a block of this slab, and joins it with the gaps around it.
+    fn give_back(&mut self, block: Block) {
+        let start = (block.ptr.addr().get() - self.ptr.addr().get()) / LINE;
+        let mut gap = start..start + block.lines;
+        let mut i = self.free.partition_point(|other| other.start < start);
+        if self.free.get(i).is_some_and(|next| next.start == gap.end) {
+            gap.end = self.free.remove(i).end;
+        }
+        if i > 0 && self.free[i - 1].end == gap.start {
+            i -= 1;
+            gap.start = self.free.remove(i).start;
+        }
+        self.free.insert(i, gap);
+    }
+
+    fn owns(&self, block: &Block) -> bool {
+        let start = self.ptr.addr().get();
+        (start..start + self.lines * LINE).contains(&block.ptr.addr().get())
+    }
+
+    fn is_unused(&self) -> bool {
+        self.free.first().is_some_and(|gap| gap.len() == self.lines)
+    }
+}
+
+impl Drop for Slab {
     fn drop(&mut self) {
-        // SAFETY: allocated in `new` with the same layout, and freed only here.
-        unsafe { dealloc(self.ptr.as_ptr(), Self::layout(self.lines)) }
+        // SAFETY: unmaps what `new` mapped. No block is left: the heap drops only unused slabs while it lives, and
+        // every tensor keeps the heap alive.
+        unsafe { munmap(self.ptr.as_ptr().cast(), self.lines * LINE) };
     }
 }
 
 #[derive(Default)]
 struct Heap {
-    free: Vec<Block>,
-    round: u64,
+    slabs: Vec<Slab>,
     live_bytes: usize,
     peak_bytes: usize,
 }
@@ -95,16 +161,14 @@ impl Scratch {
     fn take(&self, bytes: usize) -> Block {
         let lines = bytes.div_ceil(LINE).max(1);
         let mut heap = self.heap();
-        let round = heap.round;
-        // Best fit, unless even the best is wastefully large.
-        let best = (0..heap.free.len())
-            .filter(|&i| (lines..=2 * lines + 256).contains(&heap.free[i].lines))
-            .min_by_key(|&i| heap.free[i].lines);
-        let mut block = match best {
-            Some(i) => heap.free.swap_remove(i),
-            None => Block::new(lines),
-        };
-        block.round = round;
+        let block = heap.slabs.iter_mut().find_map(|slab| slab.take(lines)).unwrap_or_else(|| {
+            // A system that limits address space may refuse the full size. A panic rather than an abort: the C
+            // API reports it, and the app lives on.
+            let mut slab = Slab::new(lines.max(SLAB)).or_else(|| Slab::new(lines)).expect("out of memory");
+            let block = slab.take(lines).expect("a new slab has room");
+            heap.slabs.push(slab);
+            block
+        });
         heap.live_bytes += block.bytes();
         heap.peak_bytes = heap.peak_bytes.max(heap.live_bytes);
         block
@@ -113,23 +177,25 @@ impl Scratch {
     fn give_back(&self, block: Block) {
         let mut heap = self.heap();
         heap.live_bytes -= block.bytes();
-        heap.free.push(block);
+        let slab = heap.slabs.iter_mut().find(|slab| slab.owns(&block)).expect("the block came from this heap");
+        slab.give_back(block);
     }
 
     /// Returns all unused memory to the system.
     pub fn trim(&self) {
-        self.heap().free.clear();
+        self.heap().slabs.retain(|slab| !slab.is_unused());
     }
 
-    /// Marks the end of one synthesis: frees the blocks it did not need, which were sized for earlier texts.
+    /// Marks the end of one synthesis. If it needed less than half of a slab's memory, which an earlier, longer text
+    /// had filled, the slab goes back to the system. Smaller differences are kept, as getting new memory takes time.
     pub fn end_round(&self) {
-        let mut heap = self.heap();
-        let round = heap.round;
-        heap.free.retain(|block| block.round == round);
-        heap.round += 1;
+        self.heap().slabs.retain_mut(|slab| {
+            let used = std::mem::take(&mut slab.used);
+            !slab.is_unused() || used >= slab.touched / 2
+        });
     }
 
-    /// The most memory in use at once since [`Scratch::reset_peak`].
+    /// The most memory in use at once since [`Scratch::reset_peak`]. Gaps between tensors come on top.
     pub fn peak_bytes(&self) -> usize {
         self.heap().peak_bytes
     }
@@ -448,8 +514,108 @@ mod tests {
         drop(first);
         assert_eq!(Tensor::<f32>::new(&scratch, 8, 100).row(0).as_ptr(), address);
         scratch.end_round();
+        assert_eq!(scratch.heap().slabs.len(), 1);
         scratch.end_round();
-        assert!(scratch.heap().free.is_empty());
+        assert!(scratch.heap().slabs.is_empty());
+        assert_eq!(scratch.heap().live_bytes, 0);
+    }
+
+    #[test]
+    fn a_much_shorter_text_frees_the_memory_of_a_long_one() {
+        let scratch = Scratch::new();
+        let touched = || scratch.heap().slabs.iter().map(|slab| slab.touched).sum::<usize>() * LINE;
+        for (len, kept) in [(100_000, true), (60_000, true), (40_000, false)] {
+            drop(Tensor::<f32>::new(&scratch, 8, len));
+            scratch.end_round();
+            assert_eq!(touched() >= 8 * 100_000 * 4, kept, "after {len} steps");
+        }
+    }
+
+    /// The pages of a slab that are in memory, in bytes.
+    fn resident_bytes(slab: &Slab) -> usize {
+        extern "C" {
+            fn mincore(at: *mut std::ffi::c_void, len: usize, resident: *mut u8) -> c_int;
+        }
+        // Enough entries for the smallest page size, 4 KB. The system fills one per page, whatever their size.
+        let mut pages = vec![0_u8; slab.lines * LINE / 4096];
+        // SAFETY: the slab is mapped, and `pages` has an entry for each of its pages.
+        assert_eq!(unsafe { mincore(slab.ptr.as_ptr().cast(), slab.lines * LINE, pages.as_mut_ptr()) }, 0);
+        let page_size = if cfg!(target_vendor = "apple") { 16_384 } else { 4096 };
+        pages.iter().filter(|&page| page & 1 != 0).count() * page_size
+    }
+
+    #[test]
+    fn a_slab_costs_only_what_is_written() {
+        let scratch = Scratch::new();
+        let tensor = Tensor::<f32>::from_rows(&scratch, 8, 250_000, |_, row| row.fill(1.0));
+        let resident = resident_bytes(&scratch.heap().slabs[0]);
+        let written = tensor.storage_len() * 4;
+        assert!((written..written + (1 << 20)).contains(&resident), "{resident} bytes for {written}");
+    }
+
+    #[test]
+    fn the_lowest_gap_is_filled_first() {
+        let scratch = Scratch::new();
+        let tensor = |len| Tensor::<f32>::new(&scratch, 4, len);
+        let address = |tensor: &Tensor| tensor.row(0).as_ptr();
+        let (low, _between, high, _above) = (tensor(5000), tensor(100), tensor(1000), tensor(100));
+        let (low_address, high_address) = (address(&low), address(&high));
+        // The high gap fits better, and is freed last.
+        drop(low);
+        drop(high);
+        let first = tensor(1000);
+        assert_eq!(address(&first), low_address);
+        assert!(address(&tensor(4500)) > high_address, "no gap is large enough");
+    }
+
+    #[test]
+    fn a_small_tensor_after_a_large_one_does_not_hide_it() {
+        let scratch = Scratch::new();
+        for _ in 0..2 {
+            drop(Tensor::<f32>::new(&scratch, 8, 100_000));
+            drop(Tensor::<f32>::new(&scratch, 1, 10));
+            scratch.end_round();
+            assert_eq!(scratch.heap().slabs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn trimming_keeps_memory_in_use() {
+        let scratch = Scratch::new();
+        let mut tensor = Tensor::<f32>::new(&scratch, 2, 1000);
+        tensor.row_mut(1).fill(3.0);
+        scratch.trim();
+        scratch.end_round();
+        scratch.end_round();
+        assert!(tensor.row(1).iter().all(|&v| v == 3.0));
+        drop(tensor);
+        scratch.trim();
+        assert!(scratch.heap().slabs.is_empty());
+    }
+
+    #[test]
+    fn blocks_never_overlap_and_gaps_join_up() {
+        let scratch = Scratch::new();
+        // Nearly fills the first slab, without touching much of it, so that the others need more.
+        let filler = Tensor::<f32>::new(&scratch, 1, (SLAB - (32 << 20) / LINE) * LINE / 4);
+        let mut random = 1_u32;
+        let mut next = |below: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 8) % below
+        };
+        let mut tensors: Vec<(f32, Tensor)> = Vec::new();
+        for id in 0..2000 {
+            let (channels, len) = (1 + next(60) as usize, 1 + next(20_000) as usize);
+            let id = id as f32;
+            tensors.push((id, Tensor::from_rows(&scratch, channels, len, |_, row| row.fill(id))));
+            if tensors.len() > 12 {
+                let (id, tensor) = tensors.swap_remove(next(13) as usize);
+                assert!(tensor.rows().flatten().all(|&v| v == id), "tensor {id} was overwritten");
+            }
+        }
+        assert_eq!(scratch.heap().slabs.len(), 2);
+        drop((filler, tensors));
+        assert!(scratch.heap().slabs.iter().all(Slab::is_unused));
         assert_eq!(scratch.heap().live_bytes, 0);
     }
 

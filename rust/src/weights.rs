@@ -206,9 +206,19 @@ unsafe impl Send for Mapping {}
 // SAFETY: as above.
 unsafe impl Sync for Mapping {}
 
+/// The address `mmap` returns when it fails.
+pub(crate) const MAP_FAILED: usize = usize::MAX;
+
 extern "C" {
-    fn mmap(at: *mut c_void, len: usize, protection: c_int, flags: c_int, file: c_int, offset: isize) -> *mut c_void;
-    fn munmap(at: *mut c_void, len: usize) -> c_int;
+    pub(crate) fn mmap(
+        at: *mut c_void,
+        len: usize,
+        protection: c_int,
+        flags: c_int,
+        file: c_int,
+        offset: isize,
+    ) -> *mut c_void;
+    pub(crate) fn munmap(at: *mut c_void, len: usize) -> c_int;
 }
 
 impl Mapping {
@@ -216,7 +226,6 @@ impl Mapping {
         // The same on Linux, Android, macOS and iOS.
         const PROT_READ: c_int = 1;
         const MAP_PRIVATE: c_int = 2;
-        const MAP_FAILED: usize = usize::MAX;
 
         let failed = |source| Error::File { path: path.to_owned(), source };
         let file = File::open(path).map_err(failed)?;
