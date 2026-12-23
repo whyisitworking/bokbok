@@ -70,9 +70,9 @@ Everything else can follow in a patch version.
 | What | Recommendation |
 |---|---|
 | **Kotlin, binary compatibility:** adding a parameter with a default to `open`, `speak`, `stream` or `download` breaks libraries that were compiled against the old one, and so does a new property of a `data class` ([Kotlin's guidelines](https://kotlinlang.org/docs/api-guidelines-backward-compatibility.html)) | Say in `docs/apps.md` that minor versions before 1.0 may need a recompile. `SpeechResult` and `DownloadProgress` could be plain classes |
-| **Swift:** `KittenModelFiles(path: String)`, where Swift APIs use `URL` and Kotlin has a `File` | Take a `URL` |
+| **Swift:** `KittenModelFiles(path: String)`, where Swift APIs use `URL` and Kotlin has a `File` | **Done** on 2026-12-24: `KittenModelFiles(url:)` |
 | **Swift:** `KittenError.download(String)` cannot tell "no network" from "disk full". Kotlin keeps a `cause`, but it is no better for a full disk | An additional case or type later; with A1 this is not a breaking change |
-| **Swift:** `deleteDownload()` blocks and throws; in Kotlin it suspends | Make it `async` in Swift, now or never |
+| **Swift:** `deleteDownload()` blocks and throws; in Kotlin it suspends | **Done** on 2026-12-24 |
 | **Spelling:** `licences` in both APIs, where the platforms write "licenses" | Keep, or change now |
 | **Rust:** `Precision::HalfVocoder` and `Fastest` are `halfPrecision` and `fast` in Swift | Use one set of names. The crate is not published, so this can wait |
 

@@ -19,7 +19,7 @@ do {
     for try await piece in tts.stream("Hello from an app that has only the release files.") { samples += piece.count }
 
     let seconds = Double(samples) / Double(KittenTTS.sampleRate)
-    print("\(files.path): \(String(format: "%.2f", seconds)) s of audio")
+    print("\(files.url.path): \(String(format: "%.2f", seconds)) s of audio")
     if seconds <= 1 { fail("that is too short") }
 } catch {
     fail(error.localizedDescription)

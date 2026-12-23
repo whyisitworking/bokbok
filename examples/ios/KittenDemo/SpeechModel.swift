@@ -68,7 +68,7 @@ final class SpeechModel: ObservableObject {
             } catch {
                 if case KittenError.modelDamaged = error {
                     // Otherwise the next download would find these files, and return them again.
-                    try? nano.deleteDownload()
+                    try? await nano.deleteDownload()
                     state = .damaged(error.localizedDescription)
                 } else {
                     state = .failed(error.localizedDescription)

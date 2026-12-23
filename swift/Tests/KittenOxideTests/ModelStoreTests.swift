@@ -18,7 +18,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         #expect(store.downloadSize(.pico) == 520_000)
         let log = ProgressLog()
         let files = try await store.download(.pico, from: server.url, progress: log.add)
-        #expect(files.path == folder.url.appendingPathComponent("r1/pico").path)
+        #expect(files.url.path == folder.url.appendingPathComponent("r1/pico").path)
         #expect(Set(server.requests.map(\.path)) == [
             "/models/pico.ktw", "/models/pico_en.ktv", "/models/en_frontend.ktf",
         ])
@@ -368,11 +368,11 @@ extension AllTests { @Suite struct ModelStoreTests {
                 }
                 group.addTask {
                     try? await Task.sleep(for: .microseconds(Int.random(in: 0...12_000)))
-                    #expect(throws: Never.self) { try store.deleteDownload(Bool.random() ? .nano : .pico) }
+                    await #expect(throws: Never.self) { try await store.deleteDownload(Bool.random() ? .nano : .pico) }
                 }
             }
             try expectWhole((nano + pico + [shared]).filter { folder.names("r1").contains($0.name) })
-            for model in KittenModel.allCases { try store.deleteDownload(model) }
+            for model in KittenModel.allCases { try await store.deleteDownload(model) }
             #expect(folder.names("r1") == [])
         }
         for model in KittenModel.allCases { _ = try await store.download(model, from: server.url) }
@@ -386,13 +386,13 @@ extension AllTests { @Suite struct ModelStoreTests {
         _ = try await store.download(.nano, from: server.url)
         _ = try await store.download(.pico, from: server.url)
         #expect(server.requests.filter { $0.name == "en_frontend.ktf" }.count == 1)
-        try store.deleteDownload(.nano)
+        try await store.deleteDownload(.nano)
         #expect(!store.isDownloaded(.nano))
         #expect(store.isDownloaded(.pico))
         #expect(folder.names("r1") == ["en_frontend.ktf", "pico.ktw", "pico_en.ktv"])
-        try store.deleteDownload(.pico)
+        try await store.deleteDownload(.pico)
         #expect(folder.names("r1") == [])
-        try store.deleteDownload(.pico)
+        try await store.deleteDownload(.pico)
     }
 
     @Test func deleteEndsTheDownload() async throws {
@@ -400,11 +400,24 @@ extension AllTests { @Suite struct ModelStoreTests {
         let log = ProgressLog()
         let call = Task { try await store.download(.pico, from: server.url, progress: log.add) }
         try await wait { (log.all.last?.received ?? 0) == 10_000 }
-        try store.deleteDownload(.pico)
+        try await store.deleteDownload(.pico)
         #expect(folder.names("r1") == [])
         await #expect(throws: CancellationError.self) { try await call.value }
         server.release()
         try await Task.sleep(for: .milliseconds(50))
+        #expect(folder.names("r1") == [])
+    }
+
+    /// An app may delete damaged files in a task that is being cancelled.
+    @Test func deleteIgnoresCancellation() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        _ = try await store.download(.pico, from: server.url)
+        let call = Task {
+            while !Task.isCancelled { await Task.yield() }
+            try await store.deleteDownload(.pico)
+        }
+        call.cancel()
+        try await call.value
         #expect(folder.names("r1") == [])
     }
 
@@ -419,7 +432,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         }
         let call = Task { try await store.download(.pico, from: server.url) }
         try await wait { server.held == 1 }
-        try store.deleteDownload(.nano)
+        try await store.deleteDownload(.nano)
         server.answer(answer)
         server.release()
         _ = try await call.value
@@ -457,7 +470,7 @@ extension AllTests { @Suite struct ModelStoreTests {
     @Test func deleteTakesOldRevisionsToo() async throws {
         let server = try await serve()
         _ = try await makeStore().download(.pico, from: server.url)
-        try makeStore(revision: "r2").deleteDownload(.pico)
+        try await makeStore(revision: "r2").deleteDownload(.pico)
         #expect(folder.names("") == [])
     }
 
@@ -467,8 +480,8 @@ extension AllTests { @Suite struct ModelStoreTests {
         let path = folder.url.appendingPathComponent("r1").path
         try #require(chmod(path, 0o500) == 0)
         defer { chmod(path, 0o700) }
-        #expect {
-            try store.deleteDownload(.pico)
+        await #expect {
+            try await store.deleteDownload(.pico)
         } throws: { error in
             guard case .storage(let message)? = error as? KittenError else { return false }
             return message.contains("pico")
@@ -495,7 +508,7 @@ extension AllTests { @Suite struct ModelStoreTests {
             KittenModel.defaultSource.absoluteString
                 == "https://huggingface.co/gareeeb/kitten-oxide/resolve/9672350e9a2836e80733143200a02042ee682576/tts/")
         // The models that the other tests use are those of the release.
-        let models = URL(fileURLWithPath: KittenOxideTests.pico().path).deletingLastPathComponent()
+        let models = KittenOxideTests.pico().url.deletingLastPathComponent()
         for file in ModelStore.standard.files.values.joined() {
             let data = try Data(contentsOf: models.appendingPathComponent(file.name), options: .alwaysMapped)
             #expect(Int64(data.count) == file.size)
@@ -509,8 +522,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         }
         let url = folder.url.appendingPathComponent("App.bundle")
         let bundle = try #require(Bundle(url: url))
-        let path = try KittenModel.pico.bundled(in: bundle).path
-        #expect(URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        #expect(try KittenModel.pico.bundled(in: bundle).url.resolvingSymlinksInPath()
             == url.appendingPathComponent("pico").resolvingSymlinksInPath())
         try FileManager.default.removeItem(at: url.appendingPathComponent("pico_en.ktv"))
         #expect(throws: KittenError.modelMissing(file: "pico_en.ktv")) { try KittenModel.pico.bundled(in: bundle) }

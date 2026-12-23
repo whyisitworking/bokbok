@@ -16,23 +16,23 @@ public enum KittenModel: String, CaseIterable, Sendable {
 
 /// Where the files of a model are.
 public struct KittenModelFiles: Sendable, Equatable {
-    /// The folder and the name of the model, such as `/some/folder/nano`.
-    public let path: String
+    /// The folder and the name of the model, such as `/some/folder/nano`. There is no file of just that name.
+    public let url: URL
 
-    /// The files of the model at `path`: for `/some/folder/nano`, these are `nano.ktw`, `nano_en.ktv` and
+    /// The files of the model at `url`, a file URL: for `/some/folder/nano`, these are `nano.ktw`, `nano_en.ktv` and
     /// `en_frontend.ktf` in `/some/folder`. They must not change while an engine uses them.
-    public init(path: String) {
-        self.path = path
+    public init(url: URL) {
+        self.url = url
     }
 
     private var names: [String] {
-        let model = URL(fileURLWithPath: path).lastPathComponent
+        let model = url.lastPathComponent
         return ["\(model).ktw", "\(model)_en.ktv", "en_frontend.ktf"]
     }
 
     /// Throws ``KittenError/modelMissing(file:)`` for the first file that is not there.
     func check() throws {
-        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        let folder = url.deletingLastPathComponent()
         for name in names where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
             throw KittenError.modelMissing(file: name)
         }
@@ -57,8 +57,7 @@ extension KittenModel {
     ///
     /// - Throws: ``KittenError/modelMissing(file:)`` with the name of the first file that is not there.
     public func bundled(in bundle: Bundle = .main) throws -> KittenModelFiles {
-        let files = KittenModelFiles(
-            path: (bundle.resourceURL ?? bundle.bundleURL).appendingPathComponent(rawValue).path)
+        let files = KittenModelFiles(url: (bundle.resourceURL ?? bundle.bundleURL).appendingPathComponent(rawValue))
         try files.check()
         return files
     }
@@ -123,10 +122,10 @@ extension KittenModel {
     /// complete or being downloaded.
     ///
     /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
-    /// go on speaking.
+    /// go on speaking. Cancelling the task that calls this does not stop it.
     ///
     /// - Throws: ``KittenError/storage(_:)`` if a file cannot be deleted.
-    public func deleteDownload() throws { try ModelStore.standard.deleteDownload(self) }
+    public func deleteDownload() async throws { try await ModelStore.standard.deleteDownload(self) }
 }
 
 extension ModelStore {

@@ -4,7 +4,7 @@ import os
 /// Turns English text into speech, on the device.
 ///
 /// ```swift
-/// let tts = try await KittenTTS(KittenModelFiles(path: "/some/folder/nano"))
+/// let tts = try await KittenTTS(KittenModelFiles(url: URL(filePath: "/some/folder/nano")))
 /// try await tts.speak("Hello there.")
 /// ```
 ///

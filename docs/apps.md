@@ -106,7 +106,7 @@ nano sounds better; pico is smaller and [about twice as fast](results.md#speed).
 | Is it there? | `KittenModel.nano.isDownloaded()` | `KittenModel.NANO.isDownloaded(context)` |
 | Size in bytes | `KittenModel.nano.downloadSize` | `KittenModel.NANO.downloadSize` |
 | Download it, or find it | `try await KittenModel.nano.download()` | `KittenModel.NANO.download(context)` |
-| Delete it | `try KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
+| Delete it | `try await KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
 
 In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.download`. The last two suspend.
 
