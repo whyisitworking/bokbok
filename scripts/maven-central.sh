@@ -44,8 +44,8 @@ case $1 in
         # The newest hundred uploads of the namespace, which other projects use too. An upload that is still being checked
         # may not say yet what is in it; then its name counts, which the Gradle plugin makes from group and version.
         answer=$(ask --retry 3 "$portal/api/v1/publisher/deployments?namespace=io.github.whyisitworking&size=100") || refused
-        earlier=$(printf '%s' "$answer" | jq -r --arg version "$2" '
-            ["kitten-oxide", "kitten-oxide-download"] as $ours
+        earlier=$(printf '%s' "$answer" | jq -rn --arg version "$2" '
+            input | ["kitten-oxide", "kitten-oxide-download"] as $ours
             | (.deployments | if type == "array" then .[] else error("no list of deployments") end)
             | select(.deploymentState != "FAILED")
             | [(.deploymentComponents // [])[].purl | strings | split("?")[0]] as $purls

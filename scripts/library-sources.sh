@@ -11,10 +11,11 @@ case "${1-}" in
     *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
-# All of rust/ but what is known not to matter, so that anything new counts. The first two do not exist today, and cargo
+# All of rust/ but what is known not to matter, so that anything new counts. The first three do not exist today, and cargo
 # and rustup would obey them.
-files=$(git ls-tree -r HEAD -- .cargo rust-toolchain.toml rust engine/include swift/CKittenOxide \
-    scripts/build-xcframework.sh |
+files=$(git ls-tree -r HEAD -- .cargo rust-toolchain rust-toolchain.toml rust engine/include swift/CKittenOxide \
+    scripts/build-xcframework.sh)
+files=$(printf '%s\n' "$files" |
     grep -vE '[[:space:]]rust/(tests/|tools/|(README\.md|rustfmt\.toml|\.gitignore)$)')
 rust=$(git show HEAD:engine/THIRD_PARTY_NOTICES.md | grep -o 'standard library of Rust [0-9.]*[0-9]') # what builds it
 for expected in rust/Cargo.toml rust/Cargo.lock rust/src/ engine/include/ swift/CKittenOxide/ scripts/build-xcframework.sh; do
