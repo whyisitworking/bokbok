@@ -86,7 +86,7 @@ extension KittenModel {
     /// go on while the app is suspended.
     ///
     /// Several calls at once share one download. It uses the source of the first, and ends when all of them have been
-    /// cancelled.
+    /// cancelled. If it fails, it fails for all of them.
     ///
     /// - Parameters:
     ///   - source: The folder with the files, by https, or by http if the app allows that. Name your own server here to

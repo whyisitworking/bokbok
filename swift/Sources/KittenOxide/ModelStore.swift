@@ -98,7 +98,7 @@ struct ModelStore: Sendable {
             try Task.checkCancellation()
             if !isDownloaded(model) {
                 try makeFolder()
-                for file in files where !isPresent(file) { try reuse(file) }
+                for file in files where !isPresent(file) { try await reuse(file) }
             }
             meter.set(files.map { ($0.name, isPresent($0) ? $0.size : partialSize($0)) })
             let missing = files.filter { !isPresent($0) }
@@ -177,13 +177,16 @@ struct ModelStore: Sendable {
         }
     }
 
+    /// How many calls wait for the file. For tests.
+    func callers(of name: String) -> Int { work.withLock { $0.transfers[name]?.waiting.count ?? 0 } }
+
     // MARK: A transfer
 
     private func run(_ transfer: Transfer, _ file: ModelFile, _ source: URL) async {
         let result: Result<Void, any Error>
         do {
             try await receive(transfer, file, source)
-            try install(transfer, file)
+            try await install(transfer, file)
             result = .success(())
         } catch {
             result = .failure(error)
@@ -225,9 +228,9 @@ struct ModelStore: Sendable {
 
     /// Checks the whole `.part` and gives it its final name. An engine may have an older file of that name open: it
     /// keeps that one, since renaming replaces the file and does not write to it.
-    private func install(_ transfer: Transfer, _ file: ModelFile) throws {
+    private func install(_ transfer: Transfer, _ file: ModelFile) async throws {
         let (partial, final) = (partial(file), url(file))
-        guard try sha256(of: partial) == file.sha256 else {
+        guard try await sha256(of: partial) == file.sha256 else {
             try? remove(partial)
             throw KittenError.download("\(file.name) is not the expected file: its checksum differs.")
         }
@@ -250,7 +253,25 @@ struct ModelStore: Sendable {
         }
     }
 
-    private func sha256(of url: URL) throws -> String {
+    /// Hashing takes a while, so not on the threads that all Swift tasks share.
+    private static let hashing = DispatchQueue(label: "KittenOxide.hashing", attributes: .concurrent)
+
+    private func sha256(of url: URL) async throws -> String {
+        let isCancelled = OSAllocatedUnfairLock(initialState: false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                Self.hashing.async {
+                    continuation.resume(with: Result {
+                        try Self.sha256(of: url) { isCancelled.withLock { $0 } }
+                    })
+                }
+            }
+        } onCancel: {
+            isCancelled.withLock { $0 = true }
+        }
+    }
+
+    private static func sha256(of url: URL, isCancelled: () -> Bool) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         // Otherwise the new name could survive a power failure, and the contents not.
@@ -260,7 +281,9 @@ struct ModelStore: Sendable {
             guard let block = try handle.read(upToCount: 1 << 20), !block.isEmpty else { return false }
             hash.update(data: block)
             return true
-        }) { try Task.checkCancellation() }
+        }) {
+            if isCancelled() { throw CancellationError() }
+        }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -321,9 +344,9 @@ struct ModelStore: Sendable {
     }
 
     /// Links to a file of another revision if it is the same one.
-    private func reuse(_ file: ModelFile) throws {
+    private func reuse(_ file: ModelFile) async throws {
         for old in oldFolders().map({ $0.appendingPathComponent(file.name) }) where size(of: old) == file.size {
-            let hash = try? sha256(of: old)
+            let hash = try? await sha256(of: old)
             try Task.checkCancellation()
             guard hash == file.sha256 else { continue }
             let isThere = try work.withLock { work in

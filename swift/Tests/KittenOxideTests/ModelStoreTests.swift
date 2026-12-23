@@ -46,13 +46,15 @@ extension AllTests { @Suite struct ModelStoreTests {
             return response
         }
         await expectDownloadError { try await store.download(.pico, from: server.url) }
-        #expect(folder.size("r1/pico.ktw.part") == half)
+        // The system may drop the last bytes before a lost connection.
+        let kept = try #require(folder.size("r1/pico.ktw.part"))
+        #expect(kept > 0 && kept <= half)
 
         server.answer(answer)
         let (before, log) = (server.requests.count, ProgressLog())
         let onDisk = folder.names("r1").reduce(0) { $0 + folder.size("r1/\($1)")! }
         _ = try await store.download(.pico, from: server.url, progress: log.add)
-        #expect(server.requests.dropFirst(before).first { $0.name == "pico.ktw" }?.range == "bytes=\(half)-")
+        #expect(server.requests.dropFirst(before).first { $0.name == "pico.ktw" }?.range == "bytes=\(kept)-")
         #expect(log.all.first?.received == Int64(onDisk))
         #expect(log.neverFalls)
         try expectWhole(pico + [shared])
@@ -176,6 +178,38 @@ extension AllTests { @Suite struct ModelStoreTests {
         try expectWhole(pico + [shared])
     }
 
+    @Test func partialTooLong() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        try folder.write(pico[0].data + Data(count: 1), "r1/pico.ktw.part")
+        let log = ProgressLog()
+        _ = try await store.download(.pico, from: server.url, progress: log.add)
+        #expect(server.requests.map(\.range) == [nil, nil, nil])
+        #expect(log.all.first?.received == 0)
+        try expectWhole(pico + [shared])
+    }
+
+    /// As on a full disk: the system refuses to make a file longer than the limit.
+    @Test func writeFailsHalfway() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        var limit = rlimit()
+        #expect(getrlimit(RLIMIT_FSIZE, &limit) == 0)
+        let before = limit
+        let handler = signal(SIGXFSZ, SIG_IGN)
+        limit.rlim_cur = 250_000
+        #expect(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        await expectDownloadError { try await store.download(.pico, from: server.url) }
+        limit = before
+        #expect(setrlimit(RLIMIT_FSIZE, &limit) == 0)
+        signal(SIGXFSZ, handler)
+
+        // What was written is good.
+        let written = try #require(folder.size("r1/pico.ktw.part"))
+        #expect(written > 0 && written <= 250_000)
+        _ = try await store.download(.pico, from: server.url)
+        #expect(server.requests[1].range == "bytes=\(written)-")
+        try expectWhole(pico + [shared])
+    }
+
     /// An engine may have the old file open, so it is replaced and not written to.
     @Test func replacesAFileOfTheWrongSize() async throws {
         let (store, server) = (makeStore(), try await serve())
@@ -241,9 +275,8 @@ extension AllTests { @Suite struct ModelStoreTests {
         let (store, server) = (makeStore(), try await serve(holdAfter: 10_000))
         let logs = [ProgressLog(), ProgressLog()]
         let calls = logs.map { log in Task { try await store.download(.pico, from: server.url, progress: log.add) } }
-        try await wait { logs.allSatisfy { !$0.all.isEmpty } && server.held == 1 }
+        try await wait { store.callers(of: "pico.ktw") == 2 && server.held == 1 }
         server.answer(answer)
-        try await Task.sleep(for: .milliseconds(50))
         server.release()
         for call in calls { _ = try await call.value }
         #expect(server.requests.map(\.name).sorted() == ["en_frontend.ktf", "pico.ktw", "pico_en.ktv"])
@@ -255,8 +288,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         let (store, server) = (makeStore(), try await serve(holdAfter: 10_000))
         let logs = [ProgressLog(), ProgressLog()]
         let calls = logs.map { log in Task { try await store.download(.pico, from: server.url, progress: log.add) } }
-        try await wait { logs.allSatisfy { !$0.all.isEmpty } && server.held == 1 }
-        try await Task.sleep(for: .milliseconds(50))
+        try await wait { store.callers(of: "pico.ktw") == 2 && server.held == 1 }
         calls[0].cancel()
         // Although the server says nothing.
         await #expect(throws: CancellationError.self) { try await calls[0].value }
@@ -265,6 +297,21 @@ extension AllTests { @Suite struct ModelStoreTests {
         _ = try await calls[1].value
         #expect(server.requests.count == 3)
         try expectWhole(pico + [shared])
+    }
+
+    @Test func twoModelsOneSharedFile() async throws {
+        let store = makeStore()
+        let server = try await serve { [answer] request in
+            var response = answer(request)
+            if request.name == "en_frontend.ktf" { response.holdsAfter = 10_000 }
+            return response
+        }
+        let calls = KittenModel.allCases.map { model in Task { try await store.download(model, from: server.url) } }
+        try await wait { store.callers(of: "en_frontend.ktf") == 2 && server.held == 1 }
+        server.release()
+        for call in calls { _ = try await call.value }
+        #expect(server.requests.filter { $0.name == "en_frontend.ktf" }.count == 1)
+        try expectWhole(nano + pico + [shared])
     }
 
     /// Many callers of both models come and go while the models are deleted: nobody waits forever, and what is there is
