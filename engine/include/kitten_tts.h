@@ -49,7 +49,7 @@ typedef struct kt_tts kt_tts;
  * default (2); on phones, use as many as there are fast cores. NULL on error. */
 KT_API kt_tts* kt_tts_open(const char* model, int n_threads);
 KT_API void kt_tts_free(kt_tts* t);
-/* A KT_PRECISION_* mode, see below. Returns the mode in effect, which depends on the CPU, or -1. Ends the
+/* A KT_PRECISION_* mode, see below. Returns the mode in effect, which depends on the hardware, or -1. Ends the
  * current text. */
 KT_API int kt_tts_set_precision(kt_tts* t, int mode);
 /* What does the heaviest part of the work: a KT_ACCELERATOR_*, see below. Returns the one in use from now on, or -1
@@ -136,15 +136,17 @@ KT_API void kt_ctx_trim(kt_ctx* c);
  * The environment variable KT_PRECISION=fp16|fast sets the mode for new contexts. */
 KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 /* The mode actually in effect: KT_PRECISION_FAST may become FP16_VOCODER or FP32 on CPUs without I8MM/FP16,
- * and on Apple (Accelerate) every mode runs as FP32, which is fastest there. */
+ * and on Apple (Accelerate) every mode runs as FP32, which is fastest there. With ALBERT on a GPU, it is
+ * KT_PRECISION_FAST whatever the CPU can do; texts too short for the GPU still use the best the CPU supports. */
 KT_API int kt_ctx_get_precision(const kt_ctx* c);
 /* ---- accelerator (Rust library only) ---- */
 #define KT_ACCELERATOR_CPU 0 /* the default */
 #define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions through Vulkan, in fp16 and fp32 whatever the precision
-                                mode. Needs a library built with the feature `vulkan`, and a GPU with Vulkan 1.1,
+                                mode; with KT_PRECISION_FAST also ALBERT, except for short texts. Needs a
+                                library built with the feature `vulkan`, and a GPU with Vulkan 1.1,
                                 fp16 arithmetic, subgroups and texel buffers large enough for 20 s of speech
                                 (longer pieces that do not fit run on the CPU). Keeps the working memory of up
-                                to 30 s of speech, about 140 MB for nano, until the engine is freed, switched to
+                                to 30 s of speech, about 170 MB for nano, until the engine is freed, switched to
                                 the CPU or, for a kt_ctx, trimmed. */
 /* Both like their kt_tts_* namesakes. KT_ACCELERATOR=gpu sets it for new contexts, which then fail if there is no
  * GPU to use. */

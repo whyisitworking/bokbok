@@ -5,7 +5,9 @@ set -e
 cd "$(dirname "$0")"
 out=${1:-.}
 compile() { "${GLSLC:-glslc}" --target-env=vulkan1.1 -O "$@"; }
-for name in snake_conv moments affine snake average upsample conv; do
+for name in snake_conv moments affine snake average upsample conv linear scores softmax context layer_norm; do
   compile "$name.comp" -o "$out/$name.spv"
 done
 compile -DHALF average.comp -o "$out/average_half.spv"
+compile -DRESIDUAL linear.comp -o "$out/linear_residual.spv"
+compile -DSINGLE layer_norm.comp -o "$out/layer_norm_single.spv"

@@ -19,6 +19,7 @@ mod source;
 mod spectral;
 mod text_encoder;
 
+pub(crate) use bert::Bert;
 pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
 #[cfg(feature = "vulkan")]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
@@ -29,13 +30,12 @@ pub(crate) use source::Noise;
 #[cfg(any(feature = "vulkan", test))]
 pub(crate) use spectral::BINS;
 
-use crate::accel::CoreBackend;
+use crate::accel::Backend;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::Conv;
 use crate::tensor::Tensor;
 use crate::weights::Weights;
-use bert::Bert;
 use decoder::Decoder;
 use generator::Generator;
 #[cfg(not(feature = "vulkan"))]
@@ -169,42 +169,77 @@ impl Model {
         })
     }
 
-    /// The first half: how long to hold each token, and at what pitch and energy.
+    /// Has the `backend` begin with the text model, if it is to run there for these tokens, and returns whether it
+    /// did. The result is for the next [`Model::predict`]. Bad tokens are left for that to complain about.
+    pub(crate) fn start_text(&self, rt: &mut Runtime, backend: &mut Option<Box<dyn Backend>>, tokens: &[i32]) -> bool {
+        let Some(accelerator) = backend.as_mut().filter(|backend| backend.takes_text(tokens.len())) else {
+            return false;
+        };
+        let Ok(tokens) = self.checked_tokens(tokens) else { return false };
+        rt.continue_profile();
+        let x = self.bert.embed(rt, &tokens);
+        let started = accelerator.start_text(rt, &self.bert, &x).is_ok();
+        rt.stage_done("albert_start");
+        if !started {
+            *backend = None;
+        }
+        started
+    }
+
+    fn checked_tokens(&self, tokens: &[i32]) -> Result<Vec<usize>> {
+        let config = &self.config;
+        check!((2..=config.max_tokens).contains(&tokens.len()), "token count out of range");
+        let known = |&token: &i32| usize::try_from(token).ok().filter(|&token| token < config.vocabulary);
+        tokens.iter().map(known).collect::<Option<_>>().ok_or_else(|| Error::new("token id out of range"))
+    }
+
+    /// The first half: how long to hold each token, and at what pitch and energy. `started` is what
+    /// [`Model::start_text`] returned for the same tokens, if it has been called. A `backend` that fails is dropped,
+    /// and the CPU takes over.
     pub(crate) fn predict(
         &self,
         rt: &mut Runtime,
-        tokens: &[i32],
+        backend: &mut Option<Box<dyn Backend>>,
+        ids: &[i32],
+        started: bool,
         style: &[f32; STYLE_LEN],
         speed: f32,
     ) -> Result<Prosody> {
-        let config = &self.config;
-        check!((2..=config.max_tokens).contains(&tokens.len()), "token count out of range");
+        let tokens = self.checked_tokens(ids)?;
         if !(0.1..=10.0).contains(&speed) {
             return Err(Error::InvalidSpeed(speed));
         }
-        let tokens: Vec<usize> = tokens
-            .iter()
-            .map(|&token| usize::try_from(token).ok().filter(|&token| token < config.vocabulary))
-            .collect::<Option<_>>()
-            .ok_or_else(|| Error::new("token id out of range"))?;
         // The voice vector is two: timbre for the decoder, speaking style for the predictor.
-        let speaking_style = &style[config.style..];
+        let speaking_style = &style[self.config.style..];
 
         rt.start_profile();
+        // First, so that an accelerator is busy while the CPU does the rest.
+        let started = started || self.start_text(rt, backend, ids);
         let text = self.text_encoder.run(rt, &tokens);
         rt.stage_done("text_encoder");
         rt.observe("t_en", &text);
-        let bert = self.bert.run(rt, &tokens);
+        let accelerated = started.then(|| backend.as_mut()?.finish_text(rt).ok()).flatten();
+        let bert = accelerated.unwrap_or_else(|| {
+            if started {
+                *backend = None;
+            }
+            self.bert.run(rt, &tokens)
+        });
         rt.stage_done("albert");
         rt.observe_transposed("bert", &bert);
-        let mut features = Tensor::new(&rt.scratch, config.hidden, tokens.len());
+        let mut features = Tensor::new(&rt.scratch, self.config.hidden, tokens.len());
         Conv::new(self.bert_projection.singles()).run(&mut rt.pool, &bert, &mut features);
         drop(bert);
         rt.observe("d_en", &features);
         self.prosody.run(rt, features, &text, speaking_style, speed)
     }
 
-    /// The part of the network that an accelerator can run.
+    /// The text model, whose layers an accelerator can run.
+    pub(crate) fn text_model(&self) -> &Bert {
+        &self.bert
+    }
+
+    /// The part of the network that an accelerator always runs.
     pub(crate) fn vocoder_core(&self) -> &VocoderCore {
         &self.generator.core
     }
@@ -214,7 +249,7 @@ impl Model {
     pub(crate) fn start_render(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn CoreBackend>>,
+        backend: &mut Option<Box<dyn Backend>>,
         prosody: &Prosody,
         style: &[f32; STYLE_LEN],
         noise: Noise,
@@ -235,7 +270,7 @@ impl Model {
     pub(crate) fn finish_render(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn CoreBackend>>,
+        backend: &mut Option<Box<dyn Backend>>,
         rendering: Rendering,
     ) -> Vec<f32> {
         rt.continue_profile();

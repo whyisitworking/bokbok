@@ -4,16 +4,19 @@
 //! over the channels in single precision, as does everything between them. The shaders are in `shaders`, with their memory layout in
 //! `common.glsl`; `shaders/build.sh` compiles them.
 //!
+//! The text model has its own shaders, in the same folder, and its own file: [`text`].
+//!
 //! An utterance is one submission of about 90 steps. It cannot be cut up along time, because the normalisations
 //! look at all of it.
 mod device;
+mod text;
 
-use super::CoreBackend;
+use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::half;
 use crate::model::{
-    ConvLayer, CoreInputs, Runtime, SnakeBlock, SnakeConv, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
+    Bert, ConvLayer, CoreInputs, Runtime, SnakeBlock, SnakeConv, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
 };
 use crate::tensor::Tensor;
 use device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, ALIGNMENT};
@@ -21,6 +24,7 @@ use std::ops::Range;
 use std::panic::resume_unwind;
 use std::sync::Arc;
 use std::time::Duration;
+use text::TextModel;
 
 /// Zeros on both sides of each row: `HALO` in the shaders. More than the longest reach of a convolution.
 const HALO: usize = 32;
@@ -45,7 +49,7 @@ struct Kernels {
     conv: Kernel,
 }
 
-pub(super) struct VulkanCore {
+pub(super) struct VulkanBackend {
     gpu: Arc<Gpu>,
     kernels: Kernels,
     stages: [GpuStage; 2],
@@ -59,9 +63,10 @@ pub(super) struct VulkanCore {
     work: Option<Work>,
     /// Time steps of the text that the GPU is working on.
     started: Option<usize>,
+    text: Option<TextModel>,
 }
 
-/// A small convolution in single precision. Ranges are bytes in [`VulkanCore::singles`].
+/// A small convolution in single precision. Ranges are bytes in [`VulkanBackend::singles`].
 struct GpuConv {
     weights: Range<usize>,
     bias: Range<usize>,
@@ -96,7 +101,7 @@ struct GpuBlock {
 
 struct GpuLayer {
     weights: Texels,
-    /// Bytes in [`VulkanCore::params`].
+    /// Bytes in [`VulkanBackend::params`].
     params: Range<usize>,
     dilation: usize,
 }
@@ -120,7 +125,7 @@ struct Work {
     spectrum: Buffer,
 }
 
-impl VulkanCore {
+impl VulkanBackend {
     pub fn new(core: &VocoderCore) -> Result<Self> {
         let gpu = Gpu::open()?;
         let mut halves = Packed::<u16>::default();
@@ -146,6 +151,7 @@ impl VulkanCore {
             params: params.upload(&gpu)?,
             work: None,
             started: None,
+            text: None,
             gpu,
         })
     }
@@ -168,13 +174,17 @@ impl VulkanCore {
     }
 }
 
-impl CoreBackend for VulkanCore {
+impl Backend for VulkanBackend {
     fn fits(&self, inputs: &CoreInputs) -> bool {
         self.gpu.fits(most_texels(&self.stages, inputs.features.len(), inputs.excitation.len()))
     }
 
     fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
         self.started = None;
+        // The GPU does one thing at a time, and whoever wants the text later should not have to wait for this.
+        if let Some(text) = &mut self.text {
+            text.collect(rt);
+        }
         self.gpu.wait()?;
         self.set_style(core, style);
         let steps = inputs.excitation.len();
@@ -211,19 +221,41 @@ impl CoreBackend for VulkanCore {
         Ok(spectrum)
     }
 
+    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+        self.text = None;
+        self.gpu.wait()?;
+        self.text = bert.map(|bert| TextModel::new(&self.gpu, bert)).transpose()?;
+        Ok(())
+    }
+
+    fn takes_text(&self, tokens: usize) -> bool {
+        self.text.is_some() && tokens >= text::MIN_TOKENS
+    }
+
+    fn start_text(&mut self, rt: &mut Runtime, _bert: &Bert, x: &Tensor) -> Result<()> {
+        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.start(rt, x)
+    }
+
+    fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.finish(rt)
+    }
+
     fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes)
+        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
     }
 
     fn trim(&mut self) {
         self.started = None;
         self.work = None;
+        if let Some(text) = &mut self.text {
+            text.trim();
+        }
     }
 }
 
 /// Lists the steps of one run.
 struct Recorder<'a> {
-    core: &'a VulkanCore,
+    core: &'a VulkanBackend,
     work: &'a Work,
     steps: Vec<Dispatch<'a>>,
 }

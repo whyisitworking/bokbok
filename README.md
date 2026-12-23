@@ -13,8 +13,6 @@ Written in Rust, with a C API for Swift and Kotlin.
 
 </div>
 
-https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
-
 ```rust
 use kitten_oxide::{KittenTts, Utterance};
 
@@ -24,6 +22,8 @@ tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.w
 ```
 
 It runs [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, with ten voices, and the smaller pico, with four.
+
+https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
 ## Quick start
 
@@ -48,7 +48,8 @@ afplay hello.wav
 ## Use it in an app
 
 - **Swift:** start from the [iOS demo](examples/ios/README.md).
-- **Kotlin and C:** follow the [app guide](docs/apps.md).
+- **Kotlin:** start from the [Android demo](examples/android/README.md).
+- **C:** follow the [app guide](docs/apps.md).
 - **Rust:** add `kitten-oxide = { path = "../kitten-oxide/rust" }` to your dependencies.
 
 ## Speed

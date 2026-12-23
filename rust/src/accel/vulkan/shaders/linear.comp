@@ -1,0 +1,46 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "text.glsl"
+// y = x * weights + bias, then GELU if wanted; or with RESIDUAL, y = x * weights + bias + residual in single precision.
+//
+// The bulk of the text model. On an Adreno 830, two tokens per invocation are 1.2 to 1.8 times faster than four, and
+// for all but the shortest texts faster than one.
+#define TOKENS 2
+#define RUN 16  // groups of inputs summed in half precision before they are added up in single precision
+layout(constant_id = 0) const int GELU = 0;
+layout(binding = 0) uniform samplerBuffer x;
+layout(binding = 1) uniform samplerBuffer weights;
+layout(std430, binding = 2) readonly buffer B { vec4 bias[]; };
+#ifdef RESIDUAL
+layout(std430, binding = 3) writeonly buffer Y { vec4 y[]; };
+layout(binding = 4) uniform samplerBuffer residual;
+#else
+layout(std430, binding = 3) writeonly buffer Y { f16vec4 y[]; };
+#endif
+void main() {
+  int row = p.stride / TOKENS, id = int(gl_GlobalInvocationID.x), t = id % row, c = id / row;
+  if (c >= p.outputs) return;
+  vec4 sum[TOKENS];
+  for (int j = 0; j < TOKENS; ++j) sum[j] = bias[c];
+  int w = c * p.inputs * 4;
+  for (int i = 0; i < p.inputs;) {
+    f16vec4 part[TOKENS];
+    for (int j = 0; j < TOKENS; ++j) part[j] = f16vec4(0);
+    for (int k = 0; k < RUN; ++k, ++i, w += 4) {
+      f16mat4 m = columns(weights, w);
+      for (int j = 0; j < TOKENS; ++j) part[j] += m * f16vec4(texelFetch(x, i * p.stride + t + j * row));
+    }
+    for (int j = 0; j < TOKENS; ++j) sum[j] += vec4(part[j]);
+  }
+  for (int j = 0; j < TOKENS; ++j) {
+    int at = c * p.stride + t + j * row;
+    vec4 v = sum[j];
+#ifdef RESIDUAL
+    y[at] = v + texelFetch(residual, at);
+#else
+    // Some drivers' tanh overflows for large arguments.
+    if (GELU != 0) v *= 0.5 + 0.5 * tanh(clamp(0.7978846 * (v + 0.044715 * (v * v * v)), -20.0, 20.0));
+    y[at] = f16vec4(v);
+#endif
+  }
+}

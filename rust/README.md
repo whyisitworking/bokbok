@@ -37,15 +37,16 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 
 ### With the GPU
 
-Add `--features vulkan` to build in the Vulkan backend, 0.17 MB more and the one direct dependency (`ash`), and turn it on with
+Add `--features vulkan` to build in the Vulkan backend, 0.24 MB more and the one direct dependency (`ash`), and turn it on with
 `KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the vocoder's convolutions to
-the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. The library loads Vulkan at run time, so an app
-with it also starts on phones without.
+the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. With the precision `Fastest`, ALBERT, the text
+model, goes there too, for texts from 100 tokens; shorter ones are sooner done on the CPU. The library loads Vulkan at
+run time, so an app with it also starts on phones without.
 
 The CPU does the work wherever the GPU cannot: without Vulkan 1.1, half-precision arithmetic, subgroups or large
 enough buffers, if a short self-test at the start gives wrong results, or if the GPU fails in the middle of a text. If
 it hangs, the CPU waits for 1 s and a tenth of the piece's duration at most before it does that piece itself. `KittenTts::accelerator` tells which is in
-use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 0.25 s, so open the engine early.
+use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 0.25 s, or up to 0.5 s with ALBERT, so open the engine early.
 
 After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 
@@ -89,7 +90,8 @@ anything.
 
 With `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
 MoltenVK. Three variables help: `KT_REQUIRE_GPU=1` makes a missing GPU an error, `KT_MODELS` names another folder for
-the models, and `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked. For a phone, build the
+the models, and `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked, with
+`VK_LAYER_VALIDATE_SYNC=1` also for missing barriers, which no other test notices on a Mac. For a phone, build the
 tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with
 `adb`.
 

@@ -22,7 +22,7 @@ const LAST_CHANCE: Duration = Duration::from_millis(50);
 pub const ALIGNMENT: usize = 256;
 
 /// Most dispatches, and most bindings, in one [`Gpu::submit`].
-const MAX_DISPATCHES: u32 = 256;
+pub const MAX_DISPATCHES: u32 = 256;
 const MAX_BINDINGS: u32 = 6 * MAX_DISPATCHES;
 
 impl From<vk::Result> for Error {
@@ -111,7 +111,7 @@ pub struct Kernel {
     kinds: &'static [Kind],
 }
 
-/// Parameters of a dispatch: `Push` in `common.glsl`.
+/// Parameters of a dispatch: `Push` in `common.glsl` and `text.glsl`.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Push {
@@ -126,6 +126,9 @@ pub struct Push {
     pub flag: i32,
     pub groups: i32,
     pub slope: f32,
+    // Only for the text model.
+    pub heads: i32,
+    pub scale: f32,
 }
 
 /// One step of the GPU's work. Every step sees what the ones before it wrote.
@@ -634,7 +637,7 @@ impl Binding<'_> {
 
 impl Push {
     fn bytes(&self) -> &[u8] {
-        // SAFETY: eleven fields of four bytes, so no padding.
+        // SAFETY: thirteen fields of four bytes, so no padding.
         unsafe { std::slice::from_raw_parts(std::ptr::from_ref(self).cast(), size_of::<Self>()) }
     }
 }

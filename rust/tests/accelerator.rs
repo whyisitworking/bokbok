@@ -123,25 +123,25 @@ fn long_text_is_the_same_whole_in_pieces_and_with_any_number_of_threads() {
 
 #[test]
 fn an_abandoned_stream_leaves_no_trace() {
-    let Some(mut gpu) = open("pico", 2, Accelerator::Gpu) else { return };
-    let text = long_text();
-    let first: Vec<_> = gpu.stream(&*text).unwrap().take(3).map(|speech| speech.unwrap().into_samples()).collect();
-    for pieces in 0..4 {
-        let mut gpu = open("pico", 2, Accelerator::Gpu).unwrap();
-        assert_eq!(
-            gpu.stream("Other words entirely, but many of them. ".repeat(30)).unwrap().take(pieces).count(),
-            pieces
-        );
-        let mut fresh = open("pico", 2, Accelerator::Gpu).unwrap();
-        // The same number of syntheses, for the same noise.
-        assert_eq!(
-            fresh.stream("Other words entirely, but many of them. ".repeat(30)).unwrap().take(pieces).count(),
-            pieces
-        );
-        assert!(gpu.synthesize("Hello.").unwrap() == fresh.synthesize("Hello.").unwrap(), "after {pieces} pieces");
-        assert_on_gpu(gpu.accelerator());
+    let Some(models) = models() else { return };
+    let text = "Other words entirely, but many of them. ".repeat(30);
+    // In the fastest precision, nano's text model is on the GPU too.
+    for (name, precision) in [("pico", Precision::Exact), ("nano", Precision::Fastest)] {
+        let builder = KittenTts::builder().threads(2).precision(precision).accelerator(Accelerator::Gpu);
+        let open = || builder.clone().open(models.join(name)).unwrap();
+        let after =
+            "Hello again, and this time it is one sentence that is so long, with so many more words than it needs, \
+                     that the graphics processor takes care of the text as well as of the sound.";
+        // Every synthesis moves the noise on by one, however it is made.
+        let mut whole = open();
+        let expected: Vec<_> = (0..4).map(|_| whole.synthesize(after).unwrap()).collect();
+        for (pieces, expected) in expected.iter().enumerate() {
+            let mut gpu = open();
+            assert_eq!(gpu.stream(&*text).unwrap().take(pieces).count(), pieces);
+            assert!(gpu.synthesize(after).unwrap() == *expected, "{name}, after {pieces} pieces");
+            assert_on_gpu(gpu.accelerator());
+        }
     }
-    assert_eq!(first.len(), 3);
 }
 
 #[test]
@@ -187,18 +187,30 @@ impl Parts {
 #[test]
 fn batches_equal_single_chunks_in_every_mode() {
     let Some(parts) = Parts::load() else { return };
-    let chunks = &parts.chunks()[..4];
+    // With some in between around the length from which the GPU does the text too.
+    let mut chunks = parts.chunks()[..4].to_vec();
+    let words = [50, 83, 54, 156, 31, 16].repeat(17);
+    let cut = |len: usize| [&[0], &words[..len - 2], &[0]].concat();
+    let (below, above) = (cut(99), cut(100));
+    chunks.insert(2, Chunk { tokens: &below, ..chunks[0] });
+    chunks.insert(3, Chunk { tokens: &above, ..chunks[0] });
+    let chunks = &chunks[..];
     for precision in [Precision::Exact, Precision::HalfVocoder, Precision::Fastest] {
         for overlap in [None, Some(false), Some(true)] {
-            let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 4).unwrap();
-            synthesizer.set_precision(precision);
-            let _ = synthesizer.set_accelerator(Accelerator::Gpu);
-            if let Some(overlap) = overlap {
-                synthesizer.set_overlap(overlap);
-            }
-            synthesizer.set_seed(9);
+            // A new one each time: what the GPU did before must not matter.
+            let open = || {
+                let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 4).unwrap();
+                synthesizer.set_precision(precision);
+                let _ = synthesizer.set_accelerator(Accelerator::Gpu);
+                if let Some(overlap) = overlap {
+                    synthesizer.set_overlap(overlap);
+                }
+                synthesizer.set_seed(9);
+                synthesizer
+            };
+            let mut synthesizer = open();
             let single: Vec<Audio> = chunks.iter().map(|&chunk| synthesizer.synthesize(chunk, 1.0).unwrap()).collect();
-            synthesizer.set_seed(9);
+            let mut synthesizer = open();
             let mut batch = Vec::new();
             let collect = |_, audio| {
                 batch.push(audio);
@@ -238,6 +250,7 @@ fn switching_back_and_forth_changes_nothing_else() {
 fn a_text_that_is_too_long_fails_and_the_next_one_works() {
     let Some(parts) = Parts::load() else { return };
     let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 4).unwrap();
+    synthesizer.set_precision(Precision::Fastest);
     let _ = synthesizer.set_accelerator(Accelerator::Gpu);
     let longest = *parts.chunks().iter().max_by_key(|chunk| chunk.tokens.len()).unwrap();
     assert!(matches!(synthesizer.synthesize(longest, 0.1), Err(kitten_oxide::Error::TooLong)));
@@ -259,4 +272,51 @@ fn a_text_that_is_too_long_fails_and_the_next_one_works() {
     }
     synthesizer.synthesize(longest, 1.0).unwrap();
     assert_on_gpu(synthesizer.accelerator());
+}
+
+#[test]
+fn the_fastest_precision_keeps_the_timing_to_a_frame() {
+    let Some(models) = models() else { return };
+    for name in ["pico", "nano"] {
+        let model = Arc::new(Model::load(models.join(name).with_extension("ktw")).unwrap());
+        let voices = Voices::load(models.join(format!("{name}_en.ktv"))).unwrap();
+        let voice = voices.names().next().unwrap();
+        let mut exact = Synthesizer::new(Arc::clone(&model), 4).unwrap();
+        let mut fastest = Synthesizer::new(model, 4).unwrap();
+        fastest.set_precision(Precision::Fastest);
+        let _ = fastest.set_accelerator(Accelerator::Gpu);
+        let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
+        for text in TEXTS.iter().copied().chain([&*long_text()]) {
+            for tokens in frontend.run(text.as_bytes()).unwrap().tokens {
+                let chunk = Chunk { tokens: &tokens, style: voices.style(voice, tokens.len()).unwrap() };
+                let expected = exact.synthesize(chunk, 1.0).unwrap().durations;
+                let found = fastest.synthesize(chunk, 1.0).unwrap().durations;
+                assert_eq!(expected.len(), found.len());
+                let off = expected.iter().zip(&found).map(|(a, b)| a.abs_diff(*b)).max();
+                assert!(off <= Some(1), "{name}, {text:?}: {off:?} frames");
+            }
+        }
+        assert_on_gpu(fastest.accelerator());
+    }
+}
+
+#[test]
+fn the_fastest_precision_sounds_the_same_in_pieces_and_with_any_number_of_threads() {
+    let Some(models) = models() else { return };
+    let text = long_text();
+    let open = |threads| {
+        let builder = KittenTts::builder().threads(threads).precision(Precision::Fastest);
+        builder.accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap()
+    };
+    let mut first = open(2);
+    let expected = first.synthesize(&*text).unwrap();
+    for threads in [1, 3, 8] {
+        let mut gpu = open(threads);
+        let pieces: Vec<_> = gpu.stream(&*text).unwrap().map(|speech| speech.unwrap().into_samples()).collect();
+        assert!(pieces.concat() == expected.samples(), "{threads} threads");
+        assert_on_gpu(gpu.accelerator());
+    }
+    let mut clone = first.try_clone().unwrap();
+    assert!(clone.synthesize(&*text).unwrap() == expected);
+    assert_on_gpu(clone.accelerator());
 }

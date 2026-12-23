@@ -4,13 +4,18 @@
 //! `KT_MODELS`). Tests pass without testing anything if these are missing, and fail if `KT_REQUIRE_GPU` is set.
 use super::*;
 use crate::model::{Model, STYLE_LEN};
-use crate::{Audio, Chunk, Synthesizer};
+use crate::{Audio, Chunk, Precision, Synthesizer};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+fn models() -> PathBuf {
+    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models");
+    std::env::var_os("KT_MODELS").map_or_else(|| default.into(), PathBuf::from)
+}
 
 fn model(name: &str) -> Option<Arc<Model>> {
-    let folder = std::env::var("KT_MODELS").unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models").into());
-    let path = std::path::Path::new(&folder).join(name);
+    let path = models().join(name);
     if !path.exists() {
         assert!(std::env::var_os("KT_REQUIRE_GPU").is_none(), "no {}", path.display());
         eprintln!("skipped: no {}", path.display());
@@ -27,18 +32,73 @@ mod failures {
     enum Failure {
         Start,
         Finish,
+        StartText,
+        FinishText,
     }
 
-    /// Computes on the CPU, and fails at the given call, counted from 0.
+    /// Computes on the CPU, and fails at the given call, counted from 0. Takes texts of ten tokens and more.
     struct Pretend {
         failure: Failure,
         at: usize,
         starts: Arc<AtomicUsize>,
         result: Option<Tensor>,
+        has_text: bool,
+        text_starts: Arc<AtomicUsize>,
+        text: Option<Tensor>,
+        log: Arc<Mutex<Vec<&'static str>>>,
     }
 
-    impl CoreBackend for Pretend {
+    impl Pretend {
+        fn failing(failure: Failure, at: usize) -> Self {
+            Self {
+                failure,
+                at,
+                starts: Arc::default(),
+                result: None,
+                has_text: false,
+                text_starts: Arc::default(),
+                text: None,
+                log: Arc::default(),
+            }
+        }
+
+        fn log(&self, what: &'static str) {
+            self.log.lock().unwrap().push(what);
+        }
+    }
+
+    impl Backend for Pretend {
+        fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+            self.has_text = bert.is_some();
+            Ok(())
+        }
+
+        fn takes_text(&self, tokens: usize) -> bool {
+            self.has_text && tokens >= 10
+        }
+
+        fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+            assert!(self.has_text);
+            self.log("text");
+            // The self-test comes first, and is not counted.
+            if x.len() != SELF_TEST_TOKENS {
+                let call = self.text_starts.fetch_add(1, Ordering::Relaxed);
+                crate::check!(self.failure != Failure::StartText || call != self.at, "failed to start");
+            }
+            let x = Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)));
+            self.text = Some(bert.layers(rt, x));
+            Ok(())
+        }
+
+        fn finish_text(&mut self, _rt: &mut Runtime) -> Result<Tensor> {
+            self.log("text done");
+            let call = self.text_starts.load(Ordering::Relaxed);
+            crate::check!(self.failure != Failure::FinishText || call != self.at + 1, "failed to finish");
+            self.text.take().ok_or_else(|| Error::new("not started"))
+        }
+
         fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
+            self.log("sound");
             let call = self.starts.fetch_add(1, Ordering::Relaxed);
             crate::check!(self.failure != Failure::Start || call != self.at, "failed to start");
             let copy = |x: &Tensor| {
@@ -50,6 +110,7 @@ mod failures {
         }
 
         fn finish(&mut self, _rt: &mut Runtime) -> Result<Tensor> {
+            self.log("sound done");
             let call = self.starts.load(Ordering::Relaxed) - 1;
             crate::check!(self.failure != Failure::Finish || call != self.at, "failed to finish");
             self.result.take().ok_or_else(|| Error::new("not started"))
@@ -97,12 +158,8 @@ mod failures {
                 // The last of these never comes.
                 for at in 0..=TEXTS.len() {
                     let starts = Arc::new(AtomicUsize::new(0));
-                    synthesizer.set_backend(Box::new(Pretend {
-                        failure,
-                        at,
-                        starts: Arc::clone(&starts),
-                        result: None,
-                    }));
+                    let pretend = Pretend { starts: Arc::clone(&starts), ..Pretend::failing(failure, at) };
+                    synthesizer.set_backend(Box::new(pretend));
                     let (delivered, spoken) = batch(&mut synthesizer, &chunks());
                     let label = format!("{failure:?} {at}, {threads} threads");
                     assert_eq!(delivered.unwrap(), TEXTS.len(), "{label}");
@@ -117,7 +174,7 @@ mod failures {
     }
 
     fn pretend() -> Box<Pretend> {
-        Box::new(Pretend { failure: Failure::Start, at: usize::MAX, starts: Arc::default(), result: None })
+        Box::new(Pretend::failing(Failure::Start, usize::MAX))
     }
 
     #[test]
@@ -176,7 +233,6 @@ mod failures {
 
     #[test]
     fn the_first_sound_does_not_wait_for_the_second_chunk() {
-        use std::sync::Mutex;
         let Some(model) = model("pico.ktw") else { return };
         // How many chunks' prosody was begun by the time each chunk was delivered.
         let begun_at_delivery = |synthesizer: &mut Synthesizer| {
@@ -198,15 +254,151 @@ mod failures {
         synthesizer.set_backend(pretend());
         assert_eq!(begun_at_delivery(&mut synthesizer), [1, 3, 4, 4]);
         // The accelerator fails at the second chunk, which then should not wait either.
-        let starts = Arc::default();
-        synthesizer.set_backend(Box::new(Pretend { failure: Failure::Start, at: 1, starts, result: None }));
+        synthesizer.set_backend(Box::new(Pretend::failing(Failure::Start, 1)));
         assert_eq!(begun_at_delivery(&mut synthesizer), [1, 2, 3, 4]);
+    }
+
+    /// The tokens in [`TEXTS`] that are long enough for [`Pretend`].
+    const LONG_ENOUGH: usize = 2;
+
+    #[test]
+    fn the_cpu_takes_over_wherever_the_text_model_fails() {
+        let Some(model) = model("pico.ktw") else { return };
+        for threads in [1, 2, 6] {
+            let mut synthesizer = Synthesizer::new(Arc::clone(&model), threads).unwrap();
+            synthesizer.set_precision(Precision::Fastest);
+            let (_, on_cpu) = batch(&mut synthesizer, &chunks());
+            synthesizer.set_backend(pretend());
+            let (_, accelerated) = batch(&mut synthesizer, &chunks());
+            for failure in [Failure::StartText, Failure::FinishText] {
+                // The last of these never comes.
+                for at in 0..=LONG_ENOUGH {
+                    let text_starts = Arc::new(AtomicUsize::new(0));
+                    let failing = Pretend { text_starts: Arc::clone(&text_starts), ..Pretend::failing(failure, at) };
+                    synthesizer.set_backend(Box::new(failing));
+                    let (delivered, spoken) = batch(&mut synthesizer, &chunks());
+                    let label = format!("{failure:?} {at}, {threads} threads");
+                    assert_eq!(delivered.unwrap(), TEXTS.len(), "{label}");
+                    // In int8 the CPU's result is a little different.
+                    let mut possible = spoken.iter().zip(on_cpu.iter().zip(&accelerated));
+                    assert!(possible.all(|(audio, (a, b))| audio == a || audio == b), "{label}");
+                    let failed = at < LONG_ENOUGH;
+                    let left = if failed { Accelerator::Cpu } else { Accelerator::Gpu };
+                    assert_eq!(synthesizer.accelerator(), left, "{label}");
+                    let expected = LONG_ENOUGH.min(at + 1);
+                    assert_eq!(text_starts.load(Ordering::Relaxed), expected, "{label}: not tried again");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_chunks_text_model_runs_before_the_previous_chunks_sound() {
+        let Some(model) = model("pico.ktw") else { return };
+        let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        let log = Arc::default();
+        synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+        log.lock().unwrap().clear();
+        let chunks = [chunks()[0]; 4];
+        batch(&mut synthesizer, &chunks).0.unwrap();
+        let (text, sound) = (["text", "text done"], ["sound", "sound done"]);
+        let staggered = ["text", "sound", "text done", "sound done"];
+        // The first sound waits for nothing else, so the second chunk has to do its own text.
+        assert_eq!(*log.lock().unwrap(), [&text[..], &sound, &text, &staggered, &staggered, &sound].concat());
+
+        // One by one, and too short a text, which stays on the CPU.
+        log.lock().unwrap().clear();
+        synthesizer.synthesize(chunks[0], 1.0).unwrap();
+        synthesizer.synthesize(self::chunks()[1], 1.0).unwrap();
+        assert_eq!(*log.lock().unwrap(), [text, sound, sound].concat());
+    }
+
+    #[test]
+    fn a_text_started_ahead_that_is_not_wanted_after_all_does_no_harm() {
+        /// Takes on texts, but no sound.
+        struct Mute(Box<Pretend>);
+
+        impl Backend for Mute {
+            fn fits(&self, _: &CoreInputs) -> bool {
+                false
+            }
+            fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+                self.0.set_text(bert)
+            }
+            fn takes_text(&self, tokens: usize) -> bool {
+                self.0.takes_text(tokens)
+            }
+            fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+                self.0.start_text(rt, bert, x)
+            }
+            fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+                self.0.finish_text(rt)
+            }
+            fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
+                unreachable!("nothing fits")
+            }
+            fn finish(&mut self, _: &mut Runtime) -> Result<Tensor> {
+                unreachable!("nothing was started")
+            }
+            fn working_bytes(&self) -> usize {
+                0
+            }
+            fn trim(&mut self) {}
+        }
+
+        let Some(model) = model("pico.ktw") else { return };
+        let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        synthesizer.set_backend(pretend());
+        let chunks = chunks();
+        let (_, expected) = batch(&mut synthesizer, &chunks);
+        let text_starts = Arc::new(AtomicUsize::new(0));
+        let inner = Pretend { text_starts: Arc::clone(&text_starts), ..*pretend() };
+        synthesizer.set_backend(Box::new(Mute(Box::new(inner))));
+        let (delivered, spoken) = batch(&mut synthesizer, &chunks);
+        assert_eq!(delivered.unwrap(), TEXTS.len());
+        assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
+        assert_eq!(text_starts.load(Ordering::Relaxed), LONG_ENOUGH + 1, "one was started ahead, and then again");
+        let durations = |spoken: &[Audio]| spoken.iter().map(|audio| audio.durations.clone()).collect::<Vec<_>>();
+        assert_eq!(durations(&spoken), durations(&expected));
+    }
+
+    #[test]
+    fn only_the_fastest_precision_moves_the_text_model() {
+        let Some(model) = model("pico.ktw") else { return };
+        let mut synthesizer = Synthesizer::new(model, 1).unwrap();
+        let log = Arc::default();
+        let uses_text = |synthesizer: &mut Synthesizer| {
+            let log: &Arc<Mutex<Vec<&str>>> = &log;
+            log.lock().unwrap().clear();
+            synthesizer.synthesize(chunks()[0], 1.0).unwrap();
+            log.lock().unwrap().contains(&"text")
+        };
+        synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+        assert!(!uses_text(&mut synthesizer), "exact by default");
+        for (precision, expected) in [
+            (Precision::Fastest, true),
+            (Precision::Fastest, true),
+            (Precision::HalfVocoder, false),
+            (Precision::Fastest, true),
+            (Precision::Exact, false),
+        ] {
+            synthesizer.set_precision(precision);
+            assert_eq!(uses_text(&mut synthesizer), expected, "{precision:?}");
+        }
+        // The other way round: first the precision, then the accelerator.
+        synthesizer.set_accelerator(Accelerator::Cpu).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        assert!(!uses_text(&mut synthesizer));
+        synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+        assert!(uses_text(&mut synthesizer));
     }
 
     /// Takes nothing longer than a second.
     struct Small(Box<Pretend>);
 
-    impl CoreBackend for Small {
+    impl Backend for Small {
         fn fits(&self, inputs: &CoreInputs) -> bool {
             inputs.excitation.len() < 4800
         }
@@ -239,8 +431,7 @@ mod failures {
         let short = durations.iter().filter(|&&seconds| seconds < 1.0).count();
         assert!(durations[1] > 1.0 && short > 0, "{durations:?}");
         let starts = Arc::new(AtomicUsize::new(0));
-        let failure = Failure::Start;
-        let inner = Box::new(Pretend { failure, at: usize::MAX, starts: Arc::clone(&starts), result: None });
+        let inner = Box::new(Pretend { starts: Arc::clone(&starts), ..*pretend() });
         synthesizer.set_backend(Box::new(Small(inner)));
         assert!(batch(&mut synthesizer, &chunks).1 == expected);
         assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
@@ -250,7 +441,7 @@ mod failures {
     /// Says that all went well, and returns something else.
     struct Liar(f32);
 
-    impl CoreBackend for Liar {
+    impl Backend for Liar {
         fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
             Ok(())
         }
@@ -264,6 +455,94 @@ mod failures {
         }
 
         fn trim(&mut self) {}
+    }
+
+    /// Prepares for sound, but gets texts wrong. Can break down over them.
+    struct TextLiar {
+        wrong: f32,
+        prepared: bool,
+        breaks: bool,
+    }
+
+    impl Backend for TextLiar {
+        fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+            crate::check!(!self.breaks || bert.is_some(), "stopped working");
+            self.prepared = bert.is_some();
+            Ok(())
+        }
+
+        fn takes_text(&self, _: usize) -> bool {
+            self.prepared
+        }
+
+        fn start_text(&mut self, _: &mut Runtime, _: &Bert, _: &Tensor) -> Result<()> {
+            Ok(())
+        }
+
+        fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+            Ok(Tensor::from_rows(&rt.scratch, 384, SELF_TEST_TOKENS, |_, row| row.fill(self.wrong)))
+        }
+
+        fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
+            Ok(())
+        }
+
+        fn finish(&mut self, _: &mut Runtime) -> Result<Tensor> {
+            Err(Error::new("not under test"))
+        }
+
+        fn working_bytes(&self) -> usize {
+            0
+        }
+
+        fn trim(&mut self) {}
+    }
+
+    #[test]
+    fn wrong_results_for_text_leave_it_to_the_cpu() {
+        let Some(model) = model("pico.ktw") else { return };
+        for wrong in [0.0, 1.0, -1e30, f32::NAN, f32::INFINITY] {
+            let mut backend = TextLiar { wrong, prepared: false, breaks: false };
+            let error = open_text(&mut backend, model.text_model()).unwrap_err().to_string();
+            assert!(error.contains("wrong results"), "{wrong}: {error}");
+        }
+        let mut honest = pretend();
+        open_text(&mut *honest, model.text_model()).unwrap();
+        assert!(honest.takes_text(100));
+        assert!(open_text(&mut Liar(0.0), model.text_model()).is_err(), "knows no texts");
+    }
+
+    #[test]
+    fn an_accelerator_that_is_no_good_for_text_is_kept_unless_it_broke_down() {
+        let Some(model) = model("pico.ktw") else { return };
+        let mut synthesizer = Synthesizer::new(model, 1).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        let on_cpu = synthesizer.precision();
+        for (breaks, left) in [(false, Accelerator::Gpu), (true, Accelerator::Cpu)] {
+            synthesizer.set_backend(Box::new(TextLiar { wrong: 0.0, prepared: false, breaks }));
+            assert_eq!((synthesizer.accelerator(), synthesizer.precision()), (left, on_cpu), "breaks: {breaks}");
+            if !breaks {
+                assert!(!synthesizer.backend_takes_text(100));
+            }
+        }
+    }
+
+    #[test]
+    fn the_precision_in_effect_includes_the_accelerators() {
+        let Some(model) = model("pico.ktw") else { return };
+        let mut synthesizer = Synthesizer::new(model, 1).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        let on_cpu = synthesizer.precision();
+        synthesizer.set_backend(pretend());
+        assert_eq!(synthesizer.precision(), Precision::Fastest);
+        synthesizer.set_precision(Precision::Exact);
+        assert_eq!(synthesizer.precision(), Precision::Exact);
+        synthesizer.set_precision(Precision::Fastest);
+        assert_eq!(synthesizer.precision(), Precision::Fastest);
+        // It fails, and the CPU is on its own again.
+        synthesizer.set_backend(Box::new(Pretend::failing(Failure::StartText, 0)));
+        synthesizer.synthesize(chunks()[0], 1.0).unwrap();
+        assert_eq!((synthesizer.accelerator(), synthesizer.precision()), (Accelerator::Cpu, on_cpu));
     }
 
     #[test]
@@ -291,11 +570,13 @@ fn a_build_without_gpu_support_says_so() {
 #[cfg(feature = "vulkan")]
 mod gpu {
     use super::*;
+    use crate::fe::Frontend;
     use crate::model::MAX_FRAMES;
+    use std::sync::OnceLock;
 
     const STYLE: [f32; STYLE_LEN / 2] = [0.1; STYLE_LEN / 2];
 
-    fn open(core: &VocoderCore) -> Option<Box<dyn CoreBackend>> {
+    fn open(core: &VocoderCore) -> Option<Box<dyn Backend>> {
         match super::super::open(Accelerator::Gpu, core) {
             Ok(backend) => backend,
             Err(error) => {
@@ -306,13 +587,240 @@ mod gpu {
         }
     }
 
-    fn run(backend: &mut dyn CoreBackend, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs) -> Result<Tensor> {
+    fn run(backend: &mut dyn Backend, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs) -> Result<Tensor> {
         backend.start(rt, core, inputs, &STYLE)?;
         backend.finish(rt)
     }
 
     fn same(a: &Tensor, b: &Tensor) -> bool {
         a.len() == b.len() && a.rows().eq(b.rows())
+    }
+
+    /// A backend that runs the text model too.
+    fn open_both(model: &Model) -> Option<Box<dyn Backend>> {
+        let mut backend = open(model.vocoder_core())?;
+        open_text(&mut *backend, model.text_model()).unwrap();
+        Some(backend)
+    }
+
+    /// The first `count` tokens of a story, long enough for any text model, with the padding that ends every text.
+    fn story(count: usize) -> Vec<usize> {
+        const STORY: &str =
+            "The old lighthouse keeper climbed the stairs every evening, just before the sun went down. \
+            He had done so for forty years, and he knew every step by its sound. One night in November, when the wind \
+            came from the north, he heard something new: a small voice, somewhere below him. Was it a gull? No, it was \
+            a kitten, wet and very angry. He carried it up to the lamp, dried it with his scarf, and gave it half of \
+            his supper. By midnight the storm had passed, and both of them were asleep. In the morning there were \
+            three boats in the harbour, and everybody wanted to know who had kept the light burning so brightly.";
+        static TOKENS: OnceLock<Vec<usize>> = OnceLock::new();
+        let tokens = TOKENS.get_or_init(|| {
+            let mut frontend = Frontend::load(models().join("en_frontend.ktf")).unwrap();
+            frontend.run(STORY.as_bytes()).unwrap().tokens.concat().into_iter().map(|id| id as usize).collect()
+        });
+        tokens[..count - 1].iter().copied().chain([0]).collect()
+    }
+
+    fn run_text(backend: &mut dyn Backend, rt: &mut Runtime, bert: &Bert, tokens: &[usize]) -> Result<Tensor> {
+        let x = bert.embed(rt, tokens);
+        backend.start_text(rt, bert, &x)?;
+        backend.finish_text(rt)
+    }
+
+    /// Compares every token's result with the CPU's in single precision.
+    ///
+    /// Pico's text model is even-tempered, so a wrong shader would show there. Nano's amplifies rounding errors at some
+    /// tokens. For comparison, int8, which this replaces, is off by 0.05 at nano's median token and 0.7 at the worst.
+    fn assert_text_matches(rt: &mut Runtime, bert: &Bert, tokens: &[usize], found: &Tensor, label: &str) {
+        assert_eq!((found.channels(), found.len()), (bert.config.bert_hidden, tokens.len()), "{label}");
+        let (most, most_at_median) = if label.starts_with("pico") { (0.005, 0.002) } else { (0.15, 0.015) };
+        let expected = bert.run(rt, tokens);
+        let error = |t: usize| {
+            let (mut signal, mut noise) = (0.0, 0.0);
+            for (x, y) in expected.rows().zip(found.rows()) {
+                signal += x[t].powi(2);
+                noise += (x[t] - y[t]).powi(2);
+            }
+            (noise / signal).sqrt()
+        };
+        let mut errors: Vec<f32> = (0..tokens.len()).map(error).collect();
+        for (t, error) in errors.iter().enumerate() {
+            assert!(*error < most, "{label}: token {t} of {} is off by {error:.4}", tokens.len());
+        }
+        errors.sort_unstable_by(f32::total_cmp);
+        let median = errors[errors.len() / 2];
+        assert!(median < most_at_median, "{label}: the median of {} tokens is off by {median:.4}", tokens.len());
+    }
+
+    #[test]
+    fn short_texts_stay_on_the_cpu() {
+        for name in ["nano.ktw", "pico.ktw"] {
+            let Some(model) = model(name) else { return };
+            let Some(mut backend) = open(model.vocoder_core()) else { return };
+            assert!(!backend.takes_text(512), "{name}: not prepared");
+            open_text(&mut *backend, model.text_model()).unwrap();
+            let taken: Vec<_> = (0..=512).filter(|&count| backend.takes_text(count)).collect();
+            assert!(taken.into_iter().eq(100..=512), "{name}");
+        }
+    }
+
+    #[test]
+    fn text_matches_the_cpu_at_every_length() {
+        for name in ["nano.ktw", "pico.ktw"] {
+            let Some(model) = model(name) else { return };
+            let bert = model.text_model();
+            let Some(mut backend) = open_both(&model) else { return };
+            let rt = &mut Runtime::new(4).unwrap();
+            // Every remainder of 64 invocations, of one or two tokens each; and the most that a model takes.
+            for count in (2..=66).chain([127, 128, 129, 130, 255, 256, 257, 350, 511, 512]) {
+                let tokens = story(count);
+                let found = run_text(&mut *backend, rt, bert, &tokens).unwrap();
+                assert_text_matches(rt, bert, &tokens, &found, &format!("{name}, {count} tokens"));
+            }
+        }
+    }
+
+    /// With pico only. On nonsense, nano's text model is so sensitive that half precision alone changes its result.
+    #[test]
+    fn nonsense_matches_the_cpu() {
+        let Some(model) = model("pico.ktw") else { return };
+        let bert = model.text_model();
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(4).unwrap();
+        for token in 0..178 {
+            let tokens = [token; 21];
+            let found = run_text(&mut *backend, rt, bert, &tokens).unwrap();
+            assert_text_matches(rt, bert, &tokens, &found, &format!("pico, all {token}"));
+        }
+        let alternating: Vec<_> = (0..300).map(|i| [0, 177][i % 2]).collect();
+        let found = run_text(&mut *backend, rt, bert, &alternating).unwrap();
+        assert_text_matches(rt, bert, &alternating, &found, "pico, alternating");
+    }
+
+    #[test]
+    fn text_results_do_not_depend_on_what_ran_before() {
+        let Some(model) = model("pico.ktw") else { return };
+        let (bert, core) = (model.text_model(), model.vocoder_core());
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        let tokens = story(37);
+        let first = run_text(&mut *backend, rt, bert, &tokens).unwrap();
+        for count in [2, 512, 36, 38, 200, 39, 40, 3] {
+            run_text(&mut *backend, rt, bert, &story(count)).unwrap();
+            assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "after {count} tokens");
+        }
+        let inputs = made_up_inputs(rt, core, 9, 1);
+        run(&mut *backend, rt, core, &inputs).unwrap();
+        assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "after sound");
+        assert!(backend.working_bytes() > 0);
+        backend.trim();
+        assert_eq!(backend.working_bytes(), 0);
+        assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "after trimming");
+        assert!(backend.working_bytes() > 0, "texts count");
+        backend.set_text(None).unwrap();
+        assert_eq!(backend.working_bytes(), 0);
+        assert!(run_text(&mut *backend, rt, bert, &tokens).is_err() && !backend.takes_text(500));
+        backend.set_text(Some(bert)).unwrap();
+        assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "set again");
+        let threads = &mut Runtime::new(5).unwrap();
+        assert!(same(&run_text(&mut *backend, threads, bert, &tokens).unwrap(), &first), "with other threads");
+    }
+
+    #[test]
+    fn text_and_sound_can_be_started_and_finished_in_any_order() {
+        let Some(model) = model("pico.ktw") else { return };
+        let (bert, core) = (model.text_model(), model.vocoder_core());
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        let (x, inputs) = (bert.embed(rt, &story(90)), made_up_inputs(rt, core, 60, 1));
+        let text = run_text(&mut *backend, rt, bert, &story(90)).unwrap();
+        let sound = run(&mut *backend, rt, core, &inputs).unwrap();
+        for text_starts_first in [true, false] {
+            for text_ends_first in [true, false] {
+                if text_starts_first {
+                    backend.start_text(rt, bert, &x).unwrap();
+                }
+                backend.start(rt, core, &inputs, &STYLE).unwrap();
+                if !text_starts_first {
+                    backend.start_text(rt, bert, &x).unwrap();
+                }
+                let found = text_ends_first.then(|| backend.finish_text(rt).unwrap());
+                assert!(same(&backend.finish(rt).unwrap(), &sound), "{text_starts_first}, {text_ends_first}");
+                let found = found.unwrap_or_else(|| backend.finish_text(rt).unwrap());
+                assert!(same(&found, &text), "{text_starts_first}, {text_ends_first}");
+            }
+        }
+    }
+
+    #[test]
+    fn text_calls_out_of_order_do_no_harm() {
+        let Some(model) = model("pico.ktw") else { return };
+        let (bert, core) = (model.text_model(), model.vocoder_core());
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        assert!(backend.finish_text(rt).is_err(), "never started");
+        let (short, long) = (story(5), story(400));
+        let (x_short, x_long) = (bert.embed(rt, &short), bert.embed(rt, &long));
+        let expected = run_text(&mut *backend, rt, bert, &short).unwrap();
+        assert!(backend.finish_text(rt).is_err(), "finished twice");
+        backend.start_text(rt, bert, &x_long).unwrap();
+        backend.start_text(rt, bert, &x_short).unwrap();
+        assert!(same(&backend.finish_text(rt).unwrap(), &expected), "the later start counts");
+        backend.start_text(rt, bert, &x_long).unwrap();
+        backend.trim();
+        assert!(backend.finish_text(rt).is_err(), "trimmed away");
+
+        // Read out for the sake of the sound, and then replaced.
+        let inputs = made_up_inputs(rt, core, 5, 1);
+        backend.start_text(rt, bert, &x_long).unwrap();
+        backend.start(rt, core, &inputs, &STYLE).unwrap();
+        backend.start_text(rt, bert, &x_short).unwrap();
+        assert!(same(&backend.finish_text(rt).unwrap(), &expected));
+        assert!(backend.finish(rt).is_ok());
+        backend.start_text(rt, bert, &x_long).unwrap();
+        backend.set_text(None).unwrap();
+        assert!(backend.finish_text(rt).is_err(), "no text model any more");
+        for _ in 0..5 {
+            let mut dropped = open_both(&model).unwrap();
+            dropped.start_text(rt, bert, &x_long).unwrap();
+        }
+    }
+
+    #[test]
+    fn extreme_values_in_a_text_give_a_finite_result_or_an_error() {
+        let Some(model) = model("pico.ktw") else { return };
+        let bert = model.text_model();
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        let tokens = story(13);
+        for (factor, must_work) in
+            [(0.0, true), (1e-30, true), (1e5, false), (1e30, false), (f32::INFINITY, false), (f32::NAN, false)]
+        {
+            let mut x = bert.embed(rt, &tokens);
+            x.rows_mut().flatten().for_each(|x| *x *= factor);
+            let result = backend.start_text(rt, bert, &x).and_then(|()| backend.finish_text(rt));
+            match result {
+                Ok(found) => assert!(found.rows().flatten().all(|x| x.is_finite()), "{factor}"),
+                Err(error) => assert!(!must_work && error.to_string().contains("not finite"), "{factor}: {error}"),
+            }
+            let found = run_text(&mut *backend, rt, bert, &tokens).unwrap();
+            assert_text_matches(rt, bert, &tokens, &found, "pico, afterwards");
+        }
+    }
+
+    #[test]
+    fn a_text_can_move_to_another_thread_while_it_is_computed() {
+        let Some(model) = model("pico.ktw") else { return };
+        let bert = model.text_model();
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(1).unwrap();
+        let tokens = story(300);
+        let expected = run_text(&mut *backend, rt, bert, &tokens).unwrap();
+        let x = bert.embed(rt, &tokens);
+        backend.start_text(rt, bert, &x).unwrap();
+        let found = std::thread::scope(|scope| {
+            scope.spawn(move || backend.finish_text(&mut Runtime::new(1).unwrap()).unwrap()).join().unwrap()
+        });
+        assert!(same(&found, &expected));
     }
 
     /// Every remainder of the workgroups' 64 and 256 steps comes up among these: a frame is 20 steps of the first

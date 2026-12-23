@@ -34,7 +34,7 @@ quickest there. [Measurements](../engine/README.md#later-speed-work)
 ## GPU
 
 On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default. To use
-it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds less than 0.2 MB and one dependency,
+it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds about 0.24 MB and one dependency,
 and turn it on:
 
 ```rust
@@ -48,9 +48,10 @@ kt_tts_set_accelerator(tts, KT_ACCELERATOR_GPU); /* returns the one in use from 
 ```
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
-- **Do it early.** Preparing the GPU takes about 0.3 s.
+- **Do it early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
+- **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** It was about [twice as fast](results.md#gpu) on a Snapdragon 8 Elite, the only phone tested.
-  Battery use and use inside an app have not been measured. iPhones and Macs stay on the CPU.
+  Battery use has not been measured. iPhones and Macs stay on the CPU.
 
 ## C
 
@@ -86,65 +87,21 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 
 ## Kotlin
 
-There is no Android sample app yet. [Build `libkitten_oxide.so`](../rust/README.md#build), put it in
-`jniLibs/arm64-v8a`, and add this small library in C, `kitten_jni.c`:
-
-```c
-#include <jni.h>
-#include <stdlib.h>
-#include "kitten_tts.h"
-
-#define JNI(type, name) JNIEXPORT type JNICALL Java_com_example_KittenTts_##name
-
-static char *copy(JNIEnv *env, jbyteArray utf8) {
-    jsize length = (*env)->GetArrayLength(env, utf8);
-    char *text = calloc(length + 1, 1);
-    if (text) (*env)->GetByteArrayRegion(env, utf8, 0, length, (jbyte *)text);
-    return text;
-}
-
-JNI(jlong, open)(JNIEnv *env, jobject self, jbyteArray model, jint threads) {
-    char *path = copy(env, model);
-    kt_tts *tts = path ? kt_tts_open(path, threads) : NULL;
-    free(path);
-    return (jlong)tts;
-}
-
-JNI(jint, start)(JNIEnv *env, jobject self, jlong tts, jbyteArray utf8, jfloat speed) {
-    char *text = copy(env, utf8);
-    int result = text ? kt_tts_start((kt_tts *)tts, text, NULL, speed) : -1;
-    free(text);
-    return result;
-}
-
-/* The next piece, or null at the end or after an error. */
-JNI(jfloatArray, next)(JNIEnv *env, jobject self, jlong tts) {
-    const float *samples;
-    int64_t count;
-    if (kt_tts_next((kt_tts *)tts, &samples, &count) <= 0) return NULL;
-    jfloatArray piece = (*env)->NewFloatArray(env, (jsize)count);
-    if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
-    return piece;
-}
-
-JNI(void, close)(JNIEnv *env, jobject self, jlong tts) { kt_tts_free((kt_tts *)tts); }
-```
+The [Android demo](../examples/android) is a complete app. Its Gradle build also builds the library and puts the model
+files into the app. Copy
+[`KittenTts.kt`](../examples/android/app/src/main/java/com/example/kittendemo/KittenTts.kt) and
+[`kitten_jni.c`](../examples/android/app/src/main/cpp/kitten_jni.c) into yours, and speaking is then, in a coroutine:
 
 ```kotlin
-package com.example
-
-class KittenTts {
-    external fun open(model: ByteArray, threads: Int): Long  // 0 if it fails
-    external fun start(tts: Long, text: ByteArray, speed: Float): Int
-    external fun next(tts: Long): FloatArray?  // 24 kHz mono
-    external fun close(tts: Long)
+val tts = KittenTts.open(File(modelFolder, "nano"))
+tts.speak("Hello from Kotlin.", voice = "eleanor", speed = 1f).collect { piece ->
+    play(piece.samples) // 24 kHz mono
 }
+tts.close()
 ```
 
-Pass strings as `text.toByteArray()`, because JNI's own string functions garble emoji. The library opens files by path,
-so copy the data files out of the APK's assets first.
-
-The C part compiles with NDK r29 and has been run from Java on a Mac. The Kotlin class has not run in an Android app.
+`speak` computes on a thread of its own, at most two pieces ahead. The library opens files by path, so copy the model
+files out of the APK's assets first, as the demo does.
 
 ## Swift
 

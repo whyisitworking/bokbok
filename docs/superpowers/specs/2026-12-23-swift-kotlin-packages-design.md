@@ -114,8 +114,8 @@ tts.close()
   memory after the running native call, which cannot be interrupted. Swift also closes on `deinit`. Use after closing
   throws, never crashes.
 - **GPU, Android only.** Off by default **(call)**: it is about twice as fast on the one phone tested, but other GPUs and
-  battery use are untested, and it keeps up to about 140 MB of working memory for nano. An app turns it on with
-  `accelerator = Accelerator.GPU` when opening, which adds about 0.3 s. If the GPU is missing or fails, the CPU takes
+  battery use are untested, and it keeps up to about 170 MB of working memory for nano. An app turns it on with
+  `accelerator = Accelerator.GPU` when opening, which adds about 0.3 s, or up to 0.5 s with the fast precision. If the GPU is missing or fails, the CPU takes
   over and speech goes on. The engine tells which one is in use and, after a fallback at opening, why. Swift has no such
   option, because Apple devices stay on the CPU; one can be added later without breaking apps.
 - **Timing (call).** `speak` returns a small result: length of the audio, computing time, and time to the first audio; on

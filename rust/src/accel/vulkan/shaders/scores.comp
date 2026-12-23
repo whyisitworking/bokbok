@@ -1,0 +1,18 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "text.glsl"
+// The attention's scores before the softmax, [head][key / 4][query], each element for four keys:
+// scale * sum over a head's features of query * key. x holds the queries, then the keys, then the values.
+layout(binding = 0) uniform samplerBuffer x;
+layout(std430, binding = 1) writeonly buffer Y { vec4 y[]; };
+void main() {
+  int row = p.stride / 4, features = p.inputs / p.heads;
+  int id = int(gl_GlobalInvocationID.x), t = id % row, group = id / row, head = group / row, key = 4 * (group % row);
+  if (head >= p.heads) return;
+  vec4 sum[4] = vec4[](vec4(0), vec4(0), vec4(0), vec4(0));
+  for (int i = head * features; i < (head + 1) * features; ++i) {
+    f16mat4 keys = columns(x, (p.inputs + i) * p.stride + key);
+    for (int j = 0; j < 4; ++j) sum[j] += vec4(f16vec4(texelFetch(x, i * p.stride + t + j * row)) * keys);
+  }
+  for (int j = 0; j < 4; ++j) y[group * p.stride + t + j * row] = p.scale * sum[j];
+}
