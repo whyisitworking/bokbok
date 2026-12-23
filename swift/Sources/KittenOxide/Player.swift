@@ -83,7 +83,7 @@ final class Player: AudioOutput, @unchecked Sendable {
             engine.mainMixerNode.outputVolume = volume
             observe(engine)
             try engine.start()
-            node.play()
+            guard play(node, on: engine) else { return interrupt() }
             watch(since: nil)
         }
     }
@@ -127,6 +127,14 @@ final class Player: AudioOutput, @unchecked Sendable {
     // MARK: Playing, on the queue
 
     private var isStopped: Bool { state.withLock { $0.stopped } }
+
+    /// Returns false if the system has stopped the engine since it was started: `play` would then raise an exception of
+    /// Objective-C, which ends the app.
+    private func play(_ node: AVAudioPlayerNode, on engine: AVAudioEngine) -> Bool {
+        guard engine.isRunning else { return false }
+        node.play()
+        return true
+    }
 
     private func add(_ samples: [Float]) {
         if isStopped { return }
@@ -190,7 +198,7 @@ final class Player: AudioOutput, @unchecked Sendable {
         halted = nil
         sound.node.stop()
         do { try sound.engine.start() } catch { return interrupt() }
-        sound.node.play()
+        guard play(sound.node, on: sound.engine) else { return interrupt() }
         began = .now
         pieces.forEach(schedule)
     }
