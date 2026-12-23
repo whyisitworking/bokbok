@@ -26,7 +26,7 @@ pub const ALIGNMENT: usize = 256;
 
 /// Invocations that Apple's GPUs run in lockstep.
 const SIMD_WIDTH: usize = 32;
-/// The most invocations in a threadgroup.
+/// The most invocations in a threadgroup, if the GPU can take that many for the kernel.
 const GROUP: usize = 256;
 
 /// An opened GPU. To be used from one thread at a time, along with all that is made from it; only [`Library::kernel`]
@@ -85,6 +85,7 @@ pub struct Push {
     pub shift: i32,
     pub flag: i32,
     pub groups: i32,
+    pub width: i32,
     pub scale: f32,
 }
 
@@ -229,7 +230,7 @@ impl Library {
             let function = function.ok_or_else(|| missing(name))?;
             let raw = self.device.newComputePipelineStateWithFunction_error(&function)?;
             check!(raw.threadExecutionWidth() == SIMD_WIDTH, "a GPU with SIMD groups of another size");
-            check!(raw.maxTotalThreadsPerThreadgroup() >= GROUP, "a GPU with too small threadgroups");
+            check!(raw.maxTotalThreadsPerThreadgroup() >= SIMD_WIDTH, "a GPU with too small threadgroups");
             Ok(Kernel(raw))
         })
     }
@@ -244,14 +245,15 @@ impl Dispatch<'_> {
             unsafe { encoder.setBuffer_offset_atIndex(Some(&buffer.raw), *offset, i) };
         }
         let push = NonNull::from(&self.push).cast();
-        // SAFETY: copies `Push` out of a live reference to it. It has eight fields of four bytes, so no padding.
+        // SAFETY: copies `Push` out of a live reference to it. All its fields have four bytes, so there is no padding.
         unsafe { encoder.setBytes_length_atIndex(push, size_of::<Push>(), self.bindings.len()) };
         let size = |[width, height]: [usize; 2]| MTLSize { width, height, depth: 1 };
         match self.grid {
             Grid::Invocations(count) => {
                 // Whole rows, for the sake of the caches.
-                let width = count[0].clamp(1, GROUP);
-                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, GROUP / width]));
+                let group = self.kernel.0.maxTotalThreadsPerThreadgroup().min(GROUP);
+                let width = count[0].clamp(1, group);
+                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, group / width]));
             }
             Grid::SimdGroups(count) => {
                 encoder.dispatchThreadgroups_threadsPerThreadgroup(size([count, 1]), size([SIMD_WIDTH, 1]));
@@ -305,7 +307,7 @@ pub mod tests {
 
     /// Kernels that add `scale` to every number, one per invocation or 32 per SIMD group.
     const SOURCE: &str = "
-        struct Push { int len, dilation, pad, stride, shift, flag, groups; float scale; };
+        struct Push { int len, dilation, pad, stride, shift, flag, groups, width; float scale; };
         kernel void one(device float* x [[buffer(0)]], constant Push& p [[buffer(1)]],
                         uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
           x[id.y * grid.x + id.x] += p.scale;

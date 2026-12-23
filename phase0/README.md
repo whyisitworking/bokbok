@@ -154,7 +154,7 @@ pip install numpy onnxruntime && python scripts/bench_ort.py --out baselines/$(h
 - **Extracting KittenML's QAT int8/int4 scales from the ONNX graphs.** Deferred:
   - the fp16-decoder result above makes fp16, not int8, the first reduced-precision target;
   - int8 kernels belong to Phase 4.
-- **A native front-end port.** Its goldens exist (`frontend_v*.jsonl`), but the corpus is 40 lines.
-  - It should grow before misaki is reimplemented: misaki's rules are context-sensitive (spaCy POS tags), so expect a long tail.
+- **A native front-end port.** Done since, in `engine/` and `rust/`, against 15,111 texts (`engine/tests/test_fe.py`). What was known here:
+  - misaki's rules are context-sensitive (spaCy POS tags), so expect a long tail.
   - Upstream's normaliser has quirks a port must copy, not fix. For example, "€3.50" becomes "euros three point five zero".
 - **Non-English languages.** They need espeak-ng (GPL-3.0), so they are out of scope here.

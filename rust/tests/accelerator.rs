@@ -1,26 +1,22 @@
 //! Speech with the GPU against speech without, through the public API.
 //!
 //! Whether or not there is a GPU, asking for one must never break anything, so most of this runs everywhere. Set
-//! `KT_REQUIRE_GPU` to make a missing one an error, and `KT_MODELS` if the models are not in `engine/models`.
+//! `KT_REQUIRE_GPU` to make a missing one an error. For the models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
 use kitten_oxide::{Accelerator, Audio, Chunk, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 fn gpu_required() -> bool {
     std::env::var_os("KT_REQUIRE_GPU").is_some()
 }
 
 fn models() -> Option<PathBuf> {
-    let default = || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
-    let models = std::env::var_os("KT_MODELS").map_or_else(default, PathBuf::from);
-    let found = ["pico.ktw", "nano.ktw", "pico_en.ktv", "nano_en.ktv", "en_frontend.ktf"];
-    let found = found.iter().all(|file| models.join(file).exists());
-    if !found {
-        assert!(!gpu_required(), "no models in {}", models.display());
-        eprintln!("skipped: no models in {}", models.display());
-    }
-    found.then_some(models)
+    models_with(&["pico.ktw", "nano.ktw", "pico_en.ktv", "nano_en.ktv", "en_frontend.ktf"])
 }
 
 fn open(name: &str, threads: usize, accelerator: Accelerator) -> Option<KittenTts> {

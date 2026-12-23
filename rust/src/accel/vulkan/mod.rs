@@ -11,7 +11,9 @@
 mod device;
 mod text;
 
-use super::common::{big_convs, blocks, layers, patience, KEEP_STEPS, STEPS_PER_SECOND};
+use super::common::{
+    big_convs, blocks, layers, patience, residual_blocks, residual_convs, KEEP_STEPS, RESIDUAL_SCALE, STEPS_PER_SECOND,
+};
 use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
@@ -171,8 +173,7 @@ struct Work {
 impl VulkanBackend {
     pub fn new(core: &VocoderCore) -> Result<Self> {
         let gpu = Gpu::open()?;
-        let decoded =
-            residual_blocks(core).flat_map(|block| [&block.conv1, &block.conv2].into_iter().chain(&block.shortcut));
+        let decoded = residual_blocks(core).flat_map(residual_convs);
         let mut halves = Packed::with_room_for(decoded.chain(core.stages.iter().flat_map(big_convs)));
         let mut singles = Packed::<f32>::default();
         let decoder_plan: Vec<_> = residual_blocks(core).map(|block| ResidualPlan::new(block, &mut halves)).collect();
@@ -590,11 +591,6 @@ fn workgroups(elements: usize, channels: usize) -> [u32; 3] {
     [elements.div_ceil(WORKGROUP) as u32, channels as u32, 1]
 }
 
-/// In the order they run.
-fn residual_blocks(core: &VocoderCore) -> impl Iterator<Item = &ResidualBlock> {
-    [&core.decoder.encode].into_iter().chain(&core.decoder.decode)
-}
-
 fn conv_shape(conv: &ConvLayer) -> ConvShape {
     let weights = conv.singles();
     [weights.in_channels.div_ceil(4), weights.taps]
@@ -696,15 +692,12 @@ struct ResidualPlan {
 }
 
 impl ResidualPlan {
-    /// What the sum of the two branches is multiplied by. Here it is part of their weights.
-    const SCALE: f32 = std::f32::consts::FRAC_1_SQRT_2;
-
     fn new(block: &ResidualBlock, halves: &mut Packed<u16>) -> Self {
         let mut push = |conv, scale| halves.push_weights(conv, scale);
         Self {
             conv1: push(&block.conv1, 1.0),
-            conv2: push(&block.conv2, Self::SCALE),
-            shortcut: block.shortcut.as_ref().map(|conv| push(conv, Self::SCALE)),
+            conv2: push(&block.conv2, RESIDUAL_SCALE),
+            shortcut: block.shortcut.as_ref().map(|conv| push(conv, RESIDUAL_SCALE)),
         }
     }
 }
@@ -766,8 +759,8 @@ impl GpuResidualBlock {
             })
         };
         let conv1 = conv(&block.conv1, &plan.conv1, 1.0)?;
-        let conv2 = conv(&block.conv2, &plan.conv2, ResidualPlan::SCALE)?;
-        let shortcut = conv(shortcut, shortcut_plan, ResidualPlan::SCALE)?;
+        let conv2 = conv(&block.conv2, &plan.conv2, RESIDUAL_SCALE)?;
+        let shortcut = conv(shortcut, shortcut_plan, RESIDUAL_SCALE)?;
         let [inputs, outputs] = [&block.conv1, &block.conv2].map(|conv| conv_shape(conv)[0]);
         // The style fills these in.
         let mut norm = |channels: usize| params.push(std::iter::repeat_n(0.0, 16 * channels));
@@ -891,8 +884,7 @@ impl Kernels {
         let streams = core.stages[0].blocks.len();
         check!(matches!(streams, 2 | 3) && core.stages[1].blocks.len() == streams, "no shader for this vocoder");
         let snakes = core.stages.iter().flat_map(blocks).map(|block| &block.rounds[0].plain.conv);
-        let decoder =
-            residual_blocks(core).flat_map(|block| [&block.conv1, &block.conv2].into_iter().chain(&block.shortcut));
+        let decoder = residual_blocks(core).flat_map(residual_convs);
         let mut shapes: Vec<ConvShape> = snakes.chain(decoder).map(conv_shape).collect();
         shapes.sort_unstable();
         shapes.dedup();

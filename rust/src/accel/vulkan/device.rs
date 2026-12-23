@@ -427,7 +427,10 @@ impl Gpu {
             device.end_command_buffer(commands)?;
             device.reset_fences(&[self.fence])?;
             let buffers = [commands];
-            device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], self.fence)?;
+            let submitted =
+                device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], self.fence);
+            self.failed.store(submitted.is_err(), Ordering::Relaxed);
+            submitted?;
         }
         self.busy.store(true, Ordering::Relaxed);
         *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + patience;

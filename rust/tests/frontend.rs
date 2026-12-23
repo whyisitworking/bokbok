@@ -1,20 +1,19 @@
 //! The front end on a few hundred of the texts that `engine/tests/test_fe.py` checks stage by stage, and on inputs and
 //! data files it must refuse.
 //!
-//! The tests need the converted `en_frontend.ktf` in `engine/models`, and pass vacuously without it.
+//! The tests need the converted `en_frontend.ktf`, see `testing.rs`.
 use kitten_oxide::fe::{Frontend, Source};
 use std::path::PathBuf;
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 /// The texts with their expected output, picked by `tools/make_frontend_fixture.py`.
 const GOLDENS: &str = include_str!("data/frontend.txt");
 
 fn data_file() -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models/en_frontend.ktf");
-    if !std::fs::exists(&path).unwrap_or(false) {
-        eprintln!("skipped: no {}", path.display());
-        return None;
-    }
-    Some(path)
+    Some(models_with(&["en_frontend.ktf"])?.join("en_frontend.ktf"))
 }
 
 fn frontend() -> Option<Frontend> {

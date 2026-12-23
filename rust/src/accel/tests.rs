@@ -1,11 +1,11 @@
 //! Backends against the CPU, on made-up inputs of every awkward size; and what happens when one fails.
 //!
-//! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the files in `engine/models` (or in
-//! `KT_MODELS`). Tests pass without testing anything if these are missing, and fail if `KT_REQUIRE_GPU` is set.
+//! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the converted
+//! models, see `testing.rs`. Without a GPU, tests pass without testing anything, unless `KT_REQUIRE_GPU` is set.
 use super::*;
 use crate::model::{Model, STYLE_LEN};
+use crate::testing::models_with;
 use crate::{Audio, Chunk, Precision, Synthesizer};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
@@ -21,19 +21,8 @@ pub(crate) fn share_gpu() -> RwLockReadGuard<'static, ()> {
     GPU.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn models() -> PathBuf {
-    let default = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models");
-    std::env::var_os("KT_MODELS").map_or_else(|| default.into(), PathBuf::from)
-}
-
 pub(super) fn model(name: &str) -> Option<Arc<Model>> {
-    let path = models().join(name);
-    if !path.exists() {
-        assert!(std::env::var_os("KT_REQUIRE_GPU").is_none(), "no {}", path.display());
-        eprintln!("skipped: no {}", path.display());
-        return None;
-    }
-    Some(Arc::new(Model::load(path).unwrap()))
+    Some(Arc::new(Model::load(models_with(&[name])?.join(name)).unwrap()))
 }
 
 mod failures {
@@ -626,7 +615,8 @@ mod gpu {
             three boats in the harbour, and everybody wanted to know who had kept the light burning so brightly.";
         static TOKENS: OnceLock<Vec<usize>> = OnceLock::new();
         let tokens = TOKENS.get_or_init(|| {
-            let mut frontend = Frontend::load(models().join("en_frontend.ktf")).unwrap();
+            let mut frontend =
+                Frontend::load(models_with(&["en_frontend.ktf"]).unwrap().join("en_frontend.ktf")).unwrap();
             frontend.run(STORY.as_bytes()).unwrap().tokens.concat().into_iter().map(|id| id as usize).collect()
         });
         tokens[..count - 1].iter().copied().chain([0]).collect()
@@ -862,8 +852,7 @@ mod gpu {
                 assert_eq!((found.channels(), found.len()), (22, 120 * frames + 1));
                 let expected = core.run(rt, inputs, &STYLE);
                 let ratio = signal_to_noise(&expected, &found);
-                // On a Mac, the CPU does the decoder.
-                if frames == 2 && !cfg!(all(feature = "metal", target_os = "macos")) {
+                if frames == 2 {
                     // The decoder's first normalisations have two values to go by, and amplify any rounding: with some
                     // seeds, the CPU's own result changes as much if its inputs are rounded to half precision.
                     assert!(ratio > 12.0, "{name}, {frames} frames: {ratio:.1} dB");
@@ -878,6 +867,35 @@ mod gpu {
                     let (at, worst) = worst.unwrap();
                     assert!(worst < 0.2 * largest, "{name}, {frames} frames: channel {c} off by {worst} at {at}");
                 }
+            }
+        }
+    }
+
+    /// As in speech: the pitch, in Hz, is far from zero in every frame, and the text features change from one to the
+    /// next. Three frames are the fewest that a text can have.
+    #[test]
+    fn inputs_like_those_of_speech_match_the_cpu() {
+        let _shared = share_gpu();
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
+            let Some(model) = model(name) else { return };
+            let core = model.vocoder_core();
+            let Some(mut backend) = open(core) else { return };
+            let rt = &mut Runtime::new(4).unwrap();
+            for frames in [3, 4, 17, 300] {
+                let mut inputs = made_up_inputs(rt, core, frames, 11);
+                let DecoderInputs { front, skip } = &mut inputs.decoder;
+                for x in [front, skip] {
+                    let pitch = x.channels() - 2;
+                    for (c, row) in x.rows_mut().enumerate() {
+                        for (t, x) in row.iter_mut().enumerate() {
+                            let sign = if (t + c) % 2 == 0 { 1.0 } else { -1.0 };
+                            *x = if c == pitch { 200.0 + 3.0 * *x + 5.0 * sign } else { 0.3 * *x + sign };
+                        }
+                    }
+                }
+                let found = run(&mut *backend, rt, core, &inputs).unwrap();
+                let ratio = signal_to_noise(&core.run(rt, inputs, &STYLE), &found);
+                assert!(ratio > 35.0, "{name}, {frames} frames: {ratio:.1} dB");
             }
         }
     }
@@ -901,42 +919,48 @@ mod gpu {
     #[test]
     fn results_do_not_depend_on_what_ran_before() {
         let _shared = share_gpu();
-        let Some(model) = model("pico.ktw") else { return };
-        let core = model.vocoder_core();
-        let Some(mut backend) = open(core) else { return };
-        let rt = &mut Runtime::new(2).unwrap();
-        let inputs = made_up_inputs(rt, core, 3, 7);
-        let first = run(&mut *backend, rt, core, &inputs).unwrap();
-        for frames in [1, 200, 2, 4, 150, 3, 1300, 5] {
-            let other = made_up_inputs(rt, core, frames, 8);
-            run(&mut *backend, rt, core, &other).unwrap();
-            assert!(same(&run(&mut *backend, rt, core, &inputs).unwrap(), &first), "after {frames} frames");
+        for name in ["pico.ktw", "mini.ktw"] {
+            let Some(model) = model(name) else { return };
+            let core = model.vocoder_core();
+            let Some(mut backend) = open(core) else { return };
+            let rt = &mut Runtime::new(2).unwrap();
+            let inputs = made_up_inputs(rt, core, 3, 7);
+            let first = run(&mut *backend, rt, core, &inputs).unwrap();
+            for frames in [1, 200, 2, 4, 150, 3, 1300, 5] {
+                let other = made_up_inputs(rt, core, frames, 8);
+                run(&mut *backend, rt, core, &other).unwrap();
+                assert!(same(&run(&mut *backend, rt, core, &inputs).unwrap(), &first), "after {frames} frames");
+            }
+            backend.trim();
+            assert_eq!(backend.working_bytes(), 0);
+            assert!(same(&run(&mut *backend, rt, core, &inputs).unwrap(), &first), "after trimming");
+            let mut another = open(core).unwrap();
+            assert!(same(&run(&mut *another, rt, core, &inputs).unwrap(), &first), "on another backend");
         }
-        backend.trim();
-        assert_eq!(backend.working_bytes(), 0);
-        assert!(same(&run(&mut *backend, rt, core, &inputs).unwrap(), &first), "after trimming");
-        let mut another = open(core).unwrap();
-        assert!(same(&run(&mut *another, rt, core, &inputs).unwrap(), &first), "on another backend");
     }
 
     #[test]
     fn a_style_applies_to_its_own_text_only() {
         let _shared = share_gpu();
-        let Some(model) = model("pico.ktw") else { return };
-        let core = model.vocoder_core();
-        let Some(mut backend) = open(core) else { return };
-        let rt = &mut Runtime::new(2).unwrap();
-        let mut results = Vec::new();
-        for strength in [0.0, 0.3, -0.3, 0.0] {
-            let style = [strength; STYLE_LEN / 2];
-            let inputs = made_up_inputs(rt, core, 9, 1);
-            backend.start(rt, core, &inputs, &style).unwrap();
-            let found = backend.finish(rt).unwrap();
-            let ratio = signal_to_noise(&core.run(rt, inputs, &style), &found);
-            assert!(ratio > 35.0, "{strength}: {ratio:.1} dB");
-            results.push(found);
+        for name in ["pico.ktw", "mini.ktw"] {
+            let Some(model) = model(name) else { return };
+            let core = model.vocoder_core();
+            let Some(mut backend) = open(core) else { return };
+            let rt = &mut Runtime::new(2).unwrap();
+            let mut results = Vec::new();
+            for strength in [0.0, 0.3, -0.3, 0.0] {
+                let style = [strength; STYLE_LEN / 2];
+                let inputs = made_up_inputs(rt, core, 9, 1);
+                backend.start(rt, core, &inputs, &style).unwrap();
+                let found = backend.finish(rt).unwrap();
+                let ratio = signal_to_noise(&core.run(rt, inputs, &style), &found);
+                assert!(ratio > 35.0, "{strength}: {ratio:.1} dB");
+                results.push(found);
+            }
+            assert!(
+                same(&results[0], &results[3]) && !same(&results[0], &results[1]) && !same(&results[1], &results[2])
+            );
         }
-        assert!(same(&results[0], &results[3]) && !same(&results[0], &results[1]) && !same(&results[1], &results[2]));
     }
 
     #[test]

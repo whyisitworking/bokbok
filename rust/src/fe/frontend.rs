@@ -314,10 +314,8 @@ mod tests {
 
     #[test]
     fn long_chunks_split_near_the_middle() {
-        let Ok(frontend) = Frontend::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/en_frontend.ktf"))
-        else {
-            return;
-        };
+        let Some(models) = crate::testing::models_with(&["en_frontend.ktf"]) else { return };
+        let frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
         // One word per run of letters, named after its place in the whole.
         let piece = |text: &str| {
             let word = |(at, letters): (usize, &str)| ChunkWord {

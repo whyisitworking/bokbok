@@ -6,7 +6,8 @@
 //! at once.
 //!
 //! New contexts take options from the environment, for tests and measurements: `KT_PRECISION=fp16` or `fast`,
-//! `KT_ACCELERATOR=gpu`, `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the stages.
+//! `KT_ACCELERATOR=gpu`, `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the
+//! stages.
 
 use crate::accel::Accelerator;
 use crate::audio;
@@ -789,6 +790,10 @@ pub unsafe extern "C" fn kt_set_dump(ctx: *mut KtCtx, callback: Option<DumpCallb
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::models_with;
+
+    /// What it takes to open pico.
+    const PICO: [&str; 3] = ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"];
 
     fn last_error() -> String {
         // SAFETY: always a valid C string.
@@ -817,13 +822,11 @@ mod tests {
 
     #[test]
     fn speaks_a_text_through_the_simple_api() {
-        let model = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/pico");
-        if !std::path::Path::new(&format!("{model}.ktw")).exists() {
-            return;
-        }
-        let mut expected = KittenTts::open(model).unwrap();
+        let Some(models) = models_with(&PICO) else { return };
+        let model = models.join("pico").to_str().unwrap().to_owned();
+        let mut expected = KittenTts::open(&model).unwrap();
         let expected = expected.synthesize(Utterance::new("Hello. Is it you?").voice("otis")).unwrap();
-        let model = c_string(model);
+        let model = c_string(&model);
         let (mut samples, mut count) = (ptr::null(), 0);
         // SAFETY: the engine is alive, and the samples are read before the next call.
         unsafe {
@@ -856,19 +859,15 @@ mod tests {
     fn the_accelerator_can_change_in_the_middle_of_a_text() {
         #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
         let _shared = crate::accel::tests::share_gpu();
-        let folder = std::env::var("KT_MODELS");
-        let folder = folder.unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models").into());
-        let path = c_string(&format!("{folder}/pico"));
+        let Some(models) = models_with(&PICO) else { return };
+        let path = c_string(models.join("pico").to_str().unwrap());
         // SAFETY: null is allowed everywhere; the engine is alive until freed.
         unsafe {
             assert_eq!((kt_tts_set_accelerator(ptr::null_mut(), 1), kt_tts_get_accelerator(ptr::null())), (-1, -1));
             assert_eq!((kt_ctx_set_accelerator(ptr::null_mut(), 1), kt_ctx_get_accelerator(ptr::null())), (-1, -1));
             let required = std::env::var_os("KT_REQUIRE_GPU").is_some();
             let tts = kt_tts_open(path.as_ptr(), 2);
-            if tts.is_null() {
-                assert!(!required, "{}", last_error());
-                return;
-            }
+            assert!(!tts.is_null(), "{}", last_error());
             assert_eq!(kt_tts_get_accelerator(tts), 0, "the default");
             for unknown in [-1, 2, c_int::MAX] {
                 assert_eq!(kt_tts_set_accelerator(tts, unknown), -1);
@@ -935,9 +934,9 @@ mod tests {
             }
             1
         }
-        let models = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models");
-        let Ok(model) = Model::load(format!("{models}/pico.ktw")) else { return };
-        let voices = Voices::load(format!("{models}/pico_en.ktv")).unwrap();
+        let Some(models) = models_with(&PICO) else { return };
+        let model = Model::load(models.join("pico.ktw")).unwrap();
+        let voices = Voices::load(models.join("pico_en.ktv")).unwrap();
         let tokens = [0, 50, 83, 54, 156, 31, 4, 10, 0];
         let style = voices.style(voices.names().next().unwrap(), tokens.len()).unwrap();
         let model = into_handle(KtModel(Arc::new(model)));

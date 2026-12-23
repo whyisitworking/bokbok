@@ -1,9 +1,10 @@
 # C++ reference engine
 
-The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it and has the same C API,
-data files and results. New work goes into the Rust library. This directory stays for two reasons: the engine is what
-the port is checked against, and the C header, model converters, measurements and comparison tests here serve both.
-The [project README](../README.md) introduces the models.
+The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it. It reads the same nano and
+pico files and gives the same results, but lacks the newer parts of the C API: the `kt_tts_*` functions, the
+accelerators, `kt_frontend_set_model` and `kt_last_error_kind`. New work goes into the Rust library, and both are
+checked against the original Python models. This directory stays because the C header, model converters, measurements
+and comparison tests here serve both. The [project README](../README.md) introduces the models.
 
 It runs the KittenTTS 2 **nano** and **pico** English models (`istftnet_mini_2` decoder) with a fixed forward pass and
 its own NEON kernels, in fp32 unless a [faster mode](#half-precision-vocoder) is chosen. The English text front end
@@ -12,6 +13,9 @@ its own NEON kernels, in fp32 unless a [faster mode](#half-precision-vocoder) is
 Both models pass the `exact` tier of the [grader](../phase0/README.md#acceptance-tiers), 12 of 12 chunks each, on the
 Mac and on a Snapdragon 8 Elite phone. Durations are identical on every token, and the audio is 37–73 dB SNR against
 the PyTorch reference.
+
+Where a table below names a file in `baselines/`, that has its raw data. The accuracy results and the tables below
+for GPUs were not archived; the tools listed here repeat them.
 
 ## Layout
 
@@ -29,7 +33,7 @@ the PyTorch reference.
 | `licenses/`, `THIRD_PARTY_NOTICES.md` | Notices to ship with an app |
 | `tools/kt_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
 | `tests/test_kernels.cpp`, `tests/test_engine.py` | Kernel unit tests + benchmark; engine-level tests against the goldens |
-| `baselines/` | Phone measurements (JSON lines) |
+| `baselines/` | Phone measurements: JSON lines, and the output of `kitten-bench` for Kokoro (text) |
 | `src/fe/` | English text front end: normaliser, spaCy tokenizer + tagger, misaki, CMUdict + BART fallback, regex engine, num2words, Unicode |
 | `tools/convert_frontend.py`, `tools/gen_unicode.py` | Front-end data → `models/en_frontend.ktf`; Unicode tables from Python itself |
 | `tools/kt_say.cpp` | Text → WAV with only the C API (front end + engine) |
@@ -220,7 +224,7 @@ passes the `reduced` tier.
 
 | # | Item | Result |
 |---|---|---|
-| 1 | **int8 ALBERT (I8MM), `KT_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap). |
+| 1 | **int8 ALBERT (I8MM), `KT_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap; without the first of three rounds, which gave 0.97×). |
 | 2 | **Overlap sentences**, `kt_synthesize_batch` | Kept, used automatically at 6+ threads. 1.78× on the phone at 8 threads; slower at 2–4 threads, where it is not used. |
 | 3 | **Matrix units (Apple)** | Kept. Every conv / linear layer and the attention go through Accelerate on Apple. Mac 1 thread 0.0641 → **0.0194**, 3× faster than ORT; still exact. |
 | 4 | **Small vocoder wins** | No measurable phone gain (0.0641 → 0.0644 fp32, 0.0473 → 0.0469 fast, alternating runs at a steady 2.65 GHz). Kept because tested and slightly more accurate. |
@@ -291,7 +295,8 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
 - **Quality:** on the phone, against PyTorch, in standard mode, nano passes the `exact` tier 12 of 12. Pico passes the
   `reduced` tier 12 of 12 and the `exact` tier 4 of 12: its log-mel correlation is at the floor of 0.9995. In fast mode
   both pass the `reduced` tier 12 of 12.
-- **Cost:** 0.25–0.29 s to prepare, 0.17 MB of library, 5 MB more resident memory at the peak for nano and 29 MB for pico.
+- **Cost:** 0.25–0.29 s to prepare, 0.17 MB of library, 5 MB more resident memory at the peak for nano and 29 MB for
+  pico.
 - **The main convolution** reaches 550–680 GMAC/s. It reads inputs and weights as RGBA16F texel buffers, sums over the
   taps in fp16 and over the channels in fp32, and computes four time steps per invocation, 64 apart, so that
   neighbouring invocations read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or
@@ -299,7 +304,8 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
 - **The decoder** joined the vocoder on the GPU on 2026-12-24; the figures here are from before that. On an M5 through
   MoltenVK it takes 39 ms there instead of 375 for 31 s of Kokoro's speech, and its weights take 62 MB more GPU memory
   for mini and Kokoro.
-- **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was slower.
+- **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was
+  slower.
 - **Not measured:** battery use, use inside an app, and any other phone or GPU. OpenCL ran the same
   convolution at the same speed as Vulkan.
 
@@ -328,35 +334,52 @@ after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the 
 - **Batches:** the next chunk's ALBERT runs on the GPU while the CPU prepares the current chunk's vocoder inputs.
 - **Quality:** both models pass the `reduced` tier 12 of 12 from the phone. The worst log-mel correlation is 0.9952 for
   nano, as before, and 0.9963 for pico, up from 0.9943. 2 of 12 nano chunks have a token whose length differs from
-  PyTorch's, instead of 4. Token by token, on a Mac, ALBERT's median error against fp32 is 0.3% for nano (int8: 4.8%) and
-  0.08% for pico (1.0%).
+  PyTorch's, instead of 4. Token by token, on a Mac, ALBERT's median error against fp32 is 0.3% for nano (int8: 4.8%)
+  and 0.08% for pico (1.0%).
 - **Cost:** 0.43–0.52 s instead of 0.28 to prepare nano and 0.28–0.34 instead of 0.19 for pico (4 threads), and 2–8 MB
   more resident memory at the peak. The library grows by another 0.07 MB, to 1.59 MB stripped.
 
-**On Macs, through Metal.** The `metal` feature runs the vocoder on a Mac's GPU, and with `Fastest` ALBERT too. Measured on 2026-12-23 on an M5 with
-macOS 27.0.1, the 12 texts above, 2 threads, times real time:
+**On Macs, through Metal.** The `metal` feature runs the decoder and the vocoder on a Mac's GPU, and with `Fastest`
+ALBERT too. Measured on 2026-12-24 on an M5 with macOS 27.0.1, the 12 texts above, 2 threads, times real time. Raw runs
+are in `baselines/mac_m5_metal_2026-12-24.txt`:
 
 | | CPU | GPU | GPU, `kt_synthesize_batch` |
 |---|---|---|---|
-| nano | 70× | 127× | about 145× |
-| nano, `Fastest` | 70× | 200× | 255× |
-| pico | 143× | 245× | about 270× |
-| pico, `Fastest` | 143× | 320× | 385× |
+| nano | 73× | 127× | 154× |
+| nano, `Fastest` | 73× | 208× | 256× |
+| pico | 149× | 250× | 303× |
+| pico, `Fastest` | 149× | 333× | 385× |
+| mini | 14× | 62× | 81× |
+| mini, `Fastest` | 14× | 79× | 98× |
+| Kokoro | 14× | 67× | 84× |
+| Kokoro, `Fastest` | 14× | 81× | 100× |
 
+- **The decoder** went to the GPU last. Before, mini and Kokoro reached 55× and 58×, and 67× and 69× with `Fastest`.
+  Nano and pico gained 4% at most.
 - **How:** each convolution is a sum of small matrix products, one per filter tap, from Apple's Metal Performance
   Primitives. Those run on the M5's neural accelerators. Inputs and weights are in half precision, sums in single.
 - **Size of a matrix product:** 16 time steps at once are 1.5 times faster than 32 for nano and 1.1 times for pico.
-- **Against MLX:** a trial of the vocoder with MLX took 2.6 times as long for nano and 3.8 times for pico, compiled again
-  for new lengths of text, and would have added a dependency many times the size of this library.
-- **Accuracy:** 49 to 59 dB between the audio from the GPU and from the CPU, with the same durations.
-  `Fastest` changed no duration either, among 1181 tokens for each model. All 12 chunks pass the `reduced` tier, but nano
-  only 3 of the `exact` one: its pitch drifts a little, which shifts the waveform. The log-mel correlation is at least
-  0.9987; another noise seed gives 0.9986.
-- **ALBERT** takes a third to a quarter of the CPU's time for nano, and half to a quarter for pico. After a pause of 250 ms
-  it is still faster for a text of 9 tokens, so unlike on the Adreno, there is no shortest length.
-- **Memory:** the working memory of nano peaked at 138 MB instead of 66 for an 18 s piece, and at 151 MB with ALBERT on
-  the GPU. That leaves out the GPU's own copy of the weights: the whole process peaked at 293 MB instead of 145 for a
-  piece of 17 s, and at 321 MB with ALBERT.
+- **Against MLX:** a trial of the vocoder with MLX took 2.6 times as long for nano and 3.8 times for pico, compiled
+  again for new lengths of text, and would have added a dependency many times the size of this library.
+- **Accuracy:** between the audio from the GPU and from the CPU there are 50 to 62 dB for mini and Kokoro, 51 to 57 for
+  pico and 37 to 58 for nano, with the same durations. All four models pass the `exact` tier, 12 of 12. `Fastest`
+  changed the duration of one token each for mini and Kokoro, by one frame, among some 1,180. In that mode all chunks
+  pass the `reduced` tier, but only 3 of nano's pass the `exact` one, 5 of mini's, 6 of Kokoro's and 11 of pico's.
+  Nano's pitch drifts a little, which shifts the waveform. The log-mel correlation is at least 0.9964.
+- **ALBERT** takes a third to a quarter of the CPU's time for nano, and half to a quarter for pico. After a pause of 250
+  ms it is still faster for a text of 9 tokens, so unlike on the Adreno, there is no shortest length.
+- **Memory:** the peak of the working memory for a piece of 17 to 19 s, and of the whole process, in MB. The latter
+  includes the GPU's own copy of the weights:
+
+  | | nano | pico | mini | Kokoro |
+  |---|---|---|---|---|
+  | Working memory, CPU | 66 | 41 | 220 | 228 |
+  | Working memory, GPU | 140 | 106 | 398 | 414 |
+  | Working memory, GPU, `Fastest` | 154 | 112 | 412 | 427 |
+  | Process, CPU | 157 | 81 | 555 | 565 |
+  | Process, GPU | 308 | 208 | 952 | 972 |
+  | Process, GPU, `Fastest` | 337 | 220 | 981 | 1001 |
+
 - **Not done:** no other Mac has been tried, battery use has not been measured, and Macs without neural accelerators may
   gain less or nothing.
 
@@ -542,5 +565,5 @@ failing call.
 - **SME2 kernels** (KleidiAI) for Android phones with Arm C1 cores.
 - **Other devices.** The Android build targets baseline ARMv8.0 (no `-march` flags) but has only run on the
   Snapdragon 8 Elite. The Rust library also runs on an iPhone 14 Pro. x86-64 is out of scope.
-- **mini** and **Kokoro** (`istftnet` decoder) run in the Rust library only. This C++ engine cannot speak with their files:
-  synthesis fails with "missing weight".
+- **mini** and **Kokoro** (`istftnet` decoder) run in the Rust library only. This C++ engine cannot speak with their
+  files: synthesis fails with "missing weight".

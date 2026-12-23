@@ -24,8 +24,8 @@ pub enum Precision {
     Exact,
     /// The vocoder's convolutions in half precision. The timing of the speech does not change.
     HalfVocoder,
-    /// Also runs the text model in int8, or in half precision on a GPU if that is faster for its length. Either can shift the
-    /// length of a sound by one frame (25 ms).
+    /// Also runs the text model in int8, or in half precision on a GPU if that is faster for its length. Either can
+    /// shift the length of a sound by one frame (25 ms).
     Fastest,
 }
 
@@ -56,7 +56,7 @@ pub struct Chunk<'a> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Audio {
     /// Samples at 24 kHz, as the network makes them. [`postprocess`](crate::audio::postprocess) trims and
-    /// clips them for playing.
+    /// clips them for playing. If none is finite, the model file is damaged.
     pub samples: Vec<f32>,
     /// Frames of 25 ms (600 samples) for every token.
     pub durations: Vec<i32>,
@@ -68,7 +68,7 @@ pub struct Synthesizer {
     runtime: Runtime,
     /// Two smaller runtimes for overlapped synthesis, kept once made.
     halves: Option<Box<[Runtime; 2]>>,
-    /// Computes the bulk of the vocoder, and perhaps the decoder, unless the CPU does.
+    /// Computes the decoder and the bulk of the vocoder, unless the CPU does.
     backend: Option<Box<dyn Backend>>,
     precision: Precision,
     /// Whether speed was preferred to the exact timing of the speech.
@@ -142,8 +142,8 @@ impl Synthesizer {
         }
     }
 
-    /// The precision in effect. An accelerator can make it [`Precision::Fastest`] where the CPU alone could not. Texts that
-    /// are too short for the accelerator then still use the best that the CPU supports.
+    /// The precision in effect. An accelerator can make it [`Precision::Fastest`] where the CPU alone could not.
+    /// Texts that are too short for the accelerator then still use the best that the CPU supports.
     pub fn precision(&self) -> Precision {
         if self.backend.is_some() && self.text_on_backend {
             Precision::Fastest
@@ -152,8 +152,8 @@ impl Synthesizer {
         }
     }
 
-    /// Moves the bulk of the vocoder and, through Vulkan, the decoder to other hardware, which mixes half and single
-    /// precision whatever the [`Precision`]. Prepares it right away, which can take a few tenths of a second.
+    /// Moves the decoder and the bulk of the vocoder to other hardware, which mixes half and single precision whatever
+    /// the [`Precision`]. Prepares it right away, which can take a few tenths of a second.
     ///
     /// Fails if this device or build cannot do it, and leaves the CPU in charge. Should the hardware fail later,
     /// the CPU takes over in the middle of the synthesis, and keeps the work: [`Synthesizer::accelerator`] tells.

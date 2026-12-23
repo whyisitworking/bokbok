@@ -30,7 +30,7 @@ impl ConvWeights<'_> {
     }
 
     /// The weights from input `i` to the four outputs from `4 * group` at tap `k`. Zero for outputs past the last.
-    #[cfg(all(feature = "vulkan", not(all(feature = "metal", target_os = "macos"))))]
+    #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
     pub fn four(&self, group: usize, i: usize, k: usize) -> &[f32; 4] {
         const GROUPS: usize = ROWS / 4;
         &self.packed.as_chunks().0
@@ -231,9 +231,9 @@ macro_rules! neon_tile {
                 }
             }
 
-            /// Four steps. Eight sums are too few to keep a core busy, as each has to wait for its last multiply-add, so
-            /// even and odd input channels have sums of their own. (One function for both cases makes the compiler keep
-            /// the sums of the full tile in memory.)
+            /// Four steps. Eight sums are too few to keep a core busy, as each has to wait for its last multiply-add,
+            /// so even and odd input channels have sums of their own. (One function for both cases makes the compiler
+            /// keep the sums of the full tile in memory.)
             #[inline(always)]
             unsafe fn four_steps(weights: &[f32], input: Input) -> [[f32; STEPS]; ROWS] {
                 // SAFETY: as above.

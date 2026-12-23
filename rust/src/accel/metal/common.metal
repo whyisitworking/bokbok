@@ -13,6 +13,7 @@ struct Push {
   int shift;     // of the output
   int flag;      // residual, mirror
   int groups;    // rows of moments
+  int width;     // channels from one step to the next in the output of `conv`
   float scale;   // slope of a leaky ReLU, or what the attention's scores are multiplied by
 };
 

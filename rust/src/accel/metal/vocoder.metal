@@ -1,9 +1,10 @@
-// The kernels of the vocoder core. The library puts `common.metal` and the constants HALO, TILE, ROWS and STREAMS in front of this
-// file, and behind it one instance of `conv` for each kind of convolution in the model.
+// The kernels of the vocoder core, decoder included. The library puts `common.metal` and the constants HALO, TILE, ROWS
+// and STREAMS in front of this file, and behind it one instance of `conv` for each kind of convolution in the model.
 //
 // Tensors are [HALO + time + HALO][channel], with zeros in the halos of everything that is convolved. That order makes
 // a convolution a sum of matrix products, one per tap: a tile of consecutive steps, starting where the tap reads,
-// times that tap's weights. Weights are [tap][input][output].
+// times that tap's weights. Weights are [tap][input][output]. The output may leave room for more channels behind its
+// own.
 
 // y = conv(x) + bias [+ y]. The bulk of all work.
 //
@@ -22,8 +23,8 @@ template <int INPUTS, int OUTPUTS, int TAPS, int WIDTH>
   matmul2d<descriptor, execution_simdgroup> product;
 
   const int parts = OUTPUTS / WIDTH, t = int(group) / parts * TILE, c = int(group) % parts * WIDTH;
-  Out out(y + (HALO + p.shift + t * p.stride) * OUTPUTS + c, extents<int, WIDTH, TILE>(),
-          array<int, 2>{1, p.stride * OUTPUTS});
+  Out out(y + (HALO + p.shift + t * p.stride) * p.width + c, extents<int, WIDTH, TILE>(),
+          array<int, 2>{1, p.stride * p.width});
   auto sum = product.template get_destination_cooperative_tensor<Steps, Weights, float>();
   if (p.flag != 0) sum.load(out);
   #pragma clang loop unroll(full)
@@ -100,6 +101,47 @@ kernel void snake(device const float4* y [[buffer(0)]], device const float4* par
   }
   const float4 alpha = params[grid.x + id.x], v = y[at] * affine[2 * id.x] + affine[2 * id.x + 1];
   x[at] = half4(v + sin_squared(alpha * v) / alpha);
+}
+
+// v = leaky_relu(gain y + offset) for one step.
+static float4 activated(device const float4* y, device const float4* affine, constant Push& p, uint2 at,
+                        uint channels) {
+  const float4 v = y[at.y * channels + at.x] * affine[2 * at.x] + affine[2 * at.x + 1];
+  return select(v, v * p.scale, v < 0.0f);
+}
+
+// x = leaky_relu(gain y + offset), rounded to half precision.
+kernel void leaky(device const float4* y [[buffer(0)]], device const float4* affine [[buffer(1)]],
+                  device half4* x [[buffer(2)]], constant Push& p [[buffer(3)]],
+                  uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+  const int t = int(id.y) - HALO;
+  const bool inside = t >= 0 && t < p.len;
+  x[id.y * grid.x + id.x] = inside ? half4(activated(y, affine, p, id, grid.x)) : half4(0);
+}
+
+// Like `leaky`, and then a transposed convolution with three taps and stride 2, for every channel by itself. It doubles
+// the time axis.
+kernel void leaky_double(device const float4* y [[buffer(0)]], device const float4* affine [[buffer(1)]],
+                         device const float4* weights [[buffer(2)]],  // [channel][three taps and the bias]
+                         device half4* x [[buffer(3)]], constant Push& p [[buffer(4)]],
+                         uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
+  const uint at = id.y * grid.x + id.x;
+  const int t = int(id.y) - HALO;
+  if (t < 0 || t >= p.len) {
+    x[at] = 0;
+    return;
+  }
+  const uint2 from(id.x, HALO + t / 2);
+  device const float4* w = weights + 4 * id.x;
+  float4 v = activated(y, affine, p, from, grid.x);
+  if (t % 2 == 0) {
+    v = w[1] * v;
+  } else {
+    // The last output looks at the zero after the input.
+    const float4 next = t + 1 < p.len ? activated(y, affine, p, from + uint2(0, 1), grid.x) : float4(0);
+    v = w[0] * next + w[2] * v;
+  }
+  x[at] = half4(v + w[3]);
 }
 
 // a = b = a + upsampled. With p.flag, the output starts with an extra copy of its second step.

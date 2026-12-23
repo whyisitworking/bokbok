@@ -1,11 +1,14 @@
 //! What must hold for any model and text. Closeness to the PyTorch original is checked by
 //! `engine/tests/test_engine.py`, which needs its reference outputs.
 //!
-//! The tests need the converted model files in `engine/models`, and pass vacuously without them.
+//! The tests need the converted model files, see `testing.rs`.
 use kitten_oxide::error::Result;
 use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, Voices, SAMPLES_PER_FRAME};
-use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 /// "Hello world."
 const HELLO: [i32; 16] = [0, 50, 83, 54, 156, 31, 16, 65, 156, 87, 123, 54, 46, 4, 10, 0];
@@ -18,14 +21,9 @@ struct Files {
 }
 
 static FILES: LazyLock<Option<Files>> = LazyLock::new(|| {
-    let models = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
-    let path = |name: &str| models.join(name).to_str().map(String::from);
-    let (model, voices) = (path("pico.ktw")?, path("pico_en.ktv")?);
-    if !std::fs::exists(&model).ok()? {
-        eprintln!("skipped: no {model}");
-        return None;
-    }
-    Some(Files { model: Arc::new(Model::load(&model).unwrap()), voices: Voices::load(&voices).unwrap() })
+    let models = models_with(&["pico.ktw", "pico_en.ktv"])?;
+    let model = Arc::new(Model::load(models.join("pico.ktw")).unwrap());
+    Some(Files { model, voices: Voices::load(models.join("pico_en.ktv")).unwrap() })
 });
 
 impl Files {

@@ -1,6 +1,7 @@
 //! The simple way in: [`KittenTts`] turns text into speech, whole or piece by piece.
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
+use crate::check;
 use crate::error::{Error, Result};
 use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
 use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
@@ -13,6 +14,11 @@ use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The most characters that are prepared at once, but for a longer word. Few enough that a long text begins almost as
+/// soon as a short one, and that whoever stops it is not kept waiting; enough that nearly every section can end with a
+/// sentence.
+const SECTION: usize = 3_000;
 
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
 const PAUSE: usize = SAMPLE_RATE * 15 / 100;
@@ -57,7 +63,8 @@ impl std::fmt::Debug for KittenTts {
 }
 
 impl KittenTts {
-    /// Opens a model with the default options, see [`Builder::open`].
+    /// Opens a model with the default options, see [`Builder::open`]. Its files must not change while the engine
+    /// exists.
     pub fn open(model: impl AsRef<Path>) -> Result<Self> {
         Self::builder().open(model)
     }
@@ -183,6 +190,8 @@ impl Builder {
 
     /// Opens the model of this name: for `models/nano`, the files `nano.ktw`, `nano_en.ktv` and `en_frontend.ktf` in
     /// `models`. Models in one folder share the last.
+    ///
+    /// The files must not change while the engine exists, see [`crate::weights`].
     pub fn open(&self, model: impl AsRef<Path>) -> Result<KittenTts> {
         let model = model.as_ref();
         let named = |suffix| {
@@ -283,8 +292,8 @@ pub struct Speech {
 
 /// A spoken word and when it is heard, for captions and highlighting.
 ///
-/// The times come from the lengths that the network gave the sounds, so they cost nothing extra. Expect them to be right
-/// to within a few hundredths of a second.
+/// The times come from the lengths that the network gave the sounds, so they cost nothing extra. Expect them to be
+/// right to within a few hundredths of a second.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Word {
     text: String,
@@ -339,8 +348,8 @@ impl Speech {
         self.samples
     }
 
-    /// The words in it, in order. What makes no sound, like a dash, is not among them. A word too long for one piece is in
-    /// each that has a part of it.
+    /// The words in it, in order. What makes no sound, like a dash, is not among them. A word too long for one piece
+    /// is in each that has a part of it.
     pub fn words(&self) -> &[Word] {
         &self.words
     }
@@ -367,9 +376,9 @@ fn time(samples: usize) -> Duration {
 }
 
 /// When words are heard, by the frames of the tokens: Kokoro's rule (`KPipeline.join_timestamps`), which fits
-/// KittenTTS too. The sound runs three frames ahead of the durations, and the space between two words is shared. Unlike
-/// there, a word after punctuation begins with its first sound, not in the space before. `offset` is the time of the first
-/// frame and `limits` are those of what is played, all in samples since the start of the utterance.
+/// KittenTTS too. The sound runs three frames ahead of the durations, and the space between two words is shared.
+/// Unlike there, a word after punctuation begins with its first sound, not in the space before. `offset` is the time
+/// of the first frame and `limits` are those of what is played, all in samples since the start of the utterance.
 fn timed(words: Vec<ChunkWord>, durations: &[i32], base: usize, offset: i64, limits: Range<usize>) -> Vec<Word> {
     const LEAD: i64 = 3;
     let half_frame = SAMPLES_PER_FRAME as i64 / 2;
@@ -473,6 +482,8 @@ impl Reading {
             self.pieces.extend(pieces.map(|(tokens, words)| (Piece { tokens, words }, base)));
         }
         let Some((mut audio, words, base)) = self.synthesize(tts)? else { return Ok(None) };
+        // In nano's longest pauses, a few are not finite. They become silence.
+        check!(audio.samples.iter().any(|x| x.is_finite()), "the model made no valid sound: its file may be damaged");
 
         let start = self.spoken;
         let (samples, offset) = if tts.model.framing().is_trimmed {
@@ -520,10 +531,11 @@ impl Reading {
     }
 }
 
-/// As much of a text as the front end takes at once, cut where a reader would pause: preferably after a paragraph,
-/// else after a sentence, a line or a word.
+/// As much of a text as to prepare at once, cut where a reader would pause: preferably after a paragraph,
+/// else after a sentence, a line or a word. A word, such as a
+/// long link, stays whole if the front end takes it at all: half a link is spelled out.
 fn first_section(text: &str) -> &str {
-    let Some((limit, _)) = text.char_indices().nth(MAX_CHARS) else { return text };
+    let Some((limit, _)) = text.char_indices().nth(SECTION) else { return text };
     let section = &text[..limit];
     let after = |line_break: &str| section.rfind(line_break).map(|at| at + line_break.len());
     let after_word = |is_end: fn(&str) -> bool| {
@@ -534,7 +546,11 @@ fn first_section(text: &str) -> &str {
         .or_else(|| after_word(ends_sentence))
         .or_else(|| after("\n"))
         .or_else(|| after_word(|_| true));
-    &section[..end.unwrap_or(limit)]
+    let after_long_word = || {
+        let limit = text.char_indices().nth(MAX_CHARS).map_or(text.len(), |(limit, _)| limit);
+        text[..limit].find(char::is_whitespace).unwrap_or(limit)
+    };
+    &text[..end.unwrap_or_else(after_long_word)]
 }
 
 /// Whether a text surely ends with a sentence. After a short word, a full stop may belong to an abbreviation.
@@ -558,8 +574,8 @@ mod tests {
         is_send::<Error>();
     }
 
-    /// "hI ju, bI." with the times that Kokoro's `KPipeline.join_timestamps` gives, but for the last word: there it begins
-    /// at 20,400, halfway through the space.
+    /// "hI ju, bI." with the times that Kokoro's `KPipeline.join_timestamps` gives, but for the last word: there it
+    /// begins at 20,400, halfway through the space.
     #[test]
     fn words_are_timed_like_kokoros() {
         let word = |tokens| ChunkWord { text: String::new(), source: 0..1, tokens };
@@ -575,13 +591,14 @@ mod tests {
 
     #[test]
     fn long_text_is_cut_at_the_best_break_and_nothing_is_lost() {
-        let words = "word ".repeat(1_500); // 7,500 characters
+        let words = "word ".repeat(400); // 2,000 characters
         for (text, first) in [
             (format!("{words}\n\n{words}\n{words}"), words.len() + 2),
             (format!("{words}\n{words}"), words.len() + 1),
             (format!("{words}\r\n\r\n{words}\r\n{words}"), words.len() + 4),
             (format!("{words}ended. Dr. X\n{words}"), words.len() + 7),
-            (words.repeat(2), 10_000),
+            (words.repeat(2), 3_000),
+            ("x".repeat(3_001) + " and more", 3_001),
             ("x".repeat(10_001), 10_000),
             ("é".repeat(10_001), 20_000),
         ] {

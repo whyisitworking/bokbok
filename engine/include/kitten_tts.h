@@ -116,7 +116,8 @@ KT_API int kt_ctx_pin(kt_ctx* c, const int* cpus, int n);
  * sentence, as the Python package does.
  * style: 256 floats (the voice pack row for this token count; see kt_voices_style).
  * Returns the number of samples (= 600 * sum(durations)), or -1 on error.
- * The raw waveform and durations stay valid until the next call on this context. */
+ * The raw waveform and durations stay valid until the next call on this context. If no sample is finite, the model
+ * file is damaged; kt_tts_next checks that itself. */
 KT_API int64_t kt_synthesize(kt_ctx* c, const int32_t* tokens, int n_tokens, const float* style, float speed);
 KT_API const float* kt_wav(const kt_ctx* c, int64_t* n_samples);
 
@@ -163,9 +164,10 @@ KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 KT_API int kt_ctx_get_precision(const kt_ctx* c);
 /* ---- accelerator (Rust library only) ---- */
 #define KT_ACCELERATOR_CPU 0 /* the default */
-#define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the precision mode.
-                                Vulkan (feature `vulkan`, for Android): also the decoder, and with KT_PRECISION_FAST
-                                ALBERT, except for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
+#define KT_ACCELERATOR_GPU 1 /* the decoder and the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the
+                                precision mode.
+                                Vulkan (feature `vulkan`, for Android): with KT_PRECISION_FAST also ALBERT, except
+                                for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
                                 texel buffers large enough for 20 s of speech (longer pieces that do not fit run on
                                 the CPU).
                                 Metal (feature `metal`, for Macs): with KT_PRECISION_FAST also ALBERT, for

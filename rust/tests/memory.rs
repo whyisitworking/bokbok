@@ -1,9 +1,12 @@
 //! What repeated opening and closing leaves behind. In a process of its own, since the system counts for all of it.
-//! Passes vacuously without the files in `engine/models`.
+//! Needs the converted models, see `testing.rs`.
 #![cfg(target_os = "macos")]
 use kitten_oxide::{Accelerator, KittenTts, Precision};
 use std::ffi::c_int;
-use std::path::Path;
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 unsafe extern "C" {
     /// Of libproc, which every program on macOS has.
@@ -27,11 +30,9 @@ fn opening_again_and_again_levels_off() {
 }
 
 fn levels_off_with(name: &str) {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/models").join(name);
-    if !model.with_extension("ktw").exists() {
-        eprintln!("skipped: no {}", model.display());
-        return;
-    }
+    let files = [&format!("{name}.ktw"), &format!("{name}_en.ktv"), "en_frontend.ktf"];
+    let Some(models) = models_with(&files) else { return };
+    let model = models.join(name);
     let levels_off = |precision, accelerator| {
         let builder = || KittenTts::builder().precision(precision).accelerator(accelerator);
         let footprint_after = |rounds| {
