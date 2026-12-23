@@ -87,7 +87,7 @@ final class Engine: Sendable {
                     try files.check()
                     // More than 64 would be an error.
                     guard let tts = kt_tts_open(files.path, Int32(min(max(threads, 1), 64))) else {
-                        throw KittenError.modelDamaged(lastError())
+                        throw KittenError.modelDamaged(files.withoutFolder(lastError()))
                     }
                     let voices = (0..<kt_tts_voice_count(tts)).compactMap { i in
                         kt_tts_voice_name(tts, i).map { String(cString: $0) }

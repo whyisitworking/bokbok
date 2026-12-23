@@ -38,6 +38,28 @@ These are linked in by the `vulkan` feature, so in the Android package. The Swif
 | `libloading` 0.8.9 | ISC (`licenses/ISC-libloading.txt`) | © 2015 Simonas Kazlauskas |
 | `cfg-if` 1.0.5 | MIT (`licenses/MIT-cfg-if.txt`), used from its "MIT OR Apache-2.0" | © 2014 Alex Crichton |
 
+## The Rust standard library
+
+Every build of the Rust library contains parts of the standard library of Rust 1.100.1, and of crates that it bundles.
+Those under "Apache-2.0 OR MIT", or with more to choose from, are used under Apache-2.0
+(`licenses/Apache-2.0-Rust.txt`).
+
+| Part | In | Licence | Copyright |
+|---|---|---|---|
+| `std`, `core`, `alloc`, `panic_unwind`, `std_detect` | Both packages | Apache-2.0 | © The Rust Project Developers; `backtrace`: 2014 Alex Crichton |
+| Unicode tables in `core` | Both packages | Unicode License v3 (`licenses/Unicode-3.0.txt`) | © 1991-2024 Unicode, Inc. |
+| `compiler_builtins`, with parts of LLVM's compiler-rt | Both packages | MIT and Apache-2.0 with the LLVM exception (`licenses/MIT-Apache-2.0-LLVM-compiler_builtins.txt`) | © The Rust Project Developers; 2009-2016 the contributors of compiler-rt |
+| `libm`, in `compiler_builtins` | Both packages | MIT (`licenses/MIT-libm.txt`) | © 2018 Jorge Aparicio; 2005-2020 Rich Felker, et al.; others named in the text |
+| `addr2line` 0.27.1 | Both packages | Apache-2.0 | © 2016-2018 The gimli Developers |
+| `gimli` 0.34.0 | Both packages | Apache-2.0 | © 2015 The Rust Project Developers |
+| `hashbrown` 0.17.1 | Both packages | Apache-2.0 | © 2016 Amanieu d'Antras |
+| `object` 0.39.1 | Both packages | Apache-2.0 | © 2015 The Gimli Developers |
+| `rustc-demangle` 0.1.28 | Both packages | Apache-2.0 | © 2014 Alex Crichton |
+| `memchr` 2.8.3 | Swift | MIT (`licenses/MIT-memchr.txt`), used from its "Unlicense OR MIT" | © 2015 Andrew Gallant |
+| `libc` 0.2.189 | Android | Apache-2.0 | © The Rust Project Developers |
+| `miniz_oxide` 0.9.1 | Android | Apache-2.0 | © 2013-2014 RAD Game Tools and Valve Software; 2010-2014 Rich Geldreich and Tenacious Software LLC; 2017 Frommi; 2017-2024 oyvindln |
+| `adler2` 2.0.1 | Android | Apache-2.0 | © Jonas Schievink, oyvindln |
+
 ## Data in `en_frontend.ktf`
 
 | Data | Source | Licence | Copyright |

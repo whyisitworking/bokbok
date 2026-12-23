@@ -19,14 +19,27 @@ public struct KittenModelFiles: Sendable, Equatable {
         self.path = path
     }
 
+    private var names: [String] {
+        let model = URL(fileURLWithPath: path).lastPathComponent
+        return ["\(model).ktw", "\(model)_en.ktv", "en_frontend.ktf"]
+    }
+
     /// Throws ``KittenError/modelMissing(file:)`` for the first file that is not there.
     func check() throws {
-        let model = URL(fileURLWithPath: path)
-        let folder = model.deletingLastPathComponent()
-        for name in ["\(model.lastPathComponent).ktw", "\(model.lastPathComponent)_en.ktv", "en_frontend.ktf"]
-        where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+        for name in names where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
             throw KittenError.modelMissing(file: name)
         }
+    }
+
+    /// The library's message about a file, from its name on. The whole path fills the screen of a phone.
+    func withoutFolder(_ message: String) -> String {
+        for name in names {
+            if let start = message.range(of: "\(name): ", options: .backwards)?.lowerBound {
+                return String(message[start...])
+            }
+        }
+        return message
     }
 }
 

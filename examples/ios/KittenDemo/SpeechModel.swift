@@ -68,6 +68,7 @@ final class SpeechModel: ObservableObject {
             } catch {
                 if case KittenError.modelDamaged = error {
                     // Otherwise the next download would find these files, and return them again.
+                    // Any failure to open counts as damage, so this may also delete good files.
                     try? nano.deleteDownload()
                     state = .damaged(error.localizedDescription)
                 } else {

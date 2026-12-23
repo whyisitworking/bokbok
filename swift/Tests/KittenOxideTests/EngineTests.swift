@@ -137,12 +137,7 @@ extension AllTests { @Suite struct EngineTests {
             withDestinationURL: models().appendingPathComponent("pico_en.ktv"))
         try FileManager.default.removeItem(at: folder.appendingPathComponent("pico.ktw"))
         try Data(count: 100).write(to: folder.appendingPathComponent("pico.ktw"))
-        await #expect {
-            try await KittenTTS(files)
-        } throws: { error in
-            guard case .modelDamaged(let message)? = error as? KittenError else { return false }
-            return message.contains("pico.ktw")
-        }
+        await #expect(throws: KittenError.modelDamaged("pico.ktw: not a KTW1 file")) { try await KittenTTS(files) }
     }
 
     @Test func twoEngines() async throws {

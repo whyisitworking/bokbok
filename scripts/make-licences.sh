@@ -3,7 +3,7 @@
 # either copy is out of date.
 set -eu
 export LC_ALL=C # the same order of engine/licenses on every machine
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 case "${1-}" in
     ""|--check) ;;
@@ -12,11 +12,14 @@ esac
 
 text=$(mktemp)
 trap 'rm -f "$text"' EXIT
-for file in "$root/LICENSE" "$root/engine/THIRD_PARTY_NOTICES.md" "$root"/engine/licenses/*; do
-    printf '==== %s ====\n\n' "${file##*/}"
-    cat "$file"
-    printf '\n\n' # some texts do not end with a newline
-done > "$text"
+{
+    printf '==== kitten-oxide ====\n\n'
+    cat "$root/LICENSE"
+    for file in "$root/engine/THIRD_PARTY_NOTICES.md" "$root"/engine/licenses/*; do
+        printf '\n\n==== %s ====\n\n' "${file##*/}" # some texts do not end with a newline
+        cat "$file"
+    done
+} > "$text"
 
 status=0
 for copy in swift/Sources/KittenOxide/Resources/licences.txt \
