@@ -14,6 +14,7 @@ import io.github.whyisitworking.kittenoxide.KittenModel
 import io.github.whyisitworking.kittenoxide.KittenTts
 import io.github.whyisitworking.kittenoxide.Precision
 import io.github.whyisitworking.kittenoxide.SpeechResult
+import io.github.whyisitworking.kittenoxide.SpokenWord
 import io.github.whyisitworking.kittenoxide.download.DownloadProgress
 import io.github.whyisitworking.kittenoxide.download.deleteDownload
 import io.github.whyisitworking.kittenoxide.download.download
@@ -61,6 +62,10 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     var isSpeaking by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
+        private set
+
+    /** The text that is being spoken, which may not be the one of [request] any more, and the word that is heard. */
+    var spoken by mutableStateOf<Pair<String, SpokenWord>?>(null)
         private set
 
     /** Why the CPU speaks although the GPU was chosen. */
@@ -174,7 +179,9 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
             try {
-                val result = tts.speak(request.text, request.voice, request.speed)
+                val result = tts.speak(request.text, request.voice, request.speed) { word ->
+                    spoken = request.text to word
+                }
                 Log.i("KittenDemo", "$inUse fast=$isFast $result")
                 // Not if the GPU failed on the way, or if the text or the voice has changed since.
                 if (result.audio > Duration.ZERO && result.accelerator == inUse && request == this@SpeechModel.request) {
@@ -188,6 +195,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 error = e.message
             } finally {
                 reportGpuFailure(tts)
+                spoken = null
                 isSpeaking = false
             }
         }

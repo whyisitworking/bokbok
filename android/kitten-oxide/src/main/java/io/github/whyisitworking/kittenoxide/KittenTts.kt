@@ -5,14 +5,16 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** The trade between speed and fidelity. Minor versions may add some, so a `when` needs an `else`. */
@@ -81,9 +83,20 @@ public class KittenTts internal constructor(
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
      * @param speed 0.5 to 4. 1 is normal.
+     * @param onWord Is called when a word begins to be heard, by the clock of the sound output: for each word once, in
+     * order, and for all of them before this returns. None comes after the speech has ended in another way, such as
+     * [stop]; only a call that is already running on another thread then still finishes. A word too long for one piece
+     * comes once for each of its parts.
+     *
+     * It runs where the calling coroutine does: with `viewModelScope` or `lifecycleScope` on the main thread, so it can
+     * change what is on the screen. For a caller on `Dispatchers.Unconfined`, that is a background thread. The sound
+     * does not wait for it, but the next words do, and so does the end of this call. What it throws ends the speech,
+     * and [speak] throws it.
      * @return How long it was and how fast it was computed.
      */
-    public suspend fun speak(text: String, voice: String? = null, speed: Float = 1f): SpeechResult = coroutineScope {
+    public suspend fun speak(
+        text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
+    ): SpeechResult = coroutineScope {
         val called = TimeSource.Monotonic.markNow()
         val speech = Speech(makeOutput())
         // Runs within the call that cancels, even if the thread of this coroutine is busy. Undispatched, so that it has
@@ -96,6 +109,12 @@ public class KittenTts internal constructor(
             }
         }
         val request = engine.begin(text, voice, speed, speech::end)
+        val words = onWord?.let { Words(speech, it) { engine.end(request) } }
+        // Not on a thread of the output, which has to keep the sound going.
+        val isUnconfined = coroutineContext[ContinuationInterceptor] === Dispatchers.Unconfined
+        val reporting = words?.let {
+            launch(if (isUnconfined) Dispatchers.Default else EmptyCoroutineContext) { it.report() }
+        }
         var samples = 0L
         var computing = Duration.ZERO
         var firstAudio: Duration? = null
@@ -107,22 +126,28 @@ public class KittenTts internal constructor(
                     speech.start { engine.end(request) }
                     firstAudio = called.elapsedNow()
                 }
-                samples += piece.samples.size
+                samples += piece.speech.samples.size
                 computing += piece.computing
                 accelerator = piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
-                speech.output.enqueue(piece.samples)
+                words?.add(piece.speech.words) // first, since the output may be full for long
+                speech.output.enqueue(piece.speech.samples)
             }
         } catch (e: Throwable) {
             speech.end(Result.failure(e))
         }
         // Waits for the sound, or only until the output is free again if something has ended the speech.
-        withContext(NonCancellable) { speech.finish() }
+        withContext(NonCancellable) {
+            speech.finish()
+            words?.close()
+            reporting?.join()
+        }
         engine.end(request)
         val ending = speech.end(Result.success(Unit)) // without effect if something has ended it before
         cancelling.cancel()
+        words?.failure?.let { throw it } // also if `onWord` has called `stop` before
         ending.getOrThrow()
         SpeechResult(
-            audio = (samples.toDouble() / SAMPLE_RATE).seconds, computing, firstAudio ?: Duration.ZERO,
+            audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
             accelerator ?: Accelerator.CPU,
         )
     }
@@ -135,9 +160,9 @@ public class KittenTts internal constructor(
     }
 
     /**
-     * Speaks a text of any length, piece by piece: 24 kHz mono samples in -1 to 1. A piece usually lasts up to 20
-     * seconds, and is computed when the collector is done with the one before. Played one right after another, the
-     * pieces are the whole speech.
+     * Speaks a text of any length, piece by piece: 24 kHz mono samples in -1 to 1, and the words in them. A piece
+     * usually lasts up to 20 seconds, and is computed when the collector is done with the one before. Played one right
+     * after another, the pieces are the whole speech.
      *
      * The speech begins when the flow is collected, and anew each time. Collecting is also what throws:
      * [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
@@ -147,10 +172,10 @@ public class KittenTts internal constructor(
      * @param voice One of [voices], in upper or lower case, or null for the first.
      * @param speed 0.5 to 4. 1 is normal.
      */
-    public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<FloatArray> = flow {
+    public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> = flow {
         val request = engine.begin(text, voice, speed)
         try {
-            while (true) emit((engine.next(request) ?: break).samples)
+            while (true) emit((engine.next(request) ?: break).speech)
         } finally {
             engine.end(request)
         }
@@ -227,6 +252,8 @@ private class Speech(val output: AudioOutput) {
     private var ending: Result<Unit>? = null
     private var started = false
 
+    val hasEnded get() = synchronized(this) { ending != null }
+
     /** [onInterruption] is called when the system stops the sound, after the speech has ended. */
     suspend fun start(onInterruption: () -> Unit) {
         started = true
@@ -254,5 +281,38 @@ private class Speech(val output: AudioOutput) {
         }
         output.stop()
         return new
+    }
+}
+
+/** Calls [onWord] for the words of a speech, each when it begins to be heard, in the coroutine that calls [report]. */
+private class Words(
+    private val speech: Speech, private val onWord: (SpokenWord) -> Unit, private val onFailure: () -> Unit,
+) {
+    private val coming = Channel<SpokenWord>(Channel.UNLIMITED)
+
+    /** What [onWord] has thrown. For use after [report] has ended. */
+    var failure: Throwable? = null
+        private set
+
+    fun add(words: List<SpokenWord>) = words.forEach { coming.trySend(it) }
+
+    /** There are no more than these. */
+    fun close() {
+        coming.close()
+    }
+
+    /** Returns after the last word, or after the first that came too late for the speech. */
+    suspend fun report() {
+        for (word in coming) {
+            speech.output.waitUntilHeard(word.firstSample)
+            if (speech.hasEnded) return
+            try {
+                onWord(word)
+            } catch (e: Throwable) {
+                failure = e
+                speech.end(Result.failure(e))
+                return onFailure()
+            }
+        }
     }
 }

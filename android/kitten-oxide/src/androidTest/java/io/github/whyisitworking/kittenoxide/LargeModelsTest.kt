@@ -23,7 +23,9 @@ class LargeModelsTest {
         KittenTts.open(context, files).use { tts ->
             Log.i("KittenTest", "$model: ${tts.voices}")
             assertEquals(voices, tts.voices.size)
-            val samples = tts.stream("Hello.").toList().single()
+            val piece = tts.stream("Hello there.").toList().single()
+            val samples = piece.samples
+            assertEquals(listOf("Hello", "there."), piece.words.map { it.text })
             assertTrue("${samples.size}", samples.size > KittenTts.SAMPLE_RATE / 4)
             assertTrue(samples.maxOf(::abs) > 0.05f)
         }

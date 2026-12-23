@@ -35,6 +35,12 @@ internal interface AudioOutput {
     /** Returns once fewer than 2 pieces are waiting, or after [stop]. */
     suspend fun enqueue(samples: FloatArray)
 
+    /**
+     * Returns once the sample [sample] of the speech begins to be heard, or after [finish] or [stop]. One call at a
+     * time.
+     */
+    suspend fun waitUntilHeard(sample: Long)
+
     /** Returns once all has been heard, or after [stop]. By then the output and the audio focus are free again. */
     suspend fun finish()
 
@@ -62,6 +68,8 @@ internal class Player(
     private var listening = false
     private var waitingForRoom: Continuation<Unit>? = null
     private var waitingForEnd: Continuation<Unit>? = null
+    private var waitingForSample: Continuation<Unit>? = null
+    private var awaitedSample = 0L
 
     /** Not private for the tests. */
     @Volatile var track: AudioTrack? = null
@@ -74,6 +82,9 @@ internal class Player(
     /** Those that the track has not taken yet. It has taken the first [taken] samples of the first one. */
     private val pieces = ArrayDeque<FloatArray>()
     private var taken = 0
+
+    /** How many samples the track has taken in all, with the silence at the end. */
+    private var given = 0L
 
     /** Where the pieces end that have not been played, counted in samples from the beginning. */
     private val ends = ArrayDeque<Long>()
@@ -90,6 +101,7 @@ internal class Player(
     private var stuck = 0
 
     private val ending = EndOfSound(INTERVAL)
+    private val heard = HeardSound()
 
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = interrupt()
@@ -118,6 +130,12 @@ internal class Player(
         length += samples.size
         ends += length
         if (hasRoom()) call.resume(Unit) else waitingForRoom = call
+    }
+
+    override suspend fun waitUntilHeard(sample: Long) = onThread { call ->
+        waitingForSample = call
+        awaitedSample = sample
+        look(isFirst = true)
     }
 
     override suspend fun finish() = onThread { waitingForEnd = it }
@@ -187,24 +205,41 @@ internal class Player(
     }
 
     /** Whether the last piece has been heard, which the track has played to the end. */
-    private fun hasEnded(track: AudioTrack): Boolean {
+    private fun hasEnded(track: AudioTrack): Boolean =
+        ending.isHeard(position - (played - length).toInt(), timestamp(track), System.nanoTime())
+
+    private fun timestamp(track: AudioTrack): PlayedFrame? {
         val timestamp = AudioTimestamp()
-        val heard = if (track.getTimestamp(timestamp)) {
-            PlayedFrame(timestamp.framePosition.toInt(), timestamp.nanoTime)
-        } else {
-            null
-        }
-        return ending.isHeard(position - (played - length).toInt(), heard, System.nanoTime())
+        if (!track.getTimestamp(timestamp)) return null
+        return PlayedFrame(timestamp.framePosition.toInt(), timestamp.nanoTime)
     }
+
+    /** Looks whether the awaited sample is heard, and if not, again when it should be. Only while somebody waits. */
+    private fun look(isFirst: Boolean) {
+        val track = track ?: return // `release` has resumed the call, or does so soon
+        val head = track.playbackHeadPosition
+        val missing = awaitedSample - heard.samples(playedUntil(head), head, timestamp(track), System.nanoTime())
+        if (missing < 0) {
+            waitingForSample.also { waitingForSample = null }?.resume(Unit)
+        } else {
+            handler!!.postDelayed({ look(isFirst = false) }, heard.pause(missing, isFirst).inWholeMilliseconds)
+        }
+    }
+
+    /** [played] at this newer position. Leaves the count to [feed], which also watches whether the track moves. */
+    private fun playedUntil(head: Int) = played + maxOf(head - position, 0)
 
     /** Returns whether the track is full, or null if it is dead, for example after a change of the output. */
     private fun fill(track: AudioTrack): Boolean? {
         while (true) {
             // Silence pushes out the end.
             val piece = pieces.firstOrNull() ?: if (waitingForEnd != null) silence else return false
+            val before = playedUntil(track.playbackHeadPosition)
+            if (given - before < NEARLY_EMPTY) heard.ranDry(before)
             val count = track.write(piece, taken, piece.size - taken, AudioTrack.WRITE_NON_BLOCKING)
             if (count < 0) return null
             taken += count
+            given += count
             if (taken < piece.size) return true
             taken = 0
             if (piece !== silence) pieces.removeFirst()
@@ -237,6 +272,7 @@ internal class Player(
         handler!!.looper.quitSafely() // what is queued already still runs
         waitingForRoom?.resume(Unit)
         waitingForEnd?.resume(Unit)
+        waitingForSample?.resume(Unit)
     }
 
     // News about the audio focus, from another thread.
@@ -263,6 +299,9 @@ internal class Player(
 
         /** Samples. The output takes some before it really begins, so that the first movement says nothing. */
         private const val BEGINNING = KittenTts.SAMPLE_RATE / 2
+
+        /** Samples. With fewer left, the track may have run dry: it does not always play the very last ones. */
+        private const val NEARLY_EMPTY = KittenTts.SAMPLE_RATE / 10
 
         /** After this long without a movement, a track that is not full waits for more. */
         private val PAUSE = 300.milliseconds
@@ -307,6 +346,69 @@ internal class EndOfSound(private val interval: Duration) {
     private companion object {
         val USUAL_DELAY = 250.milliseconds
         val LONGEST_DELAY = 2.seconds
+    }
+}
+
+/**
+ * Works out how much of the speech has been heard at a moment. It is rather a little late than early: a headset is some
+ * way behind the track, and may take the place of a loudspeaker at any time.
+ */
+internal class HeardSound {
+    /** Samples. The longest way that the output has been behind the track, and at least the usual one. */
+    private var lag = USUAL_LAG
+
+    /** Where the track had run dry. What comes after it is heard later than the samples before it let expect. */
+    private var dry = 0L
+
+    /** What the track had played at the latest look, and since when. */
+    private var latest = 0L
+    private var latestSince = 0L
+
+    /** The track has to be given more after [played] samples, and had nearly none left, or none. */
+    fun ranDry(played: Long) {
+        dry = played
+    }
+
+    /**
+     * How many samples have been heard at the time [now], when the track has played [played]. It counts these as [head]
+     * itself, which starts again from the other end some day, and [last] does too.
+     *
+     * [last] is what the output says about itself. It says nothing at first and after a change of the output, and some
+     * outputs never do. Then the lag has to do.
+     */
+    fun samples(played: Long, head: Int, last: PlayedFrame?, now: Long): Long {
+        if (played != latest) {
+            latest = played
+            latestSince = now
+        }
+        val age = if (last == null) Duration.INFINITE else (now - last.time).nanoseconds
+        if (last == null || age.absoluteValue > OLD) {
+            return minOf(played, played - lag + samples((now - latestSince).nanoseconds))
+        }
+        val frame = played - (head - last.frame)
+        val heard = minOf(frame + samples(age), if (frame <= dry) dry else played)
+        if (frame > dry) lag = maxOf(lag, played - heard)
+        return maxOf(heard, played - LONGEST_LAG) // the timestamp may stand still for ever
+    }
+
+    /**
+     * How long to wait before the next look for a sample that is [missing] samples away: until it should be there.
+     * After the first look at most 30 times a second, since the sound may stand still.
+     */
+    fun pause(missing: Long, isFirst: Boolean): Duration {
+        val wait = duration(missing).inWholeMilliseconds.milliseconds + 1.milliseconds
+        // Never so that only a moment would be left.
+        return if (wait > SELDOM + OFTEN) SELDOM else if (isFirst) wait else maxOf(wait, OFTEN)
+    }
+
+    private fun samples(time: Duration) = (time / 1.seconds * KittenTts.SAMPLE_RATE).toLong()
+
+    private companion object {
+        const val USUAL_LAG = KittenTts.SAMPLE_RATE / 4L
+        const val LONGEST_LAG = KittenTts.SAMPLE_RATE * 2L
+        val OLD = 1.seconds
+        val OFTEN = 34.milliseconds
+        val SELDOM = 250.milliseconds
     }
 }
 

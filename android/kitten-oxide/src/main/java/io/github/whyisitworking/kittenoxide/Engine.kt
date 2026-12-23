@@ -14,7 +14,7 @@ import kotlin.time.Duration
 import kotlin.time.measureTimedValue
 
 /** A piece of speech, how long it took to compute, and what computed it. */
-internal class Piece(val samples: FloatArray, val computing: Duration, val accelerator: Accelerator)
+internal class Piece(val speech: SpeechPiece, val computing: Duration, val accelerator: Accelerator)
 
 /** What an [Engine] speaks with. Used on its thread only. */
 internal interface SpeechModel {
@@ -24,7 +24,7 @@ internal interface SpeechModel {
     fun start(text: String, voice: String?, speed: Float)
 
     /** Null at the end. */
-    fun next(): FloatArray?
+    fun next(): SpeechPiece?
 
     fun free()
 }
@@ -111,10 +111,10 @@ internal class Engine(
     /** Computes the next piece of a request, or returns null at the end. One call at a time. */
     suspend fun next(request: Request): Piece? {
         val piece = onThread(request) {
-            val (samples, computing) = measureTimedValue { model.next() }
-            if (samples == null) return@onThread null
+            val (speech, computing) = measureTimedValue { model.next() }
+            if (speech == null) return@onThread null
             accelerator = model.accelerator
-            Piece(samples, computing, accelerator)
+            Piece(speech, computing, accelerator)
         }
         if (piece == null) synchronized(lock) { if (request === newest) over = true }
         return piece
@@ -253,17 +253,39 @@ internal class Engine(
 }
 
 private class NativeModel(private val tts: Long) : SpeechModel {
+    /** The one that is being read. */
+    private var sent = SentText("")
+
     override val accelerator get() = acceleratorOf(Native.getAccelerator(tts))
 
     override fun start(text: String, voice: String?, speed: Float) {
-        val utf8 = text.replace("\u0000", "").toByteArray() // C would take a NUL for the end
-        if (Native.start(tts, utf8, voice?.toByteArray(), speed) < 0) throw KittenException.Engine(lastError())
+        val sent = SentText(text)
+        if (Native.start(tts, sent.utf8, voice?.toByteArray(), speed) < 0) throw KittenException.Engine(lastError())
+        this.sent = sent
     }
 
-    override fun next(): FloatArray? {
+    override fun next(): SpeechPiece? {
         val samples = Native.next(tts)
-        if (samples == null) lastError().let { if (it.isNotEmpty()) throw KittenException.Engine(it) }
-        return samples
+        if (samples == null) {
+            lastError().let { if (it.isNotEmpty()) throw KittenException.Engine(it) }
+            return null
+        }
+        return SpeechPiece(samples, words())
+    }
+
+    /** Those of the latest piece. The library forgets them with the next one. */
+    private fun words(): List<SpokenWord> {
+        val texts = Native.wordTexts(tts)
+        val places = Native.wordPlaces(tts)
+        var from = 0
+        return List(places.size / 4) { i ->
+            var end = from
+            while (texts[end] != 0.toByte()) end++
+            val text = texts.decodeToString(from, end)
+            from = end + 1
+            val source = sent.source(places[4 * i].toInt(), places[4 * i + 1].toInt())
+            SpokenWord(text, source, places[4 * i + 2], places[4 * i + 3])
+        }
     }
 
     override fun free() = Native.free(tts)

@@ -51,7 +51,7 @@ class EngineTest {
         val (tts, other) = open() to open()
         assertEquals(4, tts.voices.size)
         val byDefault = tts.stream("Hello there.").toList()
-        assertSame(byDefault, other.stream("Hello there.", voice = other.voices[0]).toList())
+        assertSame(byDefault.map { it.samples }, other.stream("Hello there.", voice = other.voices[0]).toList())
     }
 
     @Test fun computesOnlyOnDemand() = test {
@@ -59,13 +59,13 @@ class EngineTest {
         assertTrue(expected.size >= 4)
         val tts = open()
         tts.stream(text).take(1).collect { first ->
-            assertArrayEquals(expected[0], first, 0f)
+            assertArrayEquals(expected[0], first.samples, 0f)
             delay(1.seconds)
 
             // What the engine makes next tells how many pieces the stream has already taken from it.
             val (piece, waited) = measureTimedValue { tts.engine.next(tts.engine.newest!!)!! }
             assertTrue(waited >= piece.computing)
-            val computed = expected.indexOfFirst { it.contentEquals(piece.samples) }
+            val computed = expected.indexOfFirst { it.contentEquals(piece.speech.samples) }
             assertTrue("$computed pieces", computed in 1..2)
         }
     }
@@ -171,9 +171,49 @@ class EngineTest {
 
         // The text goes on after a NUL, where C would end it.
         assertSame(speakWithTheCApi("Hello there."), open().stream("Hello\u0000 there.").toList())
-        val whole = tts.stream("Hello\u0301 there my friend.").toList().sumOf { it.size }
-        val withNul = tts.stream("Hello\u0000\u0301 there my friend.").toList().sumOf { it.size }
+        val whole = tts.stream("Hello\u0301 there my friend.").toList().sumOf { it.samples.size }
+        val withNul = tts.stream("Hello\u0000\u0301 there my friend.").toList().sumOf { it.samples.size }
         assertTrue(abs(withNul - whole) < whole / 5)
+    }
+
+    // Words
+
+    /** With characters of every length before them, and what is not sent as it is. */
+    @Test fun wordsAndTheirSources() = test {
+        val text = "Café 🙂 nai\u0308ve\u0000 dogs \uD83D cost $5 — 猫 really."
+        val words = open().stream(text).toList().flatMap { it.words }
+        Log.i("KittenTest", words.joinToString { "$it from \"${text.substring(it.source)}\"" })
+        val sources = listOf("Café", "🙂 nai\u0308ve", "dogs", "cost", "$5 —", "$5 —", "really.")
+        assertEquals(sources, words.map { text.substring(it.source) })
+        assertEquals(listOf("cost", "five", "dollars", "really."), words.drop(3).map { it.text })
+    }
+
+    /** More words than there is room for local references in a native call, several times over. */
+    @Test fun wordsOfALongText() = test {
+        val pieces = open().stream(text).toList()
+        assertTrue(pieces.size >= 4)
+        val words = pieces.flatMap { it.words }
+        assertEquals(Regex("\\S+").findAll(text).map { it.value }.toList(), words.map { text.substring(it.source) })
+        assertEquals(Regex("\\S+").findAll(text).map { it.range }.toList(), words.map { it.source })
+        assertEquals(words.map { text.substring(it.source) }, words.map { it.text })
+
+        // The times count from the start of the speech, and each word is within its piece.
+        var samples = 0L
+        for (piece in pieces) {
+            val start = duration(samples)
+            samples += piece.samples.size
+            assertTrue(piece.words.isNotEmpty())
+            for (word in piece.words) assertTrue("$word", start <= word.start && word.end <= duration(samples))
+        }
+        assertTrue(words.all { it.start < it.end })
+        assertTrue(words.zipWithNext().all { (one, next) -> one.start < next.start })
+    }
+
+    @Test fun nothingToSayHasNoWords() = test {
+        val tts = open()
+        for (text in listOf("...", "🙂", " \n")) {
+            assertEquals(text, emptyList<String>(), tts.stream(text).toList().flatMap { it.words }.map { it.text })
+        }
     }
 
     @Test fun badInput() = test {
@@ -287,7 +327,7 @@ class EngineTest {
             } else {
                 assertFalse(tts.acceleratorProblem.isNullOrBlank())
             }
-            val seconds = tts.stream(text).toList().sumOf { it.size } / KittenTts.SAMPLE_RATE
+            val seconds = tts.stream(text).toList().sumOf { it.samples.size } / KittenTts.SAMPLE_RATE
             assertTrue("$seconds s", seconds > 60)
             Log.i("KittenTest", "$precision: ended on ${tts.accelerator}")
             tts.close()
@@ -322,7 +362,8 @@ class EngineTest {
         return speech
     }
 
-    private fun assertSame(expected: List<FloatArray>, actual: List<FloatArray>) {
+    private fun assertSame(expected: List<FloatArray>, pieces: List<SpeechPiece>) {
+        val actual = pieces.map { it.samples }
         assertTrue(expected.isNotEmpty())
         assertEquals(expected.map { it.size }, actual.map { it.size })
         expected.zip(actual).forEach { (one, other) -> assertArrayEquals(one, other, 0f) }

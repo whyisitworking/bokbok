@@ -77,3 +77,33 @@ JNI(jfloatArray, next)(JNIEnv *env, UNUSED jobject self, jlong tts) {
     if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
     return piece;
 }
+
+/* The words cross as two arrays and not as objects, so that no number of them needs more than one local reference. */
+
+JNI(jbyteArray, wordTexts)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const kt_word *words = kt_tts_words((kt_tts *)tts, &count);
+    size_t length = 0;
+    for (int i = 0; i < count; i++) length += strlen(words[i].text) + 1;
+    jbyteArray texts = (*env)->NewByteArray(env, (jsize)length);
+    if (!texts) return NULL;
+    jsize at = 0;
+    for (int i = 0; i < count; i++) {
+        jsize size = (jsize)strlen(words[i].text) + 1;
+        (*env)->SetByteArrayRegion(env, texts, at, size, (const jbyte *)words[i].text);
+        at += size;
+    }
+    return texts;
+}
+
+JNI(jlongArray, wordPlaces)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const kt_word *words = kt_tts_words((kt_tts *)tts, &count);
+    jlongArray places = (*env)->NewLongArray(env, 4 * count);
+    if (!places) return NULL;
+    for (int i = 0; i < count; i++) {
+        const jlong place[] = {words[i].text_start, words[i].text_end, words[i].start, words[i].end};
+        (*env)->SetLongArrayRegion(env, places, 4 * i, 4, place);
+    }
+    return places;
+}

@@ -35,6 +35,9 @@ private const val TEXT = "A long text."
 /** One piece. */
 private const val SENTENCE = "Hello there."
 private const val PIECES = 6
+
+/** Two in each piece, one right after another. */
+private val ALL_WORDS = List(2 * PIECES) { "word $it" }
 private val nothing = SpeechResult(Duration.ZERO, Duration.ZERO, Duration.ZERO, Accelerator.CPU)
 
 /** `speak` and `stop` with the real [Engine], but a fake model and a fake output. */
@@ -231,6 +234,144 @@ class SpeakTest {
         assertEquals(Accelerator.CPU, tts.speak(TEXT).accelerator)
     }
 
+    // Words
+
+    @Test fun wordsFollowTheOutput() = test {
+        val output = prepare(FakeOutput(holdsFinish = true, heard = 0))
+        val words = CopyOnWriteArrayList<String>()
+        val speech = async { tts.speak(TEXT) { words += it.text } }
+        output.finishing.await() // all has been computed
+        delay(50.milliseconds)
+        assertEquals(emptyList<String>(), words)
+        for ((heard, expected) in listOf(1 to 1, 1200 to 1, 1201 to 2, 1201 to 2, 2400 to 2, 6100 to 6)) {
+            output.heard = heard.toLong()
+            delay(50.milliseconds)
+            assertEquals("$heard", ALL_WORDS.take(expected), words)
+        }
+        output.releaseAll()
+        speech.await()
+        assertEquals(ALL_WORDS, words)
+    }
+
+    /** The output may be done before it has said that the last word has begun. */
+    @Test fun lastWordComesBeforeSpeakReturns() = test {
+        repeat(100) {
+            prepare(FakeOutput(heard = 0))
+            val words = CopyOnWriteArrayList<String>()
+            tts.speak(TEXT) { words += it.text }
+            assertEquals(ALL_WORDS, words)
+        }
+    }
+
+    @Test fun noWordAfterTheEnd() {
+        val endings = listOf<suspend Setup.(FakeOutput, Deferred<SpeechResult>) -> Unit>(
+            { _, _ -> tts.stop() },
+            { _, speech -> speech.cancel() },
+            { output, _ -> output.interrupt() },
+            { _, _ -> tts.close() },
+            { _, _ -> model.release(); tts.stream(SENTENCE).toList() },
+            { _, _ -> model.release(); tts.speak(SENTENCE) },
+        )
+        for (end in endings) {
+            val words = CopyOnWriteArrayList<String>()
+            atEveryMoment(onWord = { words += it.text }) { output, speech ->
+                words.clear()
+                output.heard = 1
+                while (words.isEmpty()) delay(1.milliseconds)
+                end(output, speech)
+                output.heard = Long.MAX_VALUE
+                speech.join()
+                delay(20.milliseconds)
+                assertEquals(ALL_WORDS.take(1), words)
+            }
+        }
+    }
+
+    @Test fun stopFromAWord() = test {
+        val words = CopyOnWriteArrayList<String>()
+        val result = tts.speak(TEXT) {
+            words += it.text
+            if (words.size == 3) tts.stop()
+        }
+        assertEquals(ALL_WORDS.take(3), words)
+        assertTrue(result.audio > Duration.ZERO)
+    }
+
+    @Test fun exceptionInAWordEndsTheSpeech() {
+        for (error in listOf(IllegalStateException("of the app"), CancellationException("of the app"))) {
+            var words = 0
+            atEveryMoment(onWord = { if (++words == 2) throw error }) { output, speech ->
+                words = 0
+                output.heard = 1300
+                val thrown = runCatching { speech.await() }.exceptionOrNull()
+                assertEquals(error.javaClass, thrown?.javaClass)
+                assertEquals("of the app", thrown?.message)
+                assertTrue(output.stopped)
+                assertEquals(2, words)
+                model.release()
+                assertTrue(tts.speak(SENTENCE).audio > Duration.ZERO)
+            }
+        }
+    }
+
+    /** Not lost, although the speech has ended well. */
+    @Test fun exceptionAfterStop() = test {
+        assertThrows<IllegalStateException> {
+            tts.speak(TEXT) {
+                tts.stop()
+                error("of the app")
+            }
+        }
+    }
+
+    @Test fun nobodyAsksForWords() = test {
+        val output = prepare(FakeOutput(heard = 0))
+        tts.speak(TEXT)
+        assertEquals(0, output.waits.get())
+    }
+
+    /** So that an app can change what it shows. */
+    @Test fun wordsComeOnTheCallersThread() = test {
+        val executor = Executors.newSingleThreadExecutor { Thread(it, "caller") }
+        try {
+            val threads = CopyOnWriteArrayList<String>()
+            withContext(executor.asCoroutineDispatcher()) {
+                tts.speak(TEXT) { threads += Thread.currentThread().name.substringBefore(' ') }
+            }
+            assertEquals(List(ALL_WORDS.size) { "caller" }, threads)
+        } finally {
+            executor.shutdown()
+        }
+    }
+
+    /** Without a thread of the caller, it would be the one that plays. */
+    @Test fun unconfinedCallerDoesNotGetTheOutputsThread() = test {
+        val threads = CopyOnWriteArrayList<String>()
+        withContext(Dispatchers.Unconfined) {
+            tts.speak(TEXT) { threads += Thread.currentThread().name.substringBefore(' ') }
+        }
+        assertEquals(ALL_WORDS.size, threads.size)
+        assertFalse("$threads", "output" in threads)
+    }
+
+    @Test fun slowWordDoesNotHoldUpTheSound() = test {
+        val output = prepare(FakeOutput())
+        val busy = CountDownLatch(1)
+        val speech = async { tts.speak(TEXT) { busy.await() } }
+        output.finishing.await()
+        assertEquals(PIECES * FakeModel.PIECE, output.samples)
+        assertFalse(speech.isCompleted)
+        busy.countDown()
+        speech.await()
+    }
+
+    @Test fun streamHasTheWords() = test {
+        val pieces = tts.stream(TEXT).toList()
+        assertEquals(ALL_WORDS, pieces.flatMap { it.words }.map { it.text })
+        assertEquals(List(ALL_WORDS.size) { 50.milliseconds * it }, pieces.flatMap { it.words }.map { it.start })
+        assertEquals(List(ALL_WORDS.size) { 50.milliseconds * (it + 1) }, pieces.flatMap { it.words }.map { it.end })
+    }
+
     // Helpers
 
     private enum class Moment { COMPUTING, FULL, FINISHING }
@@ -241,11 +382,13 @@ class SpeakTest {
     }
 
     /** For a speech that computes, one whose output has enough for now, and one that waits for the end of the sound. */
-    private fun atEveryMoment(body: suspend Setup.(FakeOutput, Deferred<SpeechResult>) -> Unit) {
+    private fun atEveryMoment(
+        onWord: ((SpokenWord) -> Unit)? = null, body: suspend Setup.(FakeOutput, Deferred<SpeechResult>) -> Unit,
+    ) {
         for (moment in Moment.entries) test {
-            val output = prepare(FakeOutput(consumes = moment != Moment.FULL, holdsFinish = true))
+            val output = prepare(FakeOutput(consumes = moment != Moment.FULL, holdsFinish = true, heard = 0))
             if (moment == Moment.COMPUTING) model.holdAt(1)
-            val speech = async { tts.speak(TEXT) }
+            val speech = async { tts.speak(TEXT, onWord = onWord) }
             when (moment) {
                 Moment.COMPUTING -> model.held.await()
                 Moment.FULL -> output.full.await()
@@ -281,7 +424,7 @@ private class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoClosea
     }
 }
 
-/** Gives pieces of silence. */
+/** Gives pieces of silence, with two words in each. */
 private class FakeModel : SpeechModel {
     /** The pieces that the GPU computes. */
     @Volatile var gpuPieces = IntRange.EMPTY
@@ -309,16 +452,20 @@ private class FakeModel : SpeechModel {
         next = 0
     }
 
-    override fun next(): FloatArray? {
+    override fun next(): SpeechPiece? {
         if (next == failAt) throw KittenException.Engine("a test")
         if (next == heldPiece) {
             held.complete(Unit)
             released.await()
         }
         if (next == count) return null
-        next++
+        val start = next++ * PIECE.toLong()
         computed.incrementAndGet()
-        return FloatArray(PIECE)
+        val words = List(2) {
+            val word = start + it * PIECE / 2
+            SpokenWord(ALL_WORDS[2 * (next - 1) + it], 0..0, word, word + PIECE / 2)
+        }
+        return SpeechPiece(FloatArray(PIECE), words)
     }
 
     override fun free() = Unit
@@ -328,12 +475,15 @@ private class FakeModel : SpeechModel {
     }
 }
 
-/** Plays everything at once, or keeps it. */
+/** Plays everything at once, or keeps it. [heard] is its clock: how many samples have been heard. */
 private class FakeOutput(
     private val consumes: Boolean = true,
     private val holdsFinish: Boolean = false,
     private val startError: Exception? = null,
+    @Volatile var heard: Long = Long.MAX_VALUE,
 ) : AudioOutput {
+    /** How many times somebody has asked for the clock. */
+    val waits = AtomicInteger()
     @Volatile var started = false
         private set
     @Volatile var stopped = false
@@ -363,9 +513,17 @@ private class FakeOutput(
         withContext(NonCancellable) { released.await() } // only `stop` ends it, as in the real one
     }
 
+    override suspend fun waitUntilHeard(sample: Long) {
+        waits.incrementAndGet()
+        withContext(NonCancellable + OUTPUT_THREAD) {
+            while (heard <= sample && !released.isCompleted) delay(1.milliseconds)
+        }
+    }
+
     override suspend fun finish() {
         finishing.complete(Unit)
         if (holdsFinish) withContext(NonCancellable) { released.await() }
+        releaseAll()
     }
 
     override fun stop() {
@@ -377,6 +535,11 @@ private class FakeOutput(
 
     fun releaseAll() { released.complete(Unit) }
 }
+
+/** Where the clock of every [FakeOutput] runs, as the player's does. */
+private val OUTPUT_THREAD = Executors.newSingleThreadExecutor { work ->
+    Thread(work, "output").apply { isDaemon = true }
+}.asCoroutineDispatcher()
 
 private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
     try {
