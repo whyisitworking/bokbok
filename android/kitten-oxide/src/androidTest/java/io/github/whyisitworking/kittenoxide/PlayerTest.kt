@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -23,11 +24,14 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -46,6 +50,7 @@ class PlayerTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val audio = context.getSystemService(AudioManager::class.java)
     private val opened = CopyOnWriteArrayList<KittenTts>()
+    private val players = CopyOnWriteArrayList<Player>()
     private val requests = CopyOnWriteArrayList<AudioFocusRequest>()
 
     /** For every test: the runner closes it at the end of each. */
@@ -56,6 +61,7 @@ class PlayerTest {
 
     @After fun cleanUp() {
         opened.forEach { it.close() }
+        players.forEach { it.stop() }
         requests.forEach { audio.abandonAudioFocusRequest(it) }
     }
 
@@ -114,11 +120,11 @@ class PlayerTest {
     @Test fun lowersTheVolumeForAShortSound() = test {
         val player = quietPlayer()
         val speech = speaking(open(player), player, text)
-        assertEquals(1f, player.focus!!.volume)
+        assertEquals(QUIET, player.trackVolume)
         val request = requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        until { player.focus!!.volume == 0.2f }
+        until { player.trackVolume == QUIET * 0.2f }
         audio.abandonAudioFocusRequest(request)
-        until { player.focus!!.volume == 1f }
+        until { player.trackVolume == QUIET }
         assertTrue(speech.isActive)
         speech.cancel()
     }
@@ -126,7 +132,11 @@ class PlayerTest {
     @Test fun givesTheFocusBack() = test {
         val changes = CopyOnWriteArrayList<Int>()
         requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, changes)
-        open(quietPlayer()).speak(sentence)
+        val player = quietPlayer()
+        val speech = speaking(open(player), player, sentence)
+        assertNotNull(AudioFocus.current)
+        speech.await()
+        assertNull(AudioFocus.current) // already, and not a little later
         until { changes.size == 2 }
         assertEquals(listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN), changes)
     }
@@ -143,13 +153,35 @@ class PlayerTest {
         val (one, two) = quietPlayer() to quietPlayer()
         val first = speaking(open(one), one, text)
         val second = speaking(open(two), two, sentence)
-        assertEquals(1f, one.focus!!.volume)
+        assertEquals(QUIET, one.trackVolume)
         assertTrue(second.await().audio > 1.seconds)
         assertTrue(first.isActive)
-        assertEquals(1f, one.focus!!.volume)
+        assertEquals(QUIET, one.trackVolume)
 
         requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) // the first one still has it
         withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { first.await() } }
+    }
+
+    /** The app may be busy, and the sound must end all the same. */
+    @Test fun lostFocusInterruptsWhileTheMainThreadIsBusy() = test {
+        val player = quietPlayer()
+        val speech = speaking(open(player), player, text)
+        val busy = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post { busy.await() }
+        try {
+            requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+        } finally {
+            busy.countDown()
+        }
+    }
+
+    @Test fun leavesNoThreadBehind() = test {
+        val tts = open(quietPlayer())
+        tts.speak(sentence)
+        tts.close()
+        opened.forEach { it.close() }
+        until { Thread.getAllStackTraces().keys.none { it.name.startsWith("kitten-oxide") } }
     }
 
     // Other trouble
@@ -182,9 +214,22 @@ class PlayerTest {
     @Test fun soundThatStopsInterrupts() = test {
         val player = quietPlayer()
         val speech = speaking(open(player), player, text)
+        until { player.track!!.playbackHeadPosition > KittenTts.SAMPLE_RATE / 2 } // it has more patience at first
         player.track!!.pause()
         val took = measureTime { assertThrows<KittenException.Interrupted> { speech.await() } }
-        assertTrue("$took", took > 900.milliseconds && took < 2.seconds)
+        assertTrue("$took", took > 2.4.seconds && took < 3.5.seconds)
+    }
+
+    /** A headset may take some seconds to begin. */
+    @Test fun waitsLongerForTheBeginning() = test {
+        val playing = playing()
+        val track = playing.player.track!!
+        track.pause()
+        playing.enqueue(1.seconds)
+        delay(4.seconds)
+        assertFalse(playing.interrupted)
+        assertTrue(track.playbackHeadPosition < 0.1 * KittenTts.SAMPLE_RATE) // it takes a little even so
+        withTimeout(4.seconds) { while (!playing.interrupted) delay(10.milliseconds) }
     }
 
     // The player alone, with silent pieces
@@ -196,14 +241,38 @@ class PlayerTest {
             playing.time
         }
         playing.player.finish()
-        // The track itself takes half a second more than it has played. The Android 8 emulator plays 8% too slowly.
-        for ((time, expected) in (times + playing.time).zip(listOf(0.0, 0.0, 0.5, 1.5, 2.5, 5.0))) {
-            assertTrue("$times", time >= expected.seconds && time < expected.seconds * 1.1 + 400.milliseconds)
+        val end = playing.time
+        assertTrue("$end", end >= 5.seconds)
+        // The third has to wait until the first has been played. The output takes some sound ahead of time, and the
+        // Android 8 emulator plays 8% too slowly.
+        for ((time, expected) in (times + end).zip(listOf(0.0, 0.0, 1.0, 2.0, 3.0, 5.0))) {
+            assertTrue("$times", time > expected.seconds - 100.milliseconds)
+            assertTrue("$times, $end", time < expected.seconds * 1.1 + 400.milliseconds)
         }
         assertFalse(playing.interrupted)
     }
 
-    /** Together they do not fill the track, which then does not begin before the end is known. */
+    /** The track would have room for all of them. */
+    @Test fun shortPiecesAreNotTakenAheadOfTime() = test {
+        assumeTrue(Build.VERSION.SDK_INT >= 31) // before, a track does not begin until it is full
+        val playing = playing()
+        repeat(3) { playing.enqueue(150.milliseconds) }
+        assertTrue("${playing.time}", playing.time > 50.milliseconds)
+        playing.enqueue(150.milliseconds)
+        assertTrue("${playing.time}", playing.time > 200.milliseconds)
+        playing.player.finish()
+        assertFalse(playing.interrupted)
+    }
+
+    @Test fun shortFirstPieceIsHeardAtOnce() = test {
+        assumeTrue(Build.VERSION.SDK_INT >= 31)
+        val playing = playing()
+        playing.enqueue(200.milliseconds)
+        withTimeout(1.seconds) { while (playing.player.track!!.playbackHeadPosition == 0) delay(5.milliseconds) }
+        playing.player.stop()
+    }
+
+    /** Together they do not fill the track, which before Android 12 does not begin until it is full. */
     @Test fun waitsForLatePieces() = test {
         val playing = playing()
         repeat(4) { playing.enqueue(50.milliseconds) }
@@ -239,7 +308,7 @@ class PlayerTest {
 
     // Helpers
 
-    private fun quietPlayer() = Player(context, managesAudioFocus = true, volume = QUIET)
+    private fun quietPlayer() = Player(context, managesAudioFocus = true, volume = QUIET).also { players += it }
 
     private suspend fun open(player: Player): KittenTts =
         KittenTts(KittenTts.open(context, pico()).also { opened += it }.engine) { player }

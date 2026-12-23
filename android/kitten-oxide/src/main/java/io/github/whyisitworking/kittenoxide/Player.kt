@@ -8,16 +8,19 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioTimestamp
 import android.media.AudioTrack
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.os.Process
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -55,30 +58,40 @@ internal class Player(
 
     private var released = false
     private var onInterruption: (() -> Unit)? = null
+    private var focus: AudioFocus? = null
     private var listening = false
     private var waitingForRoom: Continuation<Unit>? = null
     private var waitingForEnd: Continuation<Unit>? = null
 
-    /** Not private for the tests, as [track]. */
-    @Volatile var focus: AudioFocus? = null
+    /** Not private for the tests. */
+    @Volatile var track: AudioTrack? = null
         private set
 
-    @Volatile var track: AudioTrack? = null
+    /** What [AudioTrack.setVolume] was given. */
+    @Volatile var trackVolume = 1f
         private set
 
     /** Those that the track has not taken yet. It has taken the first [taken] samples of the first one. */
     private val pieces = ArrayDeque<FloatArray>()
     private var taken = 0
 
-    /** How many samples of finished pieces the track has taken, and how many samples it has played. */
-    private var written = 0L
+    /** Where the pieces end that have not been played, counted in samples from the beginning. */
+    private val ends = ArrayDeque<Long>()
+
+    /** How many samples there are so far, and how many the track has played. */
+    private var length = 0L
     private var played = 0L
 
     /** The track's own count of what it has played. It starts again from the other end after 49 hours. */
     private var position = 0
 
-    /** How many times in a row the track was full and had not moved. */
+    /** How many times in a row the track had not moved, and how many of these it was full. */
+    private var still = 0
     private var stuck = 0
+
+    /** How many times it has looked whether the last sound has been heard, and the frame that was heard last time. */
+    private var ending = 0
+    private var lastHeard: Int? = null
 
     private val unplugged = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = interrupt()
@@ -104,6 +117,8 @@ internal class Player(
 
     override suspend fun enqueue(samples: FloatArray) = onThread { call ->
         pieces += samples
+        length += samples.size
+        ends += length
         if (hasRoom()) call.resume(Unit) else waitingForRoom = call
     }
 
@@ -142,6 +157,9 @@ internal class Player(
             )
             .setBufferSizeInBytes(KittenTts.SAMPLE_RATE / 2 * Float.SIZE_BYTES) // half a second
             .build()
+        // Otherwise a track only begins when it is full. Before Android 12, a first piece of less than half a second
+        // therefore waits for the second one: silence would fill the track, but would then be heard between the two.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) track.setStartThresholdInFrames(silence.size)
         this.track = track
         adjustVolume()
         track.play()
@@ -157,41 +175,57 @@ internal class Player(
         position = track.playbackHeadPosition
         val moved = position - before // also right when the count has started again
         if (moved > 0) played += moved
-        if (waitingForEnd != null && pieces.isEmpty() && played >= written) return release()
+        while (ends.isNotEmpty() && ends.first() <= played) ends.removeFirst()
+        if (waitingForEnd != null && ends.isEmpty() && hasEnded(track)) return release()
 
         // Counts the looks and not the time: this thread may have been held up. A track that is not full may stand
         // still, because it waits for more.
+        still = if (moved == 0) still + 1 else 0
         stuck = if (full && moved == 0) stuck + 1 else 0
-        if (INTERVAL * stuck > PATIENCE) return interrupt()
+        if (INTERVAL * stuck > if (played < BEGINNING) PATIENCE_AT_FIRST else PATIENCE) return interrupt()
+        val waitsForMore = !full && INTERVAL * still > PAUSE // even with two pieces, if they are very short
+        if (hasRoom() || waitsForMore) waitingForRoom.also { waitingForRoom = null }?.resume(Unit)
         handler!!.postDelayed(::feed, INTERVAL.inWholeMilliseconds)
+    }
+
+    /** Whether the last piece has been heard, which the track has played to the end. */
+    private fun hasEnded(track: AudioTrack): Boolean {
+        val timestamp = AudioTimestamp()
+        val heard = if (track.getTimestamp(timestamp)) {
+            PlayedFrame(timestamp.framePosition.toInt(), timestamp.nanoTime)
+        } else {
+            null
+        }
+        val end = position - (played - length).toInt()
+        return hasBeenHeard(end, heard, lastHeard, System.nanoTime(), INTERVAL * ending++).also {
+            lastHeard = heard?.frame
+        }
     }
 
     /** Returns whether the track is full, or null if it is dead, for example after a change of the output. */
     private fun fill(track: AudioTrack): Boolean? {
         while (true) {
-            // Silence pushes out the end: a track only begins to play when it is full.
+            // Silence pushes out the end.
             val piece = pieces.firstOrNull() ?: if (waitingForEnd != null) silence else return false
             val count = track.write(piece, taken, piece.size - taken, AudioTrack.WRITE_NON_BLOCKING)
             if (count < 0) return null
             taken += count
             if (taken < piece.size) return true
             taken = 0
-            if (piece === silence) continue
-            written += piece.size
-            pieces.removeFirst()
-            if (hasRoom()) waitingForRoom.also { waitingForRoom = null }?.resume(Unit)
+            if (piece !== silence) pieces.removeFirst()
         }
     }
 
     /** The first piece is playing. */
-    private fun hasRoom() = pieces.size <= 2
+    private fun hasRoom() = ends.size <= 2
 
     private fun interrupt() {
         if (!released) onInterruption?.invoke()
     }
 
     private fun adjustVolume() {
-        track?.setVolume(volume * (focus?.volume ?: 1f))
+        val new = volume * (focus?.volume ?: 1f)
+        if (track?.setVolume(new) == AudioTrack.SUCCESS) trackVolume = new
     }
 
     private fun release() {
@@ -228,11 +262,41 @@ internal class Player(
 
         private val INTERVAL = 20.milliseconds
 
-        /** How long the sound may stand still. */
-        private val PATIENCE = 1.seconds
+        /** How long the sound may stand still. A headset may need a while, most of all to begin. */
+        private val PATIENCE = 2.5.seconds
+        private val PATIENCE_AT_FIRST = 5.seconds
+
+        /** Samples. The output takes some before it really begins, so that the first movement says nothing. */
+        private const val BEGINNING = KittenTts.SAMPLE_RATE / 2
+
+        /** After this long without a movement, a track that is not full waits for more. */
+        private val PAUSE = 300.milliseconds
         private val silence = FloatArray(KittenTts.SAMPLE_RATE / 20)
     }
 }
+
+/** The [frame] that was heard at a [time] of [System.nanoTime]. Frames are counted as by the track's position. */
+internal class PlayedFrame(val frame: Int, val time: Long)
+
+/**
+ * Whether the frame [end] has been heard, once the track has played it: a headset is some way behind the track.
+ *
+ * [last] is what the output says about itself. Without it, or if it is old or has gone back from [previous], for
+ * example after a change of the output, a short wait has to do. The differences are also right when the count has
+ * started again.
+ */
+internal fun hasBeenHeard(end: Int, last: PlayedFrame?, previous: Int?, now: Long, waited: Duration): Boolean {
+    if (waited >= LONGEST_DELAY) return true
+    val age = if (last == null) Duration.INFINITE else (now - last.time).nanoseconds
+    if (last == null || age.absoluteValue > 1.seconds || (previous != null && last.frame - previous < 0)) {
+        return waited >= USUAL_DELAY
+    }
+    val heard = last.frame + (age / 1.seconds * KittenTts.SAMPLE_RATE).toInt()
+    return heard - end >= 0
+}
+
+private val USUAL_DELAY = 250.milliseconds
+private val LONGEST_DELAY = 2.seconds
 
 /**
  * The audio focus of all players together. With one each, two engines that speak at once would take it from each other.
@@ -245,9 +309,12 @@ internal class AudioFocus private constructor(private val audio: AudioManager) {
     @Volatile var volume = 1f
         private set
 
+    /** Not the app's main thread, which may be busy when the sound has to stop. */
+    private val thread = HandlerThread("kitten-oxide-focus").apply { start() }
+
     private val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(Player.SPEECH)
-        .setOnAudioFocusChangeListener(::changed, Handler(Looper.getMainLooper()))
+        .setOnAudioFocusChangeListener(::changed, Handler(thread.looper))
         .build()
 
     private fun changed(change: Int) = synchronized(lock) {
@@ -267,18 +334,25 @@ internal class AudioFocus private constructor(private val audio: AudioManager) {
 
     private fun abandon() {
         audio.abandonAudioFocusRequest(request)
+        thread.quitSafely()
         if (current === this) current = null
     }
 
     companion object {
         private const val DUCKED = 0.2f
         private val lock = Any()
-        private var current: AudioFocus? = null
+
+        /** While a player has it. Not private for the tests. */
+        @Volatile var current: AudioFocus? = null
+            private set
 
         /** Null if the system refuses, for example during a call. */
         fun acquire(context: Context, player: Player): AudioFocus? = synchronized(lock) {
             val focus = current ?: AudioFocus(context.getSystemService(AudioManager::class.java)).also {
-                if (it.audio.requestAudioFocus(it.request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return null
+                if (it.audio.requestAudioFocus(it.request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    it.thread.quit()
+                    return null
+                }
             }
             current = focus
             focus.players += player
