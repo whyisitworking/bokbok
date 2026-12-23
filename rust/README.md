@@ -38,7 +38,7 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 ### With the GPU
 
 Add `--features vulkan` to build in the Vulkan backend, 0.24 MB more and the one direct dependency (`ash`), and turn it on with
-`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the vocoder's convolutions to
+`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the decoder and the vocoder's convolutions to
 the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. With the precision `Fastest`, ALBERT, the text
 model, goes there too, for texts from 100 tokens; shorter ones are sooner done on the CPU. The library loads Vulkan at
 run time, so an app with it also starts on phones without.

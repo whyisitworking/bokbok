@@ -26,7 +26,7 @@
 //! | [`KittenTts`] | text to speech, with everything below |
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
-//! | `accel` | runs the heavy part of the vocoder on a GPU |
+//! | `accel` | runs the decoder and the heavy part of the vocoder on a GPU |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
 //! | [`Synthesizer`] | runs a model: threads, precision, batches |
 //! | `tensor`, `pool`, `simd`, `math` | what the kernels are made of |

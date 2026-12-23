@@ -20,11 +20,13 @@ mod spectral;
 mod text_encoder;
 
 pub(crate) use bert::Bert;
+#[cfg(any(feature = "vulkan", test))]
+pub(crate) use decoder::DecoderInputs;
 pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
 #[cfg(feature = "vulkan")]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
 #[cfg(feature = "vulkan")]
-pub(crate) use layers::ConvLayer;
+pub(crate) use layers::{AdaIn, ConvLayer, ResidualBlock};
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
 #[cfg(any(feature = "vulkan", test))]
@@ -126,7 +128,7 @@ impl VocoderConfig {
         let &[front, magnitude, division, 3, 7, 11] = &record[..] else {
             return Err(Error::new("unsupported vocoder"));
         };
-        let front_channels = usize::try_from(front).ok().filter(|&channels| channels > 0);
+        let front_channels = usize::try_from(front).ok().filter(|&channels| channels > 0 && channels % 4 == 0);
         Ok(Self {
             front_channels: front_channels.ok_or_else(|| Error::new("unsupported vocoder"))?,
             magnitude: match magnitude {
@@ -195,7 +197,6 @@ pub struct Model {
     bert: Bert,
     bert_projection: ConvLayer,
     prosody: ProsodyPredictor,
-    decoder: Decoder,
     generator: Generator,
 }
 
@@ -238,8 +239,7 @@ impl Model {
             bert: Bert::load(&loader.scope("bert"), &config)?,
             bert_projection: loader.conv("bert_enc", [config.hidden, config.bert_hidden, 1])?,
             prosody: ProsodyPredictor::load(&loader, &config)?,
-            decoder: Decoder::load(&loader.scope("dec"), &config)?,
-            generator: Generator::load(&loader.scope("gen"), &config)?,
+            generator: Generator::load(&loader.scope("gen"), Decoder::load(&loader.scope("dec"), &config)?, &config)?,
         })
     }
 
@@ -339,10 +339,10 @@ impl Model {
         let text = Tensor::from_rows(&rt.scratch, self.config.hidden, frames, |c, row| {
             row.copy_from_slice(&prosody.text[c * frames..][..frames]);
         });
-        let features = self.decoder.run(rt, text, &prosody.pitch, &prosody.energy, timbre);
-        rt.stage_done("decoder");
-        rt.observe("dec_decode", &features);
-        self.generator.start(rt, backend, features, &prosody.pitch, timbre, noise)
+        let decoder = self.generator.core.decoder.prepare(rt, &text, &prosody.pitch, &prosody.energy);
+        drop(text);
+        rt.stage_done("decoder_inputs");
+        self.generator.start(rt, backend, decoder, &prosody.pitch, timbre, noise)
     }
 
     /// Finishes what [`Model::start_render`] started with the same `backend`.

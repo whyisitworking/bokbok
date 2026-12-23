@@ -673,6 +673,7 @@ mod tests {
 
     #[test]
     fn bad_sizes_are_errors() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         for placement in [Placement::Device, Placement::Upload, Placement::Readback] {
             assert!(gpu.buffer(0, placement, false).is_err());
@@ -690,6 +691,7 @@ mod tests {
 
     #[test]
     fn only_the_gpu_sees_device_buffers() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let mut buffer = gpu.buffer(1024, Placement::Device, false).unwrap();
         assert!(buffer.singles().is_empty() && buffer.singles_mut().is_empty() && buffer.halves_mut().is_empty());
@@ -699,6 +701,7 @@ mod tests {
 
     #[test]
     fn wrong_bindings_are_errors_and_right_ones_work_afterwards() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let submit = |steps: &[Dispatch]| gpu.submit(steps, PATIENCE);
@@ -724,6 +727,7 @@ mod tests {
 
     #[test]
     fn a_hang_ends_the_wait_and_nothing_in_use_is_freed() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let mut buffer = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
@@ -751,6 +755,7 @@ mod tests {
 
     #[test]
     fn work_that_was_done_in_time_counts_however_late_one_asks() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         gpu.submit(&[], Duration::ZERO).unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -759,6 +764,7 @@ mod tests {
 
     #[test]
     fn everything_is_freed() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let buffer = gpu.buffer(4096, Placement::Upload, true).unwrap();
@@ -772,6 +778,7 @@ mod tests {
 
     #[test]
     fn waiting_for_nothing_returns_at_once() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         gpu.wait().unwrap();
         gpu.submit(&[], PATIENCE).unwrap();

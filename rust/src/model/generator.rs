@@ -1,5 +1,6 @@
 //! `Generator`: an iSTFTNet vocoder. Two rounds of upsampling, each steered by the excitation signal's spectrum,
 //! then an inverse Fourier transform for the last factor of five.
+use super::decoder::{Decoder, DecoderInputs};
 use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
 use super::spectral::{Fourier, BINS, HOP};
@@ -23,17 +24,17 @@ pub(super) struct Generator {
     pub core: VocoderCore,
 }
 
-/// The convolutions between the two Fourier transforms: nearly all of the vocoder's work, and the part that an
-/// [accelerator](crate::accel) can take over.
+/// The decoder, and the vocoder's convolutions between the two Fourier transforms: nearly all of the work, and the part
+/// that an [accelerator](crate::accel) can take over.
 pub(crate) struct VocoderCore {
+    pub decoder: Decoder,
     pub stages: [Stage; 2],
     pub spectrum: ConvLayer,
 }
 
 /// What goes into a [`VocoderCore`] besides the style.
 pub(crate) struct CoreInputs {
-    /// The decoder's output.
-    pub features: Tensor,
+    pub decoder: DecoderInputs,
     /// The spectrum of the excitation signal.
     pub excitation: Tensor,
     /// The same as [`polyphase`] groups, at the rate of the first stage.
@@ -84,12 +85,14 @@ const NAMES: [StageNames; 2] = [
 ];
 
 impl Generator {
-    pub fn load(loader: &Loader, config: &Config) -> Result<Self> {
+    /// `decoder` stands beside the generator in the file.
+    pub fn load(loader: &Loader, decoder: Decoder, config: &Config) -> Result<Self> {
         let [first, second] = NAMES;
         Ok(Self {
             source: Source::load(&loader.scope("src"))?,
             fourier: Fourier::new(config.vocoder.magnitude),
             core: VocoderCore {
+                decoder,
                 stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
                 spectrum: loader.conv("post", [2 * BINS, config.decoder_channels / 4, 7])?,
             },
@@ -102,14 +105,14 @@ impl Generator {
         &self,
         rt: &mut Runtime,
         backend: &mut Option<Box<dyn Backend>>,
-        features: Tensor,
+        decoder: DecoderInputs,
         pitch: &[f32],
         style: &[f32],
         noise: Noise,
     ) -> Result<Rendering> {
         let signal = self.source.run(rt, pitch, noise)?;
         let excitation = self.fourier.analyze(rt, &signal);
-        let inputs = CoreInputs::new(rt, features, excitation);
+        let inputs = CoreInputs::new(rt, decoder, excitation);
         rt.stage_done("source_stft");
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
         rt.observe("har", &inputs.excitation);
@@ -145,18 +148,21 @@ impl Generator {
 }
 
 impl CoreInputs {
-    /// `excitation` has 120 steps for every two of `features`, and one more.
-    pub fn new(rt: &Runtime, features: Tensor, excitation: Tensor) -> Self {
+    /// `excitation` has 120 steps for every one of `decoder`, and one more.
+    pub fn new(rt: &Runtime, decoder: DecoderInputs, excitation: Tensor) -> Self {
         // Half the time axis is all the first stage needs of it.
         let coarse = polyphase(rt, &excitation, STAGES[1].0);
-        Self { features, excitation, coarse }
+        Self { decoder, excitation, coarse }
     }
 }
 
 impl VocoderCore {
     /// The encoded magnitudes and the phases of the waveform's spectrum.
     pub fn run(&self, rt: &mut Runtime, inputs: CoreInputs, style: &[f32]) -> Tensor {
-        let CoreInputs { features, excitation, coarse } = inputs;
+        let CoreInputs { decoder, excitation, coarse } = inputs;
+        let features = self.decoder.run(rt, decoder, style);
+        rt.stage_done("decoder");
+        rt.observe("dec_decode", &features);
         let x = self.stages[0].run(rt, features, coarse, style, false);
         let mut x = self.stages[1].run(rt, x, excitation, style, true);
 

@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// x = leaky_relu(gain y + offset), rounded to half precision. If DOUBLE is defined, a transposed convolution with
+// three taps and stride 2, for every channel by itself, then doubles the time axis.
+layout(local_size_x = WIDTH) in;
+layout(std430, binding = 0) readonly buffer Y { vec4 y[]; };
+layout(std430, binding = 1) readonly buffer A { vec4 affine[]; };
+layout(std430, binding = 2) writeonly buffer X { f16vec4 x[]; };
+#ifdef DOUBLE
+layout(std430, binding = 3) readonly buffer W { vec4 weights[]; };  // three taps and the bias
+#endif
+vec4 activated(int c, int t) {
+  vec4 v = y[c * p.input_stride + HALO + t] * affine[2 * c] + affine[2 * c + 1];
+  return v * mix(vec4(1), vec4(p.slope), lessThan(v, vec4(0)));
+}
+void main() {
+  int c = int(gl_WorkGroupID.y), at = int(gl_GlobalInvocationID.x), t = at - HALO;
+  if (at >= p.stride) return;
+  vec4 v = vec4(0);
+  if (t >= 0 && t < p.len) {
+#ifdef DOUBLE
+    int from = t / 2, w = 4 * c;
+    v = activated(c, from);
+    if (t % 2 == 0) {
+      v = weights[w + 1] * v;
+    } else {
+      // The last output looks at the zero after the input.
+      vec4 next = 2 * from + 2 < p.len ? activated(c, from + 1) : vec4(0);
+      v = weights[w] * next + weights[w + 2] * v;
+    }
+    v += weights[w + 3];
+#else
+    v = activated(c, t);
+#endif
+  }
+  x[c * p.stride + at] = f16vec4(v);
+}

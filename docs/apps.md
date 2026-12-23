@@ -71,7 +71,8 @@ kt_tts_set_accelerator(tts, KT_ACCELERATOR_GPU); /* returns the one in use from 
 ```
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
-- **Do it early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
+- **Do it early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro
+  took 1 s on a warm phone.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** It was about [twice as fast](results.md#gpu) on a Snapdragon 8 Elite, the only phone tested.
   Battery use has not been measured. iPhones and Macs stay on the CPU.

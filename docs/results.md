@@ -79,6 +79,22 @@ in the table above. 2026-12-23, two rounds:
 
 [Raw data](../engine/baselines/kokoro_phone_2026-12-23.txt)
 
+Since 2026-12-24 the decoder runs on the GPU too. Before and after on the same phone, in `fast` mode with two threads. The long
+text is two pieces, 31 s of speech, and not the 12 of the table above, so compare only within this one:
+
+| Kokoro, `fast` on the GPU | Before | After |
+|---|---|---|
+| Long text, fast cores at 4.32 GHz | 11.9× | **17.7×** |
+| Long text, at 1.69 GHz | 8.6× | **13.7×** |
+| "Hello there.", at 1.96 GHz | 0.20 s | 0.14 s |
+| Opening the model, at 1.69 GHz | 0.8 s | 1.0 s |
+| Memory at the peak | 470 MB | 531 MB |
+
+With mini, "Hello there." went from 0.17 to 0.12 s. Nano changed little. The sound is the same as before to 47 dB or better.
+The accuracy tiers were checked again on a Mac only.
+
+[Raw data](../engine/baselines/kokoro_phone_gpu_decoder_2026-12-24.txt)
+
 On a Mac with an M5, for two pieces of text, 7 s of speech from mini and 11 s from Kokoro. 2026-12-23:
 
 | On the M5 | mini | Kokoro |

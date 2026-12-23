@@ -295,6 +295,9 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
   taps in fp16 and over the channels in fp32, and computes four time steps per invocation, 64 apart, so that
   neighbouring invocations read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or
   three output groups at once were no better or worse.
+- **The decoder** joined the vocoder on the GPU on 2026-12-24; the figures here are from before that. On an M5 through
+  MoltenVK it takes 39 ms there instead of 375 for 31 s of Kokoro's speech, and its weights take 62 MB more GPU memory
+  for mini and Kokoro.
 - **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was slower.
 - **Not measured:** battery use, use inside an app, and any other phone or GPU. OpenCL ran the same
   convolution at the same speed as Vulkan.

@@ -42,8 +42,8 @@ It runs four models, all with the same functions:
 | KittenTTS 2 mini | 11 | 355 MB | KittenML's largest of the three |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | 28 | 364 MB | The widest choice of voices |
 
-mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 7 times
-faster than real time, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). [Convert them yourself](docs/apps.md#convert-the-models-yourself); only nano and pico are ready to download.
+mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 13 times
+faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). [Convert them yourself](docs/apps.md#convert-the-models-yourself); only nano and pico are ready to download.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 

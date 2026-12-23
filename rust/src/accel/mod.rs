@@ -146,21 +146,24 @@ fn self_test(backend: &mut dyn Backend, core: &VocoderCore) -> Result<()> {
 /// Noise with the shape and roughly the size of the real thing.
 #[cfg(any(feature = "vulkan", test))]
 fn made_up_inputs(rt: &Runtime, core: &VocoderCore, frames: usize, seed: u32) -> CoreInputs {
-    use crate::model::BINS;
+    use crate::model::{DecoderInputs, BINS};
     let mut state = seed;
     let mut random = move || {
         // The constants of Numerical Recipes. The upper bits are random enough.
         state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (state >> 8) as f32 / (1 << 23) as f32 - 1.0
     };
-    let channels = core.stages[0].upsample.phases[0].singles().in_channels;
-    let features =
-        Tensor::from_rows(&rt.scratch, channels, 2 * frames, |_, row| row.iter_mut().for_each(|x| *x = random()));
+    let [front, next] = [&core.decoder.encode, &core.decoder.decode[0]].map(|block| block.conv1.singles().in_channels);
+    let mut noise = |channels| {
+        Tensor::from_rows(&rt.scratch, channels, frames, |_, row| row.iter_mut().for_each(|x| *x = random()))
+    };
+    let front = noise(front);
+    let skip = noise(next - core.decoder.encode.conv2.singles().out_channels);
     let excitation = Tensor::from_rows(&rt.scratch, 2 * BINS, 120 * frames + 1, |c, row| {
         // Magnitudes, then phases.
         row.iter_mut().for_each(|x| *x = if c < BINS { random().abs() } else { 3.0 * random() });
     });
-    CoreInputs::new(rt, features, excitation)
+    CoreInputs::new(rt, DecoderInputs { front, skip }, excitation)
 }
 
 /// In dB. Not a number if either is not finite.
