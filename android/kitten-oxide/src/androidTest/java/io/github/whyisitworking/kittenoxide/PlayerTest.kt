@@ -19,6 +19,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -103,6 +104,50 @@ class PlayerTest {
         for ((word, delay) in words zip late) {
             assertTrue("$late", delay > (-150).milliseconds && delay < word.start * 0.1 + 150.milliseconds)
         }
+    }
+
+    /** Too long for one piece: each part is a word of its own, from the same place in the text. */
+    @Test fun wordInTwoPieces() = test {
+        val tts = open(quietPlayer())
+        val long = "kitten".repeat(120)
+        val spoken = "Look: $long end."
+        val pieces = tts.stream(spoken, speed = 4f).toList()
+        val parts = pieces.map { piece -> piece.words.filter { long in spoken.substring(it.source) } }
+            .filter { it.isNotEmpty() }
+        Log.i("KittenTest", "one word in ${parts.size} of ${pieces.size} pieces: $parts".replace(long, "…"))
+        assertTrue("${parts.size}", parts.size >= 2)
+        assertTrue(parts.flatten().zipWithNext().all { (one, next) -> one.end <= next.start && one.start < next.start })
+
+        val heard = mutableListOf<IntRange>()
+        tts.speak(spoken, speed = 4f) { heard += it.source }
+        assertEquals(pieces.flatMap { it.words }.map { it.source }, heard)
+    }
+
+    /** The main thread is busy with a word for longer than what is there of the speech lasts. */
+    @Test fun soundGoesOnWhileAWordHoldsTheMainThread() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val pieces = tts.stream(text, speed = 4f).toList()
+        assertTrue("${pieces.size}", pieces.size >= 4)
+        val length = pieces.sumOf { it.samples.size }
+        val busy = CountDownLatch(1)
+        val speech = async(Dispatchers.Main) { tts.speak(text, speed = 4f) { busy.await() } }
+        try {
+            withTimeout(60.seconds) {
+                while (player.track == null) delay(10.milliseconds)
+                var last = 0
+                // To the end, after which the player gives everything back.
+                while (true) {
+                    last = player.track?.playbackHeadPosition ?: break
+                    delay(5.milliseconds)
+                }
+                assertTrue("$last of $length", last >= length * 0.95)
+            }
+            assertNull(AudioFocus.current)
+        } finally {
+            busy.countDown()
+        }
+        speech.await()
     }
 
     /** From a call that comes on the main thread, as in an app: no word after it. */

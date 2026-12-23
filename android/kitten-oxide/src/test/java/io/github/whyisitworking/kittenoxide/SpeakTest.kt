@@ -2,6 +2,7 @@ package io.github.whyisitworking.kittenoxide
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -10,10 +11,12 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -344,25 +348,80 @@ class SpeakTest {
         }
     }
 
-    /** Without a thread of the caller, it would be the one that plays. */
+    /** Without a thread of the caller, it would be the one that plays. The second is like that of coroutine tests. */
     @Test fun unconfinedCallerDoesNotGetTheOutputsThread() = test {
-        val threads = CopyOnWriteArrayList<String>()
-        withContext(Dispatchers.Unconfined) {
-            tts.speak(TEXT) { threads += Thread.currentThread().name.substringBefore(' ') }
+        val goesOnWhereItIs = object : CoroutineDispatcher() {
+            override fun isDispatchNeeded(context: CoroutineContext) = false
+            override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
         }
-        assertEquals(ALL_WORDS.size, threads.size)
-        assertFalse("$threads", "output" in threads)
+        for (dispatcher in listOf(Dispatchers.Unconfined, goesOnWhereItIs)) {
+            val threads = CopyOnWriteArrayList<String>()
+            prepare(FakeOutput(heard = 0)).also { output ->
+                launch { while (!output.stopped) { output.heard += 100; delay(1.milliseconds) } }
+            }
+            withContext(dispatcher) {
+                tts.speak(TEXT) { threads += Thread.currentThread().name.substringBefore(' ') }
+            }
+            assertEquals(ALL_WORDS.size, threads.size)
+            assertFalse("$threads", "output" in threads)
+        }
     }
 
+    /** Also if the caller has one thread only, such as the main one. */
     @Test fun slowWordDoesNotHoldUpTheSound() = test {
         val output = prepare(FakeOutput())
+        val executor = Executors.newSingleThreadExecutor()
         val busy = CountDownLatch(1)
-        val speech = async { tts.speak(TEXT) { busy.await() } }
-        output.finishing.await()
-        assertEquals(PIECES * FakeModel.PIECE, output.samples)
-        assertFalse(speech.isCompleted)
-        busy.countDown()
-        speech.await()
+        try {
+            val words = CopyOnWriteArrayList<String>()
+            val speech = async(executor.asCoroutineDispatcher()) {
+                tts.speak(TEXT) {
+                    words += it.text
+                    busy.await()
+                }
+            }
+            val isPlayed = withTimeoutOrNull(2.seconds) { output.finishing.await() } != null
+            assertEquals(PIECES * FakeModel.PIECE, output.samples)
+            assertTrue(isPlayed)
+            assertEquals(ALL_WORDS.take(1), words)
+            assertFalse(speech.isCompleted)
+            busy.countDown()
+            speech.await()
+            assertEquals(ALL_WORDS, words)
+        } finally {
+            busy.countDown()
+            executor.shutdown()
+        }
+    }
+
+    /** What ends a speech silences it even then, and nothing comes after the word that is running. */
+    @Test fun endWhileAWordHoldsTheCallersThread() {
+        val endings =
+            listOf<Setup.(Deferred<SpeechResult>) -> Unit>({ tts.stop() }, { it.cancel() }, { tts.close() })
+        for (end in endings) test {
+            val output = prepare(FakeOutput(holdsFinish = true))
+            val executor = Executors.newSingleThreadExecutor()
+            val busy = CountDownLatch(1)
+            try {
+                val words = AtomicInteger()
+                val speech = async(executor.asCoroutineDispatcher()) {
+                    tts.speak(TEXT) {
+                        words.incrementAndGet()
+                        busy.await()
+                    }
+                }
+                output.finishing.await()
+                while (words.get() == 0) delay(1.milliseconds)
+                end(speech)
+                assertTrue(output.stopped)
+                busy.countDown()
+                speech.join()
+                assertEquals(1, words.get())
+            } finally {
+                busy.countDown()
+                executor.shutdown()
+            }
+        }
     }
 
     @Test fun streamHasTheWords() = test {

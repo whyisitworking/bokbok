@@ -11,8 +11,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -85,13 +83,13 @@ public class KittenTts internal constructor(
      * @param speed 0.5 to 4. 1 is normal.
      * @param onWord Is called when a word begins to be heard, by the clock of the sound output: for each word once, in
      * order, and for all of them before this returns. None comes after the speech has ended in another way, such as
-     * [stop]; only a call that is already running on another thread then still finishes. A word too long for one piece
-     * comes once for each of its parts.
+     * [stop]; only a call that is just beginning or running on another thread then still finishes, and this waits for
+     * it. A word too long for one piece comes once for each of its parts.
      *
      * It runs where the calling coroutine does: with `viewModelScope` or `lifecycleScope` on the main thread, so it can
-     * change what is on the screen. For a caller on `Dispatchers.Unconfined`, that is a background thread. The sound
-     * does not wait for it, but the next words do, and so does the end of this call. What it throws ends the speech,
-     * and [speak] throws it.
+     * change what is on the screen. For a caller without a thread of its own, as on `Dispatchers.Unconfined`, that is a
+     * background thread. The sound does not wait for it, but the next words do, and so does the end of this call. What
+     * it throws ends the speech, and [speak] throws it.
      * @return How long it was and how fast it was computed.
      */
     public suspend fun speak(
@@ -110,37 +108,39 @@ public class KittenTts internal constructor(
         }
         val request = engine.begin(text, voice, speed, speech::end)
         val words = onWord?.let { Words(speech, it) { engine.end(request) } }
-        // Not on a thread of the output, which has to keep the sound going.
-        val isUnconfined = coroutineContext[ContinuationInterceptor] === Dispatchers.Unconfined
-        val reporting = words?.let {
-            launch(if (isUnconfined) Dispatchers.Default else EmptyCoroutineContext) { it.report() }
-        }
+        val reporting = words?.let { launch { it.report() } }
         var samples = 0L
         var computing = Duration.ZERO
         var firstAudio: Duration? = null
         var accelerator: Accelerator? = null
         try {
-            while (true) {
-                val piece = engine.next(request) ?: break
-                if (firstAudio == null) {
-                    speech.start { engine.end(request) }
-                    firstAudio = called.elapsedNow()
+            // Not on the caller's thread, which `onWord` or something else may keep busy: the sound has to go on.
+            withContext(Dispatchers.Default) {
+                try {
+                    while (true) {
+                        val piece = engine.next(request) ?: break
+                        if (firstAudio == null) {
+                            speech.start { engine.end(request) }
+                            firstAudio = called.elapsedNow()
+                        }
+                        samples += piece.speech.samples.size
+                        computing += piece.computing
+                        accelerator =
+                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
+                        words?.add(piece.speech.words) // first, since the output may be full for long
+                        speech.output.enqueue(piece.speech.samples)
+                    }
+                } catch (e: Throwable) {
+                    speech.end(Result.failure(e))
                 }
-                samples += piece.speech.samples.size
-                computing += piece.computing
-                accelerator = piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
-                words?.add(piece.speech.words) // first, since the output may be full for long
-                speech.output.enqueue(piece.speech.samples)
+                // Waits for the sound, or only until the output is free again if something has ended the speech.
+                withContext(NonCancellable) { speech.finish() }
             }
-        } catch (e: Throwable) {
+        } catch (e: CancellationException) { // on the way there or back
             speech.end(Result.failure(e))
         }
-        // Waits for the sound, or only until the output is free again if something has ended the speech.
-        withContext(NonCancellable) {
-            speech.finish()
-            words?.close()
-            reporting?.join()
-        }
+        words?.close()
+        withContext(NonCancellable) { reporting?.join() }
         engine.end(request)
         val ending = speech.end(Result.success(Unit)) // without effect if something has ended it before
         cancelling.cancel()
@@ -153,7 +153,8 @@ public class KittenTts internal constructor(
     }
 
     /**
-     * Ends the current speech and silences it at once: [speak] returns, and an open [stream] ends without an error.
+     * Ends the current speech and silences it at once: [speak] returns, and an open [stream] ends without an error. A
+     * call of `onWord` that is just beginning or running on another thread can still finish.
      */
     public fun stop() {
         engine.endCurrent()
@@ -304,7 +305,9 @@ private class Words(
     /** Returns after the last word, or after the first that came too late for the speech. */
     suspend fun report() {
         for (word in coming) {
-            speech.output.waitUntilHeard(word.firstSample)
+            // Comes back from a thread of its own: a dispatcher that has none would go on where the output resumes
+            // this, and that thread has to keep the sound going.
+            withContext(Dispatchers.Default) { speech.output.waitUntilHeard(word.firstSample) }
             if (speech.hasEnded) return
             try {
                 onWord(word)

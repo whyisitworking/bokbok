@@ -387,8 +387,9 @@ internal class HeardSound {
         }
         val frame = played - (head - last.frame)
         val heard = minOf(frame + samples(age), if (frame <= dry) dry else played)
+            .coerceAtLeast(played - LONGEST_LAG) // the timestamp may stand still for ever
         if (frame > dry) lag = maxOf(lag, played - heard)
-        return maxOf(heard, played - LONGEST_LAG) // the timestamp may stand still for ever
+        return heard
     }
 
     /**

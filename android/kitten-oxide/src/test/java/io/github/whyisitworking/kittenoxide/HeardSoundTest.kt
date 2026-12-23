@@ -70,6 +70,13 @@ class HeardSoundTest {
         assertEquals(12_000, heard(2.5.seconds, played = 60_000, frame = 0))
     }
 
+    /** The way that such a timestamp seems to be behind must not count when there is none any more. */
+    @Test fun timestampThatStandsStillAndGoes() {
+        assertEquals(2_400, heard(1.seconds, played = 24_000, frame = 2_400))
+        assertEquals(192_000, heard(10.seconds, played = 240_000, frame = 2_400))
+        assertEquals(194_400, heard(10.1.seconds, played = 242_400, frame = null))
+    }
+
     /** After 49 hours, the count goes from the largest number to the smallest. */
     @Test fun countStartsAgain() {
         val played = 4_294_967_296L + 1_000
