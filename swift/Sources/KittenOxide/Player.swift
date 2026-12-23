@@ -9,7 +9,8 @@ protocol AudioOutput: Sendable {
     /// Returns once all has been heard and the audio session is free again, or at once after `stop`.
     func finish() async
     /// How many samples of the speech have been heard, without the silence between pieces that came late. It may go
-    /// back a little when the output has changed. Nil while the sound has not begun or has stopped.
+    /// back a little when the output has changed. Nil while the sound has not begun or has stopped, and at once after
+    /// `stop`. One call at a time.
     func heard() async -> Int?
     /// Silent at once. Releases every waiting call. Has to be called at the end too.
     func stop()
@@ -22,7 +23,7 @@ protocol AudioOutput: Sendable {
 final class Player: AudioOutput, @unchecked Sendable {
     private let managesAudioSession: Bool
     private let volume: Float
-    private let queue = DispatchQueue(label: "KittenOxide.Player", qos: .userInitiated)
+    let queue = DispatchQueue(label: "KittenOxide.Player", qos: .userInitiated) // the tests keep it busy
 
     // MARK: Under the lock
 
@@ -32,6 +33,7 @@ final class Player: AudioOutput, @unchecked Sendable {
         var unheard = 0
         var waitingForRoom: CheckedContinuation<Void, Never>?
         var waitingForEnd: CheckedContinuation<Void, Never>?
+        var waitingForClock: CheckedContinuation<Int?, Never>?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -127,18 +129,29 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     func heard() async -> Int? {
         await withCheckedContinuation { continuation in
-            queue.async { continuation.resume(returning: self.position()) }
+            let waits = state.withLock { state in
+                if state.stopped { return false }
+                precondition(state.waitingForClock == nil, "two calls at once for the clock")
+                state.waitingForClock = continuation
+                return true
+            }
+            guard waits else { return continuation.resume(returning: nil) }
+            queue.async {
+                let position = self.position()
+                self.state.withLock { $0.waitingForClock.take() }?.resume(returning: position)
+            }
         }
     }
 
     func stop() {
-        let waiting = state.withLock { state in
+        let (waiting, asking) = state.withLock { state in
             defer { (state.waitingForRoom, state.waitingForEnd) = (nil, nil) }
             state.stopped = true
-            return [state.waitingForRoom, state.waitingForEnd]
+            return ([state.waitingForRoom, state.waitingForEnd], state.waitingForClock.take())
         }
         queue.async { self.tearDown() }
         waiting.forEach { $0?.resume() }
+        asking?.resume(returning: nil)
     }
 
     // MARK: Playing, on the queue
@@ -175,7 +188,8 @@ final class Player: AudioOutput, @unchecked Sendable {
             guard let self else { return }
             queue.async { self.ended(round: round, at: now) }
         }
-        // Right after the one before, or now if that is over. Read after the call, so that it is not too early.
+        // Right after the one before, or about now if that is over: the node says no more than “in the very near
+        // future”. On a Mac it was this time, read after the call. If it is one buffer later, so is the sound.
         pieces[index].starts = max(scheduled, rendered.map { Int($0.sampleTime) } ?? 0)
         scheduled = pieces[index].starts + count
     }

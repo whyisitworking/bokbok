@@ -82,17 +82,28 @@ public final class KittenTTS: Sendable {
     /// returns at once and the session is released a moment later: an app that then plays or records with a session of
     /// its own should turn off `managesAudioSession`.
     ///
+    /// To highlight each word as it is heard, on the main actor:
+    ///
+    /// ```swift
+    /// isSpeaking = true
+    /// defer { (isSpeaking, highlighted) = (false, nil) }
+    /// try await tts.speak(text) { word in
+    ///     // The last one can get here after `speak` has returned.
+    ///     Task { @MainActor in if isSpeaking { highlighted = word.source } }
+    /// }
+    /// ```
+    ///
     /// - Parameters:
     ///   - text: What to say. If there is nothing to say, this returns without an error.
     ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
     ///   - speed: 0.5 to 4. 1 is normal.
     ///   - onWord: Is called when a word begins to be heard, for example to highlight it. The words come in order, each
-    ///     once; one that is too long for one piece comes with each of its parts. It is called on a background thread,
-    ///     one call at a time. A slow one does not hold up the sound, only the words after it.
+    ///     once; one that is too long for one piece comes with each of its parts. It is called one at a time, on a
+    ///     background thread that all Swift tasks share, so do not block in it. That would not hold up the sound, but
+    ///     the words after it, and the return of `speak`, which waits for a call that is under way.
     ///
-    ///     This follows the clock of the sound output, with the delay that the system knows of, such as that of
-    ///     Bluetooth. After ``stop()``, or when anything else ends the speech, no more words come, and none at all once
-    ///     `speak` has returned: it waits for a call that is under way.
+    ///     This follows the clock of the sound output, with the delay that the system reports for it. After ``stop()``,
+    ///     or when anything else ends the speech, no more words come, and none at all once `speak` has returned.
     /// - Returns: How long it was and how fast it was computed.
     /// - Throws: ``KittenError`` for a voice or speed that does not exist, which does not end the current speech;
     ///   ``KittenError/interrupted`` when the system stops the sound; ``KittenError/replaced`` when a newer text takes
@@ -213,18 +224,23 @@ private final class Speech: Sendable {
         coming.finish()
     }
 
-    /// Calls `onWord` for each word when the output reaches it. Returns after the last one, or when its task is
-    /// cancelled.
+    /// Calls `onWord` for each word when the output reaches it. Returns after the last one, when the speech has ended,
+    /// or when its task is cancelled.
     func tell(_ onWord: (@Sendable (SpokenWord) -> Void)?) async {
         guard let onWord else { return }
+        var last: Int?
         for await word in words {
-            while !allHeard.withLock({ $0 }) {
-                // Without a clock, the sound has not begun, or is about to go on.
-                let left = await output.heard().map { word.start - .samples($0) } ?? .zero
+            // After the end, the output may be busy with stopping, so it is not asked any more.
+            while !hasEnded, !allHeard.withLock({ $0 }) {
+                let heard = await output.heard()
+                let left = heard.map { word.start - .samples($0) } ?? .zero
                 if left < .zero { break }
                 // Usually only once per word. The sound can stop meanwhile, so this looks again, and does not wait for
-                // too long in case the speech ends first.
-                let pause = min(max(left + .milliseconds(3), .milliseconds(34)), .milliseconds(250))
+                // too long in case the speech ends first. Without a clock, or if it stands still, the sound has not
+                // begun or waits for something: nobody knows for how long, so this looks about 30 times a second.
+                let stands = heard == nil || heard == last
+                let pause = min(max(left + .milliseconds(3), .milliseconds(stands ? 34 : 0)), .milliseconds(250))
+                last = heard
                 do { try await Task.sleep(for: pause, tolerance: .milliseconds(3)) } catch { return }
             }
             if hasEnded || Task.isCancelled { return }

@@ -13,7 +13,8 @@ public struct SpeechPiece: Sendable, Equatable {
 public struct SpokenWord: Sendable, Equatable {
     /// The word as it is spoken, with its punctuation: “$5” is spoken as “five” and “dollars”.
     public let text: String
-    /// What it stands for in the text that you gave, so `text[word.source]` is the word as it was written.
+    /// What it stands for in the text that you gave, so `text[word.source]` is the word as it was written. Signs
+    /// without a sound after it can be part of that, such as the dash and the emoji in “café — 🙂”.
     ///
     /// Words that were written as one have the same place, like the two of “$5”. So do all words of a longer stretch
     /// that is spelled out, like “3 + 4 = 7”.

@@ -5,7 +5,8 @@ import Foundation
 ///
 /// Start with ``nano``. ``mini`` and ``kokoro`` need about eight times the computing of nano,
 /// and more memory. How fast they are on an iPhone has not been measured: try them on the oldest one that you support.
-/// On a Mac with an M5 and one thread, mini was 8 times faster than real time, and Kokoro 13 times.
+/// On a Mac with an M5 and one thread, mini was 8 times faster than real time, and Kokoro 13 times. There, a piece of
+/// 19 seconds took 228 MB of working memory with Kokoro, besides the model file.
 ///
 /// Minor versions may add models, so a `switch` needs an `@unknown default`.
 #if hasAttribute(nonexhaustive)

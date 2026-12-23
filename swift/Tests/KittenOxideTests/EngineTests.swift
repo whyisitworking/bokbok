@@ -241,9 +241,19 @@ extension AllTests { @Suite struct EngineTests {
         let tts = try await KittenTTS(KittenModelFiles(url: models().appendingPathComponent(model.rawValue)))
         #expect(tts.voices.count == voices)
         #expect(tts.voices.first == first)
-        let samples = try await pieces(tts.stream("Hello there.")).joined()
-        #expect(samples.count > KittenTTS.sampleRate / 2)
+        let text = "🙂 It cost $5, and the cafe\u{301} was full."
+        var (samples, words) = ([Float](), [SpokenWord]())
+        for try await piece in tts.stream(text) {
+            samples += piece.samples
+            words += piece.words
+        }
+        #expect(samples.count > KittenTTS.sampleRate)
         #expect(samples.contains { abs($0) > 0.05 })
+        let sources = ["It", "cost", "$5,", "$5,", "and", "the", "cafe\u{301}", "was", "full."]
+        #expect(words.map { Array(text[$0.source].utf8) } == sources.map { Array($0.utf8) })
+        #expect(words.dropFirst(2).prefix(2).map(\.text) == ["five", "dollars"])
+        #expect(words.allSatisfy { $0.start < $0.end && $0.end <= .samples(samples.count) })
+        #expect(zip(words, words.dropFirst()).allSatisfy { $0.start < $1.start })
     }
 
     /// In the package's API this is a matter of a `for` loop on the main actor, which has to compile too.

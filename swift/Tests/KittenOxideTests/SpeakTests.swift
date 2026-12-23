@@ -266,15 +266,7 @@ extension AllTests { @Suite struct SpeakTests {
         try await Task.sleep(for: .milliseconds(50))
         let count = log.all.count
         let start = ContinuousClock.now
-        var next: Task<Void, any Error>?
-        switch end {
-        case .stop: tts.stop()
-        case .cancel: speech.cancel()
-        case .interrupt: output.interrupt()
-        case .close: tts.close()
-        case .newSpeak: next = Task { _ = try await tts.speak(sentence) }
-        case .newStream: next = Task { for try await _ in tts.stream(sentence) {} }
-        }
+        let next = perform(end, on: tts, speech, output)
         try await output.until { $0.stopped }
         output.clock = .max
         let result = await speech.result
@@ -301,6 +293,48 @@ extension AllTests { @Suite struct SpeakTests {
             if log.all.count == 2 { tts.stop() }
         }
         #expect(log.all.count == 2)
+    }
+
+    /// `heard` can take long, while the output starts its engine or gives the audio session back.
+    @Test(arguments: End.allCases) func endsAtOnceAlthoughTheClockIsSlow(_ end: End) async throws {
+        let (output, log, speech) = try await speakingWords(slowClock: .always)
+        let tts = try #require(output.fakes?.tts)
+        try await output.until { $0.looks > 0 && $0.finishing }
+        let start = ContinuousClock.now
+        let next = perform(end, on: tts, speech, output)
+        _ = await speech.result
+        #expect(ContinuousClock.now - start < .milliseconds(50))
+        #expect(log.all.isEmpty)
+        try await next?.value
+    }
+
+    /// Nothing is asked of an output that has been stopped. Often enough to catch it, since `speak` may be faster.
+    @Test func stopFromWithinAWordAlthoughTheClockIsSlow() async throws {
+        let fakes = Fakes { FakeOutput(holdsFinish: true, slowClock: .onceStopped) }
+        let tts = try await fakes.open()
+        for _ in 0..<20 {
+            let log = WordLog()
+            try await tts.speak(sentence) { word in
+                log.add(word)
+                tts.stop()
+            }
+            #expect(log.all.count == 1)
+            #expect(ContinuousClock.now - log.times[0] < .milliseconds(50))
+        }
+    }
+
+    /// The clock runs, and is 10 ms before the first word when somebody looks at it for the first time.
+    @Test func aNearWordIsNotLate() async throws {
+        let first = try #require(try await words(of: sentence).first)
+        let output = FakeOutput(runsFrom: Int((first.start / .samples(1)).rounded()) - 240)
+        let (tts, log) = (try await KittenTTS(pico()) { output }, WordLog())
+        let speech = Task { try await tts.speak(sentence, onWord: log.add) }
+        try await wait { !log.all.isEmpty }
+        let late = log.times[0] - (try #require(output.ranSince)) - .milliseconds(10)
+        #expect(late > .zero && late < .milliseconds(15), "\(late)")
+        output.releaseAll()
+        speech.cancel()
+        _ = await speech.result
     }
 
     /// The pieces go on to the output while the app is still busy with the first word.
@@ -456,7 +490,39 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(player.audioEngine == nil)
     }
 
+    /// While the player's queue is busy, as it is when it starts the engine again.
+    @Test(arguments: End.allCases.filter { $0 != .interrupt })
+    func endsAtOnceAlthoughThePlayerIsBusy(_ end: End) async throws {
+        let (first, made) = (quietPlayer(), Flag())
+        let (tts, log) = (try await KittenTTS(pico()) { made.set() ? first : quietPlayer() }, WordLog())
+        let speech = Task { try await tts.speak(sentence, onWord: log.add) }
+        try await wait { !log.all.isEmpty }
+        first.queue.async { Thread.sleep(forTimeInterval: 1) }
+        // By then it has asked for the clock.
+        try await Task.sleep(for: .milliseconds(400))
+        let (start, count) = (ContinuousClock.now, log.all.count)
+        let next = perform(end, on: tts, speech, nil)
+        _ = await speech.result
+        #expect(ContinuousClock.now - start < .milliseconds(50))
+        #expect(log.all.count == count)
+        next?.cancel()
+        _ = await next?.result
+    }
+
     // MARK: The real one alone, with silent pieces
+
+    @Test func stopReleasesWhoeverAsksForTheClock() async throws {
+        let playing = try Playing()
+        await playing.enqueue(1)
+        playing.player.queue.async { Thread.sleep(forTimeInterval: 0.5) }
+        let asking = Task { await playing.player.heard() }
+        try await Task.sleep(for: .milliseconds(50))
+        let start = ContinuousClock.now
+        playing.player.stop()
+        #expect(await asking.value == nil)
+        #expect(await playing.player.heard() == nil)
+        #expect(ContinuousClock.now - start < .milliseconds(50))
+    }
 
     /// The first sample of each piece is a click. A tap tells when the device gets it, and the player when it is
     /// heard. The pieces come at the start, right after another, after a gap, and after a change of the output.
@@ -624,8 +690,10 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// A speech of `sentence` whose output has all of it, and has not begun to play.
-    private func speakingWords() async throws -> (FakeOutput, WordLog, Task<SpeechResult, any Error>) {
-        let first = FakeOutput(holdsFinish: true)
+    private func speakingWords(
+        slowClock: FakeOutput.SlowClock = .never
+    ) async throws -> (FakeOutput, WordLog, Task<SpeechResult, any Error>) {
+        let first = FakeOutput(holdsFinish: true, slowClock: slowClock)
         first.clock = 0
         let made = Flag()
         let fakes = Fakes { made.set() ? first : FakeOutput() }
@@ -637,6 +705,21 @@ extension AllTests { @Suite struct SpeakTests {
             return try await tts.speak(sentence, onWord: log.add)
         }
         return (try await fakes.first(), log, speech)
+    }
+
+    /// Returns the speech that takes over, if one does.
+    private func perform(
+        _ end: End, on tts: KittenTTS, _ speech: Task<SpeechResult, any Error>, _ output: FakeOutput?
+    ) -> Task<Void, any Error>? {
+        switch end {
+        case .stop: tts.stop()
+        case .cancel: speech.cancel()
+        case .interrupt: output?.interrupt()
+        case .close: tts.close()
+        case .newSpeak: return Task { _ = try await tts.speak(sentence) }
+        case .newStream: return Task { for try await _ in tts.stream(sentence) {} }
+        }
+        return nil
     }
 
     /// From an engine of its own.
@@ -814,15 +897,27 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         /// Instead of what it has got.
         var clock: Int??
         var looks = 0
+        /// Since the first look, if the clock runs.
+        var ranSince: ContinuousClock.Instant?
+        var waitingForClock: CheckedContinuation<Int?, Never>?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
     private let consumes: Bool
     private let holdsFinish: Bool
     private let startError: (any Error)?
+    /// When it takes 0.5 s to tell the time, unless it is stopped meanwhile.
+    enum SlowClock { case never, always, onceStopped }
+    private let slowClock: SlowClock
+    private let runsFrom: Int?
     weak var fakes: Fakes?
 
-    init(consumes: Bool = true, holdsFinish: Bool = false, startError: (any Error)? = nil) {
+    init(
+        consumes: Bool = true, holdsFinish: Bool = false, startError: (any Error)? = nil,
+        slowClock: SlowClock = .never, runsFrom: Int? = nil
+    ) {
+        self.slowClock = slowClock
+        self.runsFrom = runsFrom
         self.consumes = consumes
         self.holdsFinish = holdsFinish
         self.startError = startError
@@ -840,10 +935,31 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         set { state.withLock { $0.clock = .some(newValue) } }
     }
 
+    var ranSince: ContinuousClock.Instant? { state.withLock { $0.ranSince } }
+
     func heard() async -> Int? {
-        state.withLock { state in
+        if slowClock == .always || slowClock == .onceStopped && stopped { return await heardLate() }
+        return state.withLock { state in
             state.looks += 1
+            if let runsFrom {
+                let since = state.ranSince ?? .now
+                state.ranSince = since
+                return runsFrom + Int((ContinuousClock.now - since) / .samples(1))
+            }
             return state.clock ?? state.samples
+        }
+    }
+
+    private func heardLate() async -> Int? {
+        await withCheckedContinuation { continuation in
+            state.withLock { state in
+                state.looks += 1
+                state.waitingForClock = continuation
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { [state] in
+                let (waiting, clock) = state.withLock { ($0.waitingForClock.take(), $0.clock ?? $0.samples) }
+                waiting?.resume(returning: clock)
+            }
         }
     }
 
@@ -872,7 +988,11 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
     }
 
     func stop() {
-        state.withLock { $0.stopped = true }
+        let waiting = state.withLock { state in
+            state.stopped = true
+            return state.waitingForClock.take()
+        }
+        waiting?.resume(returning: nil)
         releaseAll()
     }
 
