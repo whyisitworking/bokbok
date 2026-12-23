@@ -1,16 +1,17 @@
-//! Running the heaviest part of the network, the [`VocoderCore`], somewhere other than the CPU.
+//! Running the heaviest parts of the network somewhere other than the CPU: the [`VocoderCore`], and in
+//! [`Precision::Fastest`](crate::Precision::Fastest) the layers of the [`Bert`].
 //!
-//! Everything around it stays on the CPU: the text and prosody networks, the LSTMs, the excitation signal, which
-//! needs double precision, and the Fourier transforms. That leaves one round trip per utterance, of about 0.4 MB
-//! each way for every second of speech.
+//! Everything around them stays on the CPU: the rest of the text and prosody networks, the LSTMs, the excitation
+//! signal, which needs double precision, and the Fourier transforms. That leaves one round trip per utterance for
+//! each: about 0.4 MB each way for every second of speech, and up to 1 MB in and 1.5 MB out for the text.
 #[cfg(feature = "vulkan")]
 mod vulkan;
 
 use crate::error::{Error, Result};
-use crate::model::{CoreInputs, Runtime, VocoderCore};
+use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
 use crate::tensor::Tensor;
 
-/// What computes the bulk of the vocoder.
+/// What computes the heaviest parts of the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Accelerator {
@@ -34,8 +35,10 @@ impl std::str::FromStr for Accelerator {
     }
 }
 
-/// An implementation of [`VocoderCore`] on other hardware, with its own copy of the weights.
-pub(crate) trait CoreBackend: Send {
+/// An implementation of [`VocoderCore`], and perhaps of [`Bert`], on other hardware, with its own copy of the weights.
+///
+/// One text and one vocoder run may be under way at once, started and finished in any order.
+pub(crate) trait Backend: Send {
     /// Whether the hardware can take on inputs of this length. If not, the CPU does this text only.
     fn fits(&self, _inputs: &CoreInputs) -> bool {
         true
@@ -48,6 +51,28 @@ pub(crate) trait CoreBackend: Send {
     /// Waits for what was started, and returns it.
     fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor>;
 
+    /// Prepares to run the text model too, or no longer. The latter fails only if the hardware has stopped working.
+    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+        crate::check!(bert.is_none(), "no text model on this accelerator");
+        Ok(())
+    }
+
+    /// Whether the text model should run here for a text of this length. Never without [`Backend::set_text`].
+    fn takes_text(&self, _tokens: usize) -> bool {
+        false
+    }
+
+    /// Starts to compute what [`Bert::layers`] does for `x`, up to rounding. `bert` is the one given to
+    /// [`Backend::set_text`]. Forgets an earlier start that was not finished.
+    fn start_text(&mut self, _rt: &mut Runtime, _bert: &Bert, _x: &Tensor) -> Result<()> {
+        Err(Error::new("no text model on this accelerator"))
+    }
+
+    /// Waits for the text that was started, and returns the result.
+    fn finish_text(&mut self, _rt: &mut Runtime) -> Result<Tensor> {
+        Err(Error::new("no text model on this accelerator"))
+    }
+
     /// Bytes of working memory held, not counting the weights.
     fn working_bytes(&self) -> usize;
 
@@ -56,12 +81,12 @@ pub(crate) trait CoreBackend: Send {
 }
 
 /// Prepares `core` to run on `accelerator`, and makes sure that it does so correctly. `None` stands for the CPU.
-pub(crate) fn open(accelerator: Accelerator, core: &VocoderCore) -> Result<Option<Box<dyn CoreBackend>>> {
+pub(crate) fn open(accelerator: Accelerator, core: &VocoderCore) -> Result<Option<Box<dyn Backend>>> {
     match accelerator {
         Accelerator::Cpu => Ok(None),
         #[cfg(feature = "vulkan")]
         Accelerator::Gpu => {
-            let mut backend = vulkan::VulkanCore::new(core)?;
+            let mut backend = vulkan::VulkanBackend::new(core)?;
             self_test(&mut backend, core)?;
             Ok(Some(Box::new(backend)))
         }
@@ -73,10 +98,35 @@ pub(crate) fn open(accelerator: Accelerator, core: &VocoderCore) -> Result<Optio
     }
 }
 
+/// Prepares a backend for the text model, and makes sure that it runs that correctly. If this fails, the backend must
+/// not be given any texts.
+pub(crate) fn open_text(backend: &mut dyn Backend, bert: &Bert) -> Result<()> {
+    backend.set_text(Some(bert))?;
+    self_test_text(backend, bert)
+}
+
+/// How many tokens to try a text model with. No multiple of anything in the shaders.
+const SELF_TEST_TOKENS: usize = 7;
+
+/// Like [`self_test`], on a few tokens.
+fn self_test_text(backend: &mut dyn Backend, bert: &Bert) -> Result<()> {
+    /// In dB. Working GPUs reach 50 and more.
+    const MIN_RATIO: f64 = 35.0;
+    let rt = &mut Runtime::new(1)?;
+    let tokens: [usize; SELF_TEST_TOKENS] = std::array::from_fn(|i| i % bert.config.vocabulary);
+    let x = bert.embed(rt, &tokens);
+    backend.start_text(rt, bert, &x)?;
+    let found = backend.finish_text(rt)?;
+    let ratio = signal_to_noise(&bert.layers(rt, x), &found);
+    let correct = ratio >= MIN_RATIO;
+    crate::check!(correct, "the GPU computes wrong results for text ({ratio:.0} dB)");
+    Ok(())
+}
+
 /// Compares a backend with the CPU on a tenth of a second of made-up speech. There are more kinds of GPUs and
 /// drivers than anyone can try, and some have bugs; better slow than noise.
 #[cfg(any(feature = "vulkan", test))]
-fn self_test(backend: &mut dyn CoreBackend, core: &VocoderCore) -> Result<()> {
+fn self_test(backend: &mut dyn Backend, core: &VocoderCore) -> Result<()> {
     const FRAMES: usize = 4;
     /// In dB. Working GPUs reach 40 and more.
     const MIN_RATIO: f64 = 25.0;
@@ -114,7 +164,6 @@ fn made_up_inputs(rt: &Runtime, core: &VocoderCore, frames: usize, seed: u32) ->
 }
 
 /// In dB. Not a number if either is not finite.
-#[cfg(any(feature = "vulkan", test))]
 fn signal_to_noise(expected: &Tensor, found: &Tensor) -> f64 {
     let (mut signal, mut noise) = (0.0, f64::MIN_POSITIVE);
     for (&x, &y) in expected.rows().flatten().zip(found.rows().flatten()) {

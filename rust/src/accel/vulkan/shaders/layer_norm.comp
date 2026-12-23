@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "text.glsl"
+// Normalises every token over its channels, then applies the learned gain and offset.
+layout(std430, binding = 0) readonly buffer X { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer G { vec4 gain[]; };
+layout(std430, binding = 2) readonly buffer O { vec4 offset[]; };
+#ifdef SINGLE
+layout(std430, binding = 3) writeonly buffer Y { vec4 y[]; };
+#define RESULT vec4
+#else
+layout(std430, binding = 3) writeonly buffer Y { f16vec4 y[]; };
+#define RESULT f16vec4
+#endif
+void main() {
+  int t = int(gl_GlobalInvocationID.x);
+  if (t >= p.stride) return;
+  float n = 4.0 * p.outputs, mean = 0, variance = 0;
+  for (int c = 0; c < p.outputs; ++c) mean += dot(x[c * p.stride + t], vec4(1));
+  mean /= n;
+  for (int c = 0; c < p.outputs; ++c) {
+    vec4 d = x[c * p.stride + t] - mean;
+    variance += dot(d, d);
+  }
+  float scale = inversesqrt(variance / n + 1e-12);
+  for (int c = 0; c < p.outputs; ++c) {
+    y[c * p.stride + t] = RESULT((x[c * p.stride + t] - mean) * scale * gain[c] + offset[c]);
+  }
+}

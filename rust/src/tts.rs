@@ -72,7 +72,7 @@ impl KittenTts {
         &self.voices
     }
 
-    /// The precision in effect, which depends on what the CPU supports.
+    /// The precision in effect, which depends on what the hardware supports.
     pub fn precision(&self) -> Precision {
         self.synthesizer.precision()
     }

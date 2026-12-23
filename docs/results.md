@@ -41,7 +41,19 @@ One word takes 32 ms with nano instead of 67, and 20 ms with pico instead of 37.
 - **Accuracy:** on the GPU in standard mode, nano passes the `exact` tier for 12 of 12 chunks. pico passes `reduced` for 12
   of 12 and `exact` for 4 of 12.
 - **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `kt_synthesize_batch` in the C API.
-- **Not tested:** other phones and GPUs, use inside an app, battery use, and a cool phone.
+- **Not tested:** other phones and GPUs, use inside an app, and battery use.
+
+In `fast` mode the text model now runs on the GPU too, for pieces from 100 tokens, which is roughly 100 letters. Before
+and after, in one later session on the same phone, two threads:
+
+| | GPU, before | GPU, now | Overlapping pieces, before | Overlapping pieces, now |
+|---|---|---|---|---|
+| nano, cool phone | 44× | 54× | 52× | 68× |
+| pico, cool phone | 79 to 81× | 81 to 86× | 93× | 112 to 116× |
+| nano, at 1.69 GHz | 32× | 41× | 37× | 50× |
+| pico, at 1.69 GHz | 59× | 70 to 71× | 66 to 67× | 82 to 83× |
+
+Its audio passes `reduced` for 12 of 12 chunks with both models. Shorter pieces are as fast as before.
 
 [Details](../engine/README.md#5-gpu-vocoder)
 

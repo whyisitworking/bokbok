@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "text.glsl"
+// The attention's result: sum over keys of value * weight.
+layout(binding = 0) uniform samplerBuffer x;  // as in scores.comp
+layout(binding = 1) uniform samplerBuffer weights;
+layout(std430, binding = 2) writeonly buffer Y { f16vec4 y[]; };
+void main() {
+  int row = p.stride / 4, features = p.inputs / p.heads;
+  int id = int(gl_GlobalInvocationID.x), t = id % row, c = id / row, first = c / features * row;
+  if (c >= p.inputs) return;
+  vec4 sum[4] = vec4[](vec4(0), vec4(0), vec4(0), vec4(0));
+  for (int k = 0; k < row; ++k) {
+    f16mat4 values = columns(x, (2 * p.inputs + c) * p.stride + 4 * k);
+    int at = (first + k) * p.stride + t;
+    for (int j = 0; j < 4; ++j) sum[j] += vec4(values * f16vec4(texelFetch(weights, at + j * row)));
+  }
+  for (int j = 0; j < 4; ++j) y[c * p.stride + t + j * row] = f16vec4(sum[j]);
+}

@@ -292,8 +292,38 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
   neighbouring invocations read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or
   three output groups at once were no better or worse.
 - **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was slower.
-- **Not measured:** battery use, use inside an app, a cool phone, and any other phone or GPU. OpenCL ran the same
+- **Not measured:** battery use, use inside an app, and any other phone or GPU. OpenCL ran the same
   convolution at the same speed as Vulkan.
+
+**ALBERT on the GPU.** With `Fastest`, ALBERT runs there too, for texts from 100 tokens. The same 12 texts, before and
+after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the full 3.5 GHz and mostly ended at 2.4:
+
+| | GPU vocoder | With ALBERT | Batch, GPU vocoder | Batch, with ALBERT |
+|---|---|---|---|---|
+| nano, 2 threads, cool | 0.0226–0.0228 | 0.0185–0.0186 | 0.0192–0.0194 | 0.0147 |
+| pico, 2 threads, cool | 0.0124–0.0127 | 0.0116–0.0123 | 0.0108 | 0.0086–0.0089 |
+| nano, 2 threads, 1.69 GHz | 0.0308–0.0310 | 0.0245–0.0247 | 0.0272–0.0273 | 0.0199 |
+| pico, 2 threads, 1.69 GHz | 0.0169–0.0170 | 0.0141–0.0142 | 0.0150–0.0151 | 0.0121–0.0122 |
+| nano, 8 threads, 1.69 GHz | 0.0202–0.0205 | 0.0183–0.0185 | 0.0171 | 0.0138–0.0140 |
+| pico, 8 threads, 1.69 GHz | 0.0129–0.0132 | 0.0111–0.0113 | 0.0098–0.0102 | 0.0081–0.0084 |
+
+- **Why 100 tokens:** the GPU goes to sleep between single texts and needs 10–15 ms to wake. On the cool phone, whole
+  texts took this long with ALBERT on the CPU and on the GPU (medians of 4, in ms):
+
+  | Tokens | 9 | 51 | 67 | 105 | 197 | 333 |
+  |---|---|---|---|---|---|---|
+  | nano | 25 / 42 | 73 / 85 | 92 / 108 | 138 / 124 | 246 / 187 | 412 / 290 |
+  | pico | 20 / 28 | 34 / 36 | 51 / 55 | 78 / 76 | 121 / 107 | 212 / 182 |
+
+  In batches, where the GPU is awake, or on a throttled CPU, shorter texts would gain too. But only the length decides,
+  so that a text always sounds the same.
+- **Batches:** the next chunk's ALBERT runs on the GPU while the CPU prepares the current chunk's vocoder inputs.
+- **Quality:** both models pass the `reduced` tier 12 of 12 from the phone. The worst log-mel correlation is 0.9952 for
+  nano, as before, and 0.9963 for pico, up from 0.9943. 2 of 12 nano chunks have a token whose length differs from
+  PyTorch's, instead of 4. Token by token, on a Mac, ALBERT's median error against fp32 is 0.3% for nano (int8: 4.8%) and
+  0.08% for pico (1.0%).
+- **Cost:** 0.43–0.52 s instead of 0.28 to prepare nano and 0.28–0.34 instead of 0.19 for pico (4 threads), and 2–8 MB
+  more resident memory at the peak. The library grows by another 0.07 MB, to 1.59 MB stripped.
 
 ### 6. nano or pico, by device
 

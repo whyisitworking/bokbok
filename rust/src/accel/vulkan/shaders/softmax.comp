@@ -1,0 +1,25 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "text.glsl"
+// The softmax over the keys of every head and query, leaving out keys past the end of the text.
+layout(std430, binding = 0) readonly buffer X { vec4 x[]; };
+layout(std430, binding = 1) writeonly buffer Y { f16vec4 y[]; };
+void main() {
+  int id = int(gl_GlobalInvocationID.x), t = id % p.stride, head = id / p.stride, keys = p.stride / 4;
+  if (head >= p.heads) return;
+  int first = head * keys * p.stride + t;
+  float largest = -1e30, sum = 0;
+  for (int k = 0; k < keys; ++k) {
+    bvec4 outside = greaterThanEqual(4 * k + ivec4(0, 1, 2, 3), ivec4(p.len));
+    vec4 v = mix(x[first + k * p.stride], vec4(-1e30), outside);
+    largest = max(largest, max(max(v.x, v.y), max(v.z, v.w)));
+  }
+  for (int pass = 0; pass < 2; ++pass) {
+    for (int k = 0; k < keys; ++k) {
+      bvec4 outside = greaterThanEqual(4 * k + ivec4(0, 1, 2, 3), ivec4(p.len));
+      vec4 v = mix(exp(x[first + k * p.stride] - largest), vec4(0), outside);
+      if (pass == 0) sum += dot(v, vec4(1));
+      else y[first + k * p.stride] = f16vec4(v / sum);
+    }
+  }
+}

@@ -9,24 +9,24 @@ use crate::weights::View;
 
 const EPS: f32 = 1e-12;
 
-pub(super) struct Bert {
+pub(crate) struct Bert {
     tokens: View<f32>,
     positions: View<f32>,
     segment: View<f32>,
     embedding_norm: (View<f32>, View<f32>),
     widen: ConvLayer,
     /// Queries, keys and values in one projection.
-    projections: ConvLayer,
-    attention_out: ConvLayer,
-    attention_norm: (View<f32>, View<f32>),
-    ffn_in: ConvLayer,
-    ffn_out: ConvLayer,
-    ffn_norm: (View<f32>, View<f32>),
-    config: Config,
+    pub projections: ConvLayer,
+    pub attention_out: ConvLayer,
+    pub attention_norm: (View<f32>, View<f32>),
+    pub ffn_in: ConvLayer,
+    pub ffn_out: ConvLayer,
+    pub ffn_norm: (View<f32>, View<f32>),
+    pub config: Config,
 }
 
 impl Bert {
-    pub fn load(loader: &Loader, config: &Config) -> Result<Self> {
+    pub(super) fn load(loader: &Loader, config: &Config) -> Result<Self> {
         let (embedding, hidden, ffn) = (config.bert_embedding, config.bert_hidden, config.bert_ffn);
         Ok(Self {
             tokens: loader.values("word", config.vocabulary * embedding)?,
@@ -44,7 +44,23 @@ impl Bert {
         })
     }
 
+    /// All of it, in the runtime's precision.
     pub fn run(&self, rt: &mut Runtime, tokens: &[usize]) -> Tensor {
+        let embedded = self.look_up(rt, tokens);
+        let hidden = linear(rt, &self.widen, &embedded, Residual::None);
+        drop(embedded);
+        self.layers(rt, hidden)
+    }
+
+    /// What goes into [`Bert::layers`], in single precision.
+    pub fn embed(&self, rt: &mut Runtime, tokens: &[usize]) -> Tensor {
+        let embedded = self.look_up(rt, tokens);
+        let mut hidden = Tensor::new(&rt.scratch, self.config.bert_hidden, tokens.len());
+        Conv::new(self.widen.singles()).run(&mut rt.pool, &embedded, &mut hidden);
+        hidden
+    }
+
+    fn look_up(&self, rt: &mut Runtime, tokens: &[usize]) -> Tensor {
         let width = self.config.bert_embedding;
         let mut embedded = embed(rt, &self.tokens, width, tokens);
         for (c, row) in embedded.rows_mut().enumerate() {
@@ -52,8 +68,11 @@ impl Bert {
             row.iter_mut().zip(positions).for_each(|(x, position)| *x = (*x + self.segment[c]) + position);
         }
         layer_norm(&mut rt.pool, &mut embedded, Some((&self.embedding_norm.0, &self.embedding_norm.1)), EPS);
-        let mut hidden = linear(rt, &self.widen, &embedded, Residual::None);
-        drop(embedded);
+        embedded
+    }
+
+    /// The transformer, which is nearly all of the work and the part that an accelerator can do.
+    pub fn layers(&self, rt: &mut Runtime, mut hidden: Tensor) -> Tensor {
         for _ in 0..self.config.bert_layers {
             hidden = self.layer(rt, hidden);
         }

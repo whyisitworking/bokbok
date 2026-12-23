@@ -34,7 +34,7 @@ quickest there. [Measurements](../engine/README.md#later-speed-work)
 ## GPU
 
 On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default. To use
-it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds less than 0.2 MB and one dependency,
+it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds about 0.24 MB and one dependency,
 and turn it on:
 
 ```rust
@@ -48,7 +48,8 @@ kt_tts_set_accelerator(tts, KT_ACCELERATOR_GPU); /* returns the one in use from 
 ```
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
-- **Do it early.** Preparing the GPU takes about 0.3 s.
+- **Do it early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
+- **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** It was about [twice as fast](results.md#gpu) on a Snapdragon 8 Elite, the only phone tested.
   Battery use has not been measured. iPhones and Macs stay on the CPU.
 

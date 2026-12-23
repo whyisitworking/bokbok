@@ -4,7 +4,7 @@ use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
 use super::spectral::{Fourier, BINS, HOP};
 use super::{Config, Runtime};
-use crate::accel::CoreBackend;
+use crate::accel::Backend;
 use crate::error::Result;
 use crate::kernels::{activate, activate_to_half, leaky_relu, Activation, Affine, Conv, Moments, Residual};
 use crate::tensor::Tensor;
@@ -101,7 +101,7 @@ impl Generator {
     pub fn start(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn CoreBackend>>,
+        backend: &mut Option<Box<dyn Backend>>,
         features: Tensor,
         pitch: &[f32],
         style: &[f32],
@@ -125,12 +125,7 @@ impl Generator {
     }
 
     /// The part after the core. `backend` is the one that [`Generator::start`] had.
-    pub fn finish(
-        &self,
-        rt: &mut Runtime,
-        backend: &mut Option<Box<dyn CoreBackend>>,
-        rendering: Rendering,
-    ) -> Vec<f32> {
+    pub fn finish(&self, rt: &mut Runtime, backend: &mut Option<Box<dyn Backend>>, rendering: Rendering) -> Vec<f32> {
         let spectrum = match rendering {
             Rendering::Spectrum(spectrum) => spectrum,
             Rendering::Started { inputs, style } => {
