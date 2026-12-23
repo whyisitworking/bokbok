@@ -2,7 +2,7 @@
 import Foundation
 import PackageDescription
 
-// The library of the latest release. Both are placeholders until the first one: the release script fills them in.
+// The library of the latest release. scripts/release.sh fills in both. A checksum of zeros means there is none yet.
 let libraryURL = "https://github.com/whyisitworking/kitten-oxide/releases/download/0.1.0/CKittenOxide.xcframework.zip"
 let libraryChecksum = "0000000000000000000000000000000000000000000000000000000000000000"
 

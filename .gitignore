@@ -3,6 +3,7 @@
 /engine/gpu/vk_conv_bench
 target/
 /swift/Artifacts/
+/dist/
 /.build/
 /.swiftpm/
 
