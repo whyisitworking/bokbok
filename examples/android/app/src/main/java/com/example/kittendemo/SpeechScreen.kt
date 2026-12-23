@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.kittenoxide.Accelerator
@@ -138,6 +140,7 @@ private fun Speech(model: SpeechModel) {
         enabled = model.isSpeaking || model.canSpeak,
         modifier = Modifier.fillMaxWidth(),
     ) { Text(if (model.isSpeaking) "Stop" else "Speak") }
+    model.spoken?.let { (text, word) -> Highlighted(text, word.source) }
     model.gpuProblem?.let { ErrorText(it) }
     model.error?.let { ErrorText(it) }
     if (model.timings.isNotEmpty()) TimingTable(model.timings)
@@ -211,6 +214,16 @@ private fun VoicePicker(voices: List<String>, selected: String, onSelect: (Strin
             }
         }
     }
+}
+
+/** The text with the word that is heard at the moment. */
+@Composable
+private fun Highlighted(text: String, word: IntRange) {
+    val style = SpanStyle(MaterialTheme.colorScheme.onPrimary, background = MaterialTheme.colorScheme.primary)
+    Text(buildAnnotatedString {
+        append(text)
+        addStyle(style, word.first, word.last + 1)
+    })
 }
 
 /** The accelerators side by side, for the same text and settings. */

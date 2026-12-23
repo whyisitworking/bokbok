@@ -63,13 +63,20 @@ class CustomerActivity : Activity() {
 
     private suspend fun use(tts: KittenTts): String {
         var samples = 0
-        tts.stream(SENTENCE).collect { samples += it.size }
+        val written = mutableListOf<String>()
+        tts.stream(SENTENCE).collect { piece ->
+            samples += piece.samples.size
+            piece.words.forEach { written += SENTENCE.substring(it.source) }
+        }
         val streamed = (samples.toDouble() / KittenTts.SAMPLE_RATE).seconds
         check(streamed > 1.seconds) { "stream gave only $streamed" }
+        check(written == SENTENCE.split(" ")) { "stream gave the words $written" }
 
         val called = TimeSource.Monotonic.markNow()
-        val spoken = tts.speak(SENTENCE).audio
+        val heard = mutableListOf<String>()
+        val spoken = tts.speak(SENTENCE) { heard += it.text }.audio
         val speaking = called.elapsedNow()
+        check(heard == written) { "speak gave the words $heard" }
         check(spoken > 1.seconds && speaking >= spoken) { "speak took $speaking for $spoken of audio" }
 
         val untilStop = 3.seconds
@@ -87,7 +94,7 @@ class CustomerActivity : Activity() {
         val licences = KittenTts.licences(this)
         check("Apache License" in licences && "libunwind" in licences) { "the licences are not complete" }
 
-        return "streamed $streamed, spoke $spoken in $speaking, returned $stopping after stop, " +
+        return "streamed $streamed, spoke $spoken and ${heard.size} words in $speaking, returned $stopping after stop, " +
             "licences of ${licences.length} characters"
     }
 

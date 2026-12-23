@@ -19,6 +19,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -79,6 +80,99 @@ class PlayerTest {
     @Test fun speaksFromTheMainThread() = test {
         val tts = open(quietPlayer())
         withContext(Dispatchers.Main) { assertTrue(tts.speak(sentence).audio > 1.seconds) }
+    }
+
+    /** Each about when its time in the speech says, and never before the track has played it. */
+    @Test fun wordsComeWhenTheyAreHeard() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val words = mutableListOf<SpokenWord>()
+        val times = mutableListOf<Duration>()
+        val lags = mutableListOf<Duration>()
+        val clock = TimeSource.Monotonic.markNow()
+        val spoken = "Hello there. This is the kitten, and it has five things to say: one, two, three, four and five."
+        tts.speak(spoken) {
+            words += it
+            times += clock.elapsedNow()
+            lags += duration(player.track!!.playbackHeadPosition.toLong()) - it.start
+        }
+        val late = words.zip(times) { word, time -> (time - times[0]) - (word.start - words[0].start) }
+        Log.i("KittenTest", "words after the track: $lags, later than the first: $late")
+        assertEquals(spoken.split(" "), words.map { spoken.substring(it.source) })
+        assertTrue("$lags", lags.all { it >= Duration.ZERO && it < 400.milliseconds })
+        // The Android 8 emulator plays 8% too slowly.
+        for ((word, delay) in words zip late) {
+            assertTrue("$late", delay > (-150).milliseconds && delay < word.start * 0.1 + 150.milliseconds)
+        }
+    }
+
+    /** Too long for one piece: each part is a word of its own, from the same place in the text. */
+    @Test fun wordInTwoPieces() = test {
+        val tts = open(quietPlayer())
+        val long = "kitten".repeat(120)
+        val spoken = "Look: $long end."
+        val pieces = tts.stream(spoken, speed = 4f).toList()
+        val parts = pieces.map { piece -> piece.words.filter { long in spoken.substring(it.source) } }
+            .filter { it.isNotEmpty() }
+        Log.i("KittenTest", "one word in ${parts.size} of ${pieces.size} pieces: $parts".replace(long, "…"))
+        assertTrue("${parts.size}", parts.size >= 2)
+        assertTrue(parts.flatten().zipWithNext().all { (one, next) -> one.end <= next.start && one.start < next.start })
+
+        val heard = mutableListOf<IntRange>()
+        tts.speak(spoken, speed = 4f) { heard += it.source }
+        assertEquals(pieces.flatMap { it.words }.map { it.source }, heard)
+    }
+
+    /** The main thread is busy with a word for longer than what is there of the speech lasts. */
+    @Test fun soundGoesOnWhileAWordHoldsTheMainThread() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val pieces = tts.stream(text, speed = 4f).toList()
+        assertTrue("${pieces.size}", pieces.size >= 4)
+        val length = pieces.sumOf { it.samples.size }
+        val busy = CountDownLatch(1)
+        val speech = async(Dispatchers.Main) { tts.speak(text, speed = 4f) { busy.await() } }
+        try {
+            withTimeout(60.seconds) {
+                while (player.track == null) delay(10.milliseconds)
+                var last = 0
+                // To the end, after which the player gives everything back. Just before, the track goes back to 0 and
+                // then throws.
+                while (true) {
+                    val track = player.track ?: break
+                    last = maxOf(last, runCatching { track.playbackHeadPosition }.getOrDefault(0))
+                    delay(5.milliseconds)
+                }
+                assertTrue("$last of $length", last >= length * 0.95)
+            }
+            assertNull(AudioFocus.current)
+        } finally {
+            busy.countDown()
+        }
+        speech.await()
+    }
+
+    /** From a call that comes on the main thread, as in an app: no word after it. */
+    @Test fun noWordAfterStop() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        withContext(Dispatchers.Main) {
+            var words = 0
+            val speech = async { tts.speak(text) { words++ } }
+            until { words == 3 }
+            tts.stop()
+            speech.await()
+            delay(500.milliseconds)
+            assertEquals(3, words)
+        }
+    }
+
+    @Test fun exceptionInAWordSilences() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        assertThrows<IllegalStateException> { tts.speak(text) { error("of the app") } }
+        assertNull(player.track)
+        assertNull(AudioFocus.current)
     }
 
     @Test fun stopIsSilentAtOnce() = test {
@@ -287,13 +381,39 @@ class PlayerTest {
         assertTrue("${playing.time}", playing.time < 5.seconds)
     }
 
+    /** The next piece comes a second late, and so does what is heard in it. */
+    @Test fun samplesAfterAnUnderrun() = test {
+        val playing = playing()
+        playing.enqueue(1.seconds)
+        playing.player.waitUntilHeard(0)
+        val first = playing.time
+        val second = async(Dispatchers.Default) {
+            playing.player.waitUntilHeard(KittenTts.SAMPLE_RATE + 2_400L)
+            playing.time
+        }
+        delay(2.seconds)
+        assertTrue(second.isActive)
+        val enqueued = playing.time
+        playing.enqueue(1.seconds)
+        val waited = second.await() - enqueued
+        Log.i("KittenTest", "first sample after $first, the one after the pause $waited after its piece")
+        assertTrue("$waited", waited > 95.milliseconds && waited < 700.milliseconds)
+        // Also those that never come: the end of the sound ends the waiting.
+        val never = async(Dispatchers.Default) { playing.player.waitUntilHeard(Long.MAX_VALUE) }
+        playing.player.finish()
+        withTimeout(100.milliseconds) { never.await() }
+        playing.player.waitUntilHeard(Long.MAX_VALUE)
+    }
+
     @Test fun nothingWaitsAfterStop() = test {
         val playing = playing()
         val filling = async(Dispatchers.Default) { repeat(5) { playing.enqueue(1.seconds) } }
+        val listening = async(Dispatchers.Default) { playing.player.waitUntilHeard(100_000) }
         delay(100.milliseconds)
         playing.player.stop()
         withTimeout(100.milliseconds) {
             filling.await()
+            listening.await()
             playing.player.finish()
         }
         playing.player.stop()
@@ -302,6 +422,7 @@ class PlayerTest {
         never.stop()
         never.start { }
         never.enqueue(FloatArray(10))
+        never.waitUntilHeard(5)
         never.finish()
         assertNull(never.track)
     }

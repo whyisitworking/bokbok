@@ -34,4 +34,10 @@ internal object Native {
 
     /** Null at the end, and if it failed. */
     external fun next(tts: Long): FloatArray?
+
+    /** The words in the piece that [next] returned last: their texts, each with a zero after it. */
+    external fun wordTexts(tts: Long): ByteArray
+
+    /** Four numbers for each of them: from and until which byte of the text, and which sample of the whole speech. */
+    external fun wordPlaces(tts: Long): LongArray
 }

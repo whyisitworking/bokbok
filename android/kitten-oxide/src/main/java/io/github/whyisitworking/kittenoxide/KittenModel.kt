@@ -17,13 +17,41 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
-/** The models there are. Both speak English. Minor versions may add models, so a `when` needs an `else`. */
+/**
+ * The models there are. All speak English. Minor versions may add models, so a `when` needs an `else`.
+ *
+ * [NANO] and [PICO] are fast enough on the CPU. [MINI] and [KOKORO] need about eight times the computing of nano, so
+ * open them with [Accelerator.GPU] and [Precision.FAST], and try them on the phones that you care about. The library
+ * does not choose the GPU by itself.
+ */
 public enum class KittenModel {
-    /** The better sound. */
+    /** 95 MB to download, ten voices. A good first choice: it sounds better than pico. */
     NANO,
 
-    /** The smaller and faster one. */
+    /** 55 MB to download, four voices. The smallest, and about twice as fast as nano. */
     PICO,
+
+    /**
+     * 355 MB to download, 11 voices. The large model of the same family.
+     *
+     * With `fast` on the GPU of a Snapdragon 8 Elite, it was 6.7 to 7.2 times as fast as real time, for 12 pieces of
+     * text. The phone held its fast cores at 1.69 GHz of their 4.32, and two threads computed. That was before the GPU
+     * took over the decoder too, which made a short "Hello there." quicker, 0.12 s instead of 0.17. On the CPU of a
+     * phone it has not been measured; expect it to be as slow as [KOKORO].
+     */
+    MINI,
+
+    /**
+     * 364 MB to download, 28 voices. Kokoro, by hexgrad. Its eight British voices, `bf_…` and `bm_…`, read American
+     * pronunciations.
+     *
+     * With `fast` on the GPU of a Snapdragon 8 Elite, a text of 31 s was 13.7 times as fast as real time, and took
+     * 531 MB of memory at the peak. The phone held its fast cores at 1.69 GHz of their 4.32, and two threads computed.
+     *
+     * On the CPU, for other texts at the same clock speed, it was only 1.1 to 1.8 times as fast as real time, and once
+     * slower than that, so the speech can break off.
+     */
+    KOKORO,
 }
 
 /**

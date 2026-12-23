@@ -1,7 +1,8 @@
 # Android demo
 
 A small Jetpack Compose app: type a text, pick one of nano's ten voices and a speed, and press Speak. Run it on the CPU
-and through Vulkan, and it shows how long each took to compute the speech.
+and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
+is heard.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The demo on a OnePlus 13: 4.18 seconds of speech made in 518 ms on the CPU and 200 ms through Vulkan">
 
