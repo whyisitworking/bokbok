@@ -12,9 +12,9 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
 /** The models there are. Both speak English. */
@@ -63,8 +63,8 @@ public suspend fun KittenModel.fromAssets(context: Context, folder: String = "ki
         val root = File(context.noBackupFilesDir, "kitten-oxide")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         val ofThisVersion = File(root, "assets-$version")
-        // One name, whatever is in it. The underscore is for "", "." and "..".
-        val copies = File(ofThisVersion, "_" + URLEncoder.encode(folder, "UTF-8"))
+        // A hash, because the folder can have any characters and any length.
+        val copies = File(ofThisVersion, UUID.nameUUIDFromBytes(folder.toByteArray()).toString())
         val files = KittenModelFiles(File(copies, name.lowercase()))
         Files.createDirectories(root.toPath())
         copying.withLock {

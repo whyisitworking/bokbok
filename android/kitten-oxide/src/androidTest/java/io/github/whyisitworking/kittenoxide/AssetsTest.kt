@@ -23,6 +23,7 @@ import org.junit.Test
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
 /** The assets of the tests have pico in the folder `models`. */
@@ -32,7 +33,7 @@ class AssetsTest {
     private val root = File(context.noBackupFilesDir, "kitten-oxide")
     private val ofThisVersion =
         File(root, "assets-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}")
-    private val folder = File(ofThisVersion, "_models")
+    private val folder = File(ofThisVersion, UUID.nameUUIDFromBytes("models".toByteArray()).toString())
 
     @Before @After fun cleanUp() {
         root.deleteRecursively()
@@ -83,7 +84,7 @@ class AssetsTest {
 
     @Test fun foldersAreKeptApart() = test {
         PICO.fromAssets(context, "models")
-        for (other in listOf("", ".", "..", "other", "models/other", "../models")) {
+        for (other in listOf("", ".", "..", "other", "models/other", "../models", "猫".repeat(100))) {
             assertThrows<KittenException.ModelMissing> { PICO.fromAssets(context, other) }
         }
         assertWhole()
