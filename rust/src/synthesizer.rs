@@ -56,7 +56,7 @@ pub struct Chunk<'a> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Audio {
     /// Samples at 24 kHz, as the network makes them. [`postprocess`](crate::audio::postprocess) trims and
-    /// clips them for playing.
+    /// clips them for playing. If none is finite, the model file is damaged.
     pub samples: Vec<f32>,
     /// Frames of 25 ms (600 samples) for every token.
     pub durations: Vec<i32>,

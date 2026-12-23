@@ -25,7 +25,7 @@ const MAX_PHONEMES: usize = 350;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
 /// should be split by the caller. (The Python has no limit, but the same costs.)
-const MAX_CHARS: usize = 10_000;
+pub(crate) const MAX_CHARS: usize = 10_000;
 
 const START_TOKEN: i32 = 0;
 

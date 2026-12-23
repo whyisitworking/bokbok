@@ -2,10 +2,9 @@
 
 The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it. It reads the same nano and
 pico files and gives the same results, but lacks the newer parts of the C API: the `kt_tts_*` functions, the
-accelerators and `kt_last_error_kind`. New work goes into the Rust library, and both are checked against the original
-Python models. This directory stays because the C header, model converters, measurements and comparison tests here serve
-both.
-The [project README](../README.md) introduces the models.
+accelerators, `kt_frontend_set_model` and `kt_last_error_kind`. New work goes into the Rust library, and both are
+checked against the original Python models. This directory stays because the C header, model converters, measurements
+and comparison tests here serve both. The [project README](../README.md) introduces the models.
 
 It runs the KittenTTS 2 **nano** and **pico** English models (`istftnet_mini_2` decoder) with a fixed forward pass and
 its own NEON kernels, in fp32 unless a [faster mode](#half-precision-vocoder) is chosen. The English text front end
@@ -15,8 +14,8 @@ Both models pass the `exact` tier of the [grader](../phase0/README.md#acceptance
 Mac and on a Snapdragon 8 Elite phone. Durations are identical on every token, and the audio is 37–73 dB SNR against
 the PyTorch reference.
 
-Where a table below names a file in `baselines/`, that has its raw data. The accuracy results and the tables for GPUs
-were not archived; the tools listed here repeat them.
+Where a table below names a file in `baselines/`, that has its raw data. The accuracy results and the tables below
+for GPUs were not archived; the tools listed here repeat them.
 
 ## Layout
 
@@ -34,7 +33,7 @@ were not archived; the tools listed here repeat them.
 | `licenses/`, `THIRD_PARTY_NOTICES.md` | Notices to ship with an app |
 | `tools/kt_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
 | `tests/test_kernels.cpp`, `tests/test_engine.py` | Kernel unit tests + benchmark; engine-level tests against the goldens |
-| `baselines/` | Phone measurements (JSON lines) |
+| `baselines/` | Phone measurements: JSON lines, and the output of `kitten-bench` for Kokoro (text) |
 | `src/fe/` | English text front end: normaliser, spaCy tokenizer + tagger, misaki, CMUdict + BART fallback, regex engine, num2words, Unicode |
 | `tools/convert_frontend.py`, `tools/gen_unicode.py` | Front-end data → `models/en_frontend.ktf`; Unicode tables from Python itself |
 | `tools/kt_say.cpp` | Text → WAV with only the C API (front end + engine) |
@@ -339,7 +338,8 @@ after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the 
   more resident memory at the peak. The library grows by another 0.07 MB, to 1.59 MB stripped.
 
 **On Macs, through Metal.** The `metal` feature runs the decoder and the vocoder on a Mac's GPU, and with `Fastest`
-ALBERT too. Measured on 2026-12-23, when the decoder still ran on the CPU, on an M5 with macOS 27.0.1, the 12 texts above, 2 threads, times real time:
+ALBERT too. Measured on 2026-12-23, when the decoder still ran on the CPU, on an M5 with macOS 27.0.1, the 12 texts
+above, 2 threads, times real time:
 
 | | CPU | GPU | GPU, `kt_synthesize_batch` |
 |---|---|---|---|

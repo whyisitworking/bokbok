@@ -116,7 +116,8 @@ KT_API int kt_ctx_pin(kt_ctx* c, const int* cpus, int n);
  * sentence, as the Python package does.
  * style: 256 floats (the voice pack row for this token count; see kt_voices_style).
  * Returns the number of samples (= 600 * sum(durations)), or -1 on error.
- * The raw waveform and durations stay valid until the next call on this context. */
+ * The raw waveform and durations stay valid until the next call on this context. If no sample is finite, the model
+ * file is damaged; kt_tts_next checks that itself. */
 KT_API int64_t kt_synthesize(kt_ctx* c, const int32_t* tokens, int n_tokens, const float* style, float speed);
 KT_API const float* kt_wav(const kt_ctx* c, int64_t* n_samples);
 

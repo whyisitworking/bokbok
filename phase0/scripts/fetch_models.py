@@ -59,11 +59,14 @@ def main() -> None:
     revs = json.loads(rev_path.read_text()) if rev_path.exists() else {}
     for fam in args.families:
         pinned = None if args.update else revs.get(fam, {}).get("revision")
+        if pinned is None:
+            print(f"{fam}: taking the newest revision")
         found = fetch_kokoro(pinned) if fam == "kokoro" else fetch(fam, pinned)
         assert pinned in (None, found["revision"]), f"{fam}: got {found['revision']} instead of {pinned}"
         revs[fam] = found
         print(f"{fam}: {revs[fam]['revision']}  {revs[fam]['files']}")
-    rev_path.write_text(json.dumps(revs, indent=2) + "\n")
+        # After each, so that the record fits the files even if the next download fails.
+        rev_path.write_text(json.dumps(revs, indent=2) + "\n")
 
 
 if __name__ == "__main__":

@@ -29,8 +29,8 @@ pub(crate) mod unicode;
 mod unicode_tables;
 mod words;
 
-pub(crate) use frontend::Piece;
 pub use frontend::{FeResult, Frontend};
+pub(crate) use frontend::{Piece, MAX_CHARS};
 pub use misaki::{FallbackWord, Source};
 pub use words::ChunkWord;
 

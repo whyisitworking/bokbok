@@ -11,6 +11,9 @@ if [ "$out" = --check ]; then
   out=$(mktemp -d)
   trap 'rm -rf "$out"' EXIT
 fi
+for file in *.comp; do
+  grep -q "[ \"]${file%.comp}[ ;.]" "$(basename "$0")" || { echo "$file is not compiled here" >&2; exit 1; }
+done
 compile() { "${GLSLC:-glslc}" --target-env=vulkan1.1 -O "$@"; }
 for name in snake_conv moments affine snake average upsample conv leaky linear scores softmax context layer_norm; do
   compile "$name.comp" -o "$out/$name.spv"

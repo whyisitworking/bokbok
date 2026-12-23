@@ -3,7 +3,7 @@ use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::check;
 use crate::error::{Error, Result};
-use crate::fe::{ChunkWord, Frontend, Piece};
+use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
 use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
 use crate::voices::Voices;
@@ -15,8 +15,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The most characters that are prepared at once. Few enough that a long text begins as soon as a short one, and that
-/// whoever stops it is not kept waiting; enough that nearly every section can end with a sentence.
+/// The most characters that are prepared at once, but for a longer word. Few enough that a long text begins almost as
+/// soon as a short one, and that whoever stops it is not kept waiting; enough that nearly every section can end with a
+/// sentence.
 const SECTION: usize = 3_000;
 
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
@@ -531,7 +532,8 @@ impl Reading {
 }
 
 /// As much of a text as to prepare at once, cut where a reader would pause: preferably after a paragraph,
-/// else after a sentence, a line or a word.
+/// else after a sentence, a line or a word. A word, such as a
+/// long link, stays whole if the front end takes it at all: half a link is spelled out.
 fn first_section(text: &str) -> &str {
     let Some((limit, _)) = text.char_indices().nth(SECTION) else { return text };
     let section = &text[..limit];
@@ -544,7 +546,11 @@ fn first_section(text: &str) -> &str {
         .or_else(|| after_word(ends_sentence))
         .or_else(|| after("\n"))
         .or_else(|| after_word(|_| true));
-    &section[..end.unwrap_or(limit)]
+    let after_long_word = || {
+        let limit = text.char_indices().nth(MAX_CHARS).map_or(text.len(), |(limit, _)| limit);
+        text[..limit].find(char::is_whitespace).unwrap_or(limit)
+    };
+    &text[..end.unwrap_or_else(after_long_word)]
 }
 
 /// Whether a text surely ends with a sentence. After a short word, a full stop may belong to an abbreviation.
@@ -592,14 +598,15 @@ mod tests {
             (format!("{words}\r\n\r\n{words}\r\n{words}"), words.len() + 4),
             (format!("{words}ended. Dr. X\n{words}"), words.len() + 7),
             (words.repeat(2), 3_000),
-            ("x".repeat(3_001), 3_000),
-            ("é".repeat(3_001), 6_000),
+            ("x".repeat(3_001) + " and more", 3_001),
+            ("x".repeat(10_001), 10_000),
+            ("é".repeat(10_001), 20_000),
         ] {
             assert_eq!(first_section(&text).len(), first);
             let (mut rest, mut sections) = (&text[..], 0);
             while !rest.is_empty() {
                 let section = first_section(rest);
-                assert!(!section.is_empty() && section.chars().count() <= SECTION);
+                assert!(!section.is_empty() && section.chars().count() <= MAX_CHARS);
                 rest = &rest[section.len()..];
                 sections += 1;
             }
