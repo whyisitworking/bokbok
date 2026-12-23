@@ -31,7 +31,7 @@ extension AllTests { @Suite struct EngineTests {
         try #require(expected.count >= 4)
         let tts = try await KittenTTS(pico())
         var stream = tts.stream(text).makeAsyncIterator()
-        #expect(try await stream.next() == expected[0])
+        #expect(try await stream.next()?.samples == expected[0])
         try await Task.sleep(for: .seconds(1))
 
         // What the engine makes next tells how many pieces the stream has already taken from it.
@@ -249,12 +249,101 @@ extension AllTests { @Suite struct EngineTests {
     /// In the package's API this is a matter of a `for` loop on the main actor, which has to compile too.
     @MainActor @Test func speaksFromTheMainActor() async throws {
         var samples = 0
-        for try await piece in try await KittenTTS(pico()).stream("Hello there.") { samples += piece.count }
+        for try await piece in try await KittenTTS(pico()).stream("Hello there.") { samples += piece.samples.count }
         #expect(samples > KittenTTS.sampleRate / 2)
     }
 
     @Test func licences() {
         #expect(KittenTTS.licences.contains("Apache License"))
+    }
+
+    // MARK: Words
+
+    @Test func sameWordsAsTheCApi() async throws {
+        let text = "It cost $5, and the café was full."
+        let tts = try await KittenTTS(pico())
+        var words: [SpokenWord] = []
+        for try await piece in tts.stream(text) { words += piece.words }
+        #expect(words == (try wordsOfTheCApi(text)))
+        #expect(words.map(\.text) == ["It", "cost", "five", "dollars", "and", "the", "café", "was", "full."])
+        #expect(words.map { String(text[$0.source]) }
+            == ["It", "cost", "$5,", "$5,", "and", "the", "café", "was", "full."])
+    }
+
+    /// Characters of 1 to 4 bytes, accents of their own, a family that is one character, and NULs, which are not sent.
+    @Test(arguments: ["", "\u{0}"]) func placesInOddTexts(_ extra: String) async throws {
+        let text = "🙂 Hello \(extra)cafe\u{301} — 👩‍👩‍👧 it\(extra) cost\(extra) $5 for “Zoë” 🇬🇧 and\r\nme."
+        // As it comes from Objective-C too: its indices count differently.
+        for text in [text, NSString(string: text) as String] {
+            let tts = try await KittenTTS(pico())
+            var words: [SpokenWord] = []
+            for try await piece in tts.stream(text) { words += piece.words }
+            // By scalar, since a word may begin or end within what Swift takes for one character.
+            let sources = words.map { word in
+                String(text.unicodeScalars[word.source].filter { $0 != "\u{0}" })
+            }
+            // By their bytes, since an accent of its own is otherwise equal to a letter with one. The library counts
+            // the dash and the family to the word before them.
+            let expected = ["Hello", "cafe\u{301} — 👩‍👩‍👧", "it", "cost", "$5", "$5", "for", "“Zoë”", "and", "me."]
+            #expect(sources.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+            #expect(words.filter { text[$0.source].contains("$5") }.map(\.text) == ["five", "dollars"])
+        }
+    }
+
+    /// Against the plain way: the place of each byte, one by one.
+    @Test func placesOfBytes() {
+        let lone = String(utf16CodeUnits: [0x61, 0xD800, 0x62, 0xDC00], count: 4)
+        let bridged = NSString(characters: [0x61, 0xD800, 0x62, 0xDC00] as [unichar], length: 4) as String
+        for text in ["", "abc", "\u{0}a\u{0}\u{0}é\u{0}", "🙂e\u{301}\u{0}\u{301}\r\n👩‍👩‍👧z", lone, bridged] {
+            var (starts, ends): ([String.Index], [String.Index]) = ([], [])
+            for index in text.unicodeScalars.indices where text.unicodeScalars[index] != "\u{0}" {
+                let bytes = text.unicodeScalars[index].utf8.count
+                starts += Array(repeating: index, count: bytes)
+                ends += Array(repeating: text.unicodeScalars.index(after: index), count: bytes)
+            }
+            var sent = SentText(text)
+            #expect(sent.bytes.utf8.count == starts.count)
+            #expect(!sent.bytes.utf8.contains(0))
+            // In order, as words come, and then from the back.
+            let ranges = starts.indices.flatMap { from in (from..<starts.count).map { from..<($0 + 1) } }
+            for range in ranges + ranges.reversed() {
+                #expect(sent.source(of: range) == starts[range.lowerBound]..<ends[range.upperBound - 1])
+            }
+            // Never outside, whatever comes.
+            #expect(sent.source(of: starts.count..<starts.count + 9).upperBound == text.endIndex)
+        }
+    }
+
+    @Test func timesGoOnAcrossPieces() async throws {
+        let tts = try await KittenTTS(pico())
+        var words: [SpokenWord] = []
+        var (samples, pieces) = (0, 0)
+        for try await piece in tts.stream(text) {
+            let whole = Duration.samples(samples)...Duration.samples(samples + piece.samples.count)
+            #expect(!piece.words.isEmpty)
+            #expect(piece.words.allSatisfy { whole.contains($0.start) && whole.contains($0.end) && $0.start < $0.end })
+            words += piece.words
+            samples += piece.samples.count
+            pieces += 1
+        }
+        #expect(pieces >= 4)
+        #expect(words.map { String(text[$0.source]) } == text.split(separator: " ").map(String.init))
+        #expect(zip(words, words.dropFirst()).allSatisfy {
+            $0.start < $1.start && $0.source.upperBound < $1.source.lowerBound
+        })
+    }
+
+    /// It is in both pieces, and `onWord` tells of both parts.
+    @Test func aWordTooLongForOnePiece() async throws {
+        let word = String(repeating: "W", count: 79)
+        let text = "One \(word) more."
+        let tts = try await KittenTTS(pico())
+        var pieces: [SpeechPiece] = []
+        for try await piece in tts.stream(text) { pieces.append(piece) }
+        #expect(pieces.map { $0.words.map { String(text[$0.source]) } } == [["One"], [word], [word, "more."]])
+        let parts = pieces.flatMap(\.words).filter { $0.text == word }
+        try #require(parts.count == 2)
+        #expect(parts[0].end <= parts[1].start)
     }
 
     // MARK: Helpers
@@ -274,7 +363,7 @@ extension AllTests { @Suite struct EngineTests {
 
     private func pieces(_ stream: SpeechStream) async throws -> [[Float]] {
         var pieces: [[Float]] = []
-        for try await piece in stream { pieces.append(piece) }
+        for try await piece in stream { pieces.append(piece.samples) }
         return pieces
     }
 } }
@@ -302,4 +391,22 @@ func speakWithTheCApi(_ text: String) throws -> [[Float]] {
     }
     try #require(String(cString: kt_last_error()).isEmpty)
     return pieces
+}
+
+/// The words of a text of one piece from a new engine, without the package.
+private func wordsOfTheCApi(_ text: String) throws -> [SpokenWord] {
+    let tts = try #require(kt_tts_open(pico().url.path, 2))
+    defer { kt_tts_free(tts) }
+    try #require(kt_tts_start(tts, text, nil, 1) == 0)
+    try #require(kt_tts_next(tts, nil, nil) > 0)
+    var count: Int32 = 0
+    let words = kt_tts_words(tts, &count)
+    let utf8 = text.utf8
+    return UnsafeBufferPointer(start: words, count: Int(count)).map { word in
+        SpokenWord(
+            text: String(cString: word.text),
+            source: utf8.index(utf8.startIndex, offsetBy: Int(word.text_start))
+                ..< utf8.index(utf8.startIndex, offsetBy: Int(word.text_end)),
+            start: .samples(Int(word.start)), end: .samples(Int(word.end)))
+    }
 }

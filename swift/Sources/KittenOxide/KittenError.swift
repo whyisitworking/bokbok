@@ -18,7 +18,7 @@ public enum KittenError: LocalizedError, Equatable {
     case speedOutOfRange(Float)
     /// The system stopped the sound, for example for a call, or because the headphones were unplugged.
     case interrupted
-    /// A newer call of ``KittenTTS/speak(_:voice:speed:)`` or ``KittenTTS/stream(_:voice:speed:)`` took over.
+    /// A newer call of ``KittenTTS/speak(_:voice:speed:onWord:)`` or ``KittenTTS/stream(_:voice:speed:)`` took over.
     case replaced
     /// The engine has been closed.
     case closed

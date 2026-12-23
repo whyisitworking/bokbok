@@ -50,9 +50,9 @@ public final class KittenTTS: Sendable {
     ///   - files: Where the model is.
     ///   - threads: How many threads compute, 1 to 64. As many as there are fast cores is best: iPhones have two.
     ///   - precision: The trade between speed and fidelity.
-    ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:)`` activates an audio session for speech, which
-    ///     lowers the sound of other apps, and releases it at the end. Turn it off if the app has a session of its own,
-    ///     for example because it also records or plays music. It has no effect on macOS.
+    ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:onWord:)`` activates an audio session for
+    ///     speech, which lowers the sound of other apps, and releases it at the end. Turn it off if the app
+    ///     has a session of its own, for example because it also records or plays music. It has no effect on macOS.
     /// - Throws: ``KittenError/modelMissing(file:)``, ``KittenError/modelDamaged(_:)``, or ``KittenError/engine(_:)``
     ///   if the system lacks something, such as memory. The files are probably good then.
     public convenience init(
@@ -86,13 +86,22 @@ public final class KittenTTS: Sendable {
     ///   - text: What to say. If there is nothing to say, this returns without an error.
     ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
     ///   - speed: 0.5 to 4. 1 is normal.
+    ///   - onWord: Is called when a word begins to be heard, for example to highlight it. The words come in order, each
+    ///     once; one that is too long for one piece comes with each of its parts. It is called on a background thread,
+    ///     one call at a time. A slow one does not hold up the sound, only the words after it.
+    ///
+    ///     This follows the clock of the sound output, with the delay that the system knows of, such as that of
+    ///     Bluetooth. After ``stop()``, or when anything else ends the speech, no more words come, and none at all once
+    ///     `speak` has returned: it waits for a call that is under way.
     /// - Returns: How long it was and how fast it was computed.
     /// - Throws: ``KittenError`` for a voice or speed that does not exist, which does not end the current speech;
     ///   ``KittenError/interrupted`` when the system stops the sound; ``KittenError/replaced`` when a newer text takes
     ///   over; ``KittenError/audioOutput(_:)`` when the sound cannot be played; ``KittenError/closed`` after
     ///   ``close()``; and `CancellationError`.
     @discardableResult
-    public func speak(_ text: String, voice: String? = nil, speed: Float = 1) async throws -> SpeechResult {
+    public func speak(
+        _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
+    ) async throws -> SpeechResult {
         let called = ContinuousClock.now
         let speech = Speech(output: makeOutput())
         return try await withTaskCancellationHandler {
@@ -100,6 +109,8 @@ public final class KittenTTS: Sendable {
             defer { engine.end(request) }
             var (samples, computing) = (0, Duration.zero)
             var firstAudio: Duration?
+            // Ends with this scope, whatever ends that.
+            async let telling: Void = speech.tell(onWord)
             do {
                 while let piece = try await engine.next(request), !speech.hasEnded {
                     if firstAudio == nil {
@@ -108,9 +119,12 @@ public final class KittenTTS: Sendable {
                     }
                     computing += piece.computing
                     samples += piece.samples.count
+                    speech.expect(piece.words)
                     await speech.output.enqueue(piece.samples)
                 }
                 if firstAudio != nil { await speech.output.finish() }
+                speech.expectNoMore()
+                if !speech.hasEnded { await telling }
             } catch {
                 speech.end(.failure(error))
             }
@@ -124,8 +138,8 @@ public final class KittenTTS: Sendable {
         }
     }
 
-    /// Ends the current speech and silences it at once: ``speak(_:voice:speed:)`` returns, and an open stream ends
-    /// without an error.
+    /// Ends the current speech and silences it at once: ``speak(_:voice:speed:onWord:)`` returns, and an open stream
+    /// ends without an error.
     public func stop() {
         engine.endCurrent()
     }
@@ -153,7 +167,7 @@ public final class KittenTTS: Sendable {
     }
 }
 
-/// What ``KittenTTS/speak(_:voice:speed:)`` did.
+/// What ``KittenTTS/speak(_:voice:speed:onWord:)`` did.
 public struct SpeechResult: Sendable, Equatable {
     /// The length of the speech. After ``KittenTTS/stop()``, of the part that was ready to be played.
     public let audio: Duration
@@ -163,10 +177,12 @@ public struct SpeechResult: Sendable, Equatable {
     public let firstAudio: Duration
 }
 
-/// A running `speak`: its output, and how it ended. The first ending counts, and stops the output.
+/// A running `speak`: its output, its words, and how it ended. The first ending counts, and stops the output.
 private final class Speech: Sendable {
     let output: any AudioOutput
     private let ending = OSAllocatedUnfairLock<Engine.Ending?>(initialState: nil)
+    private let (words, coming) = AsyncStream.makeStream(of: SpokenWord.self)
+    private let allHeard = OSAllocatedUnfairLock(initialState: false)
 
     init(output: any AudioOutput) {
         self.output = output
@@ -186,6 +202,36 @@ private final class Speech: Sendable {
         }
     }
 
+    // MARK: Words
+
+    /// Words that are about to go to the output.
+    func expect(_ words: [SpokenWord]) { words.forEach { coming.yield($0) } }
+
+    /// There are no more words, and all have been heard.
+    func expectNoMore() {
+        allHeard.withLock { $0 = true }
+        coming.finish()
+    }
+
+    /// Calls `onWord` for each word when the output reaches it. Returns after the last one, or when its task is
+    /// cancelled.
+    func tell(_ onWord: (@Sendable (SpokenWord) -> Void)?) async {
+        guard let onWord else { return }
+        for await word in words {
+            while !allHeard.withLock({ $0 }) {
+                // Without a clock, the sound has not begun, or is about to go on.
+                let left = await output.heard().map { word.start - .samples($0) } ?? .zero
+                if left < .zero { break }
+                // Usually only once per word. The sound can stop meanwhile, so this looks again, and does not wait for
+                // too long in case the speech ends first.
+                let pause = min(max(left + .milliseconds(3), .milliseconds(34)), .milliseconds(250))
+                do { try await Task.sleep(for: pause, tolerance: .milliseconds(3)) } catch { return }
+            }
+            if hasEnded || Task.isCancelled { return }
+            onWord(word)
+        }
+    }
+
     /// Returns the ending that counts.
     @discardableResult
     func end(_ new: Engine.Ending) -> Engine.Ending {
@@ -199,10 +245,10 @@ private final class Speech: Sendable {
     }
 }
 
-/// Pieces of speech: 24 kHz mono samples in -1 to 1. Made by ``KittenTTS/stream(_:voice:speed:)``. Each loop over it
-/// speaks the text anew.
+/// Pieces of speech, with their words. Made by ``KittenTTS/stream(_:voice:speed:)``. Each loop
+/// over it speaks the text anew.
 public struct SpeechStream: AsyncSequence, Sendable {
-    public typealias Element = [Float]
+    public typealias Element = SpeechPiece
 
     let engine: Engine
     let text: String
@@ -224,7 +270,7 @@ public struct SpeechStream: AsyncSequence, Sendable {
         }
 
         /// Computes the next piece. Returns nil at the end and after an error.
-        public mutating func next() async throws -> [Float]? {
+        public mutating func next() async throws -> SpeechPiece? {
             if over { return nil }
             over = true // unless there is another piece
             if request == nil {
@@ -232,7 +278,7 @@ public struct SpeechStream: AsyncSequence, Sendable {
             }
             guard let request, let piece = try await stream.engine.next(request) else { return nil }
             over = false
-            return piece.samples
+            return SpeechPiece(samples: piece.samples, words: piece.words)
         }
     }
 }

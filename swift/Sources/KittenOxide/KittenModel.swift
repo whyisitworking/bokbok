@@ -21,7 +21,7 @@ public enum KittenModel: String, CaseIterable, Sendable {
     /// Kokoro, another family of voices, such as `af_heart`. 364 MB, 28 voices.
     ///
     /// The first letter of a voice tells its accent, American or British, and the second whether it is female or male.
-    /// The British voices, `bf_` and `bm_`, read American pronunciations too, since the text is always turned into those.
+    /// The British voices, `bf_` and `bm_`, read American pronunciations too: the text is always turned into those.
     case kokoro
 }
 

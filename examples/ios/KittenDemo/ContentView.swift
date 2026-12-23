@@ -53,6 +53,7 @@ struct ContentView: View {
                     .foregroundStyle(isButtonEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
             }
             .disabled(!isButtonEnabled)
+            if model.isSpeaking { LabeledContent("Word", value: model.word) }
         }
         // Nothing was said if it was stopped before the first sound.
         if let result = model.result, result.audio > .zero {

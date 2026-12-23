@@ -8,6 +8,9 @@ protocol AudioOutput: Sendable {
     func enqueue(_ samples: [Float]) async
     /// Returns once all has been heard and the audio session is free again, or at once after `stop`.
     func finish() async
+    /// How many samples of the speech have been heard, without the silence between pieces that came late. It may go
+    /// back a little when the output has changed. Nil while the sound has not begun or has stopped.
+    func heard() async -> Int?
     /// Silent at once. Releases every waiting call. Has to be called at the end too.
     func stop()
 }
@@ -37,8 +40,12 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     private struct Piece {
         let samples: [Float]
+        /// Where it begins in the speech.
+        let offset: Int
         /// Where playing began: 0, or later after a change of the output.
         var from = 0
+        /// When it does, by the clock of the node.
+        var starts = 0
     }
 
     private var sound: (engine: AVAudioEngine, node: AVAudioPlayerNode)?
@@ -53,6 +60,10 @@ final class Player: AudioOutput, @unchecked Sendable {
     private var halted: ContinuousClock.Instant?
     /// Counts the times that everything was scheduled anew: news of an earlier time is out of date.
     private var round = 0
+    /// The samples of all pieces so far.
+    private var added = 0
+    /// Until when the node has something to play, by its clock. That runs on when it has not.
+    private var scheduled = 0
 
     private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(KittenTTS.sampleRate), channels: 1)!
 
@@ -114,6 +125,12 @@ final class Player: AudioOutput, @unchecked Sendable {
         }
     }
 
+    func heard() async -> Int? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.position()) }
+        }
+    }
+
     func stop() {
         let waiting = state.withLock { state in
             defer { (state.waitingForRoom, state.waitingForEnd) = (nil, nil) }
@@ -139,12 +156,14 @@ final class Player: AudioOutput, @unchecked Sendable {
     private func add(_ samples: [Float]) {
         if isStopped { return }
         if pieces.isEmpty { began = .now }
-        pieces.append(Piece(samples: samples))
+        pieces.append(Piece(samples: samples, offset: added))
+        added += samples.count
         // Otherwise `restart` does it.
-        if halted == nil { schedule(pieces[pieces.count - 1]) }
+        if halted == nil { schedule(pieces.count - 1) }
     }
 
-    private func schedule(_ piece: Piece) {
+    private func schedule(_ index: Int) {
+        let piece = pieces[index]
         let count = piece.samples.count - piece.from
         let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(count))!
         buffer.frameLength = AVAudioFrameCount(count)
@@ -156,6 +175,33 @@ final class Player: AudioOutput, @unchecked Sendable {
             guard let self else { return }
             queue.async { self.ended(round: round, at: now) }
         }
+        // Right after the one before, or now if that is over. Read after the call, so that it is not too early.
+        pieces[index].starts = max(scheduled, rendered.map { Int($0.sampleTime) } ?? 0)
+        scheduled = pieces[index].starts + count
+    }
+
+    /// The last time for which the node made sound, by its own clock, which begins at 0 with `play`. Its host time is
+    /// when the device gets that sound, usually a little ahead of now.
+    private var rendered: AVAudioTime? {
+        guard halted == nil, let sound, sound.engine.isRunning,
+              let time = sound.node.lastRenderTime, time.isSampleTimeValid, time.isHostTimeValid
+        else { return nil }
+        return sound.node.playerTime(forNodeTime: time)
+    }
+
+    /// For `heard`.
+    private func position() -> Int? {
+        guard let sound else { return nil }
+        guard let last = pieces.last else { return added > 0 ? added : nil }
+        guard let rendered else { return nil }
+        // Bluetooth, for example, can take a fifth of a second from there to the ear. It is asked for each time, since
+        // it changes with the output.
+        let since = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            - AVAudioTime.seconds(forHostTime: rendered.hostTime) - sound.node.outputPresentationLatency
+        // If the device has stopped without a word, its sound does not go on either.
+        let now = Int(rendered.sampleTime) + Int(min(since, 0.1) * rendered.sampleRate)
+        let piece = pieces.first { now < $0.starts + $0.samples.count - $0.from } ?? last
+        return piece.offset + min(piece.from + now - piece.starts, piece.samples.count)
     }
 
     /// The node says that a piece has been played back. It says so too of all that it drops when the engine stops by
@@ -200,7 +246,8 @@ final class Player: AudioOutput, @unchecked Sendable {
         do { try sound.engine.start() } catch { return interrupt() }
         guard play(sound.node, on: sound.engine) else { return interrupt() }
         began = .now
-        pieces.forEach(schedule)
+        scheduled = 0
+        pieces.indices.forEach(schedule)
     }
 
     /// Every 2 seconds, checks that the sound goes on. The system need not say that it stopped it: since iOS 16, it

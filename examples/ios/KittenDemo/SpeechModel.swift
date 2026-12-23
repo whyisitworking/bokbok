@@ -23,6 +23,8 @@ final class SpeechModel: ObservableObject {
     @Published var speed: Float = 1
     @Published private(set) var voices: [String] = []
     @Published private(set) var isSpeaking = false
+    /// What is being heard.
+    @Published private(set) var word = ""
     @Published private(set) var result: SpeechResult?
     @Published private(set) var error: String?
 
@@ -91,14 +93,22 @@ final class SpeechModel: ObservableObject {
         result = nil
         Task {
             do {
-                result = try await tts.speak(text, voice: voice, speed: speed)
+                result = try await tts.speak(text, voice: voice, speed: speed) { word in
+                    Task { @MainActor in self.show(word) }
+                }
             } catch KittenError.interrupted, KittenError.replaced {
                 // A phone call, headphones that were unplugged, or a newer text. Nothing to explain.
             } catch {
                 self.error = error.localizedDescription
             }
             isSpeaking = false
+            word = ""
         }
+    }
+
+    private func show(_ word: SpokenWord) {
+        // The last one may arrive late.
+        if isSpeaking { self.word = word.text }
     }
 
     func stop() { tts?.stop() }

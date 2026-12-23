@@ -5,6 +5,7 @@ import os
 /// A piece of speech, and how long it took to compute.
 struct Piece: Sendable {
     let samples: [Float]
+    let words: [SpokenWord]
     let computing: Duration
 }
 
@@ -25,6 +26,10 @@ final class Engine: Sendable {
     final class Request: @unchecked Sendable {
         /// Whether `endCurrent` ended it. Under the engine's lock.
         fileprivate var stopped = false
+        /// On the queue only.
+        fileprivate var text: SentText
+
+        fileprivate init(text: SentText) { self.text = text }
     }
 
     /// How a request ended: successfully by `endCurrent`, otherwise by a newer request or by `close`.
@@ -120,10 +125,8 @@ final class Engine: Sendable {
             }
             return known
         }
-        // C would take a NUL for the end. By scalar: a search in the string misses a NUL before a combining accent.
-        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0 != "\0" }))
-
-        let request = Request()
+        let text = SentText(text)
+        let request = Request(text: text)
         let old = try state.withLock { state in
             if state.closed { throw KittenError.closed }
             let old = state.takeOwner()
@@ -135,7 +138,7 @@ final class Engine: Sendable {
         old.tell(.failure(KittenError.replaced))
         do {
             _ = try await onQueue(for: request) { tts in
-                guard kt_tts_start(tts, text, known, speed) == 0 else { throw KittenError.engine(lastError()) }
+                guard kt_tts_start(tts, text.bytes, known, speed) == 0 else { throw KittenError.engine(lastError()) }
                 return nil
             }
         } catch {
@@ -155,7 +158,9 @@ final class Engine: Sendable {
             guard status >= 0 else { throw KittenError.engine(lastError()) }
             guard status > 0 else { return nil }
             let computing = ContinuousClock.now - start
-            return Piece(samples: Array(UnsafeBufferPointer(start: samples, count: Int(count))), computing: computing)
+            return Piece(
+                samples: Array(UnsafeBufferPointer(start: samples, count: Int(count))),
+                words: words(tts, in: &request.text), computing: computing)
         }
         if piece == nil { end(request, with: .success(nil)) }
         return piece
@@ -245,6 +250,17 @@ final class Engine: Sendable {
 /// The library keeps its last error per thread, so this goes into the same block as the call that failed.
 private func lastError() -> String {
     String(cString: kt_last_error())
+}
+
+/// The words of the piece that was computed last. Copies them: they are gone with the next piece.
+private func words(_ tts: OpaquePointer, in text: inout SentText) -> [SpokenWord] {
+    var count: Int32 = 0
+    let words = kt_tts_words(tts, &count)
+    return UnsafeBufferPointer(start: words, count: Int(count)).map { word in
+        SpokenWord(
+            text: String(cString: word.text), source: text.source(of: Int(word.text_start)..<Int(word.text_end)),
+            start: .samples(Int(word.start)), end: .samples(Int(word.end)))
+    }
 }
 
 private extension KittenTTS.Precision {

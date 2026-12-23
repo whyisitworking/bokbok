@@ -1,7 +1,7 @@
 # iOS demo
 
-A small SwiftUI app: type a text, pick one of nano's ten voices and a speed, and press Speak. It shows how long the
-library took to compute the speech.
+A small SwiftUI app: type a text, pick one of nano's ten voices and a speed, and press Speak. It shows each word as it
+is heard, and how long the library took to compute the speech.
 
 <img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The demo on an iPhone 14 Pro: 3.58 seconds of speech made in 82 ms">
 
