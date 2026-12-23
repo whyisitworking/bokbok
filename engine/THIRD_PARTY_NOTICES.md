@@ -58,7 +58,7 @@ Those under "Apache-2.0 OR MIT", or with more to choose from, are used under Apa
 | `memchr` 2.8.3 | Swift | MIT (`licenses/MIT-memchr.txt`), used from its "Unlicense OR MIT" | © 2015 Andrew Gallant |
 | `libc` 0.2.189 | Android | Apache-2.0 | © The Rust Project Developers |
 | `miniz_oxide` 0.9.1 | Android | Apache-2.0 | © 2013-2014 RAD Game Tools and Valve Software; 2010-2014 Rich Geldreich and Tenacious Software LLC; 2017 Frommi; 2017-2024 oyvindln |
-| `adler2` 2.0.1 | Android | Apache-2.0 | © Jonas Schievink, oyvindln |
+| `adler2` 2.0.1 | Android libraries from a plain `cargo build`; not found in the Android package | Apache-2.0 | © Jonas Schievink, oyvindln |
 
 ## Parts of the Android NDK
 
@@ -67,7 +67,7 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 | Part | In | Licence | Copyright |
 |---|---|---|---|
 | LLVM's `libunwind` | `libkitten_oxide.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
-| Start-up code of Android's C library (`crtbegin_so.o`, `crtend_so.o`) | `libkitten_oxide.so`, `libkitten_jni.so` | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012-2015 The Android Open Source Project |
+| Start-up code of Android's C library | `libkitten_oxide.so` (`crtbegin_so.o`), `libkitten_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
 
 ## Data in `en_frontend.ktf`
 
