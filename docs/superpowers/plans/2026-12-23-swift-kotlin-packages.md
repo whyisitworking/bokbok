@@ -314,13 +314,20 @@ and in the engine package `suspend fun KittenModel.fromAssets(context: Context, 
 - [ ] **Step 3:** Write the customer apps. The Swift one uses a copy of the manifest and sources in a temporary folder, with the zip's contents at `swift/Artifacts`. The Android one uses `dist/maven` as its only source for the group, without `includeBuild`. Each downloads pico, speaks a sentence and prints the result.
 - [ ] **Step 4:** Run each, then again offline. Expected: a result with audio longer than 1 s, both times. Commit: `Add the release script and customer tests`
 
+- [ ] **Step 5:** Write `.github/workflows/release.yml`, started by hand (`workflow_dispatch`) with the version, after llama-bro's. Default permission `contents: read`; actions pinned to commits; secrets only in the step that needs them; the version reaches shell code through the environment. Jobs:
+  - `check`: refuses a version other than the sources', a run not on `main`, and an existing tag; runs `make-licences.sh --check`, the Rust tests and `testDebugUnitTest` with the Rust version that the notices name; downloads the zip of the draft release and compares its checksum with `Package.swift`.
+  - `maven`: `publishToMavenCentral` with `automaticRelease = false`, from the secrets `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `SIGNING_KEY`, `SIGNING_KEY_PASSWORD`; stops with a clear message if one is missing.
+  - `release` (`contents: write`): publishes the draft on the checked commit, which makes the tag.
+  - A choice `dry run`, on by default, uploads and publishes nothing and keeps the Maven files as a workflow artifact.
+- [ ] **Step 6:** Check it with `actionlint` if installed, and run each job's commands locally. It first runs on GitHub in task 12, after a push the owner has agreed to. Commit: `Add the release workflow`
+
 ### Task 11: Documentation
 
 **Files:** Modify `README.md`, `docs/apps.md`, `rust/README.md`, `examples/ios/README.md`; create `docs/releasing.md`
 
 - [ ] **Step 1:** Put the package route first for each platform: the dependency line and the three-line example, copied from code that compiles in the customer apps. Keep C and "build it yourself" below. Remove the hand-written JNI example and "There are no ready-made packages yet".
 - [ ] **Step 2:** Cover: model sizes; bundling, and that Android then stores the files twice; `EXCLUDED_ARCHS` for projects that also build for Intel; 32-bit phones and `isSupported`; the GPU option with its limits; background audio on both platforms; that Hugging Face sees the user's IP address, and how to use a mirror.
-- [ ] **Step 3:** Write `docs/releasing.md`: the owner's one-time setup (Central account, namespace, signing key in `~/.gradle/gradle.properties`, never in the repository), then the order: run the script; commit `Package.swift`; push; draft a GitHub release on that commit with the zip of that same run attached (a rebuilt one has another checksum); publish it, which creates the tag; publish to Central; repeat the customer tests with the real addresses.
+- [ ] **Step 3:** Write `docs/releasing.md`: the owner's one-time setup (the four secrets in this repository's settings, never in a file), then the order: run the script; commit `Package.swift`; push; draft a GitHub release on that commit with the zip of that same run attached (a rebuilt one has another checksum); run the workflow `Release`, first dry, then for real; press Publish in the Central Portal; repeat the customer tests with the real addresses.
 - [ ] **Step 4:** Follow every link and run every command once. Commit: `Document the Swift and Kotlin packages`
 
 ### Task 12: Publication (owner)

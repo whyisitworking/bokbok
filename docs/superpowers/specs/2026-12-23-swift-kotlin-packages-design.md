@@ -27,7 +27,7 @@ not ask for it, or sounds different from the Rust library.
 - Downloads that continue while the app is suspended. Apps can call the Kotlin downloader from WorkManager.
 - Pause and resume, word timing, lock-screen controls, a replacement for the system speech engine.
 - Speech recognition. It must not be advertised, but the names leave room for it.
-- CI. Releases are made by scripts on the owner's Mac **(call)**.
+- CI for every push. GitHub Actions makes releases only, as in the owner's llama-bro (decided by the owner).
 
 ## Constraints
 
@@ -207,12 +207,18 @@ them out once, through the same partial-file step. The docs say that this stores
   names its address and checksum, so the script builds first, writes the checksum, and only then is the tag made. For
   development, `Package.swift` uses a locally built XCFramework if there is one at a fixed, ignored path, so that Xcode
   finds it without shell variables; the script builds it, and the iOS demo's README says to run it first.
-- **Maven:** signed, with sources and documentation, through the Central Portal. Native libraries are stripped and
+- **GitHub Actions:** the owner starts the workflow `Release` by hand with the version. It checks the version, notices and
+  tests, compares the draft release's zip with the checksum in `Package.swift`, uploads the signed Maven files, and
+  last publishes the draft, which makes the tag. The zip itself comes from the script on the Mac, because its checksum
+  must be committed before the tag exists. Started by hand and not by a tag **(call)**: a tag without its file would
+  break Swift users who update at that moment.
+- **Maven:** signed, with sources and documentation, through the Central Portal, where an upload waits until the owner
+  presses Publish. Native libraries are stripped and
   aligned for 16 KB pages.
 - The repository is already public at `github.com/whyisitworking/kitten-oxide`, so releases can be attached there.
 
-The owner's part: a Maven Central account with a verified namespace, a signing key, and the
-final go-ahead for each publication. All else is built and tested locally before that.
+The owner's part: the Central token and signing key as secrets of this repository (the account and namespace exist, from
+llama-bro), and the final go-ahead for each publication. All else is built and tested locally before that.
 
 ## Documentation
 
