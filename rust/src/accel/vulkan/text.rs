@@ -120,9 +120,9 @@ impl TextModel {
         let longest = config.max_tokens.next_multiple_of(TOKEN_GROUP);
         check!(gpu.fits(size.most_texels(longest)), "this GPU's buffers are too small");
 
-        let mut halves = Packed::<u16>::default();
-        let mut singles = Packed::<f32>::default();
         let layers = [&bert.projections, &bert.attention_out, &bert.ffn_in, &bert.ffn_out];
+        let mut halves = Packed::with_room_for(layers.into_iter());
+        let mut singles = Packed::<f32>::default();
         let parts = layers.map(|layer| halves.push(interleaved(layer).map(half::from_f32)));
         let mut weights = gpu.buffer(2 * halves.data.len(), Placement::Upload, true)?;
         weights.halves_mut()[..halves.data.len()].copy_from_slice(&halves.data);

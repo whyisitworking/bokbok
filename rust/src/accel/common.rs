@@ -1,5 +1,5 @@
 //! What the GPU backends share.
-use crate::model::{SnakeBlock, SnakeConv, Stage};
+use crate::model::{ConvLayer, SnakeBlock, SnakeConv, Stage};
 use std::time::Duration;
 
 /// Of the last stage.
@@ -26,6 +26,11 @@ pub fn blocks(stage: &Stage) -> impl Iterator<Item = &SnakeBlock> {
 /// A block's convolutions with their dilations, in the order they run.
 pub fn layers(block: &SnakeBlock) -> impl Iterator<Item = (&SnakeConv, usize)> {
     block.rounds.iter().flat_map(|round| [(&round.dilated, round.dilation), (&round.plain, 1)])
+}
+
+/// The convolutions that every backend does in half precision.
+pub fn big_convs(stage: &Stage) -> impl Iterator<Item = &ConvLayer> {
+    blocks(stage).flat_map(layers).map(|(layer, _)| &layer.conv).chain(&stage.upsample.phases)
 }
 
 #[cfg(test)]

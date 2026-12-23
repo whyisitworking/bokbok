@@ -13,7 +13,7 @@
 mod device;
 mod text;
 
-use super::common::{blocks, layers, patience, KEEP_STEPS};
+use super::common::{big_convs, blocks, layers, patience, KEEP_STEPS};
 use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
@@ -125,7 +125,8 @@ impl MetalBackend {
         let streams = core.stages[0].blocks.len();
         check!(matches!(streams, 2 | 3) && core.stages[1].blocks.len() == streams, "no kernels for this vocoder");
         let gpu = Gpu::open()?;
-        let mut packer = Packer::default();
+        let small = [&core.stages[0].excitation, &core.stages[1].excitation, &core.spectrum];
+        let mut packer = Packer::with_room_for(core.stages.iter().flat_map(big_convs).chain(small));
         let mut stage = |i: usize| GpuStage::new(&core.stages[i], &mut packer);
         let stages = [stage(0)?, stage(1)?];
         let spectrum = packer.conv(&core.spectrum, core.spectrum.singles().bias);
@@ -446,6 +447,16 @@ struct Packer {
 }
 
 impl Packer {
+    /// Without contents, but with room for these weights. A copy that grows leaves its old buffers with the system's
+    /// allocator, see `tests/memory.rs`.
+    fn with_room_for<'a>(convs: impl Iterator<Item = &'a ConvLayer>) -> Self {
+        let room = |conv| {
+            let Shape { inputs, outputs, taps } = Shape::of(conv);
+            inputs * outputs * taps + ALIGNMENT / size_of::<u16>()
+        };
+        Self { weights: Vec::with_capacity(convs.map(room).sum()), ..Self::default() }
+    }
+
     /// Makes room at the next offset that a buffer can be bound at, and returns that in bytes.
     fn align<T: Copy + Default>(values: &mut Vec<T>) -> usize {
         values.resize(values.len().next_multiple_of(ALIGNMENT / size_of::<T>()), T::default());

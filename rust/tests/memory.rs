@@ -22,7 +22,12 @@ fn footprint() -> u64 {
 /// kept some 10 MB more with every engine.
 #[test]
 fn opening_again_and_again_levels_off() {
-    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/models/nano");
+    // Kokoro has far more weights in the vocoder.
+    ["nano", "kokoro"].into_iter().for_each(levels_off_with);
+}
+
+fn levels_off_with(name: &str) {
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/models").join(name);
     if !model.with_extension("ktw").exists() {
         eprintln!("skipped: no {}", model.display());
         return;
@@ -34,7 +39,7 @@ fn opening_again_and_again_levels_off() {
             footprint()
         };
         let (early, late) = (footprint_after(5), footprint_after(35));
-        assert!(late < early + 80, "{accelerator:?}: {early} MB after 5 engines, {late} MB after 40");
+        assert!(late < early + 80, "{name}, {accelerator:?}: {early} MB after 5 engines, {late} MB after 40");
     };
     levels_off(Precision::Exact, Accelerator::Cpu);
     let tts = KittenTts::builder().accelerator(Accelerator::Gpu).open(&model).unwrap();

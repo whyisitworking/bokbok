@@ -4,7 +4,7 @@
 //! one submission with seven steps per layer. The kernels and the memory layout are in `text.metal`.
 //!
 //! Unlike the Adreno's, this GPU is sooner done than the CPU with texts of any length, even if it has to wake up first.
-use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push, ALIGNMENT};
+use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push};
 use super::{compile, instantiate, GpuConv, Packer};
 use crate::accel::common::text_patience;
 use crate::check;
@@ -97,10 +97,8 @@ impl TextModel {
             layers: config.bert_layers,
             tokens: config.max_tokens.next_multiple_of(KEYS),
         };
-        let mut packer = Packer::default();
-        // All at once: a copy that grows leaves its old buffers with the system's allocator, see `tests/memory.rs`.
-        let weights = size.hidden * (4 * size.hidden + 2 * size.ffn);
-        packer.weights.reserve_exact(weights + 4 * ALIGNMENT);
+        let layers = [&bert.projections, &bert.attention_out, &bert.ffn_in, &bert.ffn_out];
+        let mut packer = Packer::with_room_for(layers.into_iter());
         let mut linear = |layer| packer.conv(layer, layer.singles().bias);
         let (projections, attention_out) = (linear(&bert.projections), linear(&bert.attention_out));
         let (ffn_in, ffn_out) = (linear(&bert.ffn_in), linear(&bert.ffn_out));

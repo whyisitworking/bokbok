@@ -11,7 +11,7 @@
 mod device;
 mod text;
 
-use super::common::{blocks, layers, patience, KEEP_STEPS, STEPS_PER_SECOND};
+use super::common::{big_convs, blocks, layers, patience, KEEP_STEPS, STEPS_PER_SECOND};
 use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
@@ -171,7 +171,9 @@ struct Work {
 impl VulkanBackend {
     pub fn new(core: &VocoderCore) -> Result<Self> {
         let gpu = Gpu::open()?;
-        let mut halves = Packed::<u16>::default();
+        let decoded =
+            residual_blocks(core).flat_map(|block| [&block.conv1, &block.conv2].into_iter().chain(&block.shortcut));
+        let mut halves = Packed::with_room_for(decoded.chain(core.stages.iter().flat_map(big_convs)));
         let mut singles = Packed::<f32>::default();
         let decoder_plan: Vec<_> = residual_blocks(core).map(|block| ResidualPlan::new(block, &mut halves)).collect();
         let plans = core.stages.each_ref().map(|stage| StagePlan::new(stage, &mut halves));
@@ -633,6 +635,17 @@ impl Packed<f32> {
 }
 
 impl Packed<u16> {
+    /// Without parts, but with room for these weights. A copy that grows leaves its old buffers with the system's
+    /// allocator, see `tests/memory.rs`.
+    fn with_room_for<'a>(convs: impl Iterator<Item = &'a ConvLayer>) -> Self {
+        let room = |conv: &ConvLayer| {
+            let weights = conv.singles();
+            let padded = weights.out_channels.next_multiple_of(4) * weights.in_channels.next_multiple_of(4);
+            padded * weights.taps + ALIGNMENT / size_of::<u16>()
+        };
+        Self { data: Vec::with_capacity(convs.map(room).sum()) }
+    }
+
     /// Appends a convolution's weights, multiplied by `scale`, in the order of [`interleaved`]. Mini and Kokoro have
     /// 48 million of them, so this converts four at a time.
     fn push_weights(&mut self, conv: &ConvLayer, scale: f32) -> Range<usize> {
