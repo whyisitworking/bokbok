@@ -1,8 +1,10 @@
 # C++ reference engine
 
-The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it and has the same C API,
-data files and results. New work goes into the Rust library. This directory stays for two reasons: the engine is what
-the port is checked against, and the C header, model converters, measurements and comparison tests here serve both.
+The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it. It reads the same nano and
+pico files and gives the same results, but lacks the newer parts of the C API: the `kt_tts_*` functions, the
+accelerators and `kt_last_error_kind`. New work goes into the Rust library, and both are checked against the original
+Python models. This directory stays because the C header, model converters, measurements and comparison tests here serve
+both.
 The [project README](../README.md) introduces the models.
 
 It runs the KittenTTS 2 **nano** and **pico** English models (`istftnet_mini_2` decoder) with a fixed forward pass and
@@ -12,6 +14,9 @@ its own NEON kernels, in fp32 unless a [faster mode](#half-precision-vocoder) is
 Both models pass the `exact` tier of the [grader](../phase0/README.md#acceptance-tiers), 12 of 12 chunks each, on the
 Mac and on a Snapdragon 8 Elite phone. Durations are identical on every token, and the audio is 37–73 dB SNR against
 the PyTorch reference.
+
+Where a table below names a file in `baselines/`, that has its raw data. The accuracy results and the tables for GPUs
+were not archived; the tools listed here repeat them.
 
 ## Layout
 
@@ -220,7 +225,7 @@ passes the `reduced` tier.
 
 | # | Item | Result |
 |---|---|---|
-| 1 | **int8 ALBERT (I8MM), `KT_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap). |
+| 1 | **int8 ALBERT (I8MM), `KT_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap; without the first of three rounds, which gave 0.97×). |
 | 2 | **Overlap sentences**, `kt_synthesize_batch` | Kept, used automatically at 6+ threads. 1.78× on the phone at 8 threads; slower at 2–4 threads, where it is not used. |
 | 3 | **Matrix units (Apple)** | Kept. Every conv / linear layer and the attention go through Accelerate on Apple. Mac 1 thread 0.0641 → **0.0194**, 3× faster than ORT; still exact. |
 | 4 | **Small vocoder wins** | No measurable phone gain (0.0641 → 0.0644 fp32, 0.0473 → 0.0469 fast, alternating runs at a steady 2.65 GHz). Kept because tested and slightly more accurate. |
@@ -333,8 +338,8 @@ after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the 
 - **Cost:** 0.43–0.52 s instead of 0.28 to prepare nano and 0.28–0.34 instead of 0.19 for pico (4 threads), and 2–8 MB
   more resident memory at the peak. The library grows by another 0.07 MB, to 1.59 MB stripped.
 
-**On Macs, through Metal.** The `metal` feature runs the vocoder on a Mac's GPU, and with `Fastest` ALBERT too. Measured on 2026-12-23 on an M5 with
-macOS 27.0.1, the 12 texts above, 2 threads, times real time:
+**On Macs, through Metal.** The `metal` feature runs the decoder and the vocoder on a Mac's GPU, and with `Fastest`
+ALBERT too. Measured on 2026-12-23, when the decoder still ran on the CPU, on an M5 with macOS 27.0.1, the 12 texts above, 2 threads, times real time:
 
 | | CPU | GPU | GPU, `kt_synthesize_batch` |
 |---|---|---|---|

@@ -1,17 +1,19 @@
-//! When words are heard, for every model there is. Passes vacuously without the files in `engine/models`.
+//! When words are heard, for every model there is. Needs the converted models, see `testing.rs`.
 use kitten_oxide::{KittenTts, Speech, Utterance, Word};
 use std::path::PathBuf;
 use std::time::Duration;
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 /// The models at hand, of which some speak like KittenTTS and one like Kokoro.
 fn models() -> Vec<PathBuf> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
-    let models = ["pico", "nano", "mini", "kokoro"].map(|name| folder.join(name));
-    let found: Vec<_> = models.into_iter().filter(|model| model.with_extension("ktw").exists()).collect();
-    if found.is_empty() {
-        eprintln!("skipped: no models in {}", folder.display());
-    }
-    found
+    let find = |name: &str| {
+        let folder = models_with(&[&format!("{name}.ktw"), &format!("{name}_en.ktv"), "en_frontend.ktf"])?;
+        Some(folder.join(name))
+    };
+    ["pico", "nano", "mini", "kokoro"].into_iter().filter_map(find).collect()
 }
 
 /// Words with the text they stand for.

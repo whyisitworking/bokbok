@@ -1,9 +1,10 @@
-// The kernels of the vocoder core, decoder included. The library puts `common.metal` and the constants HALO, TILE, ROWS and STREAMS in front of this
-// file, and behind it one instance of `conv` for each kind of convolution in the model.
+// The kernels of the vocoder core, decoder included. The library puts `common.metal` and the constants HALO, TILE, ROWS
+// and STREAMS in front of this file, and behind it one instance of `conv` for each kind of convolution in the model.
 //
 // Tensors are [HALO + time + HALO][channel], with zeros in the halos of everything that is convolved. That order makes
 // a convolution a sum of matrix products, one per tap: a tile of consecutive steps, starting where the tap reads,
-// times that tap's weights. Weights are [tap][input][output]. The output may leave room for more channels behind its own.
+// times that tap's weights. Weights are [tap][input][output]. The output may leave room for more channels behind its
+// own.
 
 // y = conv(x) + bias [+ y]. The bulk of all work.
 //

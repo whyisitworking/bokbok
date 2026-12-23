@@ -57,6 +57,8 @@ mod pool;
 mod simd;
 mod synthesizer;
 mod tensor;
+#[cfg(test)]
+mod testing;
 mod tts;
 mod voices;
 pub mod weights;

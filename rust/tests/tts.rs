@@ -1,17 +1,16 @@
-//! The simple API against the parts it is made of. Passes vacuously without the files in `engine/models`.
+//! The simple API against the parts it is made of. Needs the converted models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
 use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use testing::models_with;
+
+#[path = "../src/testing.rs"]
+mod testing;
 
 fn models() -> Option<PathBuf> {
-    let models = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
-    let found = ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"].iter().all(|file| models.join(file).exists());
-    if !found {
-        eprintln!("skipped: no models in {}", models.display());
-    }
-    found.then_some(models)
+    models_with(&["pico.ktw", "pico_en.ktv", "en_frontend.ktf"])
 }
 
 /// Three pieces long.
@@ -164,4 +163,20 @@ fn text_beyond_the_front_ends_limit_is_spoken_in_sections() {
     let text = format!("Hello there.\n\n{}", " ".repeat(10_000)) + "Goodbye.";
     let pieces: Vec<_> = tts.stream(text).unwrap().map(Result::unwrap).collect();
     assert_eq!(pieces.len(), 2);
+}
+
+/// Of such a file, the header still tells what the network looks like, but the numbers are gone.
+#[test]
+fn a_damaged_model_is_an_error_and_not_silence() {
+    let Some(models) = models() else { return };
+    let mut file = std::fs::read(models.join("pico.ktw")).unwrap();
+    let half = file.len() / 2;
+    file[half..].fill(0);
+    let damaged = std::env::temp_dir().join(format!("damaged-{}.ktw", std::process::id()));
+    std::fs::write(&damaged, file).unwrap();
+    let tts = KittenTts::builder().open_files(&damaged, models.join("pico_en.ktv"), models.join("en_frontend.ktf"));
+    let result = tts.and_then(|mut tts| tts.synthesize("Hello there."));
+    std::fs::remove_file(&damaged).unwrap();
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("no valid sound"), "{error}");
 }

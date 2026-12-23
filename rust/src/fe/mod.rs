@@ -29,8 +29,8 @@ pub(crate) mod unicode;
 mod unicode_tables;
 mod words;
 
+pub(crate) use frontend::Piece;
 pub use frontend::{FeResult, Frontend};
-pub(crate) use frontend::{Piece, MAX_CHARS};
 pub use misaki::{FallbackWord, Source};
 pub use words::ChunkWord;
 
@@ -53,13 +53,9 @@ pub mod probe {
     }
 }
 
-/// The converted data file for unit tests, which pass vacuously without it.
+/// The converted data file for unit tests.
 #[cfg(test)]
 fn test_data() -> Option<crate::weights::Weights> {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/en_frontend.ktf");
-    if !std::fs::exists(path).unwrap_or(false) {
-        eprintln!("skipped: no {path}");
-        return None;
-    }
-    Some(crate::weights::Weights::open(path).unwrap())
+    const FILE: &str = "en_frontend.ktf";
+    Some(crate::weights::Weights::open(crate::testing::models_with(&[FILE])?.join(FILE)).unwrap())
 }

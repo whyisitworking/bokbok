@@ -26,7 +26,7 @@ pub const ALIGNMENT: usize = 256;
 
 /// Invocations that Apple's GPUs run in lockstep.
 const SIMD_WIDTH: usize = 32;
-/// The most invocations in a threadgroup.
+/// The most invocations in a threadgroup, if the GPU can take that many for the kernel.
 const GROUP: usize = 256;
 
 /// An opened GPU. To be used from one thread at a time, along with all that is made from it; only [`Library::kernel`]
@@ -230,7 +230,7 @@ impl Library {
             let function = function.ok_or_else(|| missing(name))?;
             let raw = self.device.newComputePipelineStateWithFunction_error(&function)?;
             check!(raw.threadExecutionWidth() == SIMD_WIDTH, "a GPU with SIMD groups of another size");
-            check!(raw.maxTotalThreadsPerThreadgroup() >= GROUP, "a GPU with too small threadgroups");
+            check!(raw.maxTotalThreadsPerThreadgroup() >= SIMD_WIDTH, "a GPU with too small threadgroups");
             Ok(Kernel(raw))
         })
     }
@@ -251,8 +251,9 @@ impl Dispatch<'_> {
         match self.grid {
             Grid::Invocations(count) => {
                 // Whole rows, for the sake of the caches.
-                let width = count[0].clamp(1, GROUP);
-                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, GROUP / width]));
+                let group = self.kernel.0.maxTotalThreadsPerThreadgroup().min(GROUP);
+                let width = count[0].clamp(1, group);
+                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, group / width]));
             }
             Grid::SimdGroups(count) => {
                 encoder.dispatchThreadgroups_threadsPerThreadgroup(size([count, 1]), size([SIMD_WIDTH, 1]));

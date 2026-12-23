@@ -95,12 +95,13 @@ KT_ACCELERATE=0 cargo test --release
 ```
 
 The second run is for Macs: it tests the kernels that phones use instead of Apple's matrix unit. The tests of synthesis
-need pico in `engine/models`, those of word timings take whichever models are there, and those of the front end need `en_frontend.ktf`; without them they pass without testing
-anything.
+need pico in `engine/models`, those of word timings take whichever models are there, and those of the front end need
+`en_frontend.ktf`. `KT_MODELS` names another folder for them. Without these files such tests pass without testing
+anything, unless `KT_REQUIRE_MODELS=1` is set, which asks for all four models.
 
 With `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
-MoltenVK. Three variables help: `KT_REQUIRE_GPU=1` makes a missing GPU an error, `KT_MODELS` names another folder for
-the models, and `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked, with
+MoltenVK. Two variables help: `KT_REQUIRE_GPU=1` makes a missing GPU or model an error, and
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked, with
 `VK_LAYER_VALIDATE_SYNC=1` also for missing barriers, which no other test notices on a Mac. For a phone, build the
 tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with
 `adb`.

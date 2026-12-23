@@ -25,7 +25,7 @@ const MAX_PHONEMES: usize = 350;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
 /// should be split by the caller. (The Python has no limit, but the same costs.)
-pub(crate) const MAX_CHARS: usize = 10_000;
+const MAX_CHARS: usize = 10_000;
 
 const START_TOKEN: i32 = 0;
 
@@ -314,10 +314,8 @@ mod tests {
 
     #[test]
     fn long_chunks_split_near_the_middle() {
-        let Ok(frontend) = Frontend::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models/en_frontend.ktf"))
-        else {
-            return;
-        };
+        let Some(models) = crate::testing::models_with(&["en_frontend.ktf"]) else { return };
+        let frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
         // One word per run of letters, named after its place in the whole.
         let piece = |text: &str| {
             let word = |(at, letters): (usize, &str)| ChunkWord {

@@ -15,11 +15,11 @@ use super::common::{big_convs, blocks, layers, patience, residual_blocks, residu
 use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
-use crate::kernels::half;
 use crate::model::{
     AdaIn, Bert, ConvLayer, CoreInputs, ResidualBlock, Runtime, SnakeBlock, Stage, VocoderCore, BINS, OUTPUT_SLOPE,
     UPSAMPLE_SLOPE,
 };
+use crate::simd::F32x4;
 use crate::tensor::Tensor;
 use device::{Buffer, Dispatch, Gpu, Grid, Kernel, Library, Push, ALIGNMENT};
 use std::fmt::Write;
@@ -305,10 +305,10 @@ impl<'a> Recorder<'a> {
         let (work, blocks) = (self.work, &self.core.plan.decoder.blocks);
         let mut from = &work.front;
         for (i, block) in blocks.iter().enumerate() {
-            let next = blocks.get(i + 1);
-            let to = if next.is_some() { &work.relay[i % 2] } else { &work.features };
-            let width = next.unwrap_or(block);
-            let width = if next.is_some() { width.conv1.shape.inputs } else { width.conv2.shape.outputs };
+            let (to, width) = match blocks.get(i + 1) {
+                Some(next) => (&work.relay[i % 2], next.conv1.shape.inputs),
+                None => (&work.features, block.conv2.shape.outputs),
+            };
             self.residual_block(block, from, (to, width), frames);
             from = to;
         }
@@ -611,12 +611,14 @@ impl Packer {
 
         let weights = Self::align(&mut self.weights);
         let from = conv.singles();
-        for k in 0..shape.taps {
-            for i in 0..shape.inputs {
-                self.weights.extend((0..shape.outputs).map(|o| {
-                    let exists = i < from.in_channels && o < from.out_channels;
-                    half::from_f32(if exists { scale * from.at(o, i, k) } else { 0.0 })
-                }));
+        self.weights.resize(weights / 2 + shape.taps * shape.inputs * shape.outputs, 0);
+        // Mini and Kokoro have 48 million of them in the decoder, so this converts four at a time.
+        for (k, tap) in self.weights[weights / 2..].chunks_exact_mut(shape.inputs * shape.outputs).enumerate() {
+            for (i, row) in tap.chunks_exact_mut(shape.outputs).take(from.in_channels).enumerate() {
+                for (group, halves) in row.as_chunks_mut().0.iter_mut().take(from.out_channels.div_ceil(4)).enumerate()
+                {
+                    *halves = (F32x4::load(from.four(group, i, k)) * F32x4::splat(scale)).to_half();
+                }
             }
         }
         GpuConv { kernel, shape, weights, params }
@@ -654,17 +656,10 @@ impl GpuDecoder {
     fn new(core: &VocoderCore, packer: &mut Packer) -> Result<Self> {
         let blocks = residual_blocks(core).map(|block| GpuResidualBlock::new(block, packer));
         let blocks = blocks.collect::<Result<Vec<_>>>()?;
-        // The channels that join each block are put behind the first one's outputs.
-        let outputs = blocks[0].conv2.shape.outputs;
-        let is_chain = blocks.windows(2).all(|pair| {
-            let [own, next] = [&pair[0].conv2.shape, &pair[1].conv1.shape];
-            own.outputs == outputs && own.outputs < next.inputs
-        });
-        let fills_groups = core.decoder.encode.conv2.singles().out_channels == outputs;
-        let doubles = |block: &GpuResidualBlock| block.upsample.is_some();
-        let doubles_last = blocks.split_last().is_some_and(|(last, rest)| doubles(last) && !rest.iter().any(doubles));
-        check!(is_chain && fills_groups && doubles_last, "no kernels for this decoder");
-        let channels = blocks.iter().map(|block| block.conv1.shape.inputs).max().unwrap_or(0);
+        // The channels that join each block are put behind the outputs of the one before.
+        let fills_groups = core.decoder.encode.conv2.singles().out_channels.is_multiple_of(CHANNELS);
+        check!(fills_groups && is_chain(&blocks), "no kernels for this decoder");
+        let channels = most_channels(&blocks);
         let mut per_channel = |values: &[f32]| {
             let at = Packer::align(&mut packer.params);
             packer.params.extend((0..channels / 4).flat_map(|_| values.iter().flat_map(|&value| [value; 4])));
@@ -672,6 +667,22 @@ impl GpuDecoder {
         };
         Ok(Self { identity: per_channel(&[1.0, 0.0]), repeat: per_channel(&[0.0, 1.0, 1.0, 0.0]), blocks })
     }
+}
+
+/// Whether these blocks can be run as [`Recorder::decoder`] does it.
+fn is_chain(blocks: &[GpuResidualBlock]) -> bool {
+    let leaves_room = |pair: &[GpuResidualBlock]| {
+        let [own, next] = [&pair[0].conv2.shape, &pair[1].conv1.shape];
+        own.outputs == blocks[0].conv2.shape.outputs && own.outputs < next.inputs
+    };
+    let doubles = |block: &GpuResidualBlock| block.upsample.is_some();
+    let doubles_last = blocks.split_last().is_some_and(|(last, rest)| doubles(last) && !rest.iter().any(doubles));
+    doubles_last && blocks.windows(2).all(leaves_room)
+}
+
+/// The most that any signal in these blocks has.
+fn most_channels(blocks: &[GpuResidualBlock]) -> usize {
+    blocks.iter().map(|block| block.conv1.shape.inputs.max(block.conv2.shape.outputs)).max().unwrap_or(0)
 }
 
 impl GpuResidualBlock {
@@ -797,7 +808,7 @@ impl Sizes {
         // The last tile of each phase of the upsampling reaches this far past the end.
         let signal = either(&|stage, len| stage.channels * (rows(len) + TILE * stage.upsample.len()));
         // The decoder borrows the lanes' buffers.
-        let width = decoder.blocks.iter().map(|block| block.conv1.shape.inputs).max().unwrap_or(0);
+        let width = most_channels(&decoder.blocks);
         let signal = signal.max(width * rows(input_len));
         let features = stages[0].upsample[0].shape.inputs * rows(input_len);
         let coarse = stages[0].excitation.shape.inputs * rows(coarse);
@@ -956,6 +967,10 @@ mod tests {
                 (vec![2 * inputs * read, 2 * taps * inputs * outputs, 4 * outputs], vec![4 * written])
             }
             Grid::Invocations([fours, count]) => {
+                // Those that make the input of a convolution write its halos too.
+                let makes_halos = [&kernels.snake, &kernels.leaky, &kernels.leaky_double, &kernels.average];
+                let makes_halos = makes_halos.into_iter().any(|kernel| std::ptr::eq(dispatch.kernel, kernel));
+                assert!(!makes_halos || count == rows(push.len as usize), "{push:?}");
                 let signal = 16 * fours * row(push.len);
                 let is = |kernel| std::ptr::eq(dispatch.kernel, kernel);
                 if is(&kernels.moments) {
@@ -1031,6 +1046,57 @@ mod tests {
                 let steps = Recorder::record(&backend, &work, &inputs);
                 assert_steps_are_sound(&steps, |d| extents(&backend, d), &format!("{name}, {frames} frames"));
             }
+        }
+    }
+
+    /// Residual blocks with these channels: the first one's inputs, and what each puts out.
+    fn chain(inputs: usize, outputs: &[usize]) -> Vec<GpuResidualBlock> {
+        let conv = |inputs, outputs, taps| GpuConv {
+            kernel: 0,
+            shape: Shape { inputs: padded(inputs), outputs: padded(outputs), taps },
+            weights: 0,
+            params: 0,
+        };
+        let block = |(i, &out): (usize, &usize)| {
+            let inputs = if i == 0 { inputs } else { outputs[i - 1] + 66 };
+            GpuResidualBlock {
+                norm1: 0,
+                upsample: (i + 1 == outputs.len()).then_some(0),
+                conv1: conv(inputs, out, 3),
+                norm2: 0,
+                conv2: conv(out, out, 3),
+                shortcut: conv(inputs, out, 1),
+            }
+        };
+        outputs.iter().enumerate().map(block).collect()
+    }
+
+    #[test]
+    fn only_a_decoder_that_the_recorder_can_run_is_accepted() {
+        assert!(is_chain(&chain(258, &[64, 64, 64, 64, 1024])), "the last may put out anything");
+        assert!(!is_chain(&chain(258, &[64, 80, 64, 64, 64])), "the relay has one place for what joins");
+        let mut blocks = chain(258, &[64, 64, 64]);
+        blocks[1].conv1.shape.inputs = 64;
+        assert!(!is_chain(&blocks), "no room for what joins");
+        blocks = chain(258, &[64, 64, 64]);
+        blocks[1].upsample = Some(0);
+        assert!(!is_chain(&blocks), "doubles twice");
+        assert!(!is_chain(&[]));
+    }
+
+    /// No such model exists, but a file may ask for it.
+    #[test]
+    fn a_decoder_that_widens_at_the_end_gets_large_enough_buffers() {
+        let Some(model) = model("pico.ktw") else { return };
+        let core = model.vocoder_core();
+        let Ok(mut backend) = MetalBackend::new(core) else { return };
+        let rt = &mut Runtime::new(1).unwrap();
+        backend.plan.decoder.blocks = chain(258, &[64, 64, 64, 64, 1024]);
+        for frames in [1, 4, 129] {
+            let inputs = made_up_inputs(rt, core, frames, 3);
+            let sizes = Sizes::new(&backend.plan, &inputs);
+            assert!(sizes.affine >= 8 * 1024 && sizes.moments >= 8 * 1024 * (2 * frames).div_ceil(ROWS));
+            assert!(sizes.signal >= 4 * 1024 * rows(2 * frames) && sizes.activated >= 2 * 1024 * rows(2 * frames));
         }
     }
 
