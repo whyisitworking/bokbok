@@ -16,3 +16,5 @@ struct Push {
   float scale;   // slope of a leaky ReLU, or what the attention's scores are multiplied by
 };
 
+// Which numbers of a matrix product an invocation holds is up to the GPU, and some of its places may hold none. Hence
+// `is_valid_element` in front of every access: on an M5 all are valid, but nothing promises that for other GPUs.

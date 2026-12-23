@@ -26,6 +26,8 @@ pub const ALIGNMENT: usize = 256;
 
 /// Invocations that Apple's GPUs run in lockstep.
 const SIMD_WIDTH: usize = 32;
+/// The most invocations in a threadgroup.
+const GROUP: usize = 256;
 
 /// An opened GPU. To be used from one thread at a time, along with all that is made from it; only [`Library::kernel`]
 /// may run on several at once.
@@ -227,6 +229,7 @@ impl Library {
             let function = function.ok_or_else(|| missing(name))?;
             let raw = self.device.newComputePipelineStateWithFunction_error(&function)?;
             check!(raw.threadExecutionWidth() == SIMD_WIDTH, "a GPU with SIMD groups of another size");
+            check!(raw.maxTotalThreadsPerThreadgroup() >= GROUP, "a GPU with too small threadgroups");
             Ok(Kernel(raw))
         })
     }
@@ -246,9 +249,9 @@ impl Dispatch<'_> {
         let size = |[width, height]: [usize; 2]| MTLSize { width, height, depth: 1 };
         match self.grid {
             Grid::Invocations(count) => {
-                // Whole rows, for the sake of the caches, but no more invocations than any kernel allows.
-                let width = count[0].clamp(1, 256);
-                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, 256 / width]));
+                // Whole rows, for the sake of the caches.
+                let width = count[0].clamp(1, GROUP);
+                encoder.dispatchThreads_threadsPerThreadgroup(size(count), size([width, GROUP / width]));
             }
             Grid::SimdGroups(count) => {
                 encoder.dispatchThreadgroups_threadsPerThreadgroup(size([count, 1]), size([SIMD_WIDTH, 1]));
@@ -288,7 +291,7 @@ impl Buffer {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use objc2_metal::MTLEvent;
 
@@ -375,7 +378,7 @@ mod tests {
     }
 
     /// Has the GPU wait for an event that nobody signals.
-    fn hang(gpu: &Gpu, patience: Duration) -> Retained<ProtocolObject<dyn MTLSharedEvent>> {
+    pub fn hang(gpu: &Gpu, patience: Duration) -> Retained<ProtocolObject<dyn MTLSharedEvent>> {
         let never = gpu.device.newSharedEvent().unwrap();
         let commands = gpu.queue.commandBuffer().unwrap();
         let mut state = gpu.state();

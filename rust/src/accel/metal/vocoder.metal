@@ -28,6 +28,7 @@ template <int INPUTS, int OUTPUTS, int TAPS, int WIDTH>
   if (p.flag != 0) sum.load(out);
   #pragma clang loop unroll(full)
   for (ushort i = 0; i < sum.get_capacity(); ++i) {
+    if (!sum.is_valid_element(i)) continue;
     const float b = bias[c + sum.get_multidimensional_index(i)[0]];
     sum[i] = p.flag != 0 ? sum[i] + b : b;
   }
