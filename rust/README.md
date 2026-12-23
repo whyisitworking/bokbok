@@ -1,10 +1,10 @@
 # kitten-oxide
 
-The Rust library: English text to 24 kHz speech with KittenTTS 2 (pico, nano and mini) and Kokoro-82M, without dependencies unless you
-turn on the [GPU](#with-the-gpu). The
-[project README](../README.md) has the quick start and supported platforms, and
-[Using the library in an app](../docs/apps.md) has the ready-made packages for Swift and Kotlin, an example in C, and the
-limits. This page is about building the library for a device yourself, its structure and its tests.
+The Rust library: English text to 24 kHz speech with KittenTTS 2 (pico, nano and mini) and Kokoro-82M, without
+dependencies unless you turn on the [GPU](#with-the-gpu). The [project README](../README.md) has the quick start and
+supported platforms, and [Using the library in an app](../docs/apps.md) has the ready-made packages for Swift and
+Kotlin, an example in C, and the limits. This page is about building the library for a device yourself, its structure
+and its tests.
 
 ## Build
 
@@ -38,27 +38,29 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 
 ### With the GPU
 
-Add `--features vulkan` to build in the Vulkan backend, 0.24 MB more and the one direct dependency (`ash`), and turn it on with
-`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the decoder and the vocoder's convolutions to
-the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. With the precision `Fastest`, ALBERT, the text
-model, goes there too, for texts from 100 tokens; shorter ones are sooner done on the CPU. The library loads Vulkan at
-run time, so an app with it also starts on phones without.
+Add `--features vulkan` to build in the Vulkan backend, 0.24 MB more and the one direct dependency (`ash`), and turn it
+on with `KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the decoder and the
+vocoder's convolutions to the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. With the precision
+`Fastest`, ALBERT, the text model, goes there too, for texts from 100 tokens; shorter ones are sooner done on the CPU.
+The library loads Vulkan at run time, so an app with it also starts on phones without.
 
-The CPU does the work wherever the GPU cannot: without Vulkan 1.1, half-precision arithmetic, subgroups or large
-enough buffers, if a short self-test at the start gives wrong results, or if the GPU fails in the middle of a text. If
-it hangs, the CPU waits for 1 s and a tenth of the piece's duration at most before it does that piece itself. `KittenTts::accelerator` tells which is in
-use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 0.25 s, or up to 0.5 s with ALBERT, so open the engine early.
+The CPU does the work wherever the GPU cannot: without Vulkan 1.1, half-precision arithmetic, subgroups or large enough
+buffers, if a short self-test at the start gives wrong results, or if the GPU fails in the middle of a text. If it
+hangs, the CPU waits for 1 s and a tenth of the piece's duration at most before it does that piece itself.
+`KittenTts::accelerator` tells which is in use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes
+about 0.25 s, or up to 0.5 s with ALBERT, so open the engine early.
 
 After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 
-**On a Mac,** add `--features metal` instead, and turn it on the same way. It needs macOS 26, and makes speech about 1.8 times
-as fast on an M5, the only Mac tested. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
-as fast, pico 2.2 times. It adds 0.10 MB, three direct dependencies with Apple's
-interfaces (`objc2`, `objc2-foundation` and `objc2-metal`) and no build tools: macOS compiles the kernels, the
-`.metal` files in `src/accel/metal`, when the engine opens. That takes about 0.6 s the first time and up to 0.08 s from
-then on. The CPU takes over in the same cases as above. The feature changes nothing on other systems, iOS included.
-A program that links `libkitten_oxide.a` needs `-framework Metal -framework Foundation -lobjc`, besides the
-`-framework Accelerate` that it always needs on a Mac.
+**On a Mac,** add `--features metal` instead, and turn it on the same way. It needs macOS 26. On an M5, the only Mac
+tested, it makes nano and pico speak 1.7 times as fast, mini 4.4 and Kokoro 4.7 times. With `Fastest`, ALBERT goes there
+too, for texts of any length: that makes it 2.9 times for nano, 2.2 for pico, 5.6 for mini and 5.7 for Kokoro
+([figures](../engine/README.md#5-gpu-vocoder)). It adds 0.13 MB, three direct dependencies with Apple's interfaces
+(`objc2`, `objc2-foundation` and `objc2-metal`) and no build tools: macOS compiles the kernels, the `.metal` files in
+`src/accel/metal`, when the engine opens. Opening takes up to 0.5 s the first time, and from then on 0.03 to 0.06 s for
+nano and pico and 0.10 to 0.13 s for mini and Kokoro. The CPU takes over in the same cases as above. The feature changes
+nothing on other systems, iOS included. A program that links `libkitten_oxide.a` needs `-framework Metal -framework
+Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on a Mac.
 
 ## Tools
 
@@ -107,15 +109,15 @@ tests with `cargo test --release --features vulkan --target aarch64-linux-androi
 `adb`.
 
 With `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the Metal calls checked.
-`MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write out
-of bounds, but the tests still pass then, so read the output. It does not see the matrix products of the convolutions and the text model. The
-two tests called `nothing_reaches_past_a_buffer_or_races` work out their bounds instead. If you change a kernel, change
-its test too.
+`MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write
+out of bounds, but the tests still pass then, so read the output. It does not see the matrix products of the
+convolutions and the text model. The two tests called `nothing_reaches_past_a_buffer_or_races` work out their bounds
+instead. If you change a kernel, change its test too.
 
 The comparisons with Python and PyTorch live in `engine/tests`. They need the reference outputs, which
-[`phase0/README.md`](../phase0/README.md#setup) and [`engine/README.md`](../engine/README.md#build-convert-test)
-explain how to make. Both need the `probes` feature, which adds hooks to the C API and a few small programs. Never put such
-a build into an app. The one of the network runs against the library:
+[`phase0/README.md`](../phase0/README.md#setup) and [`engine/README.md`](../engine/README.md#build-convert-test) explain
+how to make. Both need the `probes` feature, which adds hooks to the C API and a few small programs. Never put such a
+build into an app. The one of the network runs against the library:
 
 ```bash
 cargo build --release --features probes
