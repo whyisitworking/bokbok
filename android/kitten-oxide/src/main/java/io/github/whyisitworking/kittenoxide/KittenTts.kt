@@ -98,6 +98,9 @@ public class KittenTts private constructor(internal val engine: Engine) : AutoCl
          * Opens a model. Throws [KittenException.UnsupportedDevice], [KittenException.ModelMissing] or
          * [KittenException.ModelDamaged].
          *
+         * Call it directly, from any thread: it does not block. Inside `withContext`, cancelling at the last moment
+         * could lose an engine that has just been opened, and its memory with it.
+         *
          * @param context Any context of the app.
          * @param files Where the model is.
          * @param threads How many threads compute, 1 to 64. As many as there are fast cores is best, usually two.

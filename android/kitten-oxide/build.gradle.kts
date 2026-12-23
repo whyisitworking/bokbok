@@ -79,7 +79,7 @@ val copyRustLibrary by tasks.registering(Copy::class) {
 
 val copyTestModel by tasks.registering {
     description = "Puts pico into the tests, from the folder KT_MODELS."
-    val folder = providers.environmentVariable("KT_MODELS").getOrElse("$repository/engine/models")
+    val folder = repository.resolve(providers.environmentVariable("KT_MODELS").getOrElse("engine/models"))
     val models = listOf("pico.ktw", "pico_en.ktv", "en_frontend.ktf").map { File(folder, it) }
     val output = generated.map { it.dir("testAssets/models") }
     inputs.files(models)

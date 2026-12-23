@@ -77,13 +77,15 @@ class EngineTest {
     @Test fun newestWins() = test {
         val tts = open()
         var pieces = 0
+        var secondCompleted = false
         assertThrows<KittenException.Interrupted> {
             tts.stream(text).collect {
                 pieces++
-                assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
+                secondCompleted = tts.stream("Hello there.").toList().isNotEmpty()
             }
         }
         assertEquals(1, pieces)
+        assertTrue(secondCompleted)
     }
 
     @Test fun newestWinsWhileComputing() = test {
