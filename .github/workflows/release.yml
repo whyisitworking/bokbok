@@ -6,8 +6,14 @@
 #      publishes them at https://central.sonatype.com/publishing/deployments
 #   2. publishes the draft release with the Swift library, which makes the tag.
 #
-# If it fails, "Re-run failed jobs" goes on where it stopped. If the upload had begun, look at the page above first and
-# drop what is there, or there will be two.
+# If it fails:
+#   "Android packages", after its upload began   drop the upload at the page above, then "Re-run failed jobs"
+#   only "GitHub release"                        drop nothing: the tag needs the packages that are there. "Re-run failed
+#                                                jobs"
+#   anything else                                nothing was uploaded. Correct the cause and re-run, or start a new run
+#
+# Change nothing in .github/workflows on main from the start of a run until the release is out: GitHub would then refuse
+# to let the run's token make the tag.
 #
 # Not tested here: whatever needs a device (the androidTest folders and tests/customer/android), and the Swift package,
 # which scripts/release.sh tests on the Mac that makes its library.
@@ -188,11 +194,11 @@ jobs:
             echo "::error::There should be 10 signatures, five for each package, and there are $count"
             exit 1
           fi
-      - name: Try the token of Maven Central
+      - name: Try the token, and look for an earlier upload
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-        run: scripts/maven-central.sh unpublished "$VERSION"
+        run: scripts/maven-central.sh free "$VERSION"
       # The build stops before the upload if a file differs from the checked one in dist/maven.
       - name: Upload to Maven Central
         id: upload
@@ -206,12 +212,12 @@ jobs:
         run: |
           if ! ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :kitten-oxide:buildRustLibrary |
             tee "$RUNNER_TEMP/upload.log"; then
-            echo "::error::The upload failed. If https://central.sonatype.com/publishing/deployments shows it, drop it there"
+            echo "::error::The upload failed. If https://central.sonatype.com/publishing/deployments shows it, drop it there. Then re-run the failed jobs"
             exit 1
           fi
           id=$(sed -n 's/.*deployment id: \([0-9a-f-]\{36\}\)$/\1/p' "$RUNNER_TEMP/upload.log")
           if [[ ! $id =~ ^[0-9a-f-]{36}$ ]]; then
-            echo "::error::Gradle did not name one deployment. Drop what is at https://central.sonatype.com/publishing/deployments"
+            echo "::error::Gradle did not name one deployment. Drop the upload of $VERSION at https://central.sonatype.com/publishing/deployments, then re-run the failed jobs"
             exit 1
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
@@ -223,7 +229,7 @@ jobs:
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
         run: |
           scripts/maven-central.sh wait "$ID"
-          echo "::notice::Accepted. Publish it at https://central.sonatype.com/publishing/deployments"
+          echo "::notice::Accepted as $ID. When the release is out, publish it at https://central.sonatype.com/publishing/deployments"
 
   release:
     name: GitHub release
