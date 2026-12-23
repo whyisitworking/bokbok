@@ -21,6 +21,17 @@ tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
 tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
 ```
 
+- **Fast:** nano speaks 45 times faster than real time on an iPhone's CPU. On an Android phone it reaches 66 times,
+  for long texts on the GPU in `fast` mode, and 17 times on the CPU in standard mode.
+- **Quick to answer:** once loaded, nano computes a short "Hello there." in 45 ms on the iPhone and 48 ms on the
+  Android phone, or 34 ms there in `fast` mode.
+- **Ahead of ONNX Runtime:** on the same Android phone with two threads, nano is 1.6 times as fast on the CPU with
+  less than half the memory. In `fast` mode on the GPU it is 4 times as fast with about half.
+- **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
+  KittenTTS' own PyTorch code. `fast` mode passes a looser one.
+- **Small:** the library is 1.4 MB for Android, or 1.6 MB with GPU support. nano's files add 95 MB, pico's 55 MB.
+- **Private:** everything is computed on the device, so an app needs no network access for it.
+
 It runs [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, with ten voices, and the smaller pico, with four.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
@@ -54,18 +65,31 @@ afplay hello.wav
 
 ## Speed
 
-nano speaks about 15 times faster than real time on a Snapdragon 8 Elite and 39 times on an iPhone 14 Pro, with two
-threads on the CPU. [How that was measured, and how closely it matches the original](docs/results.md)
+Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two threads. Shorter is better.
 
-On Android, the optional [GPU mode](docs/apps.md#gpu) uses Vulkan. Side by side on the Snapdragon phone, it was about
-twice as fast as the CPU. That is the only phone it has been tested on.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
+  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. kitten-oxide, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
+</picture>
+
+| Times faster than real time, 2 threads | nano | pico |
+|---|---|---|
+| Snapdragon 8 Elite, standard | 17× | 38× |
+| Snapdragon 8 Elite, `fast` | 25× | 49× |
+| Snapdragon 8 Elite, `fast` on the GPU | 45× | 77× |
+| The same, for long texts in overlapping pieces | 66× | 107× |
+| iPhone 14 Pro, standard | 45× | 86× |
+
+`fast` mode can shift the length of a sound by 25 ms. The [GPU mode](docs/apps.md#gpu) is optional and uses Vulkan. These
+are the only two phones measured, and the time to turn text into sounds is not included.
+[How this was measured, with memory and accuracy](docs/results.md)
 
 ## Platforms
 
 | Platform | Status |
 |---|---|
 | Android 8 or later | Tested on a OnePlus with a Snapdragon 8 Elite |
-| iOS 16.4 or later | Runs on an iPhone 14 Pro; accuracy checked in the simulator only |
+| iOS 16.4 or later | Tested on an iPhone 14 Pro |
 | macOS on Apple silicon | Tested on an M5 |
 | Linux on arm64 | Expected to work, untested |
 

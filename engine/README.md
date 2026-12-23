@@ -28,7 +28,7 @@ the PyTorch reference.
 | `licenses/`, `THIRD_PARTY_NOTICES.md` | Notices to ship with an app |
 | `tools/kt_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
 | `tests/test_kernels.cpp`, `tests/test_engine.py` | Kernel unit tests + benchmark; engine-level tests against the goldens |
-| `baselines/` | Phone measurements (JSON lines from `kt_cli --json`) |
+| `baselines/` | Phone measurements (JSON lines) |
 | `src/fe/` | English text front end: normaliser, spaCy tokenizer + tagger, misaki, CMUdict + BART fallback, regex engine, num2words, Unicode |
 | `tools/convert_frontend.py`, `tools/gen_unicode.py` | Front-end data → `models/en_frontend.ktf`; Unicode tables from Python itself |
 | `tools/kt_say.cpp` | Text → WAV with only the C API (front end + engine) |
@@ -76,6 +76,10 @@ The stripped Android library is 1.42 MB with libc++ linked statically and kept p
 are exported. The weights are mmapped, so loading them takes a few milliseconds at most.
 
 ## Results
+
+These are the C++ engine's figures. The current ones, of the Rust library, are in
+[Speed and accuracy](../docs/results.md), with raw runs in `baselines/snapdragon-8-elite-current.jsonl` and
+`baselines/iphone-14-pro.jsonl`.
 
 RTF = compute time ÷ audio duration; lower is better. All runs use the 11 golden cases (12 chunks; 71.7 s of audio
 for nano, 68.0 s for pico), take the median of the timed runs, and use the engine's own noise. The phone runs are from
