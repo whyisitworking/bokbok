@@ -172,6 +172,17 @@ class ModelStoreTest {
         }
     }
 
+    /** Whatever the app names, it gets an error that it can catch as a `KittenException`. */
+    @Test fun addressesThatCannotWork() = test {
+        for (source in listOf(
+            "ftp://example.com/models", "", "https://", "http:///models", "http://[/models", "http://exa mple/models",
+            "http://localhost:99999/models", "https://localhost:-5/models",
+        )) {
+            val failure = runCatching { store().download(PICO, source) }.exceptionOrNull()
+            assertTrue("$source: $failure", failure is KittenException.Download)
+        }
+    }
+
     @Test fun noServer() = test {
         val url = serve().apply { close() }.url
         assertDownloadFails { store().download(PICO, url) }
