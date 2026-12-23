@@ -83,7 +83,7 @@ pub struct Push {
     pub shift: i32,
     pub flag: i32,
     pub groups: i32,
-    pub slope: f32,
+    pub scale: f32,
 }
 
 /// How often to run a kernel.
@@ -300,20 +300,20 @@ mod tests {
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
-    /// Kernels that add `slope` to every number, one per invocation or 32 per SIMD group.
+    /// Kernels that add `scale` to every number, one per invocation or 32 per SIMD group.
     const SOURCE: &str = "
-        struct Push { int len, dilation, pad, stride, shift, flag, groups; float slope; };
+        struct Push { int len, dilation, pad, stride, shift, flag, groups; float scale; };
         kernel void one(device float* x [[buffer(0)]], constant Push& p [[buffer(1)]],
                         uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
-          x[id.y * grid.x + id.x] += p.slope;
+          x[id.y * grid.x + id.x] += p.scale;
         }
         kernel void group(device float* x [[buffer(0)]], constant Push& p [[buffer(1)]],
                           uint id [[thread_position_in_grid]]) {
-          x[id] += p.slope;
+          x[id] += p.scale;
         }";
 
     fn add<'a>(kernel: &'a Kernel, buffer: &'a Buffer, offset: usize, grid: Grid) -> Dispatch<'a> {
-        Dispatch { kernel, bindings: vec![(buffer, offset)], push: Push { slope: 1.0, ..Push::default() }, grid }
+        Dispatch { kernel, bindings: vec![(buffer, offset)], push: Push { scale: 1.0, ..Push::default() }, grid }
     }
 
     #[test]

@@ -13,6 +13,12 @@ pub fn patience(steps: usize) -> Duration {
     Duration::from_secs(1) + Duration::from_secs_f64(steps as f64 / STEPS_PER_SECOND as f64 / 10.0)
 }
 
+/// Like [`patience`], for a text model: about a tenth of the time that speaking this many tokens takes, and a second for
+/// whatever else the GPU is busy with.
+pub fn text_patience(tokens: usize) -> Duration {
+    Duration::from_secs(1) + tokens as u32 * Duration::from_millis(5)
+}
+
 pub fn blocks(stage: &Stage) -> impl Iterator<Item = &SnakeBlock> {
     [&stage.excitation_block].into_iter().chain(&stage.blocks)
 }

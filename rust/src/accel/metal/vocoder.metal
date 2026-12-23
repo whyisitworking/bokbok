@@ -1,25 +1,9 @@
-// The kernels of the vocoder core. The library puts the constants HALO, TILE and ROWS in front of this file, and behind
-// it one instance of `conv` for each kind of convolution in the model.
+// The kernels of the vocoder core. The library puts `common.metal` and the constants HALO, TILE and ROWS in front of this
+// file, and behind it one instance of `conv` for each kind of convolution in the model.
 //
 // Tensors are [HALO + time + HALO][channel], with zeros in the halos of everything that is convolved. That order makes
 // a convolution a sum of matrix products, one per tap: a tile of consecutive steps, starting where the tap reads,
 // times that tap's weights. Weights are [tap][input][output].
-#include <metal_stdlib>
-#include <metal_tensor>
-#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
-using namespace metal;
-using namespace mpp::tensor_ops;
-
-struct Push {
-  int len;       // time steps of the output
-  int dilation;
-  int pad;
-  int stride;    // steps from one row of the output to the next
-  int shift;     // of the output
-  int flag;      // residual, mirror
-  int groups;    // rows of moments
-  float slope;
-};
 
 // y = conv(x) + bias [+ y]. The bulk of all work.
 //
@@ -139,5 +123,5 @@ kernel void average(device const float4* a [[buffer(0)]], device const float4* b
     return;
   }
   const float4 v = (a[at] + b[at]) / 2.0f;
-  x[at] = half4(select(v, v * p.slope, v < 0.0f));
+  x[at] = half4(select(v, v * p.scale, v < 0.0f));
 }

@@ -146,8 +146,8 @@ KT_API int kt_ctx_get_precision(const kt_ctx* c);
                                 except for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and texel
                                 buffers large enough for 20 s of speech (longer pieces that do not fit run on
                                 the CPU).
-                                Metal (feature `metal`, for Macs): ALBERT stays on the CPU. Needs macOS 26 and
-                                a GPU with Metal 4.
+                                Metal (feature `metal`, for Macs): with KT_PRECISION_FAST also ALBERT, for
+                                texts of any length. Needs macOS 26 and a GPU with Metal 4.
                                 Keeps the working memory of up to 30 s of speech (with Vulkan about 170 MB for
                                 nano) until the engine is freed, switched to the CPU or, for a kt_ctx, trimmed. */
 /* Both like their kt_tts_* namesakes. KT_ACCELERATOR=gpu sets it for new contexts, which then fail if there is no

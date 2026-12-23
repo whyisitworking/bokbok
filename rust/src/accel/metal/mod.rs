@@ -1,4 +1,4 @@
-//! The vocoder core on a Mac's GPU, through Metal 4.
+//! The vocoder core and the text model on a Mac's GPU, through Metal 4.
 //!
 //! The convolutions are matrix products from Apple's Metal Performance Primitives, which run on the neural accelerators
 //! of GPUs that have them (from the M5 on). They take their inputs and weights in half precision; everything between
@@ -7,8 +7,9 @@
 //! remembers them.
 //!
 //! An utterance is one submission. It cannot be cut up along time, because the normalisations look at all of it.
-//! There is no text model here yet, so that stays on the CPU.
+//! The text model has its own kernels and its own file: [`text`].
 mod device;
+mod text;
 
 use super::common::{blocks, layers, patience, KEEP_STEPS};
 use super::Backend;
@@ -16,13 +17,14 @@ use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::half;
 use crate::model::{
-    ConvLayer, CoreInputs, Runtime, SnakeBlock, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
+    Bert, ConvLayer, CoreInputs, Runtime, SnakeBlock, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
 };
 use crate::tensor::Tensor;
 use device::{Buffer, Dispatch, Gpu, Grid, Kernel, Library, Push, ALIGNMENT};
 use std::fmt::Write;
 use std::panic::resume_unwind;
 use std::sync::Arc;
+use text::TextModel;
 
 /// Time steps before and after the signal in every tensor. More than the longest reach of a convolution, and than what
 /// the last tile adds to that.
@@ -61,6 +63,7 @@ pub(super) struct MetalBackend {
     /// Four rows for every snake convolution: bias, alpha, gain and offset. The last two depend on the style. One row
     /// for every other convolution: the bias.
     params: Buffer,
+    text: Option<TextModel>,
     work: Option<Work>,
     /// Time steps of the text that the GPU is working on.
     started: Option<usize>,
@@ -119,12 +122,9 @@ impl MetalBackend {
         let mut stage = |i: usize| GpuStage::new(&core.stages[i], &mut packer);
         let stages = [stage(0)?, stage(1)?];
         let spectrum = packer.conv(&core.spectrum, core.spectrum.singles().bias);
-        let mut weights = gpu.buffer(size_of_val(&*packer.weights))?;
-        weights.halves_mut()[..packer.weights.len()].copy_from_slice(&packer.weights);
-        let mut params = gpu.buffer(size_of_val(&*packer.params))?;
-        params.singles_mut()[..packer.params.len()].copy_from_slice(&packer.params);
+        let (weights, params) = packer.upload(&gpu)?;
         let kernels = Kernels::new(&gpu, &packer.shapes)?;
-        Ok(Self { gpu, kernels, stages, spectrum, weights, params, work: None, started: None })
+        Ok(Self { gpu, kernels, stages, spectrum, weights, params, text: None, work: None, started: None })
     }
 
     /// Writes the part of the parameters that depends on the style.
@@ -156,6 +156,10 @@ impl Backend for MetalBackend {
 
     fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
         self.started = None;
+        // The GPU does one thing at a time, and whoever wants the text later should not have to wait for this.
+        if let Some(text) = &mut self.text {
+            text.collect(rt);
+        }
         check!(inputs.features.len() > 0, "nothing to compute");
         self.gpu.wait()?;
         self.set_style(core, style);
@@ -186,13 +190,35 @@ impl Backend for MetalBackend {
         Ok(spectrum)
     }
 
+    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+        self.text = None;
+        self.gpu.wait()?;
+        self.text = bert.map(|bert| TextModel::new(&self.gpu, bert)).transpose()?;
+        Ok(())
+    }
+
+    fn takes_text(&self, _tokens: usize) -> bool {
+        self.text.is_some()
+    }
+
+    fn start_text(&mut self, rt: &mut Runtime, _bert: &Bert, x: &Tensor) -> Result<()> {
+        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.start(rt, x)
+    }
+
+    fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.finish(rt)
+    }
+
     fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes)
+        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
     }
 
     fn trim(&mut self) {
         self.started = None;
         self.work = None;
+        if let Some(text) = &mut self.text {
+            text.trim();
+        }
     }
 }
 
@@ -320,7 +346,7 @@ impl<'a> Recorder<'a> {
         Dispatch {
             kernel: &self.core.kernels.average,
             bindings: vec![(a, 0), (b, 0), (to, 0)],
-            push: Push { slope, ..push(len) },
+            push: Push { scale: slope, ..push(len) },
             grid: Grid::Invocations([channels / 4, rows(len)]),
         }
     }
@@ -426,6 +452,15 @@ impl Packer {
         GpuConv { kernel, shape, weights, params }
     }
 
+    /// The weights, in half precision, and the parameters.
+    fn upload(&self, gpu: &Arc<Gpu>) -> Result<(Buffer, Buffer)> {
+        let mut weights = gpu.buffer(size_of_val(&*self.weights))?;
+        weights.halves_mut()[..self.weights.len()].copy_from_slice(&self.weights);
+        let mut params = gpu.buffer(size_of_val(&*self.params))?;
+        params.singles_mut()[..self.params.len()].copy_from_slice(&self.params);
+        Ok((weights, params))
+    }
+
     fn block(&mut self, block: &SnakeBlock) -> Result<GpuBlock> {
         let layers = layers(block).map(|(layer, dilation)| {
             let bias = layer.conv.singles().bias;
@@ -467,42 +502,47 @@ impl GpuStage {
 impl Kernels {
     fn new(gpu: &Gpu, shapes: &[Shape]) -> Result<Self> {
         let library = gpu.library(&source(shapes))?;
-        // Each takes a while the first time, and Metal does it on the calling thread.
-        let convs = std::thread::scope(|scope| {
-            let library: &Library = &library;
-            let spawn =
-                |shape: Shape| std::thread::Builder::new().spawn_scoped(scope, move || library.kernel(&shape.name()));
-            let compiling: std::io::Result<Vec<_>> = shapes.iter().copied().map(spawn).collect();
-            let compiling = compiling.map_err(|e| Error::new(format!("cannot start a thread: {e}")))?;
-            let kernels = compiling.into_iter().map(|thread| thread.join().unwrap_or_else(|p| resume_unwind(p)));
-            kernels.collect::<Result<Vec<_>>>()
-        })?;
-        Ok(Self {
-            convs: shapes.iter().copied().zip(convs).collect(),
-            moments: library.kernel("moments")?,
-            affine: library.kernel("affine")?,
-            snake: library.kernel("snake")?,
-            add: library.kernel("add")?,
-            average: library.kernel("average")?,
-        })
+        let names: Vec<_> = shapes.iter().map(|shape| shape.name()).collect();
+        let convs = compile_all(&library, &names)?;
+        let [moments, affine, snake, add, average] =
+            compile(&library, ["moments", "affine", "snake", "add", "average"])?;
+        Ok(Self { convs: shapes.iter().copied().zip(convs).collect(), moments, affine, snake, add, average })
     }
+}
+
+/// Makes these kernels in one thread each. It takes a while the first time, and Metal does it on the calling thread.
+fn compile_all<T: AsRef<str> + Sync>(library: &Library, names: &[T]) -> Result<Vec<Kernel>> {
+    std::thread::scope(|scope| {
+        let spawn = |name: &'_ T| {
+            let name = name.as_ref().to_owned();
+            std::thread::Builder::new().spawn_scoped(scope, move || library.kernel(&name))
+        };
+        let compiling: std::io::Result<Vec<_>> = names.iter().map(spawn).collect();
+        let compiling = compiling.map_err(|e| Error::new(format!("cannot start a thread: {e}")))?;
+        compiling.into_iter().map(|thread| thread.join().unwrap_or_else(|p| resume_unwind(p))).collect()
+    })
+}
+
+fn compile<const N: usize>(library: &Library, names: [&str; N]) -> Result<[Kernel; N]> {
+    compile_all(library, &names)?.try_into().map_err(|_| Error::new("a kernel is missing"))
 }
 
 /// The source code of all kernels, with convolutions of these shapes.
 fn source(shapes: &[Shape]) -> String {
     let mut source = format!("constant int HALO = {HALO}, TILE = {TILE}, ROWS = {ROWS};\n");
+    source += include_str!("common.metal");
     source += include_str!("vocoder.metal");
-    for &shape in shapes {
+    for shape in shapes {
         let Shape { inputs, outputs, taps } = shape;
-        let instance = format!("conv<{inputs}, {outputs}, {taps}, {}>", shape.width());
-        // Writing to a string cannot fail.
-        let _ = writeln!(
-            source,
-            "template [[host_name(\"{}\")]] [[kernel]] decltype({instance}) {instance};",
-            shape.name()
-        );
+        instantiate(&mut source, &shape.name(), &format!("conv<{inputs}, {outputs}, {taps}, {}>", shape.width()));
     }
     source
+}
+
+/// Adds a kernel to the source: an instance of a template, under a name of its own.
+fn instantiate(source: &mut String, name: &str, instance: &str) {
+    // Writing to a string cannot fail.
+    let _ = writeln!(source, "template [[host_name(\"{name}\")]] [[kernel]] decltype({instance}) {instance};");
 }
 
 /// Bytes of the buffers in [`Work`].
@@ -602,7 +642,7 @@ fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer) {
     });
 }
 
-/// The reverse of [`write`].
+/// The reverse of [`write()`].
 fn read(rt: &mut Runtime, buffer: &mut Buffer, x: &mut Tensor) {
     let channels = padded(x.channels());
     let from = &buffer.singles()[HALO * channels..];
@@ -690,6 +730,36 @@ mod tests {
         }
     }
 
+    /// Checks that every dispatch stays inside its buffers, and that none writes what another of its step uses.
+    pub(super) fn assert_steps_are_sound(
+        steps: &[Vec<Dispatch>],
+        extents: impl Fn(&Dispatch) -> (Vec<usize>, Vec<usize>),
+        label: &str,
+    ) {
+        for step in steps {
+            let (mut read, mut written, mut rows) = (HashSet::new(), HashSet::new(), HashSet::new());
+            for dispatch in step {
+                let (reads, writes) = extents(dispatch);
+                assert_eq!(reads.len() + writes.len(), dispatch.bindings.len());
+                let sizes = reads.iter().chain(&writes);
+                for (i, ((buffer, offset), bytes)) in dispatch.bindings.iter().zip(sizes).enumerate() {
+                    let over = (offset + bytes).saturating_sub(buffer.size());
+                    assert_eq!(over, 0, "{label}, buffer {i}: {:?}", dispatch.push);
+                    let buffer = from_ref::<Buffer>(buffer);
+                    if i < reads.len() {
+                        read.insert(buffer);
+                        continue;
+                    }
+                    // Only the phases of an upsampling share an output, and take turns there.
+                    let Push { shift, stride, .. } = dispatch.push;
+                    assert!(rows.insert((buffer, shift.rem_euclid(stride))), "{label}: two write the same rows");
+                    assert!(written.insert(buffer) || stride > 1, "{label}: two write the same buffer");
+                }
+            }
+            assert!(read.is_disjoint(&written), "{label}: read and written in one step");
+        }
+    }
+
     #[test]
     fn nothing_reaches_past_a_buffer_or_races() {
         for name in ["nano.ktw", "pico.ktw"] {
@@ -704,29 +774,8 @@ mod tests {
                 let inputs = made_up_inputs(rt, core, frames, 3);
                 let sizes = Sizes::new(&backend.stages, &backend.spectrum, &inputs);
                 let work = Work::new(&backend.gpu, &sizes, inputs.excitation.len()).unwrap();
-                for step in Recorder::record(&backend, &work, &inputs) {
-                    let (mut read, mut written, mut rows) = (HashSet::new(), HashSet::new(), HashSet::new());
-                    for dispatch in &step {
-                        let (reads, writes) = extents(&backend, dispatch);
-                        assert_eq!(reads.len() + writes.len(), dispatch.bindings.len());
-                        for (i, ((buffer, offset), bytes)) in
-                            dispatch.bindings.iter().zip(reads.iter().chain(&writes)).enumerate()
-                        {
-                            let over = (offset + bytes).saturating_sub(buffer.size());
-                            assert_eq!(over, 0, "{name}, {frames} frames, buffer {i}: {:?}", dispatch.push);
-                            let buffer = from_ref::<Buffer>(buffer);
-                            if i < reads.len() {
-                                read.insert(buffer);
-                                continue;
-                            }
-                            // Only the phases of an upsampling share an output, and take turns there.
-                            let Push { shift, stride, .. } = dispatch.push;
-                            assert!(rows.insert((buffer, shift.rem_euclid(stride))), "two write the same rows");
-                            assert!(written.insert(buffer) || stride > 1, "two write the same buffer");
-                        }
-                    }
-                    assert!(read.is_disjoint(&written), "{name}, {frames} frames: read and written in one step");
-                }
+                let steps = Recorder::record(&backend, &work, &inputs);
+                assert_steps_are_sound(&steps, |d| extents(&backend, d), &format!("{name}, {frames} frames"));
             }
         }
     }
