@@ -1,69 +1,97 @@
-import AVFoundation
+import KittenOxide
 import SwiftUI
 
+/// Gets nano onto the device, and speaks with it.
 @MainActor
 final class SpeechModel: ObservableObject {
+    enum State {
+        case notDownloaded
+        /// Without a progress until the first bytes.
+        case downloading(DownloadProgress?)
+        case failed(String)
+        case loading
+        case ready
+    }
+
+    let nano = KittenModel.nano
+
+    @Published private(set) var state: State
     @Published var text = "Hello there. This is Kitten, speaking from an iPhone."
     @Published var voice = ""
     @Published var speed: Float = 1
     @Published private(set) var voices: [String] = []
     @Published private(set) var isSpeaking = false
-    @Published private(set) var timing: SpeechTiming?
+    @Published private(set) var result: SpeechResult?
     @Published private(set) var error: String?
 
     private var tts: KittenTTS?
-    private let player = AudioPlayer()
-    private var speech: Task<Void, Never>?
+    private var setup: Task<Void, Never>?
 
-    var canSpeak: Bool { tts != nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSpeak: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    func load() async {
-        guard tts == nil else { return }
-        do {
-            let tts = try await Task.detached { try KittenTTS() }.value
-            self.tts = tts
-            voices = tts.voices
-            voice = voices.first ?? ""
-        } catch {
-            self.error = error.localizedDescription
+    init() {
+        state = .notDownloaded
+        // Otherwise wait for the button: the user decides about a large download.
+        if nano.isDownloaded() {
+            state = .loading
+            open()
         }
     }
+
+    // MARK: Getting ready
+
+    /// Goes on where an earlier download stopped.
+    func download() {
+        state = .downloading(nil)
+        open()
+    }
+
+    func cancelDownload() { setup?.cancel() }
+
+    private func open() {
+        setup = Task {
+            do {
+                // Returns at once if the files are there.
+                let files = try await nano.download { progress in
+                    Task { @MainActor in self.show(progress) }
+                }
+                state = .loading
+                let tts = try await KittenTTS(files)
+                self.tts = tts
+                voices = tts.voices
+                voice = tts.voices[0]
+                state = .ready
+            } catch is CancellationError {
+                state = .notDownloaded
+            } catch {
+                state = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    private func show(_ progress: DownloadProgress) {
+        // The last ones may arrive late.
+        if case .downloading = state { state = .downloading(progress) }
+    }
+
+    // MARK: Speaking
 
     func speak() {
         guard let tts, canSpeak, !isSpeaking else { return }
         isSpeaking = true
         error = nil
-        timing = nil
-        speech = Task { [text, voice, speed, player] in
+        result = nil
+        Task {
             do {
-                try player.start()
-                timing = try await tts.speak(text, voice: voice, speed: speed) { player.play($0) }
-                if !Task.isCancelled { await player.playToEnd() }
-            } catch is CancellationError {
-                // stopped by the user
+                result = try await tts.speak(text, voice: voice, speed: speed)
+            } catch KittenError.interrupted {
+                // A phone call, or headphones that were unplugged. Nothing to explain.
             } catch {
                 self.error = error.localizedDescription
             }
-            player.stop()
             isSpeaking = false
         }
     }
 
-    func stop() {
-        speech?.cancel()
-        player.stop()
-    }
-
-    /// A phone call or a change of headphones stops the audio engine, so give up on the current text.
-    func watchForInterruptions() async {
-        await withTaskGroup(of: Void.self) { group in
-            for name in [AVAudioSession.interruptionNotification, .AVAudioEngineConfigurationChange] {
-                group.addTask {
-                    for await _ in NotificationCenter.default.notifications(named: name).map({ _ in () }) {
-                        await self.stop()
-                    }
-                }
-            }
-        }
-    }
+    func stop() { tts?.stop() }
 }

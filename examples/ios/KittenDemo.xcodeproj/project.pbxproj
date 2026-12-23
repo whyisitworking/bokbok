@@ -6,9 +6,12 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		4B17E0000000000000000042 /* KittenOxide in Frameworks */ = {isa = PBXBuildFile; productRef = 4B17E0000000000000000041 /* KittenOxide */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		4B17E0000000000000000001 /* KittenDemo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KittenDemo.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		4B17E0000000000000000002 /* build-library.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-library.sh"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -24,6 +27,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B17E0000000000000000042 /* KittenOxide in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -34,7 +38,6 @@
 			isa = PBXGroup;
 			children = (
 				4B17E0000000000000000003 /* KittenDemo */,
-				4B17E0000000000000000002 /* build-library.sh */,
 				4B17E0000000000000000005 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,7 +57,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4B17E0000000000000000020 /* Build configuration list for PBXNativeTarget "KittenDemo" */;
 			buildPhases = (
-				4B17E0000000000000000006 /* Build the Rust library and copy its data */,
 				4B17E0000000000000000007 /* Sources */,
 				4B17E0000000000000000008 /* Frameworks */,
 				4B17E0000000000000000009 /* Resources */,
@@ -67,6 +69,9 @@
 				4B17E0000000000000000003 /* KittenDemo */,
 			);
 			name = KittenDemo;
+			packageProductDependencies = (
+				4B17E0000000000000000041 /* KittenOxide */,
+			);
 			productName = KittenDemo;
 			productReference = 4B17E0000000000000000001 /* KittenDemo.app */;
 			productType = "com.apple.product-type.application";
@@ -89,6 +94,9 @@
 			);
 			mainGroup = 4B17E0000000000000000004;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				4B17E0000000000000000040 /* XCLocalSwiftPackageReference "../.." */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4B17E0000000000000000005 /* Products */;
 			projectDirPath = "";
@@ -109,25 +117,6 @@
 		};
 /* End PBXResourcesBuildPhase section */
 
-/* Begin PBXShellScriptBuildPhase section */
-		4B17E0000000000000000006 /* Build the Rust library and copy its data */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputPaths = (
-			);
-			name = "Build the Rust library and copy its data";
-			outputPaths = (
-				"$(DERIVED_FILE_DIR)/libkitten_oxide.a",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"$SRCROOT/build-library.sh\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
-
 /* Begin PBXSourcesBuildPhase section */
 		4B17E0000000000000000007 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
@@ -147,7 +136,6 @@
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
@@ -165,7 +153,6 @@
 				ARCHS = arm64;
 				CLANG_ENABLE_MODULES = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				SDKROOT = iphoneos;
@@ -185,12 +172,9 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LIBRARY_SEARCH_PATHS = "$(DERIVED_FILE_DIR)";
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lkitten_oxide";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.KittenDemo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/CKittenTTS";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -205,12 +189,9 @@
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				LIBRARY_SEARCH_PATHS = "$(DERIVED_FILE_DIR)";
 				MARKETING_VERSION = 0.1.0;
-				OTHER_LDFLAGS = "-lkitten_oxide";
 				PRODUCT_BUNDLE_IDENTIFIER = com.example.KittenDemo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/CKittenTTS";
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -237,6 +218,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		4B17E0000000000000000040 /* XCLocalSwiftPackageReference "../.." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ../..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4B17E0000000000000000041 /* KittenOxide */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KittenOxide;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4B17E0000000000000000011 /* Project object */;
 }

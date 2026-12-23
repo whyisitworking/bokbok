@@ -1,5 +1,0 @@
-module CKittenTTS {
-    header "../../../engine/include/kitten_tts.h"
-    link framework "Accelerate"
-    export *
-}

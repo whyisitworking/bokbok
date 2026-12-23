@@ -148,11 +148,11 @@ The C part compiles with NDK r29 and has been run from Java on a Mac. The Kotlin
 
 ## Swift
 
-The [iOS demo](../examples/ios) is a complete app. Its [module map](../examples/ios/CKittenTTS/module.modulemap) makes
+The [iOS demo](../examples/ios) is a complete app. This [module map](../swift/CKittenOxide/module.modulemap) makes
 the C API importable, and speaking is then:
 
 ```swift
-import CKittenTTS
+import CKittenOxide
 
 guard let tts = kt_tts_open("engine/models/nano", 2),
       kt_tts_start(tts, "Hello from Swift.", "eleanor", 1) == 0

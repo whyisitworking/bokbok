@@ -1,3 +1,4 @@
+import KittenOxide
 import SwiftUI
 
 struct ContentView: View {
@@ -10,43 +11,7 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Text") {
-                    // Not a TextField with a line limit: in a form, that grows to fit a long text when it loses focus.
-                    TextEditor(text: $model.text)
-                        .frame(height: 160)
-                        .focused($isEditing)
-                        .accessibilityLabel("Something to say")
-                }
-                Section {
-                    Picker("Voice", selection: $model.voice) {
-                        ForEach(model.voices, id: \.self) { Text($0.capitalized).tag($0) }
-                    }
-                    LabeledContent("Speed") {
-                        HStack {
-                            Slider(value: $model.speed, in: 0.5...2, step: 0.1) { Text("Speed") }
-                            Text(model.speed, format: .number.precision(.fractionLength(1)))
-                                .monospacedDigit()
-                        }
-                    }
-                }
-                Section {
-                    Button {
-                        isEditing = false
-                        model.isSpeaking ? model.stop() : model.speak()
-                    } label: {
-                        Label(model.isSpeaking ? "Stop" : "Speak", systemImage: model.isSpeaking ? "stop.fill" : "play.fill")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity)
-                            .foregroundStyle(isButtonEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
-                    }
-                    .disabled(!isButtonEnabled)
-                }
-                if let timing = model.timing {
-                    TimingSection(timing: timing)
-                }
-                if let error = model.error {
-                    Section { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                }
+                if case .ready = model.state { speech } else { SetupSection(model: model) }
             }
             .navigationTitle("Kitten")
             .scrollDismissesKeyboard(.interactively)
@@ -55,22 +20,111 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showsLicences) { LicencesView() }
         }
-        .task { await model.load() }
-        .task { await model.watchForInterruptions() }
+    }
+
+    @ViewBuilder private var speech: some View {
+        Section("Text") {
+            // Not a TextField with a line limit: in a form, that grows to fit a long text when it loses focus.
+            TextEditor(text: $model.text)
+                .frame(height: 160)
+                .focused($isEditing)
+                .accessibilityLabel("Something to say")
+        }
+        Section {
+            Picker("Voice", selection: $model.voice) {
+                ForEach(model.voices, id: \.self) { Text($0.capitalized).tag($0) }
+            }
+            LabeledContent("Speed") {
+                HStack {
+                    Slider(value: $model.speed, in: 0.5...2, step: 0.1) { Text("Speed") }
+                    Text(model.speed, format: .number.precision(.fractionLength(1)))
+                        .monospacedDigit()
+                }
+            }
+        }
+        Section {
+            Button {
+                isEditing = false
+                model.isSpeaking ? model.stop() : model.speak()
+            } label: {
+                Label(model.isSpeaking ? "Stop" : "Speak", systemImage: model.isSpeaking ? "stop.fill" : "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .foregroundStyle(isButtonEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            }
+            .disabled(!isButtonEnabled)
+        }
+        // Nothing was said if it was stopped before the first sound.
+        if let result = model.result, result.audio > .zero {
+            TimingSection(result: result)
+        }
+        if let error = model.error {
+            Section { ErrorLabel(error) }
+        }
+    }
+}
+
+/// Everything before the first word: the download, and opening the model.
+private struct SetupSection: View {
+    @ObservedObject var model: SpeechModel
+
+    private var size: String { megabytes(model.nano.downloadSize) }
+
+    var body: some View {
+        switch model.state {
+        case .notDownloaded:
+            Section {
+                Button("Download (\(size))", systemImage: "arrow.down.circle") { model.download() }
+            } footer: {
+                Text("The voices are downloaded once, from Hugging Face. After that, the app works offline.")
+            }
+        case .downloading(let progress):
+            Section {
+                ProgressView(value: progress?.fraction ?? 0) {
+                    Text("Downloading")
+                } currentValueLabel: {
+                    Text("\(megabytes(progress?.received ?? 0)) of \(size)").monospacedDigit()
+                }
+                Button("Cancel", role: .cancel) { model.cancelDownload() }
+            } footer: {
+                Text("Keep the app open. What has arrived is kept if you cancel.")
+            }
+        case .failed(let message):
+            Section {
+                ErrorLabel(message)
+                Button("Retry", systemImage: "arrow.clockwise") { model.download() }
+            }
+        case .loading:
+            Section { ProgressView("Opening the voices").frame(maxWidth: .infinity) }
+        case .ready:
+            EmptyView()
+        }
+    }
+
+    private func megabytes(_ bytes: Int64) -> String {
+        bytes.formatted(.byteCount(style: .file, allowedUnits: .mb, spellsOutZero: false))
+    }
+}
+
+private struct ErrorLabel: View {
+    let message: String
+
+    init(_ message: String) { self.message = message }
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
     }
 }
 
 private struct TimingSection: View {
-    let timing: SpeechTiming
+    let result: SpeechResult
 
     var body: some View {
         Section {
-            row("Speech", timing.audio, "s", digits: 2)
-            row("Computing", timing.computing * 1000, "ms", digits: 0)
-            row("First audio after", timing.firstAudio * 1000, "ms", digits: 0)
-            if timing.audio > 0, timing.computing > 0 {
-                row("Faster than real time", timing.audio / timing.computing, "×", digits: 1)
-            }
+            row("Speech", result.audio / .seconds(1), "s", digits: 2)
+            row("Computing", result.computing / .milliseconds(1), "ms", digits: 0)
+            row("First audio after", result.firstAudio / .milliseconds(1), "ms", digits: 0)
+            row("Faster than real time", result.audio / result.computing, "×", digits: 1)
         } header: {
             Text("Timing")
         } footer: {
@@ -88,20 +142,13 @@ private struct TimingSection: View {
 private struct LicencesView: View {
     @Environment(\.dismiss) private var dismiss
 
-    private let files = (Bundle.main.urls(forResourcesWithExtension: nil, subdirectory: "Licences") ?? [])
-        .sorted { $0.lastPathComponent < $1.lastPathComponent }
-
     var body: some View {
         NavigationStack {
-            List(files, id: \.self) { file in
-                NavigationLink(file.deletingPathExtension().lastPathComponent) {
-                    ScrollView {
-                        Text((try? String(contentsOf: file, encoding: .utf8)) ?? "Cannot read this file.")
-                            .font(.footnote)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding()
-                    }
-                }
+            ScrollView {
+                Text(KittenTTS.licences)
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
             }
             .navigationTitle("Licences")
             .toolbar { Button("Done") { dismiss() } }
