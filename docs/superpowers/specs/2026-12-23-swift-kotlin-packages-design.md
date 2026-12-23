@@ -137,6 +137,10 @@ tts.close()
 - **Kotlin:** `AudioTrack` in streaming mode with float samples; speech attributes; transient audio focus with ducking.
 - An incoming call, lost focus or unplugged headphones stops the speech, and `speak` throws `interrupted`. It does not
   resume by itself **(call)**. If another app only asks for ducking, the volume drops instead.
+- **Headphones taken out of the ears but still connected** do not stop the speech by default (decided by the owner): iOS
+  tells only a Now Playing app, with a pause command, and such an app cannot duck other audio. An app that reads long
+  texts turns off `managesAudioSession`, activates a session that does not mix, and calls `stop()` on the pause command.
+  The docs show how. Tried on an iPhone 14 Pro.
 - **In the background (call).** `speak` goes on if the app has set up background audio itself (the audio background mode
   on iOS, a suitable foreground service on Android). The packages do not set this up; the docs show how. Without it, the
   system may suspend the app: `speak` must then continue or throw `interrupted` when the app returns, and never hang.
