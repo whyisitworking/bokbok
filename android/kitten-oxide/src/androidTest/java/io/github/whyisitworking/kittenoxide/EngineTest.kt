@@ -1,0 +1,342 @@
+package io.github.whyisitworking.kittenoxide
+
+import android.content.Context
+import android.system.Os
+import android.util.Log
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
+import kotlin.time.measureTimedValue
+
+class EngineTest {
+    /** At least 4 pieces. */
+    private val text = "One more sentence about the kitten and the moon. ".repeat(40)
+
+    /** For answers that must not wait for the piece that is being computed. The rest of that takes far longer. */
+    private val answerLimit = 50.milliseconds
+
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val opened = mutableListOf<KittenTts>()
+
+    @After fun closeAll() = opened.forEach { it.close() }
+
+    @Test fun sameSamplesAsTheCApi() = test {
+        assertSame(speakWithTheCApi("Hello there."), open().stream("Hello there.").toList())
+    }
+
+    @Test fun voicesStartWithTheDefault() = test {
+        // Two engines, since the noise in the voice moves on with every piece of an engine.
+        val (tts, other) = open() to open()
+        assertEquals(4, tts.voices.size)
+        val byDefault = tts.stream("Hello there.").toList()
+        assertSame(byDefault, other.stream("Hello there.", voice = other.voices[0]).toList())
+    }
+
+    @Test fun computesOnlyOnDemand() = test {
+        val expected = speakWithTheCApi(text)
+        assertTrue(expected.size >= 4)
+        val tts = open()
+        tts.stream(text).take(1).collect { first ->
+            assertArrayEquals(expected[0], first, 0f)
+            delay(1.seconds)
+
+            // What the engine makes next tells how many pieces the stream has already taken from it.
+            val (piece, waited) = measureTimedValue { tts.engine.next(request = 1)!! }
+            assertTrue(waited >= piece.computing)
+            val computed = expected.indexOfFirst { it.contentEquals(piece.samples) }
+            assertTrue("$computed pieces", computed in 1..2)
+        }
+    }
+
+    @Test fun newestWins() = test {
+        val tts = open()
+        var pieces = 0
+        assertThrows<KittenException.Interrupted> {
+            tts.stream(text).collect {
+                pieces++
+                assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
+            }
+        }
+        assertEquals(1, pieces)
+    }
+
+    @Test fun newestWinsWhileComputing() = test {
+        val tts = open()
+        val first = computing(tts)
+        val second = async(Dispatchers.Default) { tts.stream("Hello there.").toList() }
+        val waited = measureTime { assertThrows<KittenException.Interrupted> { first.await() } }
+        assertTrue("$waited", waited < answerLimit)
+        assertTrue(second.await().isNotEmpty())
+    }
+
+    @Test fun abandonedStreamDoesNotBlock() = test {
+        val tts = open()
+        tts.stream(text).first()
+        assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
+    }
+
+    @Test fun collectingAgainBeginsAnew() = test {
+        val stream = open().stream("Hello there.")
+        assertTrue(stream.toList().isNotEmpty())
+        assertTrue(stream.toList().isNotEmpty())
+    }
+
+    @Test fun cancelEndsWithCancellation() = test {
+        val tts = open()
+        val speech = computing(tts)
+        val waited = measureTime {
+            speech.cancel()
+            assertThrows<CancellationException> { speech.await() }
+            speech.join() // the collector itself has ended too
+        }
+        assertTrue("$waited", waited < answerLimit)
+        assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
+    }
+
+    @Test fun closeReturnsAtOnce() = test {
+        val tts = open()
+        val speech = computing(tts)
+        val waited = measureTime { tts.close() }
+        assertTrue("$waited", waited < 50.milliseconds)
+        assertThrows<KittenException.Closed> { speech.await() }
+        assertThrows<KittenException.Closed> { tts.stream("Hello there.").toList() }
+        tts.close()
+        assertEquals(4, tts.voices.size)
+        assertEquals(Accelerator.CPU, tts.accelerator)
+    }
+
+    @Test fun cancelledOpeningReturnsAtOnce() = test {
+        // Preparing a GPU takes some tenths of a second.
+        val opening = async(Dispatchers.Default) { open(accelerator = Accelerator.GPU) }
+        delay(20.milliseconds)
+        val waited = measureTime {
+            opening.cancel()
+            opening.join()
+        }
+        assertTrue("$waited", waited < answerLimit)
+        assertTrue(open().stream("Hello there.").toList().isNotEmpty())
+    }
+
+    @Test fun manyThreadsAtOnce() = test {
+        val tts = open()
+        supervisorScope {
+            val requests = List(200) { i ->
+                async(Dispatchers.Default) {
+                    delay((i * 3).milliseconds)
+                    tts.stream("Hello there.").toList()
+                }
+            }
+            requests.forEachIndexed { i, request ->
+                if (i % 3 == 0) request.cancel()
+                if (i == 150) tts.close()
+                try {
+                    request.await()
+                } catch (_: KittenException.Interrupted) {
+                } catch (_: KittenException.Closed) {
+                } catch (_: CancellationException) {
+                }
+            }
+        }
+        assertThrows<KittenException.Closed> { tts.stream("Hello there.").toList() }
+    }
+
+    @Test fun oddTexts() = test {
+        val tts = open()
+        assertTrue(tts.stream("").toList().isEmpty())
+        for (text in listOf(" \n", "...", "🙂", "a\u0000b")) tts.stream(text).toList()
+
+        // The text goes on after a NUL, where C would end it.
+        assertSame(speakWithTheCApi("Hello there."), open().stream("Hello\u0000 there.").toList())
+        val whole = tts.stream("Hello\u0301 there my friend.").toList().sumOf { it.size }
+        val withNul = tts.stream("Hello\u0000\u0301 there my friend.").toList().sumOf { it.size }
+        assertTrue(abs(withNul - whole) < whole / 5)
+    }
+
+    @Test fun badInput() = test {
+        val tts = open()
+        val error = assertThrows<KittenException.UnknownVoice> { tts.stream("Hello there.", voice = "nobody").toList() }
+        assertEquals("nobody", error.voice)
+        for (speed in listOf(0.49f, 4.01f, Float.NaN)) {
+            val wrong = assertThrows<KittenException.SpeedOutOfRange> {
+                tts.stream("Hello there.", speed = speed).toList()
+            }
+            assertEquals(speed, wrong.speed, 0f)
+        }
+        assertTrue(tts.stream("Hello there.", voice = "ELEANOR").toList().isNotEmpty())
+    }
+
+    @Test fun badInputDoesNotEndTheSpeech() = test {
+        val tts = open()
+        var pieces = 0
+        tts.stream(text).take(2).collect {
+            assertThrows<KittenException.UnknownVoice> { tts.stream("Hello there.", voice = "nobody").toList() }
+            assertThrows<KittenException.SpeedOutOfRange> { tts.stream("Hello there.", speed = 5f).toList() }
+            pieces++
+        }
+        assertEquals(2, pieces)
+    }
+
+    @Test fun missingAndDamagedModels() = test {
+        // The name shows that paths survive the way to C.
+        val folder = File(context.cacheDir, "Kätzchen 🙂").apply { deleteRecursively(); mkdirs() }
+        try {
+            val link = { name: String -> Os.symlink(File(models, name).path, File(folder, name).path) }
+            val files = KittenModelFiles(File(folder, "pico"))
+            link("pico.ktw")
+            link("en_frontend.ktf")
+            val missing = assertThrows<KittenException.ModelMissing> { open(files) }
+            assertEquals("pico_en.ktv", missing.file)
+
+            link("pico_en.ktv")
+            assertTrue(open(files).stream("Hello there.").toList().isNotEmpty())
+
+            File(folder, "pico.ktw").delete()
+            File(folder, "pico.ktw").writeBytes(ByteArray(100))
+            val damaged = assertThrows<KittenException.ModelDamaged> { open(files) }
+            assertTrue(damaged.message!!, damaged.message!!.endsWith(": pico.ktw: not a KTW1 file"))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun twoEngines() = test {
+        val (one, two) = open() to open()
+        val first = async { one.stream(text).toList() }
+        val second = async { two.stream("Hello there.").toList() }
+        assertSame(speakWithTheCApi(text), first.await())
+        assertSame(speakWithTheCApi("Hello there."), second.await())
+
+        one.close()
+        val third = open()
+        assertTrue(two.stream("Hello there.").toList().isNotEmpty())
+        assertSame(speakWithTheCApi("Hello there."), third.stream("Hello there.").toList())
+    }
+
+    @Test fun cpuIsTheDefault() = test {
+        val tts = open()
+        assertEquals(Accelerator.CPU, tts.accelerator)
+        assertNull(tts.acceleratorProblem)
+    }
+
+    @Test fun gpuSpeaksOrSaysWhyNot() = test {
+        for (precision in Precision.entries) {
+            val tts = open(precision = precision, accelerator = Accelerator.GPU)
+            Log.i("KittenTest", "$precision: ${tts.accelerator}, problem: ${tts.acceleratorProblem}")
+            if (tts.accelerator == Accelerator.GPU) {
+                assertNull(tts.acceleratorProblem)
+            } else {
+                assertFalse(tts.acceleratorProblem.isNullOrBlank())
+            }
+            val seconds = tts.stream(text).toList().sumOf { it.size } / KittenTts.SAMPLE_RATE
+            assertTrue("$seconds s", seconds > 60)
+            Log.i("KittenTest", "$precision: ended on ${tts.accelerator}")
+            tts.close()
+        }
+    }
+
+    /** As an app does it: the thread that draws must stay free. */
+    @Test fun speaksFromTheMainThread() = test {
+        withContext(Dispatchers.Main) {
+            assertTrue(open().stream("Hello there.").toList().isNotEmpty())
+        }
+    }
+
+    @Test fun isSupported() = assertTrue(KittenTts.isSupported)
+
+    @Test fun licences() = assertTrue("Apache License" in KittenTts.licences(context))
+
+    // Helpers
+
+    /** Fails rather than hangs. */
+    private fun test(body: suspend CoroutineScope.() -> Unit) =
+        runBlocking { withTimeout(2.minutes) { supervisorScope { body() } } }
+
+    private suspend fun open(
+        files: KittenModelFiles = pico(), precision: Precision = Precision.EXACT,
+        accelerator: Accelerator = Accelerator.CPU,
+    ): KittenTts = KittenTts.open(context, files, precision = precision, accelerator = accelerator)
+        .also { synchronized(opened) { opened += it } }
+
+    /** A coroutine that reads [text], has its first piece and is computing the second. */
+    private suspend fun CoroutineScope.computing(tts: KittenTts): Deferred<Unit> {
+        val started = CompletableDeferred<Unit>()
+        val speech = async(Dispatchers.Default) { tts.stream(text).collect { started.complete(Unit) } }
+        started.await()
+        delay(20.milliseconds)
+        return speech
+    }
+
+    private fun assertSame(expected: List<FloatArray>, actual: List<FloatArray>) {
+        assertTrue(expected.isNotEmpty())
+        assertEquals(expected.map { it.size }, actual.map { it.size })
+        expected.zip(actual).forEach { (one, other) -> assertArrayEquals(one, other, 0f) }
+    }
+
+    private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
+        try {
+            body()
+        } catch (e: Throwable) {
+            if (e is E) return e
+            throw e
+        }
+        fail("${E::class.simpleName} expected")
+        error("not reached")
+    }
+
+    private fun pico() = KittenModelFiles(File(models, "pico"))
+
+    /** The pieces of a text from a new engine, without the package's own. */
+    private fun speakWithTheCApi(text: String): List<FloatArray> {
+        assertTrue(Native.loaded)
+        val tts = Native.open(pico().path.path.toByteArray(), 2)
+        assertTrue(Native.lastError().decodeToString(), tts != 0L)
+        try {
+            assertEquals(0, Native.start(tts, text.toByteArray(), null, 1f))
+            val pieces = generateSequence { Native.next(tts) }.toList()
+            assertEquals("", Native.lastError().decodeToString())
+            return pieces
+        } finally {
+            Native.free(tts)
+        }
+    }
+
+    private companion object {
+        /** The model as files, copied out of the test's assets once. */
+        val models: File by lazy {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val assets = InstrumentationRegistry.getInstrumentation().context.assets
+            File(context.cacheDir, "models").also { folder ->
+                folder.mkdirs()
+                for (name in assets.list("models")!!) {
+                    assets.open("models/$name").use { from -> File(folder, name).outputStream().use(from::copyTo) }
+                }
+            }
+        }
+    }
+}

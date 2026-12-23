@@ -1,0 +1,34 @@
+package io.github.whyisitworking.kittenoxide
+
+import android.os.Build
+
+/**
+ * The functions in `kitten_jni.c`: the C API of `kitten_tts.h`, with text as UTF-8. Use a handle from one thread at a
+ * time. [lastError] belongs to the thread of the call that failed.
+ */
+internal object Native {
+    /** Whether the functions below exist on this device. */
+    val loaded: Boolean = "arm64-v8a" in Build.SUPPORTED_ABIS && try {
+        System.loadLibrary("kitten_jni")
+        true
+    } catch (_: LinkageError) { // for example in a 32-bit app
+        false
+    }
+
+    /** Empty if the last call went well. */
+    external fun lastError(): ByteArray
+
+    /** 0 if it failed. */
+    external fun open(model: ByteArray, threads: Int): Long
+    external fun free(tts: Long)
+
+    /** Null if [i] is out of range. */
+    external fun voiceName(tts: Long, i: Int): ByteArray?
+    external fun setPrecision(tts: Long, mode: Int): Int
+    external fun setAccelerator(tts: Long, accelerator: Int): Int
+    external fun getAccelerator(tts: Long): Int
+    external fun start(tts: Long, text: ByteArray, voice: ByteArray?, speed: Float): Int
+
+    /** Null at the end, and if it failed. */
+    external fun next(tts: Long): FloatArray?
+}

@@ -1,0 +1,105 @@
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+
+plugins {
+    alias(libs.plugins.android.library)
+}
+
+val repository: File = rootProject.file("..")
+val rustTarget = "aarch64-linux-android"
+val generated = layout.buildDirectory.dir("kitten")
+
+android {
+    namespace = "io.github.whyisitworking.kittenoxide"
+    compileSdk {
+        version = release(37)
+    }
+    ndkVersion = "29.0.14206865"
+
+    defaultConfig {
+        minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles("consumer-rules.pro")
+        aarMetadata { minCompileSdk = 26 } // otherwise 37, also for the apps
+        ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
+        externalNativeBuild {
+            cmake {
+                arguments += "-DKITTEN_INCLUDE=$repository/engine/include"
+                arguments += "-DKITTEN_LIBRARY=${generated.get()}/jniLibs/arm64-v8a/libkitten_oxide.so"
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake { path = file("src/main/cpp/CMakeLists.txt") }
+    }
+    sourceSets {
+        named("main") { jniLibs.directories += "${generated.get()}/jniLibs" }
+        named("androidTest") { assets.directories += "${generated.get()}/testAssets" }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    explicitApi()
+    // Apps with an older Kotlin can then use the package.
+    compilerOptions {
+        languageVersion = KotlinVersion.KOTLIN_2_2
+        apiVersion = KotlinVersion.KOTLIN_2_2
+    }
+}
+
+val buildRustLibrary by tasks.registering(Exec::class) {
+    description = "Builds the Rust library. Cargo itself knows what is up to date."
+    val host = if (System.getProperty("os.name").startsWith("Mac")) "darwin-x86_64" else "linux-x86_64"
+    val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
+    val home = System.getProperty("user.home")
+    val cargo = File(home, ".cargo/bin/cargo")
+    workingDir = File(repository, "rust")
+    environment(
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER",
+        "$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android26-clang",
+    )
+    // Keeps the builder's name out of messages.
+    environment("CARGO_ENCODED_RUSTFLAGS", "--remap-path-prefix=$home=/build")
+    commandLine(
+        if (cargo.exists()) cargo.path else "cargo",
+        // Only this crate type: cargo skips link-time optimisation when it makes a Rust library along with it.
+        "rustc", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
+        "--target-dir", "$repository/rust/target/android-package", // not the one of the demo and of other builds
+    )
+}
+
+val copyRustLibrary by tasks.registering(Copy::class) {
+    dependsOn(buildRustLibrary)
+    from(File(repository, "rust/target/android-package/$rustTarget/release/libkitten_oxide.so"))
+    into(generated.map { it.dir("jniLibs/arm64-v8a") })
+}
+
+val copyTestModel by tasks.registering {
+    description = "Puts pico into the tests, from the folder KT_MODELS."
+    val folder = providers.environmentVariable("KT_MODELS").getOrElse("$repository/engine/models")
+    val models = listOf("pico.ktw", "pico_en.ktv", "en_frontend.ktf").map { File(folder, it) }
+    val output = generated.map { it.dir("testAssets/models") }
+    inputs.files(models)
+    outputs.dir(output)
+    // Not a Copy task, which Gradle skips without a word if no file is there.
+    doLast {
+        val missing = models.filterNot { it.exists() }
+        if (missing.isNotEmpty()) {
+            throw GradleException("Missing: $missing. Download the models as the quick start in README.md shows.")
+        }
+        models.forEach { it.copyTo(output.get().file(it.name).asFile, overwrite = true) }
+    }
+}
+
+tasks.named("preBuild") { dependsOn(copyRustLibrary) }
+tasks.matching { it.name == "preDebugAndroidTestBuild" }.configureEach { dependsOn(copyTestModel) }
+
+dependencies {
+    api(libs.kotlinx.coroutines.core)
+    androidTestImplementation(libs.kotlinx.coroutines.android) // the main thread
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+}
