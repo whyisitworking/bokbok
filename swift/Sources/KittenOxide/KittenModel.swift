@@ -22,7 +22,7 @@ public struct KittenModelFiles: Sendable, Equatable {
     /// The files of the model at `url`, a file URL: for `/some/folder/nano`, these are `nano.ktw`, `nano_en.ktv` and
     /// `en_frontend.ktf` in `/some/folder`. They must not change while an engine uses them.
     public init(url: URL) {
-        self.url = url
+        self.url = url.absoluteURL // so that equal places are equal, whatever base they were made from
     }
 
     private var names: [String] {
@@ -32,6 +32,7 @@ public struct KittenModelFiles: Sendable, Equatable {
 
     /// Throws ``KittenError/modelMissing(file:)`` for the first file that is not there.
     func check() throws {
+        guard url.isFileURL else { throw KittenError.engine("\(url) is not a file URL") }
         let folder = url.deletingLastPathComponent()
         for name in names where !FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) {
             throw KittenError.modelMissing(file: name)

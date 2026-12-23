@@ -249,6 +249,7 @@ impl Synthesizer {
     }
 
     /// Reports intermediate results from now on.
+    #[cfg_attr(not(feature = "probes"), allow(dead_code))] // else only the GPU's tests use it
     pub(crate) fn set_observer(&mut self, observer: Option<Observer>) {
         self.runtime.observer = observer;
     }

@@ -63,6 +63,10 @@ libraries=$(cd "$work" && find . -name '*.so' | LC_ALL=C sort)
 ./kitten-oxide/jni/arm64-v8a/libkitten_oxide.so" ] || fail "these are not the two libraries for arm64-v8a: $libraries"
 size=$(wc -c < "$work/kitten-oxide/jni/arm64-v8a/libkitten_oxide.so" | tr -d ' ')
 [ "$size" -lt 2000000 ] || fail "libkitten_oxide.so has $size bytes, and should have less than 2 MB. Is it stripped?"
+# The C API and nothing else. Hooks for tests, for example, need a build of their own.
+api=$(grep -oE 'kt_[a-z0-9_]+\(' engine/include/kitten_tts.h | tr -d '(' | LC_ALL=C sort -u)
+shown=$("${readelf%readelf}nm" -D --defined-only "$work/kitten-oxide/jni/arm64-v8a/libkitten_oxide.so" | awk '{ print $NF }' | LC_ALL=C sort)
+[ -n "$shown" ] && [ "$shown" = "$api" ] || fail "libkitten_oxide.so should show the functions of kitten_tts.h, and shows: $shown"
 for library in "$work"/kitten-oxide/jni/arm64-v8a/*.so; do
     alignments=$("$readelf" -lW "$library" | awk '$1 == "LOAD" { print $NF }' | sort -u)
     [ "$alignments" = 0x4000 ] || fail "${library##*/} is aligned to $alignments, not 0x4000. Phones with 16 KB pages need that"

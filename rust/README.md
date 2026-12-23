@@ -98,16 +98,17 @@ tests with `cargo test --release --features vulkan --target aarch64-linux-androi
 
 The comparisons with Python and PyTorch live in `engine/tests`. They need the reference outputs, which
 [`phase0/README.md`](../phase0/README.md#setup) and [`engine/README.md`](../engine/README.md#build-convert-test)
-explain how to make. The one of the network runs against any build of the library:
-
-```bash
-KT_LIB=$PWD/target/release/libkitten_oxide.dylib ../phase0/.venv/bin/python -m pytest -q ../engine/tests/test_engine.py
-```
-
-The one of the front end checks every stage on 15,111 texts, through small programs that the `probes` feature builds:
+explain how to make. Both need the `probes` feature, which adds hooks to the C API and a few small programs. Never put such
+a build into an app. The one of the network runs against the library:
 
 ```bash
 cargo build --release --features probes
+KT_LIB=$PWD/target/release/libkitten_oxide.dylib ../phase0/.venv/bin/python -m pytest -q ../engine/tests/test_engine.py
+```
+
+The one of the front end checks every stage on 15,111 texts:
+
+```bash
 KT_PROBES=$PWD/target/release ../phase0/.venv/bin/python -m pytest -q ../engine/tests/test_fe.py
 ```
 

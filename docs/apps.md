@@ -86,7 +86,8 @@ Keep the engine open as long as you need it. Every call can be made from the mai
   resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
   engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
 - All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
-  models and options: give a `switch` an `@unknown default`, and a `when` an `else`.
+  models and options: give a `switch` an `@unknown default`, and a `when` an `else`. Only the
+  Swift 6 language mode insists on it; in Swift 5 mode there is a warning, and none from compilers before 6.2.3.
 
 ## Models
 

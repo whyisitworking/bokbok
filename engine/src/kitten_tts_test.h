@@ -1,5 +1,5 @@
-/* Hooks for the golden tests, on top of kitten_tts.h. Not part of the public API: they may change at any time, and the
- * library for Swift does not show them. */
+/* Hooks for the golden tests, on top of kitten_tts.h. Not part of the public API: they may change at any time. In the
+ * Rust library, only the feature `probes` brings them. */
 #ifndef KITTEN_TTS_TEST_H
 #define KITTEN_TTS_TEST_H
 

@@ -36,7 +36,7 @@ slice() {
     mkdir "$work/$1"
     # Links the library with the parts of Rust that it needs into one object that shows the C API only. Otherwise an app
     # could not contain a second library made with Rust: both would bring the same symbols. -S leaves out what is for
-    # debuggers. The hooks for tests are not in the header, and so not in the list.
+    # debuggers.
     xcrun --sdk "$3" ld -r -arch arm64 -platform_version "$2" "$4" "$(xcrun --sdk "$3" --show-sdk-version)" -S \
         -exported_symbols_list "$work/api" -u _kt_last_error "$target_dir/$1/release/libkitten_oxide.a" -o "$work/$1/kitten_oxide.o"
     xcrun libtool -static -o "$work/$1/libkitten_oxide.a" "$work/$1/kitten_oxide.o"

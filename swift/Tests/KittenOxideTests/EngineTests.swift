@@ -170,6 +170,19 @@ extension AllTests { @Suite struct EngineTests {
         }
     }
 
+    /// Otherwise the path of a web address would be looked for on the device.
+    @Test func onlyFileURLs() async throws {
+        let url = try #require(URL(string: "https://example.com/a/nano"))
+        await #expect(throws: KittenError.engine("https://example.com/a/nano is not a file URL")) {
+            try await KittenTTS(KittenModelFiles(url: url))
+        }
+    }
+
+    @Test func equalPlaces() {
+        let relative = URL(filePath: "nano", relativeTo: URL(filePath: "/a/", directoryHint: .isDirectory))
+        #expect(KittenModelFiles(url: relative) == KittenModelFiles(url: URL(filePath: "/a/nano")))
+    }
+
     @Test func openingErrors() {
         let files = KittenModelFiles(url: URL(filePath: "/a: b/nano"))
         for (message, kind, error) in [

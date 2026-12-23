@@ -19,7 +19,8 @@ ash = { version = "0.38", default-features = false, features = ["loaded", "std"]
 [features]
 # Runs the vocoder on the GPU, if asked to (see `Accelerator`)
 vulkan = ["dep:ash"]
-# Builds the programs that engine/tests/test_fe.py compares with Python
+# For the comparisons in engine/tests: the programs that test_fe.py runs, and the hooks that test_engine.py needs in the
+# C API (engine/src/kitten_tts_test.h). Not for apps
 probes = []
 
 [[bin]]

@@ -297,6 +297,7 @@ struct ModelStore: Sendable {
     }
 
     private func delete(_ model: KittenModel) throws {
+        dispatchPrecondition(condition: .onQueue(Self.disk)) // never the caller's thread: it may be the main one
         while true {
             let running = work.withLock { work in
                 work.calls.values.filter { $0.model == model && !$0.task.isCancelled }.map(\.task)

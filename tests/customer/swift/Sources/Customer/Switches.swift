@@ -1,5 +1,6 @@
-// New cases must not break apps, so Swift has to refuse a `switch` without an `@unknown default`. run.sh compiles this
-// with CLOSED_SWITCHES and expects an error for each of the three.
+// New cases must not break apps, so Swift 6 has to refuse a `switch` without an `@unknown default`. run.sh compiles this
+// with CLOSED_SWITCHES and expects an error for each of the three. In the Swift 5 language mode it is only a warning, and
+// compilers before Swift 6.2.3 say nothing.
 import KittenOxide
 
 #if CLOSED_SWITCHES

@@ -82,6 +82,7 @@ pub struct KtFrontend {
 }
 
 type AudioCallback = unsafe extern "C" fn(user: *mut c_void, chunk: c_int) -> c_int;
+#[cfg(feature = "probes")]
 type DumpCallback =
     unsafe extern "C" fn(user: *mut c_void, stage: *const c_char, data: *const f32, ndim: c_int, shape: *const i64);
 
@@ -691,6 +692,7 @@ pub unsafe extern "C" fn kt_frontend_text(frontend: *const KtFrontend) -> *const
 
 // ---- test hooks, declared in `engine/src/kitten_tts_test.h` ----
 
+#[cfg(feature = "probes")]
 #[no_mangle]
 pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64) -> c_int {
     guard(-1, || {
@@ -704,6 +706,7 @@ pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64
     })
 }
 
+#[cfg(feature = "probes")]
 #[no_mangle]
 pub unsafe extern "C" fn kt_set_dump(ctx: *mut KtCtx, callback: Option<DumpCallback>, user: *mut c_void) -> c_int {
     /// The caller's pointer, which it gets back on the thread that calls `kt_synthesize`.
