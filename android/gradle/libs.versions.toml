@@ -3,6 +3,7 @@ agp = "9.2.1"
 coroutines = "1.10.2"
 junit = "4.13.2"
 androidxTestRunner = "1.7.0"
+mavenPublish = "0.37.0"
 
 [libraries]
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -12,3 +13,4 @@ androidx-test-runner = { group = "androidx.test", name = "runner", version.ref =
 
 [plugins]
 android-library = { id = "com.android.library", version.ref = "agp" }
+maven-publish = { id = "com.vanniktech.maven.publish.base", version.ref = "mavenPublish" }

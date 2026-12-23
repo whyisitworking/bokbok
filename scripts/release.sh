@@ -1,6 +1,7 @@
 #!/bin/sh
-# Prepares a release: tests the library, puts the files to publish in dist/, and writes the address and checksum of the
-# Swift library into Package.swift. Publishes, tags and commits nothing: that is up to you, and the end says how.
+# Prepares a release: tests the library, puts the files for Swift and Android in dist/, and writes the address and
+# checksum of the Swift library into Package.swift. Publishes, tags and commits nothing: that is up to you, and the end
+# says how.
 set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -26,6 +27,7 @@ check_version() {
     [ "$2" = "$version" ] || fail "$1 has version $2, not $version. Change one of them"
 }
 check_version rust/Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)"
+check_version android/build.gradle.kts "$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)"
 
 scripts/make-licences.sh --check
 
@@ -39,12 +41,18 @@ and run scripts/make-licences.sh. Or build with Rust $noticed"
 
 # Some of the Rust tests look nowhere else, and pass without testing anything if there are no models.
 export KT_MODELS="$root/engine/models"
-for file in pico.ktw pico_en.ktv en_frontend.ktf; do
+for file in pico.ktw pico_en.ktv nano.ktw nano_en.ktv en_frontend.ktf; do
     [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
 
 rm -rf dist # from here on, a failure leaves no files of an earlier run
 mkdir dist
+
+# The Android packages. These tests need no device; those that do are in the androidTest folders.
+
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+(cd android && ./gradlew testDebugUnitTest)
+scripts/make-maven.sh "$version"
 
 # The Swift library. Built first, because the Swift tests use it.
 
@@ -78,13 +86,16 @@ cat "$work/Package.swift" > Package.swift
 cat <<END
 
 Release $version is ready, and nothing is published. Next:
-1. Try it as a customer would: tests/customer/swift/run.sh
-2. Commit Package.swift and push it.
-3. Draft a GitHub release on that commit, with the new tag $version and this very file attached:
+1. Try it as a customer would: tests/customer/swift/run.sh, and tests/customer/android/run.sh with an emulator.
+2. Commit Package.swift and push it to main.
+3. On GitHub, draft a release on that commit, with the new tag $version and this very file attached. Save it as a draft:
    $root/$zip
    Its checksum, now in Package.swift, is
    $checksum
-4. Publish the draft. That makes the tag, so there is never a tag without its file.
+4. On GitHub, Actions > Release > Run workflow, on main, with $version: first as a dry run, then without. It builds and
+   uploads the Android packages itself, and publishes the draft. That makes the tag, so there is never a tag without
+   its file.
+5. Publish the Android packages at https://central.sonatype.com/publishing/deployments. This cannot be undone.
 Running this script again makes another file with another checksum. If you do, undo the change to Package.swift first,
 and attach the new file.
 END

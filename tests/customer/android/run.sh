@@ -1,0 +1,77 @@
+#!/bin/sh
+# Uses the Android packages as a customer would: a new app with the files of the release, not the source tree. On an
+# emulator, it downloads pico (55 MB) from Hugging Face and speaks, then does the same without the network, and then with
+# the model from its own assets. Run scripts/release.sh first, start an emulator, and name it in ANDROID_SERIAL.
+set -eu
+here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+root=$(CDPATH= cd -- "$here/../../.." && pwd)
+
+fail() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+# This switches the network off, so never on a phone that is only plugged in for something else.
+case ${ANDROID_SERIAL-} in
+    emulator-*) ;;
+    *) fail "set ANDROID_SERIAL to an emulator, such as emulator-5554. adb devices lists them" ;;
+esac
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+device() { "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" "$@"; }
+[ "$(device shell getprop sys.boot_completed)" = 1 ] || fail "$ANDROID_SERIAL is not running"
+
+files="$root/dist/maven"
+version=$(ls "$files/io/github/whyisitworking/kitten-oxide" 2> /dev/null | grep -v '^maven-metadata') ||
+    fail "there is nothing in $files. Run: scripts/release.sh <version>"
+models=${KT_MODELS:-$root/engine/models}
+for file in pico.ktw pico_en.ktv en_frontend.ktf; do
+    [ -f "$models/$file" ] || fail "the app's assets need $models/$file. docs/apps.md says where to get it"
+done
+
+app=com.example.customer
+work=$(mktemp -d)
+network() { device shell "svc wifi $1; svc data $1"; }
+finish() {
+    network enable || true
+    device uninstall "$app" > /dev/null 2>&1 || true
+    rm -rf "$work"
+}
+trap finish EXIT
+
+mkdir -p "$work/gradle" "$work/src/main/assets/kitten"
+cp "$here"/*.kts "$work/"
+cp -R "$here/src" "$work/"
+cp "$root/android/gradlew" "$work/"
+cp -R "$root/android/gradle/wrapper" "$work/gradle/"
+cp "$models/pico.ktw" "$models/pico_en.ktv" "$models/en_frontend.ktf" "$work/src/main/assets/kitten/"
+(cd "$work" && ./gradlew assembleRelease "-Prelease.files=$files" "-Prelease.version=$version")
+
+device uninstall "$app" > /dev/null 2>&1 || true # a model from an earlier run would skip the download
+device install "$work/build/outputs/apk/release/Customer-release.apk"
+network enable
+device shell "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard"
+
+# try <mode>: starts the app and waits for its line in the log
+try() {
+    run="$1-$$"
+    device shell "am force-stop $app; am start -n $app/.CustomerActivity --es mode $1 --es run $run" > /dev/null
+    seconds=0
+    while [ "$seconds" -lt 600 ]; do
+        line=$(device logcat -d -s Customer | grep -F "$run ") && break
+        line=
+        sleep 2
+        seconds=$((seconds + 2))
+    done
+    echo "$1: ${line#*"$run "}"
+    case $line in
+        *"$run ok: "*) ;;
+        "") fail "the app did not finish. Look for the reason with: adb -s $ANDROID_SERIAL logcat" ;;
+        *) fail "the app could not do it" ;;
+    esac
+}
+
+try online
+network disable
+try offline
+try assets
+echo "All three runs made speech."

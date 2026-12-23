@@ -2,7 +2,10 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.maven.publish)
 }
+
+description = "KittenTTS 2 for Android: English text to speech, on the device and without a network"
 
 val repository: File = rootProject.file("..")
 val rustTarget = "aarch64-linux-android"

@@ -2,7 +2,10 @@ import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     alias(libs.plugins.android.library)
+    alias(libs.plugins.maven.publish)
 }
+
+description = "Downloads the models of kitten-oxide, English text to speech for Android"
 
 android {
     namespace = "io.github.whyisitworking.kittenoxide.download"

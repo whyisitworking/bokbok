@@ -1,3 +1,65 @@
+import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
+import com.vanniktech.maven.publish.JavadocJar
+import com.vanniktech.maven.publish.MavenPublishBaseExtension
+import com.vanniktech.maven.publish.SourcesJar
+
 plugins {
     alias(libs.plugins.android.library) apply false
+    alias(libs.plugins.maven.publish) apply false
+}
+
+// Publishing, the same for both packages. scripts/make-maven.sh writes the files to dist/maven and checks them; only
+// .github/workflows/release.yml uploads them.
+subprojects {
+    group = "io.github.whyisitworking"
+    version = "0.1.0" // the one of rust/Cargo.toml
+
+    // From ORG_GRADLE_PROJECT_signingInMemoryKey. Local files need no signature.
+    val signed = providers.gradleProperty("signingInMemoryKey").isPresent
+
+    pluginManager.withPlugin("com.vanniktech.maven.publish.base") {
+        extensions.configure<PublishingExtension> {
+            repositories.maven {
+                name = "dist"
+                url = uri(rootProject.file("../dist/maven"))
+            }
+        }
+        extensions.configure<MavenPublishBaseExtension> {
+            publishToMavenCentral(automaticRelease = false) // the upload waits until somebody presses Publish
+            if (signed) signAllPublications()
+            // Editors show the documentation from the sources. Maven Central wants the other jar too.
+            configure(AndroidSingleVariantLibrary(JavadocJar.Empty(), SourcesJar.Sources(), "release"))
+            pom {
+                name = project.name
+                description = provider { project.description }
+                inceptionYear = "2026"
+                url = "https://github.com/whyisitworking/kitten-oxide"
+                licenses {
+                    license {
+                        name = "The Apache License, Version 2.0"
+                        url = "https://www.apache.org/licenses/LICENSE-2.0.txt"
+                        distribution = "repo"
+                    }
+                }
+                developers {
+                    developer {
+                        id = "whyisitworking"
+                        name = "Suhel Chakraborty"
+                        url = "https://github.com/whyisitworking"
+                    }
+                }
+                scm {
+                    url = "https://github.com/whyisitworking/kitten-oxide"
+                    connection = "scm:git:https://github.com/whyisitworking/kitten-oxide.git"
+                    developerConnection = "scm:git:ssh://git@github.com/whyisitworking/kitten-oxide.git"
+                }
+            }
+        }
+        // Otherwise Maven Central would refuse the files only after the upload.
+        if (!signed) {
+            tasks.matching { it.name == "prepareMavenCentralPublishing" }.configureEach {
+                doFirst { throw GradleException("An upload to Maven Central needs signingInMemoryKey.") }
+            }
+        }
+    }
 }
