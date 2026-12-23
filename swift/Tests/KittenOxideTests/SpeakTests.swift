@@ -533,10 +533,15 @@ extension AllTests { @Suite struct SpeakTests {
         var reached: [Int: Double] = [:]
         func follow(to samples: Int) async throws {
             try await wait {
+                let asked = AVAudioTime.seconds(forHostTime: mach_absolute_time())
                 let heard = await playing.player.heard() ?? -1
                 let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-                for piece in [0, second / 2, second, second * 3 / 2] where heard >= piece && reached[piece] == nil {
-                    reached[piece] = now
+                // On a busy Mac, the answer can be old when it gets here.
+                if now - asked > 0.002 { return false }
+                // Not when it is there exactly, which it also is while it waits for the piece.
+                for piece in [0, second / 2, second, second * 3 / 2] where heard > piece && reached[piece] == nil {
+                    // This look may be a little late too, which is not the clock's fault. A jump would be.
+                    reached[piece] = heard - piece < 2400 ? now - Double(heard - piece) / Double(second) : now
                 }
                 return heard >= samples
             }
