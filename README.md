@@ -22,10 +22,10 @@ Written in Rust, with a C API.
 - **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
   KittenTTS' own PyTorch code. `fast` mode passes a looser one.
 - **Small:** the library in the Android package is 1.5 MB, with GPU support. nano's files add 95 MB, pico's 55 MB.
-- **Ready for captions:** in Rust and C, every word comes with the time it is heard and its place in your text.
+- **Ready for captions:** your app is told [when each word is heard](docs/apps.md#captions), and where it is in your text.
 - **Private:** everything is computed on the device. The network is used only if your app downloads a model.
 
-It runs four models. The Swift and Kotlin packages offer nano and pico so far:
+It runs four models:
 
 | Model | English voices | Files | For |
 |---|---|---|---|
@@ -35,7 +35,8 @@ It runs four models. The Swift and Kotlin packages offer nano and pico so far:
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | 28 | 364 MB | The widest choice of voices |
 
 mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 13 times
-faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). [Convert them yourself](docs/apps.md#convert-the-models-yourself); only nano and pico are ready to download.
+faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). Neither has been
+measured on an iPhone, where the CPU does all the work.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 

@@ -75,7 +75,8 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Voice and speed (0.5 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
 | Names of the voices | `tts.voices` | `tts.voices` |
 | Silence | `tts.stop()` | `tts.stop()` |
-| Samples instead of sound, 24 kHz mono | `for try await samples in tts.stream("Hi.") {}` | `tts.stream("Hi.").collect { samples -> }` |
+| Each word as it is heard, for [captions](#captions) | `try await tts.speak("Hi.") { word in }` | `tts.speak("Hi.") { word -> }` |
+| Samples instead of sound, 24 kHz mono | `for try await piece in tts.stream("Hi.") { piece.samples }` | `tts.stream("Hi.").collect { piece -> piece.samples }` |
 | Free the memory | `tts.close()`, or let go of it | `tts.close()`, always |
 | Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
 
@@ -91,7 +92,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 ## Models
 
-| File | nano, ten voices | pico, four voices | mini | Kokoro |
+| File | nano, 10 voices | pico, 4 voices | mini, 11 voices | Kokoro, 28 voices |
 |---|---|---|---|---|
 | Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB | 324.6 MB | 324.6 MB |
 | Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB | 5.7 MB | 14.7 MB |
@@ -99,7 +100,8 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Together | 95 MB | 55 MB | 355 MB | 364 MB |
 
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
-[about eight times the computing](results.md#mini-and-kokoro) of nano. You [convert them yourself](#convert-the-models-yourself).
+[about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
+not chosen by itself: the CPU could barely keep up there. On an iPhone, their speed has not been measured, so try it first.
 
 ### Downloading
 
@@ -139,7 +141,7 @@ val files = KittenModel.NANO.download(context, "https://example.com/kitten")
 ### A model inside the app
 
 The library then never uses the network, and the app is larger by the size of the model. Get the three files as in the
-[quick start](../README.md#quick-start); for pico, use `pico` in place of `nano` in its command.
+[quick start](../README.md#quick-start); for another model, use `pico`, `mini` or `kokoro` in place of `nano` in its command.
 
 **Swift:** add the files to the app's target, so that they are at the top of its resources.
 
@@ -234,8 +236,25 @@ This is untried, and Google's guide does not say whether taking headphones out c
 
 ## Captions
 
-In Rust and C, every piece of speech lists its words, whichever the model. Each has the text as it is spoken, its place in the text you
-gave, and when it is heard, counted from the start of the whole text:
+`speak` can tell your app each word at the moment it is heard, with any of the models. To highlight it in the text:
+
+```swift
+try await tts.speak(text) { word in
+    Task { @MainActor in highlighted = word.source } // text[word.source] is the word
+}
+```
+
+```kotlin
+tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
+```
+
+- **Do not block** in it. In Swift it runs on one of Swift's shared threads, in Kotlin where your coroutine runs.
+- **Afterwards,** clear the highlight. In Swift, the last word can reach the main actor after `speak` has returned, so ignore
+  words that come then.
+- **Not checked yet:** how well it fits what you hear from a phone's speaker or Bluetooth headphones.
+
+Every word has the text as it is spoken, its place in the text you gave, and when it is heard, counted from the start of the
+whole text. The pieces from `stream` list their words too. In Rust:
 
 ```rust
 let text = "It cost $5.";
@@ -244,8 +263,9 @@ for word in tts.synthesize(text)?.words() {
 }
 ```
 
-"$5" is spoken as two words, "five" and "dollars", and both point to it. So highlight `source()` to follow the text as
-it was written, and show `text()` to caption what is said. Where a stretch of several numbers or symbols is spelled out, all
+"$5" is spoken as two words, "five" and "dollars", and both point to it. So highlight `source` to follow the text as
+it was written, and show `text` to caption what is said. Signs that make no sound, like a dash or an emoji after a word, can
+be part of its `source`. Where a stretch of several numbers or symbols is spelled out, all
 of its words point to the whole stretch.
 
 In C, call `kt_tts_words` after `kt_tts_next`.
@@ -335,7 +355,7 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 
 ## Convert the models yourself
 
-The [files on Hugging Face](https://huggingface.co/gareeeb/kitten-oxide) are KittenML's, converted by these commands.
+The [files on Hugging Face](https://huggingface.co/gareeeb/kitten-oxide) are KittenML's and hexgrad's, converted by these commands.
 Run them in the root of the repository to make your own. They need
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 1.2 GB of disk space.
 
@@ -354,8 +374,7 @@ Kokoro alone, fetch `nano` too.
 
 - It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
 - It runs on 64-bit Arm only.
-- The files on Hugging Face are only nano and pico.
-- The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with nano or pico.
+- The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
 
