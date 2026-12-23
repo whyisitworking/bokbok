@@ -14,7 +14,7 @@ class ReleasedFilesTest {
         assertEquals(355_001_888, KittenModel.MINI.downloadSize)
         assertEquals(363_938_320, KittenModel.KOKORO.downloadSize)
         assertEquals(
-            "https://huggingface.co/gareeeb/kitten-oxide/resolve/9672350e9a2836e80733143200a02042ee682576/tts/",
+            "https://huggingface.co/gareeeb/kitten-oxide/resolve/8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07/tts/",
             DEFAULT_SOURCE,
         )
     }

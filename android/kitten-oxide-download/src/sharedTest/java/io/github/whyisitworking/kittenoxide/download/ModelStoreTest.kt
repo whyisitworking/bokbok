@@ -568,6 +568,29 @@ class ModelStoreTest {
         assertEquals(listOf("r2"), names(""))
     }
 
+    /** The new revision only adds models, as the one with mini and Kokoro does. */
+    @Test fun newRevisionWithTheSameFiles() = test {
+        val server = serve()
+        val old = store(files = mapOf(NANO to nano + shared, PICO to pico + shared))
+        old.download(NANO, server.url)
+        old.download(PICO, server.url)
+        assertEquals(5, server.requests.size)
+
+        val new = store("r2")
+        for (model in listOf(PICO, NANO)) {
+            assertFalse(new.isDownloaded(model))
+            val log = ProgressLog()
+            new.download(model, server.url, log::add)
+            assertEquals(listOf(1f), log.map { it.fraction })
+            assertTrue(new.isDownloaded(model))
+        }
+        assertEquals(5, server.requests.size)
+        assertEquals(listOf("r2"), names(""))
+        new.download(KOKORO, server.url)
+        assertEquals(listOf("kokoro.ktw", "kokoro_en.ktv"), server.requests.drop(5).map { it.name }.sorted())
+        assertWhole(nano + pico + kokoro + shared, "r2")
+    }
+
     /** Pico has not been updated yet, and will need the shared file, which nano has moved. */
     @Test fun deleteKeepsWhatAnOldModelNeeds() = test {
         val server = serve()

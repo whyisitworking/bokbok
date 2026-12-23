@@ -74,7 +74,7 @@ public suspend fun KittenModel.download(
 public suspend fun KittenModel.deleteDownload(context: Context): Unit =
     withContext(Dispatchers.IO) { store(context) }.deleteDownload(this)
 
-private const val REVISION = "9672350e9a2836e80733143200a02042ee682576"
+private const val REVISION = "8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07"
 internal const val DEFAULT_SOURCE = "https://huggingface.co/gareeeb/kitten-oxide/resolve/$REVISION/tts/"
 
 private val frontend =

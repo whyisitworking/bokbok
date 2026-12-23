@@ -20,8 +20,8 @@ public class SpeechPiece internal constructor(public val samples: FloatArray, pu
  *
  * @property text The word as it is spoken, with its punctuation: "$5" makes the words "five" and "dollars".
  * @property source Where it is in the text that was given, so that `text.substring(source)` is what was written. That
- * may include silent characters next to it, such as an emoji. Words that were written as one, like those of "$5", all
- * have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".
+ * may include silent characters next to it, such as a dash or an emoji. Words that were written as one, like those of
+ * "$5", all have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".
  */
 public class SpokenWord internal constructor(
     public val text: String, public val source: IntRange, internal val firstSample: Long, private val endSample: Long,
