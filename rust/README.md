@@ -51,6 +51,15 @@ use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 
 
 After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 
+**On a Mac,** add `--features metal` instead, and turn it on the same way. It needs macOS 26, and makes speech about 1.8 times
+as fast on an M5, the only Mac tested. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
+as fast, pico 2.2 times. It adds 0.10 MB, three direct dependencies with Apple's
+interfaces (`objc2`, `objc2-foundation` and `objc2-metal`) and no build tools: macOS compiles the kernels, the
+`.metal` files in `src/accel/metal`, when the engine opens. That takes about 0.6 s the first time and up to 0.08 s from
+then on. The CPU takes over in the same cases as above. The feature changes nothing on other systems, iOS included.
+A program that links `libkitten_oxide.a` needs `-framework Metal -framework Foundation -lobjc`, besides the
+`-framework Accelerate` that it always needs on a Mac.
+
 ## Tools
 
 | Command | What it does |
@@ -70,7 +79,7 @@ runs it all.
   must match PyTorch closely enough that no sound changes length. Where the order of operations decides that,
   the code follows PyTorch's and says so.
 - **Little `unsafe`, in known places:** the convolution kernels, the tensor allocator, the thread pool, the
-  vector types, CPU pinning, the memory-mapped files, the Vulkan calls and the C API. The network and the
+  vector types, CPU pinning, the memory-mapped files, the Vulkan and Metal calls and the C API. The network and the
   front end are safe code.
 - **One binary for every 64-bit phone.** Half-precision and int8 kernels are chosen at run time. Their
   instructions are written as inline assembly, because Rust's intrinsics for them are not stable yet.
@@ -95,6 +104,12 @@ the models, and `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulka
 `VK_LAYER_VALIDATE_SYNC=1` also for missing barriers, which no other test notices on a Mac. For a phone, build the
 tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with
 `adb`.
+
+With `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the Metal calls checked.
+`MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write out
+of bounds, but the tests still pass then, so read the output. It does not see the matrix products of the convolutions and the text model. The
+two tests called `nothing_reaches_past_a_buffer_or_races` work out their bounds instead. If you change a kernel, change
+its test too.
 
 The comparisons with Python and PyTorch live in `engine/tests`. They need the reference outputs, which
 [`phase0/README.md`](../phase0/README.md#setup) and [`engine/README.md`](../engine/README.md#build-convert-test)

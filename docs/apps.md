@@ -250,7 +250,11 @@ val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator
 - **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
   only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
 
-iPhones and Macs stay on the CPU. In C and Rust, the library has to be [built for it](../rust/README.md#with-the-gpu).
+iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
+[built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
+with macOS 26. On an M5, the only Mac tested, nano is then [1.8 times as fast](../engine/README.md#5-gpu-vocoder), or
+2.8 times in `fast` mode, where the text model of pieces of any length runs on the GPU too. Preparing the GPU takes about
+0.6 s there the first time, and up to 0.08 s from then on.
 
 ## Precision
 
@@ -263,8 +267,8 @@ the phone has fast cores is best.
 | `.halfPrecision`, `HALF_PRECISION` | `HalfVocoder` | `fp16` | Computes the sound in half precision. The length of every sound stays the same |
 | `.fast`, `FAST` | `Fastest` | `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
 
-`fast` leaves out whatever the CPU has no instructions for. On Apple devices every mode runs as the exact one, which is
-quickest there. [Measurements](../engine/README.md#later-speed-work)
+`fast` leaves out whatever the CPU has no instructions for. On the CPU of Apple devices every mode runs as the exact
+one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measurements](../engine/README.md#later-speed-work)
 
 ## C
 

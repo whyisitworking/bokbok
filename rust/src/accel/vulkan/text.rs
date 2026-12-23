@@ -4,6 +4,7 @@
 //! one submission with nine steps per layer. The memory layout is in `shaders/text.glsl`.
 use super::device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, MAX_DISPATCHES};
 use super::{interleaved, Packed, WORKGROUP};
+use crate::accel::common::text_patience;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::half;
@@ -12,7 +13,6 @@ use crate::tensor::Tensor;
 use std::ops::Range;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::time::Duration;
 
 const STEPS_PER_LAYER: usize = 9;
 /// `TOKENS` in `linear.comp`.
@@ -158,7 +158,7 @@ impl TextModel {
             None => Work::new(&self.gpu, self.size, stride)?,
         };
         write(rt, x, stride, &mut work.input);
-        self.gpu.submit(&self.steps(&work, x.len(), stride), patience(x.len()))?;
+        self.gpu.submit(&self.steps(&work, x.len(), stride), text_patience(x.len()))?;
         self.work = Some(work);
         self.pending = Some(Pending::Started(x.len()));
         Ok(())
@@ -361,12 +361,6 @@ impl Work {
         ];
         all.into_iter().map(Buffer::size).sum()
     }
-}
-
-/// How long a text of this many tokens may take. Like `patience` in the parent module, about a tenth of the time that
-/// speaking it takes, and a second for whatever else the GPU is busy with.
-fn patience(tokens: usize) -> Duration {
-    Duration::from_secs(1) + tokens as u32 * Duration::from_millis(5)
 }
 
 /// Copies a tensor into the shaders' layout, with zeros past its end.

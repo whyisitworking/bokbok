@@ -1,6 +1,6 @@
 //! Backends against the CPU, on made-up inputs of every awkward size; and what happens when one fails.
 //!
-//! The first kind needs a GPU and the crate feature `vulkan`, and all need the files in `engine/models` (or in
+//! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the files in `engine/models` (or in
 //! `KT_MODELS`). Tests pass without testing anything if these are missing, and fail if `KT_REQUIRE_GPU` is set.
 use super::*;
 use crate::model::{Model, STYLE_LEN};
@@ -14,7 +14,7 @@ fn models() -> PathBuf {
     std::env::var_os("KT_MODELS").map_or_else(|| default.into(), PathBuf::from)
 }
 
-fn model(name: &str) -> Option<Arc<Model>> {
+pub(super) fn model(name: &str) -> Option<Arc<Model>> {
     let path = models().join(name);
     if !path.exists() {
         assert!(std::env::var_os("KT_REQUIRE_GPU").is_none(), "no {}", path.display());
@@ -557,7 +557,7 @@ mod failures {
     }
 }
 
-#[cfg(not(feature = "vulkan"))]
+#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
 #[test]
 fn a_build_without_gpu_support_says_so() {
     let Some(model) = model("pico.ktw") else { return };
@@ -567,7 +567,7 @@ fn a_build_without_gpu_support_says_so() {
     assert_eq!(synthesizer.accelerator(), Accelerator::Cpu);
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 mod gpu {
     use super::*;
     use crate::fe::Frontend;
@@ -652,14 +652,16 @@ mod gpu {
     }
 
     #[test]
-    fn short_texts_stay_on_the_cpu() {
+    fn short_texts_stay_on_the_cpu_if_that_is_faster() {
+        // Waking an Adreno up takes too long for them. A Mac's GPU always wins.
+        let shortest = if cfg!(all(feature = "metal", target_os = "macos")) { 0 } else { 100 };
         for name in ["nano.ktw", "pico.ktw"] {
             let Some(model) = model(name) else { return };
             let Some(mut backend) = open(model.vocoder_core()) else { return };
             assert!(!backend.takes_text(512), "{name}: not prepared");
             open_text(&mut *backend, model.text_model()).unwrap();
             let taken: Vec<_> = (0..=512).filter(|&count| backend.takes_text(count)).collect();
-            assert!(taken.into_iter().eq(100..=512), "{name}");
+            assert!(taken.into_iter().eq(shortest..=512), "{name}");
         }
     }
 
@@ -791,11 +793,12 @@ mod gpu {
         let bert = model.text_model();
         let Some(mut backend) = open_both(&model) else { return };
         let rt = &mut Runtime::new(2).unwrap();
-        let tokens = story(13);
+        // The good text is shorter, so that what the bad one leaves behind is right after its end.
+        let (long, tokens) = (story(30), story(13));
         for (factor, must_work) in
             [(0.0, true), (1e-30, true), (1e5, false), (1e30, false), (f32::INFINITY, false), (f32::NAN, false)]
         {
-            let mut x = bert.embed(rt, &tokens);
+            let mut x = bert.embed(rt, &long);
             x.rows_mut().flatten().for_each(|x| *x *= factor);
             let result = backend.start_text(rt, bert, &x).and_then(|()| backend.finish_text(rt));
             match result {

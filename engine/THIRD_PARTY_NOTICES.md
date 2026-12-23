@@ -69,6 +69,14 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 | LLVM's `libunwind` | `libkitten_oxide.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
 | Start-up code of Android's C library | `libkitten_oxide.so` (`crtbegin_so.o`), `libkitten_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
 
+## Packages in the Rust library built for Macs with `--features metal`
+
+| Package | Licence |
+|---|---|
+| objc2 0.6.5, objc2-encode 4.1.0, objc2-foundation 0.3.2 | MIT (`licenses/MIT-objc2.txt`) |
+| objc2-metal 0.3.2 | MIT (`licenses/MIT-objc2.txt`), Zlib or Apache-2.0 |
+| bitflags 2.13.2 | MIT (`licenses/MIT-bitflags.txt`), or Apache-2.0 |
+
 ## Data in `en_frontend.ktf`
 
 | Data | Source | Licence | Copyright |

@@ -152,13 +152,15 @@ KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 KT_API int kt_ctx_get_precision(const kt_ctx* c);
 /* ---- accelerator (Rust library only) ---- */
 #define KT_ACCELERATOR_CPU 0 /* the default */
-#define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions through Vulkan, in fp16 and fp32 whatever the precision
-                                mode; with KT_PRECISION_FAST also ALBERT, except for short texts. Needs a
-                                library built with the feature `vulkan`, and a GPU with Vulkan 1.1,
-                                fp16 arithmetic, subgroups and texel buffers large enough for 20 s of speech
-                                (longer pieces that do not fit run on the CPU). Keeps the working memory of up
-                                to 30 s of speech, about 170 MB for nano, until the engine is freed, switched to
-                                the CPU or, for a kt_ctx, trimmed. */
+#define KT_ACCELERATOR_GPU 1 /* the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the precision mode.
+                                Vulkan (feature `vulkan`, for Android): with KT_PRECISION_FAST also ALBERT,
+                                except for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and texel
+                                buffers large enough for 20 s of speech (longer pieces that do not fit run on
+                                the CPU).
+                                Metal (feature `metal`, for Macs): with KT_PRECISION_FAST also ALBERT, for
+                                texts of any length. Needs macOS 26 and a GPU with Metal 4.
+                                Keeps the working memory of up to 30 s of speech (with Vulkan about 170 MB for
+                                nano) until the engine is freed, switched to the CPU or, for a kt_ctx, trimmed. */
 /* Both like their kt_tts_* namesakes. KT_ACCELERATOR=gpu sets it for new contexts, which then fail if there is no
  * GPU to use. */
 KT_API int kt_ctx_set_accelerator(kt_ctx* c, int accelerator);

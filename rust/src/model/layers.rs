@@ -183,7 +183,10 @@ impl AdaIn {
     }
 
     /// The gain and offset to apply to an input that is normalised already.
-    #[cfg_attr(not(feature = "vulkan"), expect(dead_code, reason = "only accelerators normalise separately"))]
+    #[cfg_attr(
+        not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))),
+        expect(dead_code, reason = "only accelerators normalise separately")
+    )]
     pub fn after_normalizing(&self, style: &[f32]) -> Affine {
         let (mut gain, mut offset) = self.style.gain_and_offset(style);
         if let Some((learned_gain, learned_bias)) = &self.learned {

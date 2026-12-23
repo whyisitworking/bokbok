@@ -8,7 +8,7 @@
 # kitten-oxide
 
 **English text to speech that runs on the phone itself.**<br>
-Packages for Swift and Kotlin, and an optional GPU mode for Android.<br>
+Packages for Swift and Kotlin, and an optional GPU mode for Android and Macs.<br>
 Written in Rust, with a C API.
 
 </div>
@@ -121,8 +121,8 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 | The same, for long texts in overlapping pieces | 66× | 107× |
 | iPhone 14 Pro, standard | 45× | 86× |
 
-`fast` mode can shift the length of a sound by 25 ms. The [GPU mode](docs/apps.md#gpu) is optional and uses Vulkan. These
-are the only two phones measured, and the time to turn text into sounds is not included.
+`fast` mode can shift the length of a sound by 25 ms. The [GPU mode](docs/apps.md#gpu) is optional and uses Vulkan, or
+Metal on Macs. These are the only two phones measured, and the time to turn text into sounds is not included.
 [How this was measured, with memory and accuracy](docs/results.md)
 
 ## Platforms

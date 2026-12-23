@@ -330,6 +330,31 @@ after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the 
 - **Cost:** 0.43–0.52 s instead of 0.28 to prepare nano and 0.28–0.34 instead of 0.19 for pico (4 threads), and 2–8 MB
   more resident memory at the peak. The library grows by another 0.07 MB, to 1.59 MB stripped.
 
+**On Macs, through Metal.** The `metal` feature runs the vocoder on a Mac's GPU, and with `Fastest` ALBERT too. Measured on 2026-12-23 on an M5 with
+macOS 27.0.1, the 12 texts above, 2 threads, times real time:
+
+| | CPU | GPU | GPU, `kt_synthesize_batch` |
+|---|---|---|---|
+| nano | 70× | 127× | about 145× |
+| nano, `Fastest` | 70× | 200× | 255× |
+| pico | 143× | 245× | about 270× |
+| pico, `Fastest` | 143× | 320× | 385× |
+
+- **How:** each convolution is a sum of small matrix products, one per filter tap, from Apple's Metal Performance
+  Primitives. Those run on the M5's neural accelerators. Inputs and weights are in half precision, sums in single.
+- **Size of a matrix product:** 16 time steps at once are 1.5 times faster than 32 for nano and 1.1 times for pico.
+- **Against MLX:** a trial of the vocoder with MLX took 2.6 times as long for nano and 3.8 times for pico, compiled again
+  for new lengths of text, and would have added a dependency many times the size of this library.
+- **Accuracy:** 49 to 59 dB between the audio from the GPU and from the CPU, with the same durations.
+  `Fastest` changed no duration either, among 1181 tokens for each model. All 12 chunks pass the `reduced` tier, but nano
+  only 3 of the `exact` one: its pitch drifts a little, which shifts the waveform. The log-mel correlation is at least
+  0.9987; another noise seed gives 0.9986.
+- **ALBERT** takes a third to a quarter of the CPU's time for nano, and half to a quarter for pico. After a pause of 250 ms
+  it is still faster for a text of 9 tokens, so unlike on the Adreno, there is no shortest length.
+- **Memory:** nano peaked at 138 MB instead of 66 for an 18 s piece, and at 151 MB with ALBERT on the GPU.
+- **Not done:** no other Mac has been tried, battery use has not been measured, and Macs without neural accelerators may
+  gain less or nothing.
+
 ### 6. nano or pico, by device
 
 Phone measurements, RTF at a 2.65 GHz cap:

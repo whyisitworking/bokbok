@@ -32,8 +32,8 @@
 //! | `tensor`, `pool`, `simd`, `math` | what the kernels are made of |
 //!
 //! `unsafe` code is confined to the convolution kernels (Accelerate's included), `tensor`, `pool`, `simd`, one
-//! system call in `cpu`, the memory-mapped files in `weights`, the Vulkan calls in `accel::vulkan::device`, and the C
-//! API.
+//! system call in `cpu`, the memory-mapped files in `weights`, the GPU calls in `accel::vulkan::device` and
+//! `accel::metal::device`, and the C API.
 //!
 //! # Environment
 //!

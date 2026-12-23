@@ -24,7 +24,7 @@ pub enum Precision {
     Exact,
     /// The vocoder's convolutions in half precision. The timing of the speech does not change.
     HalfVocoder,
-    /// Also runs the text model in int8, or in half precision on a GPU if the text is long enough. Either can shift the
+    /// Also runs the text model in int8, or in half precision on a GPU if that is faster for its length. Either can shift the
     /// length of a sound by one frame (25 ms).
     Fastest,
 }
