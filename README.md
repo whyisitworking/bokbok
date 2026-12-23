@@ -30,21 +30,25 @@ https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
 ## Use it in an app
 
-**Swift:** add the package `https://github.com/whyisitworking/kitten-oxide` in Xcode, or in `Package.swift`:
+**Swift:** add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a
+`Package.swift`. Then, in an async function, speak:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0")
+.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0") // for the package
+.product(name: "KittenOxide", package: "kitten-oxide") // for the target
 ```
 
 ```swift
 import KittenOxide
 
-let files = try await KittenModel.nano.download { print($0.fraction) } // 95 MB, only the first time
+// Downloads 95 MB the first time: ask the user before.
+let files = try await KittenModel.nano.download { print($0.fraction) }
 let tts = try await KittenTTS(files)
 try await tts.speak("Hello from Swift.")
 ```
 
-**Kotlin:** the package is on Maven Central. This one downloads models and brings the speech with it:
+**Kotlin:** add the package from Maven Central, which downloads models and brings the speech with it. Then speak in a
+coroutine:
 
 ```kotlin
 implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0")
@@ -55,10 +59,11 @@ import io.github.whyisitworking.kittenoxide.KittenModel
 import io.github.whyisitworking.kittenoxide.KittenTts
 import io.github.whyisitworking.kittenoxide.download.download
 
-val files = KittenModel.NANO.download(context) { println(it.fraction) } // 95 MB, only the first time
-val tts = KittenTts.open(context, files)
-tts.speak("Hello from Kotlin.")
-tts.close()
+if (KittenTts.isSupported) { // not on 32-bit phones
+    // Downloads 95 MB the first time: ask the user before.
+    val files = KittenModel.NANO.download(context) { println(it.fraction) }
+    KittenTts.open(context, files).use { tts -> tts.speak("Hello from Kotlin.") }
+}
 ```
 
 The [app guide](docs/apps.md) goes on from there: models inside the app, long texts, the GPU, C and the limits. There is a

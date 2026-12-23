@@ -43,12 +43,7 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 ## Status
 
-This version has run in the iOS 26.4 simulator, on 2026-12-23, but not yet on an iPhone. The timings are from the version
-before it, which called the C API without the package: its Release build on an iPhone 14 Pro with iOS 27.2.1, the same day.
-
-| Speech | Computing | First audio after | Faster than real time |
-|---|---|---|---|
-| 3.58 s | 82 ms | 82 ms | 43.7× |
-| 78.48 s | 1,995 ms | 444 ms | 39.3× |
-
-Each row is one reading, not a benchmark. A simulator uses the Mac's processor, so its timings say nothing about a phone.
+The release build ran on an iPhone 14 Pro on 2026-12-23, with nano. It made short speech 41 to 51 times faster than real
+time (17 times on the very first run) and 67 s of speech about 45 times; a download cancelled at 20 MB went on from the same
+byte, and Stop silenced it at once. Not tried: a call, headphones that disconnect, and music from another app. The picture
+is from the version before it.
