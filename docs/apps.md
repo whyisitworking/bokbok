@@ -125,7 +125,7 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
-[this revision](https://huggingface.co/gareeeb/kitten-oxide/tree/9672350e9a2836e80733143200a02042ee682576/tts) into a
+[this revision](https://huggingface.co/gareeeb/kitten-oxide/tree/8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07/tts) into a
 folder on your server and name it. Other versions of the files are refused.
 
 ```swift

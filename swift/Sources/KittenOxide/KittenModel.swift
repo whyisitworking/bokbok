@@ -160,7 +160,7 @@ extension ModelStore {
             sha256: "6531494be33b3129aa4268a2ec0fe75adca10223af69df591a4562f9157ab3b6")
         return ModelStore(
             root: folderOfTheApp().appendingPathComponent("kitten-oxide", isDirectory: true),
-            revision: "9672350e9a2836e80733143200a02042ee682576",
+            revision: "8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07",
             files: [
                 .nano: [
                     ModelFile(

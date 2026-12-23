@@ -550,7 +550,7 @@ extension AllTests { @Suite struct ModelStoreTests {
         #expect(KittenModel.kokoro.downloadSize == 363_938_320)
         #expect(
             KittenModel.defaultSource.absoluteString
-                == "https://huggingface.co/gareeeb/kitten-oxide/resolve/9672350e9a2836e80733143200a02042ee682576/tts/")
+                == "https://huggingface.co/gareeeb/kitten-oxide/resolve/8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07/tts/")
         // The models that the other tests use are those of the release.
         let models = KittenOxideTests.pico().url.deletingLastPathComponent()
         for file in ModelStore.standard.files.values.joined() {
