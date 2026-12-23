@@ -31,6 +31,8 @@ static jbyteArray bytes(JNIEnv *env, const char *text) {
 
 JNI(jbyteArray, lastError)(JNIEnv *env, UNUSED jobject self) { return bytes(env, kt_last_error()); }
 
+JNI(jint, lastErrorKind)(UNUSED JNIEnv *env, UNUSED jobject self) { return kt_last_error_kind(); }
+
 JNI(jlong, open)(JNIEnv *env, UNUSED jobject self, jbyteArray model, jint threads) {
     char *path = copy(env, model);
     if (!path) return 0;

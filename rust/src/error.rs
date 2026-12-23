@@ -44,6 +44,18 @@ impl Error {
         Self::Other(message.into())
     }
 
+    /// The kind of error, as a `KT_ERROR_*` of `kitten_tts.h`.
+    pub(crate) fn kind(&self) -> i32 {
+        match self {
+            Self::Other(_) => 1,
+            Self::File { .. } => 2,
+            Self::InvalidFile { .. } => 3,
+            Self::UnknownVoice(_) => 4,
+            Self::InvalidSpeed(_) => 5,
+            Self::TooLong => 6,
+        }
+    }
+
     /// Blames a file for an error found while reading its contents.
     pub(crate) fn in_file(self, path: &Path) -> Self {
         match self {

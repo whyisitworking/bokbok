@@ -42,14 +42,13 @@ public class KittenModelFiles(public val path: File) {
     }
 
     /**
-     * What the library's message about a failed opening means. If it names a file, that is damaged, unless the system
-     * refused to open it: such a message ends with the system's number. All else is not about the files.
+     * What a failed opening means. [kind] is the library's `KT_ERROR_*`: only a damaged file is worth another download.
      */
-    internal fun openingError(message: String): KittenException {
-        val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 }
-            ?: return KittenException.Engine(message)
-        val reason = message.substring(start) // the whole path would fill the screen of a phone
-        return if ("(os error " in reason) KittenException.Engine(reason) else KittenException.ModelDamaged(reason)
+    internal fun openingError(message: String, kind: Int): KittenException {
+        // From the file's name on: the whole path would fill the screen of a phone.
+        val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 } ?: 0
+        val reason = message.substring(start)
+        return if (kind == ERROR_DAMAGED_FILE) KittenException.ModelDamaged(reason) else KittenException.Engine(reason)
     }
 }
 

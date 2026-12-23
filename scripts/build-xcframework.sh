@@ -24,6 +24,7 @@ command -v rustup >/dev/null || {
 }
 
 api=$(grep -oE 'kt_[a-z0-9_]+\(' "$root/engine/include/kitten_tts.h" | sed 's/^/_/; s/($//' | LC_ALL=C sort -u)
+printf '%s\n' "$api" > "$work/api"
 
 # slice <Rust target> <the linker's name of the platform> <SDK> <oldest version of the system>
 slice() {
@@ -35,9 +36,9 @@ slice() {
     mkdir "$work/$1"
     # Links the library with the parts of Rust that it needs into one object that shows the C API only. Otherwise an app
     # could not contain a second library made with Rust: both would bring the same symbols. -S leaves out what is for
-    # debuggers.
+    # debuggers. The hooks for tests are not in the header, and so not in the list.
     xcrun --sdk "$3" ld -r -arch arm64 -platform_version "$2" "$4" "$(xcrun --sdk "$3" --show-sdk-version)" -S \
-        -exported_symbol '_kt_*' -u _kt_last_error "$target_dir/$1/release/libkitten_oxide.a" -o "$work/$1/kitten_oxide.o"
+        -exported_symbols_list "$work/api" -u _kt_last_error "$target_dir/$1/release/libkitten_oxide.a" -o "$work/$1/kitten_oxide.o"
     xcrun libtool -static -o "$work/$1/libkitten_oxide.a" "$work/$1/kitten_oxide.o"
 
     symbols=$(xcrun nm -gU "$work/$1/libkitten_oxide.a" | awk 'NF == 3 { print $3 }' | LC_ALL=C sort)

@@ -88,11 +88,12 @@ type DumpCallback =
 // ---- errors ----
 
 thread_local! {
-    static LAST_ERROR: RefCell<CString> = RefCell::default();
+    /// The message, and its kind: a `KT_ERROR_*`, 0 for none.
+    static LAST_ERROR: RefCell<(CString, c_int)> = RefCell::default();
 }
 
-fn set_last_error(message: &str) {
-    LAST_ERROR.with_borrow_mut(|last| *last = c_string(message));
+fn set_last_error(message: &str, kind: c_int) {
+    LAST_ERROR.with_borrow_mut(|last| *last = (c_string(message), kind));
 }
 
 /// Without any NUL bytes, which C would take for the end.
@@ -103,19 +104,20 @@ fn c_string(text: &str) -> CString {
 /// Runs `f`; on an error or a panic, records the message and returns `failure`.
 fn guard<T>(failure: T, f: impl FnOnce() -> Result<T>) -> T {
     // Whatever a panic interrupts is either dropped or, like the thread pool, built to survive it.
-    let message = match catch_unwind(AssertUnwindSafe(f)) {
+    let (message, kind) = match catch_unwind(AssertUnwindSafe(f)) {
         Ok(Ok(value)) => {
-            set_last_error("");
+            set_last_error("", 0);
             return value;
         }
-        Ok(Err(error)) => format!("kitten: {error}"),
+        Ok(Err(error)) => (format!("kitten: {error}"), error.kind()),
         Err(panic) => {
             let detail = panic.downcast_ref::<String>().map(String::as_str);
             let detail = detail.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
-            format!("kitten: internal error: {detail}")
+            let error = Error::new(format!("internal error: {detail}"));
+            (format!("kitten: {error}"), error.kind())
         }
     };
-    set_last_error(&message);
+    set_last_error(&message, kind);
     failure
 }
 
@@ -181,7 +183,12 @@ where
 
 #[no_mangle]
 pub extern "C" fn kt_last_error() -> *const c_char {
-    LAST_ERROR.with_borrow(|last| last.as_ptr())
+    LAST_ERROR.with_borrow(|(message, _)| message.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn kt_last_error_kind() -> c_int {
+    LAST_ERROR.with_borrow(|&(_, kind)| kind)
 }
 
 // ---- text to speech ----
@@ -407,10 +414,8 @@ pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c
     guard(-1, || {
         // SAFETY: by the header's contract.
         let ctx = unsafe { enter(ctx) }?;
-        let precision = precision(mode)?;
-        check!(precision != Precision::HalfVocoder || cpu::has_fp16(), "fp16 is not available on this CPU");
-        ctx.synthesizer.set_precision(precision);
-        Ok(0)
+        ctx.synthesizer.set_precision(precision(mode)?);
+        Ok(ctx.synthesizer.precision() as c_int)
     })
 }
 
@@ -684,7 +689,7 @@ pub unsafe extern "C" fn kt_frontend_text(frontend: *const KtFrontend) -> *const
     unsafe { frontend.as_ref() }.map_or(ptr::null(), |frontend| frontend.text.as_ptr())
 }
 
-// ---- test hooks ----
+// ---- test hooks, declared in `engine/src/kitten_tts_test.h` ----
 
 #[no_mangle]
 pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64) -> c_int {
@@ -739,6 +744,7 @@ mod tests {
             assert!(last_error().contains("null"));
             assert!(kt_model_load(c"/no/such/file".as_ptr()).is_null());
             assert!(last_error().contains("/no/such/file"));
+            assert_eq!(kt_last_error_kind(), 2);
             assert_eq!(kt_synthesize(ptr::null_mut(), ptr::null(), 0, ptr::null(), 1.0), -1);
             assert!(kt_wav(ptr::null(), ptr::null_mut()).is_null());
             assert_eq!(kt_voices_count(ptr::null()), 0);
@@ -767,7 +773,9 @@ mod tests {
             assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0, "nothing to say yet");
             assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), c"nobody".as_ptr(), 1.0), -1);
             assert_eq!(last_error(), "kitten: no voice \"nobody\"");
+            assert_eq!(kt_last_error_kind(), 4);
             assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 9.0), -1);
+            assert_eq!(kt_last_error_kind(), 5);
             assert_eq!(kt_tts_start(tts, c"Hello. Is it you?".as_ptr(), c"OTIS".as_ptr(), 1.0), 0);
             assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 1);
             assert!(std::slice::from_raw_parts(samples, count as usize) == expected.samples());
@@ -824,6 +832,25 @@ mod tests {
     fn a_panic_becomes_an_error() {
         assert_eq!(guard(-1, || panic!("broken invariant")), -1);
         assert_eq!(last_error(), "kitten: internal error: broken invariant");
+        assert_eq!(kt_last_error_kind(), 1);
+    }
+
+    /// The numbers of `kitten_tts.h`, which the packages for Swift and Kotlin rely on.
+    #[test]
+    fn errors_have_a_kind() {
+        let kind = |error| {
+            assert_eq!(guard(-1, || Err(error)), -1);
+            kt_last_error_kind()
+        };
+        let source = std::io::Error::from_raw_os_error(24);
+        assert_eq!(kind(Error::File { path: "nano.ktw".into(), source }), 2);
+        assert_eq!(kind(Error::new("not a KTW1 file").in_file("nano.ktw".as_ref())), 3);
+        assert_eq!(kind(Error::UnknownVoice("nobody".into())), 4);
+        assert_eq!(kind(Error::InvalidSpeed(9.0)), 5);
+        assert_eq!(kind(Error::TooLong), 6);
+        assert_eq!(kind(Error::new("null argument")), 1);
+        assert_eq!(guard(-1, || Ok(3)), 3);
+        assert_eq!(kt_last_error_kind(), 0);
     }
 
     #[test]
@@ -850,6 +877,17 @@ mod tests {
         // SAFETY: all handles are alive and all arrays have the lengths given.
         unsafe {
             let ctx = kt_ctx_new(model, 2);
+            for mode in 0..3 {
+                let in_effect = match mode {
+                    _ if crate::kernels::uses_accelerate() => 0,
+                    2 if cpu::has_i8mm() => 2,
+                    1 | 2 if cpu::has_fp16() => 1,
+                    _ => 0,
+                };
+                assert_eq!((kt_ctx_set_precision(ctx, mode), kt_ctx_get_precision(ctx)), (in_effect, in_effect));
+            }
+            assert_eq!(kt_ctx_set_precision(ctx, 3), -1);
+            assert_eq!(kt_ctx_set_precision(ctx, 0), 0);
             let (tokens, count, style) = (tokens.as_ptr(), tokens.len() as c_int, style.as_ptr());
             assert_eq!(kt_synthesize_batch(ctx, 1, &tokens, &count, &style, 1.0, Some(on_audio), ctx.cast()), 1);
             assert_eq!(kt_ctx_get_precision(ctx), 0, "usable again after the batch");

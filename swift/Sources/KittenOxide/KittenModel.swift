@@ -1,3 +1,4 @@
+import CKittenOxide
 import Foundation
 
 /// The models there are. Both speak English.
@@ -37,16 +38,13 @@ public struct KittenModelFiles: Sendable, Equatable {
         }
     }
 
-    /// What the library's message about a failed opening means. If it names a file, that is damaged, unless the system
-    /// refused to open it: such a message ends with the system's number. All else is not about the files.
-    func openingError(_ message: String) -> KittenError {
-        for name in names {
-            guard let start = message.range(of: "\(name): ", options: .backwards)?.lowerBound else { continue }
-            // The whole path would fill the screen of a phone.
-            let reason = String(message[start...])
-            return reason.contains("(os error ") ? .engine(reason) : .modelDamaged(reason)
-        }
-        return .engine(message)
+    /// What a failed opening means. `kind` is the library's `KT_ERROR_*`: only a damaged file is worth another
+    /// download.
+    func openingError(_ message: String, kind: Int32) -> KittenError {
+        // From the file's name on: the whole path would fill the screen of a phone.
+        let starts = names.lazy.compactMap { message.range(of: "\($0): ", options: .backwards)?.lowerBound }
+        let reason = starts.first.map { String(message[$0...]) } ?? message
+        return kind == KT_ERROR_DAMAGED_FILE ? .modelDamaged(reason) : .engine(reason)
     }
 }
 

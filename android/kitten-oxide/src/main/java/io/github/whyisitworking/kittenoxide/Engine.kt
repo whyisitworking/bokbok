@@ -233,7 +233,7 @@ internal class Engine(
             files.check()
             // More than 64 would be an error.
             val tts = Native.open(files.path.path.toByteArray(), threads.coerceIn(1, 64))
-            if (tts == 0L) throw files.openingError(lastError())
+            if (tts == 0L) throw files.openingError(lastError(), Native.lastErrorKind())
             try {
                 val voices = generateSequence(0) { it + 1 }.map { Native.voiceName(tts, it) }
                     .takeWhile { it != null }.map { it!!.decodeToString() }.toList()
@@ -272,7 +272,11 @@ private class NativeModel(private val tts: Long) : SpeechModel {
 /** The library keeps its last error per thread, so this follows the call that failed. */
 private fun lastError() = Native.lastError().decodeToString().removePrefix("kitten: ")
 
-// As in kitten_tts.h.
+// As in kitten_tts.h, from here on.
+
+/** `KT_ERROR_DAMAGED_FILE`. */
+internal const val ERROR_DAMAGED_FILE = 3
+
 private val Precision.native
     get() = when (this) {
         Precision.EXACT -> 0

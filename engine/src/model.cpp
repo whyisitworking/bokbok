@@ -112,15 +112,14 @@ ConvW16 Model::conv16(const std::string& name, int Cout, int Cin, int K, bool bi
 Context::Context(const Model& m, int threads) : m_(m), c_(m.cfg), tp_(threads) {
   prof_on_ = std::getenv("KT_PROFILE") != nullptr;
   if (const char* p = std::getenv("KT_PRECISION")) {
-    if (std::string(p) == "fp16" && m.has_f16()) set_precision(Precision::FP16_VOCODER);
+    if (std::string(p) == "fp16") set_precision(Precision::FP16_VOCODER);
     if (std::string(p) == "fast") set_precision(Precision::FAST);
   }
   if (const char* f = std::getenv("KT_F16_FLUSH")) set_f16_flush(std::atoi(f));
 }
 
 void Context::set_precision(Precision p) {
-  // FAST degrades gracefully: int8 ALBERT only with I8MM, fp16 vocoder only with FP16, else fp32 parts.
-  KT_CHECK(p != Precision::FP16_VOCODER || m_.has_f16(), "fp16 is not available on this CPU");
+  // Degrades gracefully: int8 ALBERT only with I8MM, fp16 vocoder only with FP16, else fp32 parts.
   if (accelerate_enabled()) {
     // the matrix unit in fp32 beats both the fp16 and the int8 NEON kernels (and stays exact): keep fp32
     prec_ = Precision::FP32;
@@ -129,8 +128,9 @@ void Context::set_precision(Precision p) {
   }
   alb_i8_ = p == Precision::FAST && i8mm_supported();
   if (alb_i8_) m_.ensure_albert_i8();
-  prec_ = p == Precision::FAST && !alb_i8_ ? (m_.has_f16() ? Precision::FP16_VOCODER : Precision::FP32) : p;
-  if (alb_i8_) prec_ = Precision::FAST;
+  prec_ = alb_i8_ ? Precision::FAST
+          : p != Precision::FP32 && m_.has_f16() ? Precision::FP16_VOCODER
+                                                 : Precision::FP32;
 }
 
 static double now_ms() {

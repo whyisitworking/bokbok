@@ -298,6 +298,7 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 ./say > hello.f32
 ```
 
+- `kt_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
 - Keep the three files of a model next to each other: `kt_tts_open` finds them all from the one path.
 - Each call of `kt_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
 - Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in

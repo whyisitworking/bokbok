@@ -17,7 +17,8 @@ the PyTorch reference.
 
 | Path | What |
 |---|---|
-| `include/kitten_tts.h` | Public C API (model, context, synthesize, voices, post-processing, test hooks) |
+| `include/kitten_tts.h` | Public C API (model, context, synthesize, voices, post-processing) |
+| `src/kitten_tts_test.h` | Hooks for the golden tests; not part of the public API |
 | `src/model.cpp` | The forward pass, one function per upstream module |
 | `src/kernels.cpp`, `src/vmath.h` | conv1d micro-kernel, norms, BiLSTM, GELU/softmax, NEON sin/exp/tanh |
 | `src/common.*`, `src/threadpool.*`, `src/weights.*` | Activations with halos, scratch allocator, thread pool, mmapped weights |
@@ -185,8 +186,8 @@ convolutions in fp16. Those are the `resblocks` and `noise_res` convs, about 55%
 - **What stays fp32:** conv outputs, AdaIN statistics, the residual stream, and everything before the vocoder.
   Durations are therefore untouched.
 - **Where it runs:** `src/kernels_fp16.cpp` is the only file compiled for ARMv8.2+fp16, and it runs only when the
-  CPU reports FEAT_FP16 (`HWCAP_ASIMDHP`; all Apple arm64). On ARMv8.0 phones the mode is refused and fp32 is
-  used.
+  CPU reports FEAT_FP16 (`HWCAP_ASIMDHP`; all Apple arm64). On ARMv8.0 phones, fp32 is
+  used instead; `kt_ctx_set_precision` returns the mode in effect.
 
 | | nano | pico |
 |---|---|---|

@@ -171,15 +171,20 @@ extension AllTests { @Suite struct EngineTests {
 
     @Test func openingErrors() {
         let files = KittenModelFiles(path: "/a: b/nano")
-        for (message, error) in [
-            ("kitten: /a: b/nano.ktw: not a KTW1 file", KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
-            ("kitten: /a: b/nano_en.ktv: bad voices header", .modelDamaged("nano_en.ktv: bad voices header")),
-            ("kitten: /a: b/nano.ktw: Cannot allocate memory (os error 12)",
+        for (message, kind, error) in [
+            ("kitten: /a: b/nano.ktw: not a KTW1 file", KT_ERROR_DAMAGED_FILE,
+                KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
+            ("kitten: /a: b/nano_en.ktv: bad voices header", KT_ERROR_DAMAGED_FILE,
+                .modelDamaged("nano_en.ktv: bad voices header")),
+            // The kind decides, not the words.
+            ("kitten: something new", KT_ERROR_DAMAGED_FILE, .modelDamaged("kitten: something new")),
+            ("kitten: /a: b/nano.ktw: something new", KT_ERROR_FILE, .engine("nano.ktw: something new")),
+            ("kitten: /a: b/nano.ktw: Cannot allocate memory (os error 12)", KT_ERROR_FILE,
                 .engine("nano.ktw: Cannot allocate memory (os error 12)")),
-            ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)",
+            ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)", KT_ERROR_OTHER,
                 .engine("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
         ] {
-            #expect(files.openingError(message) == error)
+            #expect(files.openingError(message, kind: kind) == error)
         }
     }
 

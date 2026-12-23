@@ -4,7 +4,7 @@ import android.os.Build
 
 /**
  * The functions in `kitten_jni.c`: the C API of `kitten_tts.h`, with text as UTF-8. Use a handle from one thread at a
- * time. [lastError] belongs to the thread of the call that failed.
+ * time. [lastError] and [lastErrorKind] belong to the thread of the call that failed.
  */
 internal object Native {
     /** Whether the functions below exist on this device. */
@@ -17,6 +17,9 @@ internal object Native {
 
     /** Empty if the last call went well. */
     external fun lastError(): ByteArray
+
+    /** A `KT_ERROR_*`, see [ERROR_DAMAGED_FILE]. */
+    external fun lastErrorKind(): Int
 
     /** 0 if it failed. */
     external fun open(model: ByteArray, threads: Int): Long
