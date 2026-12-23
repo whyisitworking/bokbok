@@ -249,7 +249,10 @@ val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator
 - **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
   only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
 
-iPhones and Macs stay on the CPU. In C and Rust, the library has to be [built for it](../rust/README.md#with-the-gpu).
+iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
+[built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
+with macOS 26. On an M5, the only Mac tested, nano is then [1.8 times as fast](../engine/README.md#5-gpu-vocoder).
+Preparing the GPU takes about 0.5 s there the first time, and 0.04 s from then on.
 
 ## Precision
 

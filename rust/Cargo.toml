@@ -16,9 +16,20 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 # Vulkan bindings. Loads the system's library at run time, so that the app also starts where there is none
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"], optional = true }
 
+# Metal bindings, generated from Apple's headers
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"], optional = true }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std", "MTLAllocation", "MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue",
+    "MTLComputeCommandEncoder", "MTLComputePipeline", "MTLDevice", "MTLEvent", "MTLLibrary", "MTLResource", "MTLTypes",
+], optional = true }
+
 [features]
 # Runs the vocoder on the GPU, if asked to (see `Accelerator`)
 vulkan = ["dep:ash"]
+# The same on Macs, through Metal. Changes nothing elsewhere, and goes before `vulkan` if both are on
+metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 # Builds the programs that engine/tests/test_fe.py compares with Python
 probes = []
 

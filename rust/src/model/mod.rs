@@ -21,13 +21,13 @@ mod text_encoder;
 
 pub(crate) use bert::Bert;
 pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 pub(crate) use layers::ConvLayer;
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
-#[cfg(any(feature = "vulkan", test))]
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
 pub(crate) use spectral::BINS;
 
 use crate::accel::Backend;
@@ -38,7 +38,7 @@ use crate::tensor::Tensor;
 use crate::weights::Weights;
 use decoder::Decoder;
 use generator::Generator;
-#[cfg(not(feature = "vulkan"))]
+#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
 use layers::ConvLayer;
 use layers::Loader;
 use prosody::ProsodyPredictor;

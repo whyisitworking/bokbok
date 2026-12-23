@@ -1,6 +1,6 @@
 //! Backends against the CPU, on made-up inputs of every awkward size; and what happens when one fails.
 //!
-//! The first kind needs a GPU and the crate feature `vulkan`, and all need the files in `engine/models` (or in
+//! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the files in `engine/models` (or in
 //! `KT_MODELS`). Tests pass without testing anything if these are missing, and fail if `KT_REQUIRE_GPU` is set.
 use super::*;
 use crate::model::{Model, STYLE_LEN};
@@ -14,7 +14,7 @@ fn models() -> PathBuf {
     std::env::var_os("KT_MODELS").map_or_else(|| default.into(), PathBuf::from)
 }
 
-fn model(name: &str) -> Option<Arc<Model>> {
+pub(super) fn model(name: &str) -> Option<Arc<Model>> {
     let path = models().join(name);
     if !path.exists() {
         assert!(std::env::var_os("KT_REQUIRE_GPU").is_none(), "no {}", path.display());
@@ -557,7 +557,7 @@ mod failures {
     }
 }
 
-#[cfg(not(feature = "vulkan"))]
+#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
 #[test]
 fn a_build_without_gpu_support_says_so() {
     let Some(model) = model("pico.ktw") else { return };
@@ -567,7 +567,7 @@ fn a_build_without_gpu_support_says_so() {
     assert_eq!(synthesizer.accelerator(), Accelerator::Cpu);
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 mod gpu {
     use super::*;
     use crate::fe::Frontend;
@@ -596,8 +596,12 @@ mod gpu {
         a.len() == b.len() && a.rows().eq(b.rows())
     }
 
-    /// A backend that runs the text model too.
+    /// A backend that runs the text model too. There is none for Metal yet, so this ends the tests that need it.
     fn open_both(model: &Model) -> Option<Box<dyn Backend>> {
+        if cfg!(all(feature = "metal", target_os = "macos")) {
+            eprintln!("skipped: no text model on Metal");
+            return None;
+        }
         let mut backend = open(model.vocoder_core())?;
         open_text(&mut *backend, model.text_model()).unwrap();
         Some(backend)
@@ -657,6 +661,10 @@ mod gpu {
             let Some(model) = model(name) else { return };
             let Some(mut backend) = open(model.vocoder_core()) else { return };
             assert!(!backend.takes_text(512), "{name}: not prepared");
+            if cfg!(all(feature = "metal", target_os = "macos")) {
+                assert!(open_text(&mut *backend, model.text_model()).is_err() && !backend.takes_text(512), "{name}");
+                continue;
+            }
             open_text(&mut *backend, model.text_model()).unwrap();
             let taken: Vec<_> = (0..=512).filter(|&count| backend.takes_text(count)).collect();
             assert!(taken.into_iter().eq(100..=512), "{name}");

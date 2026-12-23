@@ -11,19 +11,19 @@
 mod device;
 mod text;
 
+use super::common::{blocks, layers, patience, KEEP_STEPS, STEPS_PER_SECOND};
 use super::Backend;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::half;
 use crate::model::{
-    Bert, ConvLayer, CoreInputs, Runtime, SnakeBlock, SnakeConv, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
+    Bert, ConvLayer, CoreInputs, Runtime, SnakeBlock, Stage, VocoderCore, BINS, OUTPUT_SLOPE, UPSAMPLE_SLOPE,
 };
 use crate::tensor::Tensor;
 use device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, ALIGNMENT};
 use std::ops::Range;
 use std::panic::resume_unwind;
 use std::sync::Arc;
-use std::time::Duration;
 use text::TextModel;
 
 /// Zeros on both sides of each row: `HALO` in the shaders. More than the longest reach of a convolution.
@@ -31,9 +31,6 @@ const HALO: usize = 32;
 /// Invocations per workgroup, `WIDTH` in the shaders, and time steps for those that compute `STEPS` each.
 const WORKGROUP: usize = 64;
 const GROUP_STEPS: usize = 4 * WORKGROUP;
-/// Working memory for texts up to this many time steps (of the last stage, 30 s) is kept for the next one.
-const KEEP_STEPS: usize = 30 * STEPS_PER_SECOND;
-const STEPS_PER_SECOND: usize = 4800;
 /// The GPU must be able to take on texts of this many seconds. Pieces are rarely longer.
 const MIN_SECONDS: usize = 20;
 
@@ -400,12 +397,6 @@ impl<'a> Recorder<'a> {
     }
 }
 
-/// How long to wait for a text before the CPU does it instead. A GPU this slow would be of no use, and nobody
-/// should wait longer than necessary if it hangs.
-fn patience(steps: usize) -> Duration {
-    Duration::from_secs(1) + Duration::from_secs_f64(steps as f64 / STEPS_PER_SECOND as f64 / 10.0)
-}
-
 /// The size of the largest buffer that shaders read as texels. See [`Work`].
 fn most_texels(stages: &[GpuStage; 2], frames: usize, steps: usize) -> usize {
     let middle = frames * stages[0].rate;
@@ -429,17 +420,8 @@ fn workgroups(elements: usize, channels: usize) -> [u32; 3] {
     [elements.div_ceil(WORKGROUP) as u32, channels as u32, 1]
 }
 
-fn blocks(stage: &Stage) -> impl Iterator<Item = &SnakeBlock> {
-    [&stage.excitation_block].into_iter().chain(&stage.blocks)
-}
-
 fn snake_shape(block: &SnakeBlock) -> SnakeShape {
     [block.rounds[0].plain.conv.singles().out_channels.div_ceil(4), block.kernel]
-}
-
-/// A block's convolutions with their dilations, in the order they run.
-fn layers(block: &SnakeBlock) -> impl Iterator<Item = (&SnakeConv, usize)> {
-    block.rounds.iter().flat_map(|round| [(&round.dilated, round.dilation), (&round.plain, 1)])
 }
 
 /// Data gathered for one buffer, in parts that shaders can bind by themselves.
@@ -697,11 +679,5 @@ mod tests {
         assert_eq!(constant("HALO"), HALO);
         assert_eq!(constant("WIDTH"), WORKGROUP);
         assert_eq!(constant("WIDTH") * constant("STEPS"), GROUP_STEPS);
-    }
-
-    #[test]
-    fn a_hang_holds_nobody_up_for_long() {
-        assert_eq!(patience(0), Duration::from_secs(1), "also what the self-test may take");
-        assert_eq!(patience(20 * STEPS_PER_SECOND), Duration::from_secs(3));
     }
 }
