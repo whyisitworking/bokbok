@@ -35,7 +35,7 @@ private const val TEXT = "A long text."
 /** One piece. */
 private const val SENTENCE = "Hello there."
 private const val PIECES = 6
-private val nothing = SpeechResult(Duration.ZERO, Duration.ZERO, Duration.ZERO, usedGpu = false)
+private val nothing = SpeechResult(Duration.ZERO, Duration.ZERO, Duration.ZERO, Accelerator.CPU)
 
 /** `speak` and `stop` with the real [Engine], but a fake model and a fake output. */
 class SpeakTest {
@@ -218,17 +218,17 @@ class SpeakTest {
         assertTrue(tts.speak(SENTENCE).audio > Duration.ZERO)
     }
 
-    @Test fun usedGpuNeedsEveryPiece() = test {
-        assertFalse(tts.speak(TEXT).usedGpu)
+    @Test fun anAcceleratorCountsOnlyForEveryPiece() = test {
+        assertEquals(Accelerator.CPU, tts.speak(TEXT).accelerator)
         model.gpuPieces = 0..<PIECES
-        assertTrue(tts.speak(TEXT).usedGpu)
+        assertEquals(Accelerator.GPU, tts.speak(TEXT).accelerator)
         assertEquals(Accelerator.GPU, tts.accelerator)
-        assertFalse(tts.speak("").usedGpu)
+        assertEquals(Accelerator.CPU, tts.speak("").accelerator)
         model.gpuPieces = 0..<PIECES - 1 // it failed on the way
-        assertFalse(tts.speak(TEXT).usedGpu)
+        assertEquals(Accelerator.CPU, tts.speak(TEXT).accelerator)
         assertEquals(Accelerator.CPU, tts.accelerator)
         model.gpuPieces = 1..<PIECES
-        assertFalse(tts.speak(TEXT).usedGpu)
+        assertEquals(Accelerator.CPU, tts.speak(TEXT).accelerator)
     }
 
     // Helpers
