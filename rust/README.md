@@ -23,7 +23,7 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK/toolchains/llvm/prebuilt/darwin-x
   cargo build --release --target aarch64-linux-android
 ```
 
-The library is 11.7 MB with its debug information and 1.33 MB once stripped, which the NDK's `llvm-strip` does. It
+The library is 12.0 MB with its debug information and 1.35 MB once stripped, which the NDK's `llvm-strip` does. It
 exports only the `kt_*` functions, and its segments are aligned for 16 KB pages.
 
 For iOS, the library needs version 16.4 or later, for Accelerate's current matrix interface. Add the targets with
@@ -110,11 +110,11 @@ cargo build --release --features probes
 KT_PROBES=$PWD/target/release ../phase0/.venv/bin/python -m pytest -q ../engine/tests/test_fe.py
 ```
 
-Last checked on a Snapdragon 8 Elite phone on 2026-12-23, with nano: the front end matched on all 15,111 texts, and
-the speech passed the `exact` tier in standard mode and the `reduced` tier in fast mode, 12 of 12 each. In standard
-mode the audio was 37 to 73 dB SNR against PyTorch. Phones slow down as they warm up, so compare builds there by CPU
-cycles (`simpleperf stat`) or in alternating runs. With more threads than fast cores, count time instead: cycles then
-include threads waiting for each other.
+Last checked on a Snapdragon 8 Elite phone on 2026-12-23: the front end matched on all 15,111 texts, and the speech of
+nano and pico passed the `exact` tier in standard mode and the `reduced` tier in fast mode, 12 of 12 each. In standard
+mode the audio was 37 to 72 dB SNR against PyTorch. On an iPhone 14 Pro both passed the `exact` tier too. Phones slow
+down as they warm up, so compare builds there by CPU cycles (`simpleperf stat`) or in alternating runs. With more
+threads than fast cores, count time instead: cycles then include threads waiting for each other.
 
 In the iOS 26.4 simulator, on 2026-12-23, nano and pico passed the `exact` tier, 12 of 12 each, and `cargo test` passed.
 To run the tests there, boot a simulator first:

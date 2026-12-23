@@ -6,7 +6,8 @@ use crate::tensor::{Rows, RowsMut, Tensor};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-/// Time steps per tile: 8 x 12 sums fill 24 of the 32 vector registers.
+/// Time steps per tile: 8 x 12 sums fill 24 of the 32 vector registers. The last tile of a row computes only 4 or 8
+/// if that is enough, which matters for the text model: a short sentence has a dozen tokens.
 const STEPS: usize = 12;
 
 /// Weights packed for the micro-kernel, `[out / 8][tap][in][8]`: eight output channels side by side.
@@ -69,7 +70,7 @@ impl Conv<'_, ConvWeights<'_>> {
         let w = &self.weights;
         assert!(w.taps > 0 && w.packed.len() >= w.out_channels.next_multiple_of(ROWS) * w.taps * w.in_channels);
         assert_reads_stay_in_halo(x.len(), y.len(), w.taps, self.dilation, self.pad, STEPS);
-        let kernel = F32Kernel { conv: self, x, tile };
+        let kernel = F32Kernel { conv: self, x, len: y.len(), tile };
         Output { bias: w.bias, epilogue: self.epilogue, collect_moments }.compute(pool, &kernel, y)
     }
 }
@@ -89,7 +90,7 @@ pub(super) fn multiply(packed: &[f32], x: Rows, y: &mut RowsMut) {
         for time in (0..x.len()).step_by(STEPS) {
             let input = Input { start: storage[time..].as_ptr(), stride: x.stride(), channels: x.count(), dilation: 1 };
             // SAFETY: `reach` covers every read.
-            let sums = unsafe { tile(weights, input) };
+            let sums = unsafe { tile(weights, input, x.len() - time) };
             for (y, sums) in y.iter_mut().zip(&sums) {
                 let steps = time..y.len().min(time + STEPS);
                 y[steps.clone()].copy_from_slice(&sums[..steps.len()]);
@@ -101,6 +102,8 @@ pub(super) fn multiply(packed: &[f32], x: Rows, y: &mut RowsMut) {
 struct F32Kernel<'a> {
     conv: &'a Conv<'a, ConvWeights<'a>>,
     x: &'a Tensor,
+    /// Length of the output.
+    len: usize,
     tile: TileFunction,
 }
 
@@ -121,7 +124,7 @@ impl TileKernel<STEPS> for F32Kernel<'_> {
             dilation: self.conv.dilation,
         };
         // SAFETY: `compute_tiled` checked that all reads stay within the tensor's rows and halos.
-        unsafe { (self.tile)(weights, input) }
+        unsafe { (self.tile)(weights, input, self.len - time) }
     }
 }
 
@@ -135,7 +138,8 @@ struct Input {
     dilation: usize,
 }
 
-type TileFunction = unsafe fn(&[f32], Input) -> [[f32; STEPS]; ROWS];
+/// Computes a tile, or as much of it as holds the given number of steps; the rest is zero.
+type TileFunction = unsafe fn(&[f32], Input, usize) -> [[f32; STEPS]; ROWS];
 
 /// The fastest micro-kernel for this CPU.
 ///
@@ -175,7 +179,7 @@ fn time_tiles(tile: TileFunction) -> Duration {
         row_major: None,
     };
     let conv = Conv::new(weights).pad(1);
-    let kernel = F32Kernel { conv: &conv, x: &x, tile };
+    let kernel = F32Kernel { conv: &conv, x: &x, len: LEN, tile };
     let start = Instant::now();
     for i in 0..LEN / STEPS {
         std::hint::black_box(kernel.sums(i % (CHANNELS / ROWS), i * STEPS));
@@ -183,33 +187,84 @@ fn time_tiles(tile: TileFunction) -> Duration {
     start.elapsed()
 }
 
-/// Both micro-kernels: for every tap and input channel, 24 fused multiply-adds of 3 input vectors by 8 weights.
+/// Both micro-kernels: for every tap and input channel, fused multiply-adds of up to 3 input vectors by 8 weights.
 macro_rules! neon_tile {
     ($(#[$doc:meta])* $name:ident, |$weights:ident| $load:expr, $multiply:ident) => {
         $(#[$doc])*
         /// # Safety
         /// Every step read, `start + tap * dilation + channel * stride + (0..12)`, must be inside one allocation.
-        unsafe fn $name(weights: &[f32], input: Input) -> [[f32; STEPS]; ROWS] {
+        unsafe fn $name(weights: &[f32], input: Input, steps: usize) -> [[f32; STEPS]; ROWS] {
             use std::arch::aarch64::*;
-            // SAFETY: input reads are the caller's promise; weights are read eight at a time from a slice cut
-            // into chunks of eight; NEON is part of the baseline.
-            unsafe {
-                let mut sums = [[vdupq_n_f32(0.0); STEPS / 4]; ROWS];
-                for (tap, weights) in weights.chunks_exact(input.channels * ROWS).enumerate() {
-                    let mut x = input.start.add(tap * input.dilation);
-                    for $weights in weights.as_chunks::<ROWS>().0 {
-                        let steps = [vld1q_f32(x), vld1q_f32(x.add(4)), vld1q_f32(x.add(8))];
-                        let w = $load;
-                        $multiply!(sums, steps, w, 0 1 2 3 4 5 6 7);
-                        // Wrapping: after the last channel this points past the window, and is not used.
-                        x = x.wrapping_add(input.stride);
+
+            #[inline(always)]
+            unsafe fn sums<const VECTORS: usize>(weights: &[f32], input: Input) -> [[f32; STEPS]; ROWS] {
+                // SAFETY: input reads are the caller's promise; weights are read eight at a time from a slice cut
+                // into chunks of eight; NEON is part of the baseline.
+                unsafe {
+                    let mut sums = [[vdupq_n_f32(0.0); VECTORS]; ROWS];
+                    for (tap, weights) in weights.chunks_exact(input.channels * ROWS).enumerate() {
+                        let mut x = input.start.add(tap * input.dilation);
+                        for $weights in weights.as_chunks::<ROWS>().0 {
+                            let steps: [_; VECTORS] = std::array::from_fn(|i| vld1q_f32(x.add(4 * i)));
+                            let w = $load;
+                            $multiply!(sums, steps, w, 0 1 2 3 4 5 6 7);
+                            // Wrapping: after the last channel this points past the window, and is not used.
+                            x = x.wrapping_add(input.stride);
+                        }
                     }
+                    sums.map(|row| {
+                        let mut out = [0.0; STEPS];
+                        row.iter().zip(out.as_chunks_mut::<4>().0).for_each(|(v, out)| vst1q_f32(out.as_mut_ptr(), *v));
+                        out
+                    })
                 }
-                sums.map(|row| {
-                    let mut out = [0.0; STEPS];
-                    row.iter().zip(out.as_chunks_mut::<4>().0).for_each(|(v, out)| vst1q_f32(out.as_mut_ptr(), *v));
-                    out
-                })
+            }
+
+            /// Four steps. Eight sums are too few to keep a core busy, as each has to wait for its last multiply-add, so
+            /// even and odd input channels have sums of their own. (One function for both cases makes the compiler keep
+            /// the sums of the full tile in memory.)
+            #[inline(always)]
+            unsafe fn four_steps(weights: &[f32], input: Input) -> [[f32; STEPS]; ROWS] {
+                // SAFETY: as above.
+                unsafe {
+                    let mut even = [[vdupq_n_f32(0.0)]; ROWS];
+                    let mut odd = even;
+                    for (tap, weights) in weights.chunks_exact(input.channels * ROWS).enumerate() {
+                        let mut x = input.start.add(tap * input.dilation);
+                        let (pairs, last) = weights.as_chunks::<ROWS>().0.as_chunks::<2>();
+                        for [first, second] in pairs {
+                            let steps = [vld1q_f32(x)];
+                            let $weights = first;
+                            let w = $load;
+                            $multiply!(even, steps, w, 0 1 2 3 4 5 6 7);
+                            let steps = [vld1q_f32(x.add(input.stride))];
+                            let $weights = second;
+                            let w = $load;
+                            $multiply!(odd, steps, w, 0 1 2 3 4 5 6 7);
+                            // Wrapping: as above.
+                            x = x.wrapping_add(2 * input.stride);
+                        }
+                        for $weights in last {
+                            let steps = [vld1q_f32(x)];
+                            let w = $load;
+                            $multiply!(even, steps, w, 0 1 2 3 4 5 6 7);
+                        }
+                    }
+                    std::array::from_fn(|row| {
+                        let mut out = [0.0; STEPS];
+                        vst1q_f32(out.as_mut_ptr(), vaddq_f32(even[row][0], odd[row][0]));
+                        out
+                    })
+                }
+            }
+
+            // SAFETY: passed on to the caller.
+            unsafe {
+                match steps {
+                    0..=4 => four_steps(weights, input),
+                    5..=8 => sums::<2>(weights, input),
+                    _ => sums::<3>(weights, input),
+                }
             }
         }
     };
@@ -316,7 +371,7 @@ pub(super) mod tests {
             (48, 48, 11, 5, 25, 997, 997),
             (96, 96, 7, 3, 9, 333, 333),
             (22, 48, 7, 1, 3, 661, 661),
-            (96, 192, 2, 1, 1, 50, 51),
+            (96, 192, 2, 1, 1, 52, 53),
             (96, 132, 2, 1, 0, 101, 100),
             (768, 128, 1, 1, 0, 37, 37),
             (1, 128, 1, 1, 0, 5, 5),
@@ -359,6 +414,36 @@ pub(super) mod tests {
                 accelerated.run(&mut pool, &x, &mut y);
                 let error = relative_error(&y, &expected);
                 assert!(error < 2e-6, "accelerated, shape {n}: {error:e}");
+            }
+        }
+    }
+
+    #[test]
+    fn matches_the_definition_for_every_length_of_the_last_tile() {
+        let scratch = Scratch::new();
+        let mut noise = Noise(2);
+        let mut pool = ThreadPool::new(1).unwrap();
+        // An odd and an even number of inputs, which the narrowest tile takes in pairs.
+        for (input, taps, pad) in [(33, 1, 0), (32, 3, 1)] {
+            let packed = noise.weights(20, input, taps);
+            let weights = ConvWeights {
+                packed: &packed,
+                bias: None,
+                out_channels: 20,
+                in_channels: input,
+                taps,
+                row_major: None,
+            };
+            let conv = Conv::new(weights).pad(pad);
+            for len in 1..=2 * STEPS {
+                let x = noise.tensor(&scratch, input, len);
+                let mut y = Tensor::new(&scratch, 20, len);
+                let expected = reference(&conv, &x, &y);
+                for (name, tile) in [("lane", tile_by_lane as TileFunction), ("broadcast", tile_by_broadcast)] {
+                    conv.compute_tiled(&mut pool, &x, &mut y, false, tile);
+                    let error = relative_error(&y, &expected);
+                    assert!(error < 1e-6, "{name}, {input} inputs, {len} steps: {error:e}");
+                }
             }
         }
     }

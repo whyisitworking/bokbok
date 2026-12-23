@@ -13,8 +13,15 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
 IMAGES = DOCS / "images"
-RUNS = DOCS.parent / "engine/baselines/snapdragon-8-elite-ort-vs-engine.jsonl"
+RUNS = DOCS.parent / "engine/baselines/snapdragon-8-elite-current.jsonl"
 SPEECH_S = 10
+THREADS = 2
+BARS = (  # name, then runtime, mode, device and whether pieces overlap
+    ("ONNX Runtime, int8 model", ("onnxruntime-1.32.0", "int8 model", "cpu", False)),
+    ("kitten-oxide, standard", ("kitten-oxide", "fp32", "cpu", False)),
+    ("kitten-oxide, fast", ("kitten-oxide", "fast", "cpu", False)),
+    ("kitten-oxide, fast on the GPU", ("kitten-oxide", "fast", "gpu", False)),
+)
 
 THEMES = {  # rust orange, ink, quiet text, the other runtime's bars
     "light": ("#b8431a", "#1f2328", "#59636e", "#c4bcb6"),
@@ -70,32 +77,28 @@ def kitten(theme):
 
 
 def means():
-    """{threads: {runtime: ms of computing per SPEECH_S seconds of speech}}, averaged over the rounds."""
-    rtf = defaultdict(lambda: defaultdict(list))
+    """[(name, ms of computing per SPEECH_S seconds of speech)] for nano on THREADS threads, averaged over the rounds."""
+    rtf = defaultdict(list)
     for line in RUNS.read_text().splitlines():
-        if line.strip():
-            row = json.loads(line)
-            rtf[row["run"]["threads"]][row["rt"]].append(row["run"]["total_rtf"])
-    return {n: {rt: sum(v) / len(v) * SPEECH_S * 1000 for rt, v in by_rt.items()} for n, by_rt in sorted(rtf.items())}
+        row = json.loads(line)
+        if row["model"] == "nano" and row["threads"] == THREADS:
+            rtf[row["runtime"], row["mode"], row["device"], row["overlapped"]].append(row["total_rtf"])
+    return [(name, sum(rtf[key]) / len(rtf[key]) * SPEECH_S * 1000) for name, key in BARS]
 
 
-def chart(data, theme):
+def chart(bars, theme):
     rust, ink, quiet, other = THEMES[theme]
-    left, width, y = 190, 860, 24
-    scale = width / max(ms for row in data.values() for ms in row.values())
+    left, width, y = 420, 690, 16
+    scale = width / max(ms for _, ms in bars)
     out = []
-    for threads, row in data.items():
-        out.append(text(0, y + 58, 30, f"{threads} thread{'s' if threads > 1 else ''}", ink, 600))
-        for i, (runtime, fill) in enumerate((("engine", rust), ("ort", other))):
-            w, at, ours = row[runtime] * scale, y + i * 48, runtime == "engine"
-            out.append(f'<rect x="{left}" y="{at}" width="{w:.1f}" height="44" rx="4" fill="{fill}"/>')
-            out.append(text(f"{left + w + 16:.1f}", at + 32, 28, f"{row[runtime]:,.0f} ms", ink if ours else quiet, 700 if ours else 400))
-        y += 128
-    for x, fill, name in ((left, rust, "kitten-oxide, fp32"), (left + 330, other, "ONNX Runtime 1.32.0, int8 model")):
-        out.append(f'<rect x="{x}" y="{y + 1}" width="22" height="22" rx="4" fill="{fill}"/>' + text(x + 34, y + 21, 26, name, ink))
-    label = "; ".join(f"{n} thread{'s' if n > 1 else ''}: kitten-oxide {r['engine']:.0f} ms, ONNX Runtime {r['ort']:.0f} ms"
-                      for n, r in data.items())
-    svg(f"speed-{theme}", 1280, y + 40, f"Time to make {SPEECH_S} seconds of speech. {label}", "".join(out))
+    for i, (name, ms) in enumerate(bars):
+        ours, w = i > 0, ms * scale
+        out.append(text(0, y + 34, 28, name, ink, 600 if ours else 400))
+        out.append(f'<rect x="{left}" y="{y}" width="{w:.1f}" height="48" rx="4" fill="{rust if ours else other}"/>')
+        out.append(text(f"{left + w + 16:.1f}", y + 34, 28, f"{ms:,.0f} ms", ink if ours else quiet, 700 if ours else 400))
+        y += 66
+    label = "; ".join(f"{name}: {ms:.0f} ms" for name, ms in bars)
+    svg(f"speed-{theme}", 1280, y, f"Time to make {SPEECH_S} seconds of speech. {label}", "".join(out))
 
 
 if __name__ == "__main__":

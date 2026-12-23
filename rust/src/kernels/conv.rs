@@ -87,7 +87,8 @@ pub(super) trait TileKernel<const W: usize>: Sync {
 
     fn enter_task(&self) -> Self::TaskGuard;
 
-    /// Sums for output channels `ROWS * block ..` and time steps `time .. time + W`.
+    /// Sums for output channels `ROWS * block ..` and time steps `time .. time + W`. Those of steps past the end of the
+    /// output are unspecified.
     fn sums(&self, block: usize, time: usize) -> [[f32; W]; ROWS];
 }
 
