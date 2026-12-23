@@ -1,10 +1,12 @@
 package io.github.whyisitworking.kittenoxide
 
 import android.content.Context
+import android.os.Process
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.whyisitworking.kittenoxide.KittenModel.NANO
 import io.github.whyisitworking.kittenoxide.KittenModel.PICO
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -13,6 +15,8 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -26,8 +30,9 @@ class AssetsTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val names = listOf("en_frontend.ktf", "pico.ktw", "pico_en.ktv")
     private val root = File(context.noBackupFilesDir, "kitten-oxide")
-    private val folder =
+    private val ofThisVersion =
         File(root, "assets-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}")
+    private val folder = File(ofThisVersion, "_models")
 
     @Before @After fun cleanUp() {
         root.deleteRecursively()
@@ -64,8 +69,40 @@ class AssetsTest {
             File(root, name).apply { parentFile!!.mkdirs() }.writeText("old")
         }
         PICO.fromAssets(context, "models")
-        assertEquals(listOf("9672350e", folder.name), root.list()!!.sorted())
+        assertEquals(listOf("9672350e", ofThisVersion.name, "assets.lock"), root.list()!!.sorted())
         assertTrue(File(root, "9672350e/pico.ktw").exists())
+    }
+
+    /** Otherwise a phone that is nearly full could never copy the new ones. */
+    @Test fun deletesOldCopiesFirst() = test {
+        val old = File(root, "assets-1/pico.ktw").apply { parentFile!!.mkdirs() }
+        old.writeText("old")
+        assertThrows<KittenException.ModelMissing> { NANO.fromAssets(context, "models") }
+        assertFalse(old.exists())
+    }
+
+    @Test fun foldersAreKeptApart() = test {
+        PICO.fromAssets(context, "models")
+        for (other in listOf("", ".", "..", "other", "models/other", "../models")) {
+            assertThrows<KittenException.ModelMissing> { PICO.fromAssets(context, other) }
+        }
+        assertWhole()
+        assertEquals(listOf(ofThisVersion.name, "assets.lock"), root.list()!!.sorted())
+    }
+
+    @Test fun twoProcesses() = test {
+        repeat(5) {
+            root.deleteRecursively()
+            val other = async(Dispatchers.IO) {
+                context.contentResolver.call(OtherProcess.address, "copy", null, null)!!
+            }
+            PICO.fromAssets(context, "models")
+            assertWhole()
+            val result = other.await()
+            assertNotEquals(Process.myPid(), result.getInt("process"))
+            assertNull(result.getString("error"))
+            assertWhole()
+        }
     }
 
     @Test fun severalAtOnce() = test {

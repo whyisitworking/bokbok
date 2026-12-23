@@ -3,6 +3,7 @@ package io.github.whyisitworking.kittenoxide
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -10,8 +11,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The models there are. Both speak English. */
 public enum class KittenModel {
@@ -27,6 +31,7 @@ public enum class KittenModel {
  *
  * @property path The folder and the name of the model: for `/some/folder/nano`, the files are `nano.ktw`, `nano_en.ktv`
  * and `en_frontend.ktf` in `/some/folder`. They must not change while an engine uses them.
+ * If they come from a download or from the app's assets, do not store the path: it changes with updates of the app.
  */
 public class KittenModelFiles(public val path: File) {
     internal val names = listOf("${path.name}.ktw", "${path.name}_en.ktv", "en_frontend.ktf")
@@ -48,8 +53,7 @@ public class KittenModelFiles(public val path: File) {
  * `en_frontend.ktf`.
  *
  * The engine cannot open assets, so the first call after each installation or update of the app copies the files. The
- * model then takes up its space twice. Later calls return at once. Apps with several processes must call this in one of
- * them only.
+ * model then takes up its space twice. Later calls return at once.
  *
  * @throws KittenException.ModelMissing With the name of the first file that is not there.
  * @throws IOException If a file cannot be copied, for example because there is not enough free space.
@@ -58,21 +62,29 @@ public suspend fun KittenModel.fromAssets(context: Context, folder: String = "ki
     withContext(Dispatchers.IO) {
         val root = File(context.noBackupFilesDir, "kitten-oxide")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
-        val copies = File(root, "assets-$version")
+        val ofThisVersion = File(root, "assets-$version")
+        // One name, whatever is in it. The underscore is for "", "." and "..".
+        val copies = File(ofThisVersion, "_" + URLEncoder.encode(folder, "UTF-8"))
         val files = KittenModelFiles(File(copies, name.lowercase()))
+        Files.createDirectories(root.toPath())
         copying.withLock {
-            Files.createDirectories(copies.toPath())
-            for (name in files.names) {
-                val copy = File(copies, name)
-                if (!copy.exists()) copyAsset(context, "$folder/$name", copy)
+            RandomAccessFile(File(root, "assets.lock"), "rw").use { lock ->
+                // Closing the file unlocks it, and so does the end of the process.
+                while (lock.channel.tryLock() == null) delay(20.milliseconds)
+                // First, to make room. The app has no use for them any more.
+                root.listFiles { file -> file.name.startsWith("assets-") && file != ofThisVersion }
+                    ?.forEach { it.deleteRecursively() }
+                Files.createDirectories(copies.toPath())
+                for (name in files.names) {
+                    val copy = File(copies, name)
+                    if (!copy.exists()) copyAsset(context, "$folder/$name", copy)
+                }
             }
-            root.listFiles { file -> file.name.startsWith("assets-") && file != copies }
-                ?.forEach { it.deleteRecursively() }
         }
         files
     }
 
-/** Two calls at once would write to the same file. */
+/** Two calls at once would write to the same file. The lock on a file is for other processes of the app only. */
 private val copying = Mutex()
 
 /** The copy gets its name only when it is complete. */

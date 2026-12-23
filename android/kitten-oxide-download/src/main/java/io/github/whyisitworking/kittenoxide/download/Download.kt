@@ -52,7 +52,8 @@ public fun KittenModel.isDownloaded(context: Context): Boolean = store(context).
  * cancelled. If it fails, it fails for all of them. Apps with several processes must download in one of them only.
  *
  * @param source The folder with the files: by default one on Hugging Face, at a fixed revision. Name your own server
- * here to host them yourself, by https, or by http if the app allows that. The files must be the same.
+ * here to host them yourself, by https, or by http if the app allows that. The files must be the same. The server may
+ * redirect, but not from http to https.
  * @param onProgress Is called often, on a background thread. It begins with what is already on the device, and falls
  * only if a file has to be started again.
  * @throws KittenException.Download Also when there is not enough free space.

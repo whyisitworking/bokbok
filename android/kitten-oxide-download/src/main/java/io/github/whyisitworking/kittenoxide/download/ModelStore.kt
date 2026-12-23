@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
@@ -51,6 +52,7 @@ internal class ModelStore(
     private val revision: String,
     private val files: Map<KittenModel, List<ModelFile>>,
     private val timeout: Duration = 30.seconds,
+    private val openPartial: (File, append: Boolean) -> OutputStream = ::FileOutputStream,
     private val freeSpace: (File) -> Long = File::getUsableSpace,
 ) {
     /** One call of [download]. */
@@ -114,7 +116,8 @@ internal class ModelStore(
                 call.job.ensureActive()
                 calls -= call
                 try {
-                    removeOldRevisions(model)
+                    // The shared files are at this revision now, also for the other models.
+                    removeOldRevisions(model, keepsShared = false)
                 } catch (_: IOException) {
                     // It costs space only, and the next call tries again.
                 }
@@ -269,7 +272,7 @@ internal class ModelStore(
         writing.getValue(file.name).withLock {
             var received = start
             val input = connection.inputStream
-            whileWanted(transfer) { FileOutputStream(partial(file), start > 0) }.use { output ->
+            whileWanted(transfer) { openPartial(partial(file), start > 0) }.use { output ->
                 transfer.received.value = start
                 val block = ByteArray(1 shl 16)
                 while (received <= file.size) {
@@ -353,16 +356,15 @@ internal class ModelStore(
     }
 
     private fun deleteFiles(model: KittenModel) {
-        val (shared, own) = files.getValue(model).partition { file -> others(model).any { file in it.value } }
         val othersNeedShared = calls.any { it.model != model && it.job.isActive } ||
-            others(model).keys.any { other -> isDownloaded(other) || oldFolders().any { hasOwn(it, other) } }
-        for (file in if (othersNeedShared) own else own + shared) {
+            others(model).keys.any { other -> (oldFolders() + folder).any { hasOwn(it, other) } }
+        val names = if (othersNeedShared) ownNames(model) else files.getValue(model).map { it.name }
+        for (name in names) {
             // Only cancelled calls still wait for it. The last one to leave ends it.
-            transfers[file.name]?.isAbandoned = true
-            delete(partial(file))
-            delete(final(file))
+            transfers[name]?.isAbandoned = true
+            delete(folder, name)
         }
-        removeOldRevisions(model)
+        removeOldRevisions(model, othersNeedShared)
     }
 
     private fun others(model: KittenModel) = files.filterKeys { it != model }
@@ -371,13 +373,20 @@ internal class ModelStore(
     private fun ownNames(model: KittenModel) =
         files.getValue(model).map { it.name } - others(model).values.flatten().map { it.name }.toSet()
 
+    /** Whether something of the model is there, apart from what others use too. */
+    private fun hasOwn(folder: File, model: KittenModel) =
+        ownNames(model).any { File(folder, it).exists() || File(folder, "$it.part").exists() }
+
+    private fun delete(folder: File, name: String) {
+        delete(File(folder, "$name.part"))
+        delete(File(folder, name))
+    }
+
     // Other revisions, from before an update of the app
 
     /** Without the copies that `fromAssets` makes next to them. */
     private fun oldFolders() =
         root.listFiles().orEmpty().filter { it.isDirectory && it.name != revision && !it.name.startsWith("assets-") }
-
-    private fun hasOwn(folder: File, model: KittenModel) = ownNames(model).any { File(folder, it).exists() }
 
     /**
      * Takes the file from another revision if it is the same one. Moves it, because Android does not allow hard links:
@@ -398,14 +407,17 @@ internal class ModelStore(
         }
     }
 
-    /** Keeps what other models have there, with the files that they share. */
-    private fun removeOldRevisions(model: KittenModel) {
+    /**
+     * Keeps the own files of other models. Files are moved between the folders, so a shared one may be in a folder
+     * without any of these: [keepsShared] says whether another model still needs it.
+     */
+    private fun removeOldRevisions(model: KittenModel, keepsShared: Boolean) {
+        val shared = files.getValue(model).map { it.name } - ownNames(model).toSet()
         for (folder in oldFolders()) {
-            if (others(model).keys.any { hasOwn(folder, it) }) {
-                ownNames(model).forEach {
-                    delete(File(folder, it))
-                    delete(File(folder, "$it.part"))
-                }
+            val isUsed = others(model).keys.any { hasOwn(folder, it) } ||
+                (keepsShared && shared.any { File(folder, it).exists() })
+            if (isUsed) {
+                (if (keepsShared) ownNames(model) else ownNames(model) + shared).forEach { delete(folder, it) }
             } else {
                 folder.walkBottomUp().forEach(::delete)
             }

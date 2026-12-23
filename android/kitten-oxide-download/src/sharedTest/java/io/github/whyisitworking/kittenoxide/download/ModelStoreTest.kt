@@ -23,6 +23,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -215,6 +217,18 @@ class ModelStoreTest {
         store.download(PICO, server.url, log::add)
         assertEquals(listOf(null, null, null), server.requests.map { it.range })
         assertEquals(0, log.first().received)
+        assertWhole(pico + shared)
+    }
+
+    /** As on a full disk. */
+    @Test fun writeFailsHalfway() = test {
+        val server = serve()
+        val full = ModelStore(root, "r1", mapOf(PICO to (pico + shared).map { it.file }), openPartial = ::SmallDisk)
+        assertDownloadFails("No space") { full.download(PICO, server.url) }
+        // What was written is good.
+        assertEquals(250_000, size("r1/pico.ktw.part"))
+        store().download(PICO, server.url)
+        assertEquals("bytes=250000-", server.requests[1].range)
         assertWhole(pico + shared)
     }
 
@@ -512,6 +526,56 @@ class ModelStoreTest {
         assertEquals(listOf("r2"), names(""))
     }
 
+    /** Nano was updated to the second revision and took the shared file along. Pico has stayed at the first. */
+    @Test fun deleteKeepsTheSharedFileOfAThirdRevision() = test {
+        val server = serve()
+        KittenModel.entries.forEach { store().download(it, server.url) }
+        store("r2").download(NANO, server.url)
+        val new = store("r3")
+        new.deleteDownload(NANO)
+        assertEquals(listOf("en_frontend.ktf"), names("r2"))
+        new.download(PICO, server.url)
+        assertEquals(5, server.requests.size)
+        assertWhole(pico + shared, "r3")
+        assertEquals(listOf("r3"), names(""))
+    }
+
+    /** Pico's own files have been moved, and the shared one not yet. */
+    @Test fun killedBetweenTwoMoves() = test {
+        val (store, server) = store("r2") to serve()
+        (nano + shared).forEach { write(it.data, "r1/${it.name}") }
+        pico.forEach { write(it.data, "r2/${it.name}") }
+        store.deleteDownload(NANO)
+        assertEquals(listOf("en_frontend.ktf"), names("r1"))
+        store.download(PICO, server.url)
+        assertEquals(0, server.requests.size)
+        assertWhole(pico + shared, "r2")
+        assertEquals(listOf("r2"), names(""))
+    }
+
+    /** Nothing downloads pico at the moment, but it has been begun. */
+    @Test fun deleteWhileTheOtherModelIsHalfThere() = test {
+        val (store, server) = store() to serve()
+        store.download(NANO, server.url)
+        write(pico[0].data.copyOf(100_000), "r1/pico.ktw.part")
+        store.deleteDownload(NANO)
+        assertEquals(listOf("en_frontend.ktf", "pico.ktw.part"), names("r1"))
+        store.deleteDownload(PICO)
+        assertEquals(emptyList<String>(), names("r1"))
+    }
+
+    /** With both models at the new revision, nobody needs an old shared file, although it is another one. */
+    @Test fun oldSharedFilesDoNotStay() = test {
+        val server = serve()
+        KittenModel.entries.forEach { store().download(it, server.url) }
+        val changed = Fake("en_frontend.ktf", 200_000, seed = 1)
+        val new = store("r2", mapOf(NANO to nano + changed, PICO to pico + changed))
+        server.answer = { Response.file(changed.data, it) }
+        KittenModel.entries.forEach { new.download(it, server.url) }
+        assertEquals(6, server.requests.size)
+        assertEquals(listOf("r2"), names(""))
+    }
+
     @Test fun deleteTakesOldRevisionsToo() = test {
         store().download(PICO, serve().url)
         store("r2").deleteDownload(PICO)
@@ -587,6 +651,17 @@ private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
 private class Fake(val name: String, size: Int, seed: Int = 0) {
     val data = Random(name.hashCode() + seed).nextBytes(size)
     val file = ModelFile(name, size.toLong(), hex(MessageDigest.getInstance("SHA-256").digest(data)))
+}
+
+/** A file that cannot become longer than 250,000 bytes. */
+private class SmallDisk(file: File, append: Boolean) : FileOutputStream(file, append) {
+    private var free = 250_000 - (if (append) file.length().toInt() else 0)
+
+    override fun write(block: ByteArray, offset: Int, count: Int) {
+        super.write(block, offset, minOf(count, free))
+        if (count > free) throw IOException("No space left on device")
+        free -= count
+    }
 }
 
 private class ProgressLog(private val all: MutableList<DownloadProgress> = CopyOnWriteArrayList()) :
