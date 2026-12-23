@@ -531,13 +531,16 @@ extension AllTests { @Suite struct SpeakTests {
         let clicks = playing.clicks()
         let second = 24_000
         var reached: [Int: Double] = [:]
+        func look() async -> (heard: Int, time: Double)? {
+            let asked = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            let heard = await playing.player.heard() ?? -1
+            let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
+            // On a busy Mac, the answer can be old when it gets here.
+            return now - asked > 0.002 ? nil : (heard, now)
+        }
         func follow(to samples: Int) async throws {
             try await wait {
-                let asked = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-                let heard = await playing.player.heard() ?? -1
-                let now = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-                // On a busy Mac, the answer can be old when it gets here.
-                if now - asked > 0.002 { return false }
+                guard let (heard, now) = await look() else { return false }
                 // Not when it is there exactly, which it also is while it waits for the piece.
                 for piece in [0, second / 2, second, second * 3 / 2] where heard > piece && reached[piece] == nil {
                     // This look may be a little late too, which is not the clock's fault. A jump would be.
@@ -549,6 +552,17 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(await playing.player.heard() == nil)
         await playing.enqueue(0.5, click: true)
         await playing.enqueue(0.5, click: true)
+        try await follow(to: second * 3 / 4)
+        // It moves evenly. The looks above would not notice short steps.
+        var error: Double?
+        try await wait {
+            guard let first = await look() else { return false }
+            try? await Task.sleep(for: .milliseconds(20))
+            guard let last = await look() else { return false }
+            error = Double(last.heard - first.heard) / Double(second) - (last.time - first.time)
+            return true
+        }
+        #expect(abs(try #require(error)) < 0.01)
         try await follow(to: second - 2400)
         try await Task.sleep(for: .milliseconds(333))
         #expect(await playing.player.heard() == second)

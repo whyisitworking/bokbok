@@ -236,21 +236,28 @@ This is untried, and Google's guide does not say whether taking headphones out c
 
 ## Captions
 
-`speak` can tell your app each word at the moment it is heard, with any of the models. To highlight it in the text:
+`speak` can tell your app each word at the moment it is heard, with any of the models. To highlight it in the text, in a
+class on the main actor or in a coroutine on the main thread:
 
 ```swift
-try await tts.speak(text) { word in
-    Task { @MainActor in highlighted = word.source } // text[word.source] is the word
+let id = UUID()
+current = id // var current: UUID?
+defer { if current == id { (current, highlighted) = (nil, nil) } }
+try await tts.speak(text) { word in // text[word.source] is the word
+    // A word can get here after `speak` has returned, or when a newer text has taken over.
+    Task { @MainActor in if self.current == id { self.highlighted = word.source } }
 }
 ```
 
 ```kotlin
-tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
+try {
+    tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
+} finally {
+    highlighted = null
+}
 ```
 
 - **Do not block** in it. In Swift it runs on one of Swift's shared threads, in Kotlin where your coroutine runs.
-- **Afterwards,** clear the highlight. In Swift, the last word can reach the main actor after `speak` has returned, so ignore
-  words that come then.
 - **Not checked yet:** how well it fits what you hear from a phone's speaker or Bluetooth headphones.
 
 Every word has the text as it is spoken, its place in the text you gave, and when it is heard, counted from the start of the

@@ -82,14 +82,15 @@ public final class KittenTTS: Sendable {
     /// returns at once and the session is released a moment later: an app that then plays or records with a session of
     /// its own should turn off `managesAudioSession`.
     ///
-    /// To highlight each word as it is heard, on the main actor:
+    /// To highlight each word as it is heard, in a class on the main actor:
     ///
     /// ```swift
-    /// isSpeaking = true
-    /// defer { (isSpeaking, highlighted) = (false, nil) }
+    /// let id = UUID()
+    /// current = id // var current: UUID?
+    /// defer { if current == id { (current, highlighted) = (nil, nil) } }
     /// try await tts.speak(text) { word in
-    ///     // The last one can get here after `speak` has returned.
-    ///     Task { @MainActor in if isSpeaking { highlighted = word.source } }
+    ///     // A word can get here after `speak` has returned, or when a newer text has taken over.
+    ///     Task { @MainActor in if self.current == id { self.highlighted = word.source } }
     /// }
     /// ```
     ///
