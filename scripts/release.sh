@@ -29,11 +29,22 @@ check_version rust/Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo
 
 scripts/make-licences.sh --check
 
+# The library contains parts of Rust's standard library, and the notices list the crates that come with it.
+rust=$("${RUSTC:-rustc}" --version) || fail "rustc does not run. Install Rust from https://rustup.rs"
+rust=$(echo "$rust" | cut -d ' ' -f 2)
+noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/THIRD_PARTY_NOTICES.md)
+[ "$rust" = "$noticed" ] || fail "this is Rust $rust, but engine/THIRD_PARTY_NOTICES.md is about Rust $noticed. Check the
+crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
+and run scripts/make-licences.sh. Or build with Rust $noticed"
+
 # Some of the Rust tests look nowhere else, and pass without testing anything if there are no models.
 export KT_MODELS="$root/engine/models"
 for file in pico.ktw pico_en.ktv en_frontend.ktf; do
     [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
+
+rm -rf dist # from here on, a failure leaves no files of an earlier run
+mkdir dist
 
 # The Swift library. Built first, because the Swift tests use it.
 
@@ -43,8 +54,6 @@ cargo test --release --locked --manifest-path rust/Cargo.toml
 KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
 swift test
 
-rm -rf dist
-mkdir dist
 zip=dist/CKittenOxide.xcframework.zip
 ditto -c -k --norsrc --noextattr --keepParent swift/Artifacts/CKittenOxide.xcframework "$zip"
 
@@ -54,7 +63,6 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 sed -e "s|^let libraryURL = \".*\"\$|let libraryURL = \"$url\"|" \
     -e "s|^let libraryChecksum = \".*\"\$|let libraryChecksum = \"$checksum\"|" Package.swift > "$work/Package.swift"
-cat "$work/Package.swift" > Package.swift
 
 # The tests used the library in swift/Artifacts. Customers have none, so ask Swift what they get: here there is only the
 # manifest.
@@ -62,19 +70,21 @@ manifest=$(swift package --package-path "$work" dump-package | sed 's|\\/|/|g')
 for expected in "$url" "$(swift package compute-checksum "$zip")"; do
     case $manifest in
         *"\"$expected\""*) ;;
-        *) fail "Package.swift does not name $expected. Look at its libraryURL and libraryChecksum" ;;
+        *) fail "Package.swift would not name $expected. Look at its libraryURL and libraryChecksum" ;;
     esac
 done
+cat "$work/Package.swift" > Package.swift
 
 cat <<END
 
 Release $version is ready, and nothing is published. Next:
 1. Try it as a customer would: tests/customer/swift/run.sh
-2. Commit Package.swift, and tag that commit $version.
-3. Attach this very file to the GitHub release $version:
+2. Commit Package.swift and push it.
+3. Draft a GitHub release on that commit, with the new tag $version and this very file attached:
    $root/$zip
    Its checksum, now in Package.swift, is
    $checksum
+4. Publish the draft. That makes the tag, so there is never a tag without its file.
 Running this script again makes another file with another checksum. If you do, undo the change to Package.swift first,
 and attach the new file.
 END

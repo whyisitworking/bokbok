@@ -15,6 +15,11 @@ mkdir -p "$work/KittenOxide/swift/Artifacts" "$work/app" "$work/home"
 cp "$root/Package.swift" "$work/KittenOxide/"
 cp -R "$root/swift/Sources" "$work/KittenOxide/swift/"
 ditto -x -k "$zip" "$work/KittenOxide/swift/Artifacts"
+# Otherwise Package.swift would take the published library, and this would test that one.
+library=$(sed -n 's/^let localLibrary = "\(.*\)"$/\1/p' "$root/Package.swift")
+[ -n "$library" ] && [ -f "$work/KittenOxide/$library/Info.plist" ] || {
+    echo "error: $zip does not contain the library that Package.swift looks for (localLibrary)" >&2; exit 1
+}
 cp -R "$here/Package.swift" "$here/Sources" "$work/app/"
 
 swift build -c release --package-path "$work/app"

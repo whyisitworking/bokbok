@@ -3,7 +3,7 @@
 # swift/Artifacts/CKittenOxide.xcframework, where Package.swift looks for it.
 set -eu
 export PATH="$HOME/.cargo/bin:$PATH"
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 # The same as in Package.swift.
 export IPHONEOS_DEPLOYMENT_TARGET=16.4 MACOSX_DEPLOYMENT_TARGET=13.3
