@@ -7,17 +7,21 @@ and through Vulkan, and it shows how long each took to compute the speech.
 
 ## Run it
 
-You need a 64-bit Arm phone with Android 8 or later, Android Studio with NDK 29.0.14206865 and CMake, and the model files
-from the [quick start](../../README.md#quick-start). Then add Rust's Android target:
+You need a 64-bit Arm phone or emulator with Android 8 or later, Android Studio with NDK 29.0.14206865 and CMake, and
+[Rust](https://rustup.rs) with its Android target:
 
 ```bash
 rustup target add aarch64-linux-android
 ```
 
-Open `examples/android` in Android Studio and press Run. Gradle builds the Rust library itself, with `--features vulkan`,
-and copies the model files and licence texts into the app, which comes to 105 MB.
+Set `ANDROID_HOME`, or write `sdk.dir=…` into `android/local.properties` as well as into the demo's own: Gradle builds the
+library from this repository, and looks for the SDK in both places. Then open `examples/android` in Android Studio and
+press Run.
 
-To measure speed, use the release build, and set `JAVA_HOME` and `ANDROID_HOME` if Gradle asks for them:
+The app contains no model: it offers to download nano, 95 MB, from
+[Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
+
+To measure speed, use the release build, which is 2.9 MB and shrunk by R8:
 
 ```bash
 cd examples/android
@@ -28,22 +32,24 @@ It is signed with your debug key, which is enough for your own phone.
 
 ## Files
 
+The app uses the two [Android libraries](../../android) and nothing else for the speech. They are not on Maven
+Central yet, so an `includeBuild` in [`settings.gradle.kts`](settings.gradle.kts) builds them from this repository.
+
 | File | Contents |
 |---|---|
-| [`KittenTts.kt`](app/src/main/java/com/example/kittendemo/KittenTts.kt), [`kitten_jni.c`](app/src/main/cpp/kitten_jni.c) | The C API wrapped in a Kotlin class with coroutines. Copy these into your own app, and change the package name in the C functions |
-| [`AudioPlayer.kt`](app/src/main/java/com/example/kittendemo/AudioPlayer.kt) | Plays pieces as they arrive, with `AudioTrack` and audio focus |
-| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt), [`SpeechScreen.kt`](app/src/main/java/com/example/kittendemo/SpeechScreen.kt) | The app's state and screen. The model also unpacks the model files, because the library opens them by path |
-| [`app/build.gradle.kts`](app/build.gradle.kts) | Builds the library and gathers the files |
+| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens the model, speaks and stops |
+| [`SpeechScreen.kt`](app/src/main/java/com/example/kittendemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 
-The app asks for no permissions, so it has no network access either.
-
-If Vulkan cannot be used, the CPU speaks and the app says why. If Vulkan fails in the middle of a text, the CPU takes over
-and no timing is shown.
+Fast mode and Vulkan are chosen when the model is opened, so changing one closes the engine and opens another. If Vulkan
+cannot be used, the CPU speaks and the app says why. If Vulkan fails in the middle of a text, the CPU takes over and no
+timing is shown.
 
 ## Status
 
-Run on a OnePlus 13 (Snapdragon 8 Elite) with Android 17 on 2026-12-23. Release build, nano on two threads, 4.18 s of
-speech, medians of four runs each, taking turns:
+This version has run in emulators with Android 8 and 15, on 2026-12-23, but not yet on a phone. The emulators have no GPU
+that the library can use. The picture and the timings are from the version before it, which had its own copy of the
+Kotlin code and a library built without full link-time optimisation: its release build on a OnePlus 13 (Snapdragon 8
+Elite) with Android 17, the same day. nano on two threads, 4.18 s of speech, medians of four runs each, taking turns:
 
 | Mode | CPU | Vulkan |
 |---|---|---|

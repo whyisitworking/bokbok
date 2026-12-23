@@ -87,21 +87,14 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 
 ## Kotlin
 
-The [Android demo](../examples/android) is a complete app. Its Gradle build also builds the library and puts the model
-files into the app. Copy
-[`KittenTts.kt`](../examples/android/app/src/main/java/com/example/kittendemo/KittenTts.kt) and
-[`kitten_jni.c`](../examples/android/app/src/main/cpp/kitten_jni.c) into yours, and speaking is then, in a coroutine:
+The [Android demo](../examples/android) is a complete app. It uses the libraries in [`android`](../android), which are not
+published yet: one speaks, the other downloads the models. Speaking is then, in a coroutine:
 
 ```kotlin
-val tts = KittenTts.open(File(modelFolder, "nano"))
-tts.speak("Hello from Kotlin.", voice = "eleanor", speed = 1f).collect { piece ->
-    play(piece.samples) // 24 kHz mono
-}
+val tts = KittenTts.open(context, KittenModel.NANO.download(context))
+tts.speak("Hello from Kotlin.")
 tts.close()
 ```
-
-`speak` computes on a thread of its own, at most two pieces ahead. The library opens files by path, so copy the model
-files out of the APK's assets first, as the demo does.
 
 ## Swift
 

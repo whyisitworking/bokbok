@@ -8,52 +8,70 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import io.github.whyisitworking.kittenoxide.Accelerator
+import io.github.whyisitworking.kittenoxide.KittenException
+import io.github.whyisitworking.kittenoxide.KittenModel
+import io.github.whyisitworking.kittenoxide.KittenTts
+import io.github.whyisitworking.kittenoxide.Precision
+import io.github.whyisitworking.kittenoxide.SpeechResult
+import io.github.whyisitworking.kittenoxide.download.DownloadProgress
+import io.github.whyisitworking.kittenoxide.download.deleteDownload
+import io.github.whyisitworking.kittenoxide.download.download
+import io.github.whyisitworking.kittenoxide.download.isDownloaded
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
+import java.io.IOException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
-
-/** How long the library worked on a text. Playing the sound is not counted. */
-data class Timing(val audio: Duration, val computing: Duration, val firstAudio: Duration) {
-    val timesRealTime get() = audio / computing
-}
-
-private operator fun Timing?.plus(piece: Piece) = Timing(
-    audio = (this?.audio ?: Duration.ZERO) + (piece.samples.size.toDouble() / KittenTts.SAMPLE_RATE).seconds,
-    computing = (this?.computing ?: Duration.ZERO) + piece.computing,
-    firstAudio = this?.firstAudio ?: piece.computing,
-)
 
 /** What to say. */
 data class Request(
     val text: String = "Hello there. This is Kitten, speaking from an Android phone.",
     val voice: String = "",
     val speed: Float = 1f,
-    val fast: Boolean = false,
 )
 
+sealed interface State {
+    data object NotDownloaded : State
+    data object Downloading : State
+    data class Failed(val message: String) : State
+
+    /** The files could not be opened, and have to be downloaded again. */
+    data class Damaged(val message: String) : State
+    data object Loading : State
+
+    /** Stays while another option is being opened. */
+    data object Ready : State
+}
+
+/** Gets nano onto the device, and speaks with it. */
 class SpeechModel(private val app: Application) : AndroidViewModel(app) {
-    var backend by mutableStateOf(Backend.CPU)
+    val nano = KittenModel.NANO
+
+    var state by mutableStateOf<State>(State.NotDownloaded)
+        private set
+
+    /** Null until the first bytes. */
+    var progress by mutableStateOf<DownloadProgress?>(null)
         private set
     var voices by mutableStateOf(emptyList<String>())
         private set
+    var accelerator by mutableStateOf(Accelerator.CPU)
+        private set
+    var isFast by mutableStateOf(false)
+        private set
     var isSpeaking by mutableStateOf(false)
         private set
-    var message by mutableStateOf<String?>(null)
+    var error by mutableStateOf<String?>(null)
         private set
 
-    /** The latest timing on each backend, for the current [request]. */
-    val timings = mutableStateMapOf<Backend, Timing>()
+    /** Why the CPU speaks although the GPU was chosen. */
+    var gpuProblem by mutableStateOf<String?>(null)
+        private set
+
+    /** The latest timing on each accelerator, for the current [request] and precision. */
+    val timings = mutableStateMapOf<Accelerator, SpeechResult>()
 
     private var currentRequest by mutableStateOf(Request())
     var request
@@ -63,129 +81,121 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             currentRequest = value
         }
 
-    val canSpeak get() = voices.isNotEmpty() && request.text.isNotBlank()
+    val canSpeak get() = tts != null && request.text.isNotBlank()
 
-    private var tts: KittenTts? = null
-    private val player = AudioPlayer(app)
+    private var tts by mutableStateOf<KittenTts?>(null)
+    private var opening: Job? = null
     private var speech: Job? = null
 
-    /** The backend whose timing is still growing. */
-    private var computing: Backend? = null
-
     init {
-        viewModelScope.launch {
+        // Open at once if the model is there; if not, the user decides about the large download.
+        if (nano.isDownloaded(app)) {
+            state = State.Loading
+            open()
+        }
+    }
+
+    // Getting ready
+
+    /** Goes on where an earlier download stopped. */
+    fun download() {
+        progress = null
+        state = State.Downloading
+        open()
+    }
+
+    fun cancelDownload() {
+        if (state != State.Downloading) return
+        opening?.cancel()
+        state = State.NotDownloaded
+    }
+
+    fun choose(accelerator: Accelerator) {
+        if (isSpeaking || accelerator == this.accelerator) return
+        this.accelerator = accelerator
+        open()
+    }
+
+    fun chooseFast(isFast: Boolean) {
+        if (isSpeaking || isFast == this.isFast) return
+        this.isFast = isFast
+        timings.clear()
+        open()
+    }
+
+    /** The options belong to an open engine, so another option needs another engine. */
+    private fun open() {
+        val previous = opening
+        previous?.cancel()
+        tts?.close()
+        tts = null
+        gpuProblem = null
+        error = null
+        opening = viewModelScope.launch {
+            // One after another, also if this one is cancelled in its turn.
+            withContext(NonCancellable) { previous?.join() }
             try {
-                val tts = KittenTts.open(File(unpackModels(), "nano"))
+                // Returns at once if the files are there.
+                val files = nano.download(app) { progress = it }
+                if (state != State.Ready) state = State.Loading
+                val tts = KittenTts.open(
+                    app, files, precision = if (isFast) Precision.FAST else Precision.EXACT, accelerator = accelerator,
+                )
                 this@SpeechModel.tts = tts
+                gpuProblem = tts.acceleratorProblem?.let { "Vulkan is not available, so the CPU speaks: $it" }
                 voices = tts.voices
-                request = request.copy(voice = voices.first())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                message = e.message
+                if (request.voice !in voices) request = request.copy(voice = voices.first())
+                state = State.Ready
+            } catch (e: KittenException.ModelDamaged) {
+                // Otherwise the next download would find these files, and return them again.
+                // Any failure to open counts as damage, so this may also delete good files.
+                try {
+                    nano.deleteDownload(app)
+                } catch (_: IOException) {
+                    // Then the next download ends here again.
+                }
+                state = State.Damaged(e.message.orEmpty())
+            } catch (e: KittenException) {
+                state = State.Failed(e.message.orEmpty())
             }
         }
     }
 
-    fun choose(backend: Backend) {
-        this.backend = backend
-        message = null
-    }
+    // Speaking
 
     fun speak() {
         val tts = tts ?: return
         if (!canSpeak || isSpeaking) return
         isSpeaking = true
-        message = null
-        timings.remove(backend)
-        val (request, backend) = request to backend
-        val previous = speech
+        error = null
+        timings -= accelerator
+        val request = request
+        val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
-            val job = coroutineContext.job
             try {
-                // One that was stopped ends with the piece it is computing. Not cancellable, or a third would not wait
-                // for the first.
-                withContext(NonCancellable) { previous?.join() }
-                tts.setFast(request.fast)
-                val problem = tts.use(backend)
-                if (problem != null) message = "Vulkan is not available, so the CPU did it: $problem"
-                val inUse = if (problem == null) backend else Backend.CPU
-                val speech = tts.speak(request.text, request.voice, request.speed)
-                player.play(timed(speech, request, inUse), onInterrupted = { if (job === this@SpeechModel.speech) stop() })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                dropPartialTiming()
-                message = e.message
+                val result = tts.speak(request.text, request.voice, request.speed)
+                Log.i("KittenDemo", "$inUse fast=$isFast $result")
+                if (inUse == Accelerator.GPU && !result.usedGpu && result.audio > Duration.ZERO) {
+                    gpuProblem = "Vulkan failed on the way, and the CPU took over. There is no timing for such a mix."
+                } else if (result.audio > Duration.ZERO && request == this@SpeechModel.request) {
+                    timings[inUse] = result // unless the text or the voice has changed since
+                }
+            } catch (_: KittenException.Interrupted) {
+                // A phone call, or headphones that were unplugged. Nothing to explain.
+            } catch (e: KittenException) {
+                error = e.message
             } finally {
-                if (job === this@SpeechModel.speech) isSpeaking = false
+                isSpeaking = false
             }
         }
     }
 
+    /** Cancelled and not `tts.stop()`, which would return the timing of a part. */
     fun stop() {
-        dropPartialTiming()
         speech?.cancel()
-        isSpeaking = false
-    }
-
-    private fun dropPartialTiming() {
-        computing?.let { timings.remove(it) }
-        computing = null
-    }
-
-    /** The samples of a speech, whose timing goes into [timings] on the way. */
-    private fun timed(speech: Flow<Piece>, request: Request, inUse: Backend): Flow<FloatArray> = flow {
-        var timing: Timing? = null
-        var backend: Backend? = inUse // null once it has changed on the way, and the timing means nothing
-        withContext(Dispatchers.Main) { computing = inUse }
-        speech.collect { piece ->
-            val total = timing + piece
-            if (piece.backend != backend) backend = null
-            timing = total
-            val shown = backend
-            withContext(Dispatchers.Main) {
-                if (shown == null) {
-                    timings.remove(inUse)
-                    message = "Vulkan failed on the way, and the CPU took over. There is no timing for such a mix."
-                } else if (request == this@SpeechModel.request) { // else the settings have changed since
-                    timings[shown] = total
-                }
-            }
-            emit(piece.samples)
-        }
-        withContext(Dispatchers.Main) { computing = null }
-        Log.i("KittenDemo", "${backend ?: "mixed"} fast=${request.fast} $timing")
-    }
-
-    /** The library opens files by path, so they are copied out of the APK when the app starts for the first time. */
-    private suspend fun unpackModels(): File = unpacking.withLock {
-        withContext(Dispatchers.IO) {
-            val installed = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
-            val models = File(app.noBackupFilesDir, "models-$installed")
-            if (!models.exists()) {
-                app.noBackupFilesDir.listFiles { file -> file.name.startsWith("models-") }?.forEach { it.deleteRecursively() }
-                val partial = File(app.noBackupFilesDir, "models-partial").apply { mkdirs() }
-                for (name in app.assets.list("models").orEmpty()) {
-                    app.assets.open("models/$name").use { from ->
-                        File(partial, name).outputStream().use { to ->
-                            from.copyTo(to)
-                            to.fd.sync() // before the rename, which says that all is there
-                        }
-                    }
-                }
-                check(partial.renameTo(models)) { "Cannot store the model files." }
-            }
-            models
-        }
     }
 
     override fun onCleared() {
         tts?.close()
-    }
-
-    private companion object {
-        /** A model from before may still be copying when the app is opened again. */
-        val unpacking = Mutex()
     }
 }
