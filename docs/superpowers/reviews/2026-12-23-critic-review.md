@@ -9,7 +9,7 @@
 branch.
 
 1. **Take over fix F6 (C0).** Without it, ordinary pasted text such as SQL can freeze speech for a minute.
-2. **Decide the API points A1 to A4.** They cost nothing today, and most of them break apps after the release.
+2. ~~Decide the API points A1 to A4.~~ Done on 2026-12-24: the owner chose to make all four, and they are on the branch.
 3. **Run `scripts/release.sh` again, on the commit that will be released (R1).** `Package.swift` names a library built
    from the sources of 2f66361. Fixes F3 and F6 change `rust/`, and so do the two Metal commits on local main. The
    release workflow would stop at `library-sources.sh --check`.
@@ -18,7 +18,7 @@ Everything else can follow in a patch version.
 
 ## Decide before 0.1.0: the public API
 
-### A1. Swift: new enum cases will break apps, and the advice against it gives a warning. Needs the owner
+### A1. Swift: new enum cases will break apps, and the advice against it gives a warning. Fixed
 
 - **Where:** `KittenModel` (`KittenModel.swift:6`), `KittenError` (`KittenError.swift:6`), `Precision`;
   `docs/apps.md:89`.
@@ -31,14 +31,16 @@ Everything else can follow in a patch version.
   warning for it. Adding the attribute later is itself a breaking change
   ([SE-0487](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0487-extensible-enums.md)). Change the
   advice to `@unknown default`.
+- **Done** as proposed. `tests/customer/swift/run.sh` fails if the attribute gets lost.
 
-### A2. Kotlin: `SpeechResult.usedGpu` does not fit `Accelerator`. Needs the owner
+### A2. Kotlin: `SpeechResult.usedGpu` does not fit `Accelerator`. Fixed
 
 - **Where:** `KittenTts.kt:221`, next to the enum at line 31.
 - **Consequence:** `Accelerator` is made to grow (an NPU is planned), but the result can only say GPU or not.
 - **Fix:** `accelerator: Accelerator`, with the present rule: the CPU unless every piece ran on the accelerator.
+- **Done** as proposed.
 
-### A3. C: errors have no kind, so both wrappers read the English message. Needs the owner
+### A3. C: errors have no kind, so both wrappers read the English message. Fixed
 
 - **Where:** `openingError` in `KittenModel.swift:39` and `KittenModel.kt:49`. They look for `nano.ktw: ` and
   `(os error `.
@@ -47,8 +49,9 @@ Everything else can follow in a patch version.
   C API has to do the same.
 - **Fix:** add `int kt_last_error_kind(void)` (file system, damaged file, unknown voice, speed, other) and use it in
   both wrappers. It is an addition, so it can also come later; the wrappers' API does not change.
+- **Done**, with a kind for speech that is too long as well. The C++ engine lacks the function, and the header says so.
 
-### A4. C: names and results that differ without a reason. Needs the owner
+### A4. C: names and results that differ without a reason. Fixed
 
 - `kt_tts_set_precision` returns the mode in effect. `kt_ctx_set_precision` returns 0, and refuses
   `KT_PRECISION_FP16_VOCODER` without the hardware where the other falls back (`capi.rs:211` and `:406`). Both
@@ -59,6 +62,8 @@ Everything else can follow in a patch version.
 - `kt_set_noise` and `kt_set_dump` are hooks for tests in the public header.
 - **Fix:** make `kt_ctx_set_precision` behave like its namesake. Move the two hooks to a second header that is not
   shipped. Leave the other names: renaming them touches the Python tools for little gain.
+- **Done**, in the C++ engine too. The hooks are declared in `engine/src/kitten_tts_test.h`. The library for Swift no
+  longer shows them; other builds of the Rust library still do, for the Python tools.
 
 ### A5. Smaller ones
 
