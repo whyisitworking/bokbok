@@ -110,16 +110,17 @@ ONNX Runtime with KittenML's int8 mini reached 2.0× with one thread and 5.0× w
 run. Kokoro has not been compared with ONNX Runtime. A piece of 19 seconds took 228 MB of working memory with Kokoro on
 the CPU, and 283 MB on the GPU, besides the model file.
 
-Through Metal, with the decoder on the CPU and 2 threads, over the 12 test texts (70 s of speech from mini, 78 s from
-Kokoro). 2026-12-24:
+Through Metal, with 2 threads, over the 12 test texts (70 s of speech from mini, 78 s from Kokoro). On the CPU, the same
+texts took both models to 14×. 2026-12-24:
 
 | On the M5's GPU, through Metal | mini | Kokoro |
 |---|---|---|
-| Standard | 56× | 58× |
-| `fast` | 68× | 70× |
+| Standard | 62× | 67× |
+| `fast` | 79× | 81× |
+| `fast`, overlapping pieces | 98× | 100× |
 
 There, a piece of 19 seconds took 415 MB of working memory with Kokoro. All 12 texts of both models passed the `exact`
-tier in standard mode and the `reduced` tier in `fast` mode.
+tier in standard mode and the `reduced` tier in `fast` mode. [Raw data](../engine/baselines/mac_m5_metal_2026-12-24.txt)
 
 ## GPU
 

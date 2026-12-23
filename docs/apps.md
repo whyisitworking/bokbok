@@ -304,9 +304,10 @@ val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator
 
 iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
 [built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
-with macOS 26. On an M5, the only Mac tested, nano is then [1.8 times as fast](../engine/README.md#5-gpu-vocoder), or
-2.8 times in `fast` mode, where the text model of pieces of any length runs on the GPU too. Preparing the GPU takes about
-0.6 s there the first time, and up to 0.08 s from then on. The decoder stays on the Mac's CPU.
+with macOS 26. On an M5, the only Mac tested, nano is then [1.7 times as fast](../engine/README.md#5-gpu-vocoder) and
+Kokoro 4.7 times. In `fast` mode, where the text model of pieces of any length runs on the GPU too, it is 2.9 and 5.7
+times. Preparing the GPU takes up to 0.5 s there the first time, and up to 0.13 s from then on. Treat it as experimental on
+an M1 to M4, where nobody has tried it yet.
 
 ## Precision
 
