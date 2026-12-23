@@ -1,0 +1,208 @@
+# Publishes a release that scripts/release.sh has prepared. Its last lines say what comes before and after.
+#
+# Actions > Release > Run workflow, on main, with the version. A dry run does all the checks, uploads and publishes
+# nothing, and keeps the Android packages as an artifact. Otherwise it
+#   1. uploads the Android packages, signed, to Maven Central, where they wait until somebody publishes them at
+#      https://central.sonatype.com/publishing/deployments
+#   2. publishes the draft release with the Swift library, which makes the tag.
+#
+# If it fails after the upload, use "Re-run failed jobs". A new run would upload once more: drop one of the two then.
+#
+# Not tested here: whatever needs a device (the androidTest folders and tests/customer/android), and the Swift package,
+# which scripts/release.sh tests on the Mac that makes its library.
+#
+# Secrets of the repository:
+#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD   the user token of the Central Portal
+#   SIGNING_KEY, SIGNING_KEY_PASSWORD                gpg --armor --export-secret-keys <key>, and its passphrase
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, such as 0.1.0
+        required: true
+        type: string
+      dry-run:
+        description: "Dry run: publish nothing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash # also stops when a command within a pipe fails
+
+env:
+  VERSION: ${{ inputs.version }} # shell code reads it from here, so that it is never taken for code
+
+jobs:
+  check:
+    name: Version and notices
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version, branch and tag
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::A release is made from main only, not from $GITHUB_REF"
+            exit 1
+          fi
+          rust=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)
+          android=$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)
+          if [ -z "$VERSION" ] || [ "$VERSION" != "$rust" ] || [ "$VERSION" != "$android" ]; then
+            echo "::error::The version asked for is not the one of rust/Cargo.toml ($rust) and android/build.gradle.kts ($android)"
+            exit 1
+          fi
+          tag=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$VERSION")
+          if [ -n "$tag" ]; then
+            echo "::error::The tag $VERSION exists already"
+            exit 1
+          fi
+      - name: Notices
+        run: scripts/make-licences.sh --check
+
+  draft:
+    name: Draft release
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # to see a draft. Nothing is changed here
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the Swift library with Package.swift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/check-draft.sh "$VERSION"
+
+  test:
+    name: Tests
+    needs: check
+    runs-on: macos-26 # arm64, which the library needs, with a JDK and the Android SDK and NDK
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &tools
+        name: Rust, JDK and CMake
+        run: |
+          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/THIRD_PARTY_NOTICES.md)
+          if [ -z "$rust" ]; then
+            echo "::error::engine/THIRD_PARTY_NOTICES.md does not name a version of Rust"
+            exit 1
+          fi
+          rustup toolchain install "$rust" --profile minimal --target aarch64-linux-android
+          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_25_arm64" >> "$GITHUB_ENV"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" < <(yes) > /dev/null
+      - name: Models
+        run: |
+          source=android/kitten-oxide-download/src/main/java/io/github/whyisitworking/kittenoxide/download/Download.kt
+          revision=$(sed -n 's/.*REVISION = "\([0-9a-f]*\)"$/\1/p' "$source")
+          sed -n 's/.*ModelFile("\([a-z_.]*\)", [0-9_]*, "\([0-9a-f]*\)").*/\2  \1/p' "$source" > "$RUNNER_TEMP/models"
+          if [ -z "$revision" ] || [ "$(wc -l < "$RUNNER_TEMP/models")" -ne 5 ]; then
+            echo "::error::Cannot read the revision and the five files from $source"
+            exit 1
+          fi
+          mkdir -p engine/models
+          cd engine/models
+          while read -r _ file; do
+            curl --fail --silent --show-error --location --retry 3 --output "$file" \
+              "https://huggingface.co/gareeeb/kitten-oxide/resolve/$revision/tts/$file"
+          done < "$RUNNER_TEMP/models"
+          shasum -a 256 --check "$RUNNER_TEMP/models"
+      - name: Rust
+        run: |
+          cargo test --release --locked --manifest-path rust/Cargo.toml
+          KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+      - name: Android, without a device
+        working-directory: android
+        run: ./gradlew testDebugUnitTest
+
+  maven:
+    name: Android packages
+    needs: [draft, test]
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *tools
+      - name: Build and check
+        run: scripts/make-maven.sh "$VERSION"
+      - name: Keep them for a look
+        if: ${{ inputs.dry-run }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven
+          path: dist/maven
+          if-no-files-found: error
+      - name: Upload to Maven Central
+        if: ${{ !inputs.dry-run }}
+        working-directory: android
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        # Without cargo, a daemon or a stored configuration, which would all see the secrets. The Rust library is there.
+        run: |
+          for name in mavenCentralUsername mavenCentralPassword signingInMemoryKey signingInMemoryKeyPassword; do
+            variable=ORG_GRADLE_PROJECT_$name
+            if [ -z "${!variable}" ]; then
+              echo "::error::The secret for $name is not set. The top of release.yml lists the four"
+              exit 1
+            fi
+          done
+          ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :kitten-oxide:buildRustLibrary
+      - name: The uploaded packages are the checked ones
+        if: ${{ !inputs.dry-run }}
+        run: |
+          for name in kitten-oxide kitten-oxide-download; do
+            if ! cmp "android/$name/build/outputs/aar/$name-release.aar" \
+              "dist/maven/io/github/whyisitworking/$name/$VERSION/$name-$VERSION.aar"; then
+              echo "::error::$name was built again and differs. Drop the upload at https://central.sonatype.com/publishing/deployments"
+              exit 1
+            fi
+          done
+          echo "::notice::Uploaded. Publish it at https://central.sonatype.com/publishing/deployments"
+
+  release:
+    name: GitHub release
+    needs: maven
+    if: ${{ !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          scripts/check-draft.sh "$VERSION" # once more: the draft can have changed since
+          gh release edit "$VERSION" --draft=false --target "$GITHUB_SHA"
+          tagged=$(gh api "repos/$GH_REPO/commits/$VERSION" --jq .sha)
+          if [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::The tag $VERSION is on $tagged, not on the checked commit $GITHUB_SHA"
+            exit 1
+          fi
