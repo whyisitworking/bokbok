@@ -61,6 +61,7 @@ scripts/build-xcframework.sh
 
 cargo test --release --locked --manifest-path rust/Cargo.toml
 KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+KT_REQUIRE_GPU=1 cargo test --release --locked --features metal --manifest-path rust/Cargo.toml # needs macOS 26
 swift test
 
 zip=dist/CKittenOxide.xcframework.zip

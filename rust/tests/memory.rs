@@ -1,7 +1,7 @@
 //! What repeated opening and closing leaves behind. In a process of its own, since the system counts for all of it.
 //! Passes vacuously without the files in `engine/models`.
 #![cfg(target_os = "macos")]
-use kitten_oxide::KittenTts;
+use kitten_oxide::{Accelerator, KittenTts, Precision};
 use std::ffi::c_int;
 use std::path::Path;
 
@@ -27,10 +27,18 @@ fn opening_again_and_again_levels_off() {
         eprintln!("skipped: no {}", model.display());
         return;
     }
-    let footprint_after = |rounds| {
-        (0..rounds).for_each(|_| drop(KittenTts::open(&model).unwrap().synthesize("Hello there.").unwrap()));
-        footprint()
+    let levels_off = |precision, accelerator| {
+        let builder = || KittenTts::builder().precision(precision).accelerator(accelerator);
+        let footprint_after = |rounds| {
+            (0..rounds).for_each(|_| drop(builder().open(&model).unwrap().synthesize("Hello there.").unwrap()));
+            footprint()
+        };
+        let (early, late) = (footprint_after(5), footprint_after(35));
+        assert!(late < early + 80, "{accelerator:?}: {early} MB after 5 engines, {late} MB after 40");
     };
-    let (early, late) = (footprint_after(5), footprint_after(35));
-    assert!(late < early + 80, "{early} MB after 5 engines, {late} MB after 40");
+    levels_off(Precision::Exact, Accelerator::Cpu);
+    let tts = KittenTts::builder().accelerator(Accelerator::Gpu).open(&model).unwrap();
+    if tts.accelerator() == Accelerator::Gpu {
+        levels_off(Precision::Fastest, Accelerator::Gpu);
+    }
 }

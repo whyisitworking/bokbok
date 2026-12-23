@@ -4,7 +4,7 @@
 //! one submission with seven steps per layer. The kernels and the memory layout are in `text.metal`.
 //!
 //! Unlike the Adreno's, this GPU is sooner done than the CPU with texts of any length, even if it has to wake up first.
-use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push};
+use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push, ALIGNMENT};
 use super::{compile, instantiate, GpuConv, Packer};
 use crate::accel::common::text_patience;
 use crate::check;
@@ -98,6 +98,9 @@ impl TextModel {
             tokens: config.max_tokens.next_multiple_of(KEYS),
         };
         let mut packer = Packer::default();
+        // All at once: a copy that grows leaves its old buffers with the system's allocator, see `tests/memory.rs`.
+        let weights = size.hidden * (4 * size.hidden + 2 * size.ffn);
+        packer.weights.reserve_exact(weights + 4 * ALIGNMENT);
         let mut linear = |layer| packer.conv(layer, layer.singles().bias);
         let (projections, attention_out) = (linear(&bert.projections), linear(&bert.attention_out));
         let (ffn_in, ffn_out) = (linear(&bert.ffn_in), linear(&bert.ffn_out));
@@ -137,6 +140,8 @@ impl TextModel {
     /// Starts to do what [`Bert::layers`] does.
     pub fn start(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
         self.pending = None;
+        // The buffers cannot be written before.
+        self.gpu.wait()?;
         let tokens = x.len().next_multiple_of(KEYS);
         check!((1..=self.size.tokens).contains(&tokens), "a text of a length that the GPU cannot do");
         let mut work = match self.work.take().filter(|work| work.tokens >= tokens) {
@@ -298,6 +303,7 @@ fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::device::tests::hang;
     use super::super::tests::assert_steps_are_sound;
     use super::*;
     use crate::accel::tests::model;
@@ -364,5 +370,18 @@ mod tests {
             let x = Tensor::new(&rt.scratch, text.size.hidden, len);
             assert!(text.start(rt, &x).is_err() && text.finish(rt).is_err(), "{len}");
         }
+    }
+
+    #[test]
+    fn a_gpu_that_hangs_is_an_error_and_not_a_panic() {
+        let Some(model) = model("pico.ktw") else { return };
+        let Ok(gpu) = Gpu::open() else { return };
+        let mut text = TextModel::new(&gpu, model.text_model()).unwrap();
+        let rt = &mut Runtime::new(1).unwrap();
+        let x = Tensor::new(&rt.scratch, text.size.hidden, 20);
+        text.start(rt, &x).unwrap();
+        gpu.wait().unwrap();
+        let _never = hang(&gpu, std::time::Duration::from_millis(200));
+        assert!(text.start(rt, &x).is_err() && text.finish(rt).is_err());
     }
 }

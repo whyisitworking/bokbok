@@ -351,7 +351,9 @@ macOS 27.0.1, the 12 texts above, 2 threads, times real time:
   0.9987; another noise seed gives 0.9986.
 - **ALBERT** takes a third to a quarter of the CPU's time for nano, and half to a quarter for pico. After a pause of 250 ms
   it is still faster for a text of 9 tokens, so unlike on the Adreno, there is no shortest length.
-- **Memory:** nano peaked at 138 MB instead of 66 for an 18 s piece, and at 151 MB with ALBERT on the GPU.
+- **Memory:** the working memory of nano peaked at 138 MB instead of 66 for an 18 s piece, and at 151 MB with ALBERT on
+  the GPU. That leaves out the GPU's own copy of the weights: the whole process peaked at 293 MB instead of 145 for a
+  piece of 17 s, and at 321 MB with ALBERT.
 - **Not done:** no other Mac has been tried, battery use has not been measured, and Macs without neural accelerators may
   gain less or nothing.
 

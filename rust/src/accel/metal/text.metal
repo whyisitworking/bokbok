@@ -23,6 +23,7 @@ static void multiply(device half* x, device half* weights, device const float* b
   product.run(tokens, part, sum);
   #pragma clang loop unroll(full)
   for (ushort i = 0; i < sum.get_capacity(); ++i) {
+    if (!sum.is_valid_element(i)) continue;
     const auto at = sum.get_multidimensional_index(i);
     store((t + at[1]) * OUTPUTS + c + at[0], sum[i] + bias[c + at[0]]);
   }
@@ -74,6 +75,7 @@ template <int CHANNELS, int FEATURES>
     score.run(queries, some, sum);
     #pragma clang loop unroll(full)
     for (ushort i = 0; i < sum.get_capacity(); ++i) {
+      if (!sum.is_valid_element(i)) continue;
       const auto at = sum.get_multidimensional_index(i);
       scores[at[1] * keys + k + at[0]] = sum[i] * p.scale;
     }
@@ -109,6 +111,7 @@ template <int CHANNELS, int FEATURES>
   }
   #pragma clang loop unroll(full)
   for (ushort i = 0; i < sum.get_capacity(); ++i) {
+    if (!sum.is_valid_element(i)) continue;
     const auto at = sum.get_multidimensional_index(i);
     y[(t + at[1]) * CHANNELS + head * FEATURES + at[0]] = half(sum[i]);
   }
