@@ -1,7 +1,7 @@
 # Publishes a release that scripts/release.sh has prepared. Its last lines say what comes before and after.
 #
-# Actions > Release > Run workflow, on main, with the version. It builds, checks and signs everything, and tries the
-# secrets. A dry run stops there, and keeps the Android packages, not signed, as an artifact. Otherwise it
+# Actions > Release > Run workflow, on main, with the version. It builds, checks and signs everything, tries the secrets,
+# and keeps the Android packages, not signed, as an artifact. A dry run stops there. Otherwise it
 #   1. uploads the Android packages to Maven Central, and waits until they are accepted. They stay hidden until somebody
 #      publishes them at https://central.sonatype.com/publishing/deployments
 #   2. publishes the draft release with the Swift library, which makes the tag.
@@ -164,13 +164,13 @@ jobs:
       - *tools
       - name: Build and check
         run: scripts/make-maven.sh "$VERSION"
-      - name: Keep them for a look
-        if: ${{ inputs.dry-run }}
+      - name: Keep them for a test
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: maven
           path: dist/maven
           if-no-files-found: error
+          overwrite: true # that of an earlier attempt
       - name: Sign
         working-directory: android
         env:

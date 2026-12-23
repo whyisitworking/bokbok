@@ -47,18 +47,22 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
    git diff <commit> -- swift/Sources Package.swift
    ```
 
-   Then push. Push nothing else to main until the release is out.
+   Then push. Until the release is out, push nothing else to main except a correction that the release needs.
 4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CKittenOxide.xcframework.zip` and
    nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make sure
    that it names the new commit.
 5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish
    nothing" ticked. It builds, checks and signs everything and tries the secrets, but uploads nothing to Maven Central.
-   To test its Android packages, unpack its artifact `maven` into an empty `dist/maven` and repeat the second line of
-   step 2.
+   Users get the Android packages that GitHub builds, not those from your Mac, so test them too: delete `dist/maven`,
+   unpack the run's artifact `maven` into a new one, and repeat the second line of step 2.
 6. **Release:** the same without the tick. It uploads the Android packages, waits until Maven Central accepts them, and
    then publishes the draft, which makes the tag. The Swift package is now public.
-7. **Publish the Android packages** at <https://central.sonatype.com/publishing/deployments>. This cannot be undone.
-8. **Try the real addresses.** The scripts of step 2 use local files, so make a new app for each platform with the lines from
+7. **Compare the two runs.** The step "Build and check" ends with the SHA-256 of both packages. They should be those of
+   the rehearsal, since the same commit in the same folder gives the same files. If they differ, GitHub's machines have
+   changed in between: test the artifact `maven` of this run as in step 5, and go on only if that passes. The sums from
+   your Mac always differ, because one of the libraries depends on the folder it is built in.
+8. **Publish the Android packages** at <https://central.sonatype.com/publishing/deployments>. This cannot be undone.
+9. **Try the real addresses.** The scripts of step 2 use local files, so make a new app for each platform with the lines from
    the [app guide](apps.md). Maven Central can take a while to show new packages.
 
 ## If the workflow fails
