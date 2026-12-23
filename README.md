@@ -31,12 +31,14 @@ https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 ## Use it in an app
 
 **Swift:** add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a
-`Package.swift`. Then, in an async function, speak:
+`Package.swift`:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0") // for the package
+.package(url: "https://github.com/whyisitworking/kitten-oxide", .upToNextMinor(from: "0.1.0")) // for the package
 .product(name: "KittenOxide", package: "kitten-oxide") // for the target
 ```
+
+Then, in an async function:
 
 ```swift
 import KittenOxide
@@ -47,12 +49,14 @@ let tts = try await KittenTTS(files)
 try await tts.speak("Hello from Swift.")
 ```
 
-**Kotlin:** add the package from Maven Central, which downloads models and brings the speech with it. Then speak in a
-coroutine:
+**Kotlin:** add this package, which is on Maven Central. It can download the models, and brings the one that speaks with
+it:
 
 ```kotlin
 implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0")
 ```
+
+Then, in a coroutine:
 
 ```kotlin
 import io.github.whyisitworking.kittenoxide.KittenModel
