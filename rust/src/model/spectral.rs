@@ -15,22 +15,44 @@ pub(crate) const BINS: usize = FFT / 2 + 1;
 /// Samples or frames per parallel task.
 const BLOCK: usize = 8192;
 
+/// How the network encodes magnitudes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Magnitude {
+    /// `exp(x)`
+    Exp,
+    /// `ln(1 + exp(x))`, in mini.
+    Softplus,
+}
+
+impl Magnitude {
+    fn decode(self, x: f32) -> f32 {
+        match self {
+            Self::Exp => x.exp(),
+            // Beyond this, PyTorch takes the function for the identity, before the exponential overflows.
+            Self::Softplus if x > 20.0 => x,
+            Self::Softplus => x.exp().ln_1p(),
+        }
+    }
+}
+
 /// Window and basis functions.
 pub(super) struct Fourier {
     /// A periodic Hann window.
     window: [f32; FFT],
     cos: [[f32; FFT]; BINS],
     sin: [[f32; FFT]; BINS],
+    magnitude: Magnitude,
 }
 
 impl Fourier {
-    pub fn new() -> Self {
+    pub fn new(magnitude: Magnitude) -> Self {
         let angle = |k: usize, n: usize| 2.0 * PI * k as f64 * n as f64 / FFT as f64;
         let table = |f: fn(f64) -> f64| std::array::from_fn(|k| std::array::from_fn(|n| f(angle(k, n)) as f32));
         Self {
             window: std::array::from_fn(|n| 0.5 - 0.5 * angle(1, n).cos() as f32),
             cos: table(f64::cos),
             sin: table(f64::sin),
+            magnitude,
         }
     }
 
@@ -67,7 +89,7 @@ impl Fourier {
         spectrum
     }
 
-    /// The waveform whose transforms have the given log magnitudes (first [`BINS`] rows) and, as arguments of a
+    /// The waveform whose transforms have the given encoded magnitudes (first [`BINS`] rows) and, as arguments of a
     /// further sine, phases. Overlapping windows are averaged, and half a window is cut off at each end.
     pub fn synthesize(&self, rt: &mut Runtime, spectrum: &Tensor) -> Vec<f32> {
         const TRIM: usize = FFT / 2;
@@ -100,7 +122,7 @@ impl Fourier {
     /// The windowed inverse transform of frame `t`.
     fn frame(&self, spectrum: &Tensor, t: usize) -> [f32; FFT] {
         let bins: [(f32, f32); BINS] = std::array::from_fn(|k| {
-            let magnitude = spectrum.row(k)[t].exp();
+            let magnitude = self.magnitude.decode(spectrum.row(k)[t]);
             let phase = spectrum.row(BINS + k)[t].sin();
             (magnitude * phase.cos(), magnitude * phase.sin())
         });

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
 license = "Apache-2.0"
-description = "On-device KittenTTS 2 (nano, pico): text front end, acoustic model and vocoder"
+description = "On-device KittenTTS 2 (pico, nano, mini) and Kokoro: text front end, acoustic model and vocoder"
 publish = false
 
 [lib]

@@ -24,7 +24,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kitten_ref.reference import FAMILIES, MODELS, Reference  # noqa: E402
+from kitten_ref.reference import ALL_FAMILIES, MODELS, Reference, open_reference  # noqa: E402
 
 GOLDENS = ROOT / "goldens"
 IO_STAGES = ("tokens", "style", "dur_raw", "durations", "F0", "N", "wav", "audio")
@@ -55,10 +55,11 @@ def versions() -> dict:
 
 
 def make_family(family: str, cases: list[dict]) -> None:
-    ref = Reference(family)
+    ref = open_reference(family)
     out_dir = GOLDENS / family
     out_dir.mkdir(parents=True, exist_ok=True)
-    files = ref.config["languages"]["en"].get("model_files") or {"int8": ref.config["languages"]["en"]["model_file"]}
+    entry = ref.config["languages"]["en"]
+    files = entry["model_files"] if "model_files" in entry else {"int8": entry["model_file"]}
     sessions = {w: ort_session(ref.dir / f) for w, f in files.items()}
     revisions = json.loads((MODELS / "revisions.json").read_text())
     manifest = {"family": family, "model": revisions.get(family), "versions": versions(),
@@ -84,7 +85,7 @@ def make_family(family: str, cases: list[dict]) -> None:
             meta_chunks.append({"phonemes": ch.phonemes, "n_tokens": int(len(t["tokens"])),
                                 "frames": int(t["durations"].sum()), "samples": int(len(t["wav"])),
                                 "style_row": int(min(len(t["tokens"]) - 1,
-                                                     ref.voices[voice].shape[0] - 1))})
+                                                     ref.voice_rows(voice).shape[0] - 1))})
         np.savez(out_dir / f"{case['id']}.npz", **arrays)
         manifest["cases"][case["id"]] = {
             **{k: case[k] for k in ("text", "voice", "speed", "seed", "full") if k in case},
@@ -119,7 +120,7 @@ def make_frontend(lines: list[str]) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--families", nargs="+", default=list(FAMILIES))
+    ap.add_argument("--families", nargs="+", default=list(ALL_FAMILIES))
     ap.add_argument("--cases", nargs="*", help="case ids (default: all)")
     ap.add_argument("--skip-frontend", action="store_true")
     args = ap.parse_args()

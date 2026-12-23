@@ -1,4 +1,4 @@
-//! On-device text to speech with KittenTTS 2 (nano and pico), written for phones.
+//! On-device text to speech with KittenTTS 2 (pico, nano and mini) and Kokoro, written for phones.
 //!
 //! ```no_run
 //! use kitten_oxide::{KittenTts, Utterance};
@@ -67,5 +67,5 @@ pub(crate) use error::check;
 pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};
 pub use synthesizer::{Audio, Chunk, Precision, Synthesizer, MAX_THREADS};
-pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, SPEEDS};
+pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, Word, SPEEDS};
 pub use voices::Voices;

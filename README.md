@@ -30,9 +30,20 @@ tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.w
 - **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
   KittenTTS' own PyTorch code. `fast` mode passes a looser one.
 - **Small:** the library is 1.4 MB for Android, or 1.6 MB with GPU support. nano's files add 95 MB, pico's 55 MB.
+- **Ready for captions:** every word comes with the time it is heard and its place in your text.
 - **Private:** everything is computed on the device, so an app needs no network access for it.
 
-It runs [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, with ten voices, and the smaller pico, with four.
+It runs four models, all with the same functions:
+
+| Model | English voices | Files | For |
+|---|---|---|---|
+| [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano | 10 | 95 MB | Most apps |
+| KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
+| KittenTTS 2 mini | 11 | 355 MB | KittenML's largest of the three |
+| [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | 28 | 364 MB | The widest choice of voices |
+
+mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 7 times
+faster than real time, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). [Convert them yourself](docs/apps.md#convert-the-models-yourself); only nano and pico are ready to download.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
@@ -99,5 +110,5 @@ x86-64 and Windows are not supported. This is version 0.1.0, unreleased. See the
 
 [Apache-2.0](LICENSE). Apps must also ship the [third-party notices](engine/THIRD_PARTY_NOTICES.md).
 
-The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS). This is an independent port, not a
-KittenML release. There are [other Rust ports](docs/apps.md#related-projects) too.
+The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS) and, for Kokoro,
+[hexgrad](https://github.com/hexgrad/kokoro). This is an independent port, not a release of either. There are [other Rust ports](docs/apps.md#related-projects) too.

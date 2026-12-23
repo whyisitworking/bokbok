@@ -1,13 +1,14 @@
 # Using the library in an app
 
 An app ships the library and three data files. The [quick start](../README.md#quick-start) downloads
-those of nano to `engine/models`; for pico, use `pico` in place of `nano` in its command.
+those of nano to `engine/models`; for pico, use `pico` in place of `nano` in its command. mini and Kokoro you
+[convert yourself](#convert-the-models-yourself).
 
-| File | nano | pico |
-|---|---|---|
-| Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB |
-| Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB |
-| Text processing data, `en_frontend.ktf` | 24.7 MB | the same file |
+| File | nano | pico | mini | kokoro |
+|---|---|---|---|---|
+| Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB | 324.6 MB | 324.6 MB |
+| Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB | 5.7 MB | 14.7 MB |
+| Text processing data, `en_frontend.ktf` | 24.7 MB | the same file | the same file | the same file |
 
 Keep the three next to each other. `kt_tts_open("engine/models/nano", 2)` then finds them all.
 
@@ -19,6 +20,28 @@ Keep the three next to each other. `kt_tts_open("engine/models/nano", 2)` then f
   [`engine/licenses`](../engine/licenses) with the app.
 
 Rust apps use the crate directly, as in the [project README](../README.md#use-it-in-an-app).
+
+## Captions
+
+Every piece of speech lists its words, whichever the model. Each has the text as it is spoken, its place in the text you
+gave, and when it is heard, counted from the start of the whole text:
+
+```rust
+let text = "It cost $5.";
+for word in tts.synthesize(text)?.words() {
+    println!("{:?} {:?} {} {}", word.start(), word.end(), word.text(), &text[word.source()]);
+}
+```
+
+"$5" is spoken as two words, "five" and "dollars", and both point to it. So highlight `source()` to follow the text as
+it was written, and show `text()` to caption what is said. Where a stretch of several numbers or symbols is spelled out, all
+of its words point to the whole stretch.
+
+In C, call `kt_tts_words` after `kt_tts_next`. In Kotlin, the demo's `Piece` has `words`.
+
+The times come from the lengths that the network plans for its sounds, by the rule that Kokoro's own package uses. No
+audio is analysed, so they cost next to nothing. After pauses, sounds began within about 0.05 s of them in most
+of the measurements; between words that run together, there is no such check.
 
 ## Precision
 
@@ -140,14 +163,16 @@ phase0/.venv/bin/python engine/tools/convert_weights.py nano
 phase0/.venv/bin/python engine/tools/convert_frontend.py
 ```
 
-For pico, use `pico` in place of `nano`.
+For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so for
+Kokoro alone, fetch `nano` too.
 
 ## Limits
 
-- It speaks English only.
+- It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
+- The files on Hugging Face are only nano and pico.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with nano or pico.
 - Speech arrives in pieces that usually last up to 20 seconds (76 at most), and memory grows by about
-  4 MB for each second in a piece.
+  4 MB for each second in a piece, or 12 MB with mini and Kokoro.
 - There are no ready-made Android or iOS packages yet.
 
 ## Related projects
@@ -156,6 +181,10 @@ For pico, use `pico` in place of `nano`.
 - [kittentts-rs](https://github.com/eugenehp/kittentts-rs) and
   [kitten_tts_rs](https://github.com/second-state/kitten_tts_rs): Rust, on ONNX Runtime. The first also covers phones
   and Windows, the second has an API server.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): C++ on ONNX Runtime, with KittenTTS, Kokoro and many other models for
+  phones and computers.
+- [SC Kokoro](https://github.com/speech-central/sc-voices-android): an Android voice that runs Kokoro on the GPU through
+  OpenCL.
 - [quickwah](https://github.com/emerconn/quickwah): a Home Assistant voice assistant with its own pure-Rust engine for
   nano and pico, including x86-64 kernels.
 

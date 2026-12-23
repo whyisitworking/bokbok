@@ -448,7 +448,7 @@ BSD-2 CMUdict, Unicode v3). Ship both with an app.
 
 **Not covered:**
 - Other languages (espeak-ng, GPL).
-- mini's phonemizer v2 fold.
+- mini's phonemizer v2 fold, which changes nothing in English.
 - Markdown-style `[text](/phonemes/)` overrides, which misaki supports but which can't survive `tts_norm`
   (it removes brackets).
 
@@ -511,4 +511,5 @@ failing call.
 - **SME2 kernels** (KleidiAI) for Android phones with Arm C1 cores.
 - **Other devices.** The Android build targets baseline ARMv8.0 (no `-march` flags) but has only run on the
   Snapdragon 8 Elite. The Rust library also runs on an iPhone 14 Pro. x86-64 is out of scope.
-- **mini** (`istftnet` decoder) is not supported; the converter refuses it.
+- **mini** and **Kokoro** (`istftnet` decoder) run in the Rust library only. This C++ engine cannot speak with their files:
+  synthesis fails with "missing weight".

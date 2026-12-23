@@ -1,0 +1,29 @@
+   [34 C, fast cores up to 1689600 kHz]
+nano --precision fp32 | hello.c0 14 1.38 132.7 0.0965 5.2;long_chunked.c0 333 17.77 1927.1 0.1084 65.6;total: 0.1051 x real time over 71.7 s of audio;
+   [34 C, fast cores up to 1689600 kHz]
+kokoro --precision fast --accelerator gpu | hello.c0 13 1.77 250.2 0.1409 27.0;long_chunked.c0 332 18.55 2419.7 0.1304 283.3;total: 0.1366 x real time over 77.6 s of audio;
+   [34 C, fast cores up to 1689600 kHz]
+kokoro --precision fast --accelerator gpu --batch | 
+   [34 C, fast cores up to 1689600 kHz]
+kokoro --precision fast | hello.c0 13 1.77 1094.3 0.6165 19.9;long_chunked.c0 332 18.57 9798.1 0.5275 205.7;total: 0.5508 x real time over 77.7 s of audio;
+   [34 C, fast cores up to 1689600 kHz]
+kokoro --precision fp32 | hello.c0 13 1.80 788.0 0.4378 22.5;long_chunked.c0 332 18.55 17150.9 0.9246 228.4;total: 0.8793 x real time over 77.7 s of audio;
+   [35 C, fast cores up to 1689600 kHz]
+mini --precision fast --accelerator gpu | hello.c0 14 1.35 223.3 0.1654 21.2;long_chunked.c0 333 17.85 2354.7 0.1319 273.5;total: 0.1389 x real time over 70.1 s of audio;
+   [35 C, fast cores up to 1689600 kHz]
+nano --precision fast --accelerator gpu | hello.c0 14 1.38 43.8 0.0319 9.4;long_chunked.c0 333 17.80 407.2 0.0229 124.5;total: 0.0265 x real time over 71.6 s of audio;
+   [35 C, fast cores up to 1689600 kHz]
+nano --precision fp32 | hello.c0 14 1.38 151.6 0.1103 5.2;long_chunked.c0 333 17.77 1916.0 0.1078 65.6;total: 0.1127 x real time over 71.7 s of audio;
+   [35 C, fast cores up to 1689600 kHz]
+kokoro --precision fast --accelerator gpu | hello.c0 13 1.77 257.0 0.1448 27.0;long_chunked.c0 332 18.55 2422.5 0.1306 283.3;total: 0.1358 x real time over 77.6 s of audio;
+   [35 C, fast cores up to 1689600 kHz]
+kokoro --precision fast --accelerator gpu --batch | 
+   [35 C, fast cores up to 1689600 kHz]
+kokoro --precision fast | hello.c0 13 1.77 1181.7 0.6658 19.9;long_chunked.c0 332 18.57 12319.4 0.6632 205.7;total: 0.6603 x real time over 77.7 s of audio;
+   [36 C, fast cores up to 1689600 kHz]
+kokoro --precision fp32 | hello.c0 13 1.80 1766.2 0.9812 22.5;long_chunked.c0 332 18.55 14962.3 0.8066 228.4;total: 0.8185 x real time over 77.7 s of audio;
+   [36 C, fast cores up to 1689600 kHz]
+mini --precision fast --accelerator gpu | hello.c0 14 1.35 226.2 0.1676 21.2;long_chunked.c0 333 17.85 2564.5 0.1437 273.5;total: 0.1493 x real time over 70.1 s of audio;
+   [36 C, fast cores up to 1689600 kHz]
+nano --precision fast --accelerator gpu | hello.c0 14 1.38 46.2 0.0336 9.4;long_chunked.c0 333 17.80 434.2 0.0244 124.5;total: 0.0285 x real time over 71.6 s of audio;
+   [36 C, fast cores up to 1689600 kHz]

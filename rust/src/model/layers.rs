@@ -197,11 +197,11 @@ impl AdaIn {
 }
 
 /// Which of the original's two spellings of "divide by the square root of two" a block uses.
-#[derive(Clone, Copy)]
-pub(super) enum HalfPower {
-    /// `x / math.sqrt(2)`, in the prosody predictor.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HalfPower {
+    /// `x / math.sqrt(2)`, in the prosody predictor and the decoder of mini.
     Divide,
-    /// `x * torch.rsqrt(torch.tensor(2))`, in the decoder.
+    /// `x * torch.rsqrt(torch.tensor(2))`, in the other decoders.
     Multiply,
 }
 

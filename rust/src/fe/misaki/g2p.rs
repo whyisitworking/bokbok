@@ -22,6 +22,8 @@ fn is_joiner(c: char) -> bool {
 pub struct Pronunciation {
     /// The phonemes of the whole text, with spaces and punctuation.
     pub phonemes: String,
+    /// The text up to every space, with its share of the phonemes.
+    pub words: Vec<(String, String)>,
     /// Words that were not in the lexicon, from the last to the first.
     pub fallback: Vec<FallbackWord>,
     /// Text that nothing could pronounce: characters, and whole words of nothing else.
@@ -58,14 +60,53 @@ impl G2p {
             };
         }
         let mut result = speaker.result;
+        let mut is_word_open = false;
         for word in &words {
-            result.phonemes += &respell_taps(&joined_phonemes(word));
-            if word.last().is_some_and(|part| part.space_after) {
+            let phonemes = respell_taps(&joined_phonemes(word));
+            for (i, (text, sounds)) in between_spaces(word, &phonemes).into_iter().enumerate() {
+                match result.words.last_mut().filter(|_| is_word_open && i == 0) {
+                    Some(open) => {
+                        open.0 += &text;
+                        open.1 += &sounds;
+                    }
+                    None => result.words.push((text, sounds)),
+                }
+            }
+            result.phonemes += &phonemes;
+            is_word_open = !word.last().is_some_and(|part| part.space_after);
+            if !is_word_open {
                 result.phonemes.push(' ');
             }
         }
         result
     }
+}
+
+/// Cuts a word where it has a line break or a tab, which to misaki are parts like any other. Gives each piece its share
+/// of the word's phonemes; either can be empty.
+fn between_spaces(word: &[Part], phonemes: &str) -> Vec<(String, String)> {
+    let is_break = |part: &Part| part.text.chars().all(unicode::is_space);
+    let runs: Vec<&[Part]> = word.split(is_break).collect();
+    if runs.len() == 1 {
+        return vec![(written(word), phonemes.to_string())];
+    }
+    let count = |phonemes: &str| phonemes.chars().filter(|&c| c != ' ').count();
+    let share = |run: &&[Part]| run.iter().filter_map(|part| part.phonemes.as_deref()).map(count).sum();
+    let mut shares: Vec<usize> = runs.iter().map(share).collect();
+    // The fallback pronounces all of a word at once and leaves that with the first part. It puts spaces between what it
+    // read separately.
+    if word.iter().skip(1).all(|part| part.phonemes.as_deref().is_none_or(str::is_empty)) {
+        shares.fill(0);
+        let has_letters = |run: &[Part]| run.iter().any(|part| part.text.chars().any(unicode::is_alnum));
+        let mut spoken = (0..runs.len()).filter(|&i| has_letters(runs[i]));
+        let mut run = spoken.next().unwrap_or(0);
+        for sounds in phonemes.split(' ').filter(|sounds| !sounds.is_empty()) {
+            shares[run] += count(sounds);
+            run = spoken.next().unwrap_or(run);
+        }
+    }
+    let mut sounds = phonemes.chars().filter(|&c| c != ' ');
+    runs.iter().zip(shares).map(|(run, share)| (written(run), sounds.by_ref().take(share).collect())).collect()
 }
 
 /// Pronounces the words of one text.

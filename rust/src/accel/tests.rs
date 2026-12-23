@@ -653,7 +653,7 @@ mod gpu {
 
     #[test]
     fn short_texts_stay_on_the_cpu() {
-        for name in ["nano.ktw", "pico.ktw"] {
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let Some(mut backend) = open(model.vocoder_core()) else { return };
             assert!(!backend.takes_text(512), "{name}: not prepared");
@@ -665,7 +665,7 @@ mod gpu {
 
     #[test]
     fn text_matches_the_cpu_at_every_length() {
-        for name in ["nano.ktw", "pico.ktw"] {
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let bert = model.text_model();
             let Some(mut backend) = open_both(&model) else { return };
@@ -827,7 +827,7 @@ mod gpu {
     /// stage and 120 of the second.
     #[test]
     fn matches_the_cpu_at_every_length() {
-        for name in ["nano.ktw", "pico.ktw"] {
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let core = model.vocoder_core();
             let Some(mut backend) = open(core) else { return };
@@ -853,15 +853,17 @@ mod gpu {
 
     #[test]
     fn the_longest_text_fits() {
-        let Some(model) = model("nano.ktw") else { return };
-        let core = model.vocoder_core();
-        let Some(mut backend) = open(core) else { return };
-        let rt = &mut Runtime::new(4).unwrap();
-        let inputs = made_up_inputs(rt, core, MAX_FRAMES, 5);
-        let found = run(&mut *backend, rt, core, &inputs).unwrap();
-        assert_eq!(backend.working_bytes(), 0, "too much to keep");
-        let ratio = signal_to_noise(&core.run(rt, inputs, &STYLE), &found);
-        assert!(ratio > 35.0, "{ratio:.1} dB");
+        for model in ["nano.ktw", "kokoro.ktw"].into_iter().filter_map(model) {
+            let core = model.vocoder_core();
+            let Some(mut backend) = open(core) else { return };
+            let rt = &mut Runtime::new(4).unwrap();
+            let inputs = made_up_inputs(rt, core, MAX_FRAMES, 5);
+            assert!(backend.fits(&inputs));
+            let found = run(&mut *backend, rt, core, &inputs).unwrap();
+            assert_eq!(backend.working_bytes(), 0, "too much to keep");
+            let ratio = signal_to_noise(&core.run(rt, inputs, &STYLE), &found);
+            assert!(ratio > 35.0, "{ratio:.1} dB");
+        }
     }
 
     #[test]

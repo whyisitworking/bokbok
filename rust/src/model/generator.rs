@@ -12,7 +12,6 @@ use crate::weights::View;
 
 /// Upsampling factor and excitation block kernel of the two stages.
 const STAGES: [(usize, usize); 2] = [(10, 7), (6, 11)];
-const RESIDUAL_KERNEL: usize = 3;
 const DILATIONS: [usize; 3] = [1, 3, 5];
 /// Slopes of the leaky ReLUs before each upsampling and before the last convolution.
 pub(crate) const UPSAMPLE_SLOPE: f32 = 0.1;
@@ -54,7 +53,8 @@ pub(crate) struct Stage {
     pub excitation: ConvLayer,
     pub excitation_block: SnakeBlock,
     pub upsample: Upsample,
-    pub blocks: [SnakeBlock; 2],
+    /// Work side by side on copies of the signal; the average goes on.
+    pub blocks: Vec<SnakeBlock>,
     names: StageNames,
 }
 
@@ -88,7 +88,7 @@ impl Generator {
         let [first, second] = NAMES;
         Ok(Self {
             source: Source::load(&loader.scope("src"))?,
-            fourier: Fourier::new(),
+            fourier: Fourier::new(config.vocoder.magnitude),
             core: VocoderCore {
                 stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
                 spectrum: loader.conv("post", [2 * BINS, config.decoder_channels / 4, 7])?,
@@ -154,13 +154,13 @@ impl CoreInputs {
 }
 
 impl VocoderCore {
-    /// The log magnitudes and phases of the waveform's spectrum.
+    /// The encoded magnitudes and the phases of the waveform's spectrum.
     pub fn run(&self, rt: &mut Runtime, inputs: CoreInputs, style: &[f32]) -> Tensor {
         let CoreInputs { features, excitation, coarse } = inputs;
         let x = self.stages[0].run(rt, features, coarse, style, false);
         let mut x = self.stages[1].run(rt, x, excitation, style, true);
 
-        // Single precision in every mode: these are logarithms, and errors here grow exponentially.
+        // Single precision in every mode: magnitudes can be logarithms, whose errors grow exponentially.
         leaky_relu(&mut rt.pool, &mut x, OUTPUT_SLOPE);
         let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, x.len());
         Conv::new(self.spectrum.singles()).pad(3).run(&mut rt.pool, &x, &mut spectrum);
@@ -175,6 +175,7 @@ impl Stage {
         let inputs = config.decoder_channels >> index;
         let outputs = inputs / 2;
         let (rate, kernel) = STAGES[index];
+        let kernels = config.vocoder.residual_kernels;
         // The first stage's strided convolution became a plain one over all phases of the input.
         let excitation_shape = if index == 0 { [outputs, 2 * BINS * STAGES[1].0, 2] } else { [outputs, 2 * BINS, 1] };
         let block = |name: String, kernel| SnakeBlock::load(&loader.scope(&name), outputs, kernel, config.style);
@@ -182,10 +183,11 @@ impl Stage {
             excitation: loader.conv(&format!("nconv{index}"), excitation_shape)?,
             excitation_block: block(format!("nres{index}"), kernel)?,
             upsample: Upsample::load(&loader.scope(&format!("ups{index}")), [outputs, inputs], rate)?,
-            blocks: [
-                block(format!("rb{}", 2 * index), RESIDUAL_KERNEL)?,
-                block(format!("rb{}", 2 * index + 1), RESIDUAL_KERNEL)?,
-            ],
+            blocks: kernels
+                .iter()
+                .enumerate()
+                .map(|(i, &kernel)| block(format!("rb{}", kernels.len() * index + i), kernel))
+                .collect::<Result<_>>()?,
             names,
         })
     }
@@ -205,12 +207,27 @@ impl Stage {
         drop(steering);
         rt.stage_done(self.names.upsample);
 
-        let mut other = Tensor::new(&rt.scratch, x.channels(), x.len());
-        other.copy_rows(0, &x);
-        self.blocks[0].run(rt, &mut other, style);
-        self.blocks[1].run(rt, &mut x, style);
-        for (x, other) in x.rows_mut().zip(other.rows()) {
-            x.iter_mut().zip(other).for_each(|(x, other)| *x = (other + *x) / 2.0);
+        let mut sum: Option<Tensor> = None;
+        // The last block can work on the signal itself.
+        if let Some((last, others)) = self.blocks.split_last() {
+            for block in others {
+                let mut copy = Tensor::new(&rt.scratch, x.channels(), x.len());
+                copy.copy_rows(0, &x);
+                block.run(rt, &mut copy, style);
+                match &mut sum {
+                    None => sum = Some(copy),
+                    Some(sum) => sum.rows_mut().zip(copy.rows()).for_each(|(sum, copy)| {
+                        sum.iter_mut().zip(copy).for_each(|(sum, copy)| *sum += copy);
+                    }),
+                }
+            }
+            last.run(rt, &mut x, style);
+        }
+        if let Some(sum) = sum {
+            let count = self.blocks.len() as f32;
+            for (x, sum) in x.rows_mut().zip(sum.rows()) {
+                x.iter_mut().zip(sum).for_each(|(x, sum)| *x = (sum + *x) / count);
+            }
         }
         rt.stage_done(self.names.blocks);
         rt.observe(self.names.output, &x);

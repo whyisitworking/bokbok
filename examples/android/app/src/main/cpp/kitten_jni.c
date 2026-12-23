@@ -1,6 +1,7 @@
 /* The native half of KittenTts.kt. Text crosses as UTF-8 bytes, because JNI's own string functions garble emoji. */
 #include <jni.h>
 #include <stdlib.h>
+#include <string.h>
 #include "kitten_tts.h"
 
 #define JNI(type, name) JNIEXPORT type JNICALL Java_com_example_kittendemo_Native_##name
@@ -84,4 +85,32 @@ JNI(jfloatArray, next)(JNIEnv *env, UNUSED jobject self, jlong tts) {
     jfloatArray piece = (*env)->NewFloatArray(env, (jsize)count);
     if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
     return piece;
+}
+
+JNI(jobjectArray, wordTexts)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const kt_word *words = kt_tts_words((kt_tts *)tts, &count);
+    jclass bytes = (*env)->FindClass(env, "[B");
+    if (!bytes) return NULL;
+    jobjectArray texts = (*env)->NewObjectArray(env, count, bytes, NULL);
+    for (int i = 0; texts && i < count; i++) {
+        jsize length = (jsize)strlen(words[i].text);
+        jbyteArray text = (*env)->NewByteArray(env, length);
+        if (!text) return NULL;
+        (*env)->SetByteArrayRegion(env, text, 0, length, (const jbyte *)words[i].text);
+        (*env)->SetObjectArrayElement(env, texts, i, text);
+        (*env)->DeleteLocalRef(env, text);
+    }
+    return texts;
+}
+
+JNI(jlongArray, wordNumbers)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const kt_word *words = kt_tts_words((kt_tts *)tts, &count);
+    jlongArray numbers = (*env)->NewLongArray(env, 4 * count);
+    for (int i = 0; numbers && i < count; i++) {
+        jlong word[4] = {words[i].text_start, words[i].text_end, words[i].start, words[i].end};
+        (*env)->SetLongArrayRegion(env, numbers, 4 * i, 4, word);
+    }
+    return numbers;
 }

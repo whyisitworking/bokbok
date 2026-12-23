@@ -2,7 +2,7 @@
 
 Tiers (see README "Acceptance"):
   exact    fp32 port fed the golden noise tape: same tokens, same durations, stage tensors within the
-           EXACT_LIMITS, waveform SNR >= 25 dB, log-mel correlation >= 0.9995.
+           EXACT_LIMITS, waveform SNR >= 25 dB (20 dB for Kokoro), log-mel correlation >= 0.9995.
 Every tier also requires 1-D outputs and len(wav) == 600 * sum(durations).
   reduced  fp16 / quantized / different-kernel port, own noise: durations within +-1 frame per token and
            total within max(2 frames, 2%), duration-aligned log-mel correlation >= 0.99.
@@ -153,7 +153,13 @@ class ChunkReport:
         return all(c.ok for c in self.checks)
 
 
-def compare_chunk(case: str, chunk: int, cand: dict, gold: dict, tier: str = "exact") -> ChunkReport:
+# Kokoro's waveform is more sensitive to rounding: PyTorch's own fp32 output is only 22 to 42 dB from its float64 output,
+# against 31 to 44 dB for mini.
+WAV_SNR_FLOORS = {"kokoro": 20.0}
+
+
+def compare_chunk(case: str, chunk: int, cand: dict, gold: dict, tier: str = "exact",
+                  family: str | None = None) -> ChunkReport:
     """cand / gold: {stage name: array} for one chunk. Missing candidate stages are skipped, except the
     required outputs `durations` and `wav`."""
     tol = TIERS[tier]
@@ -214,5 +220,6 @@ def compare_chunk(case: str, chunk: int, cand: dict, gold: dict, tier: str = "ex
         else:
             s = snr_db(cw, gw)
             rep.stats["wav_snr_db"] = s
-            add("wav.snr", s >= tol["wav_snr_db"], f"SNR {s:.1f} dB (floor {tol['wav_snr_db']})")
+            floor = WAV_SNR_FLOORS.get(family, tol["wav_snr_db"])
+            add("wav.snr", s >= floor, f"SNR {s:.1f} dB (floor {floor})")
     return rep

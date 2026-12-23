@@ -1,0 +1,109 @@
+//! When words are heard, for every model there is. Passes vacuously without the files in `engine/models`.
+use kitten_oxide::{KittenTts, Speech, Utterance, Word};
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// The models at hand, of which some speak like KittenTTS and one like Kokoro.
+fn models() -> Vec<PathBuf> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/models");
+    let models = ["pico", "nano", "mini", "kokoro"].map(|name| folder.join(name));
+    let found: Vec<_> = models.into_iter().filter(|model| model.with_extension("ktw").exists()).collect();
+    if found.is_empty() {
+        eprintln!("skipped: no models in {}", folder.display());
+    }
+    found
+}
+
+/// Words with the text they stand for.
+fn captions<'a>(words: &'a [Word], text: &'a str) -> Vec<(&'a str, &'a str)> {
+    words.iter().map(|word| (word.text(), &text[word.source()])).collect()
+}
+
+/// The root mean square of the samples between two times.
+fn loudness(speech: &Speech, from: Duration, to: Duration) -> f32 {
+    let at = |time: Duration| ((time.as_secs_f64() * 24e3).round() as usize).min(speech.samples().len());
+    let samples = &speech.samples()[at(from)..at(to)];
+    (samples.iter().map(|x| x * x).sum::<f32>() / samples.len().max(1) as f32).sqrt()
+}
+
+#[test]
+fn words_point_to_the_text_they_were_written_as() {
+    let text = "Dr. Smith paid $5 today, didn’t he?";
+    for model in models() {
+        let speech = KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let expected = [
+            ("Doctor", "Dr."),
+            ("Smith", "Smith"),
+            ("paid", "paid"),
+            ("five", "$5"),
+            ("dollars", "$5"),
+            ("today,", "today,"),
+            ("didn't", "didn’t"),
+            ("he?", "he?"),
+        ];
+        assert_eq!(captions(speech.words(), text), expected, "{model:?}");
+    }
+}
+
+#[test]
+fn line_breaks_and_tabs_separate_words() {
+    let Some(model) = models().into_iter().next() else { return };
+    let mut tts = KittenTts::open(&model).unwrap();
+    // "Zyxxwort" and "Kubernetes" are in no lexicon, and the fallback gets both at once.
+    for (text, expected) in [
+        ("Roses are red\nViolets are blue", "Roses|are|red|Violets|are|blue"),
+        ("- milk\n- eggs,\n\tbread", "milk|eggs,|bread"),
+        ("It costs $5\nNext line", "It|costs|$5|$5|Next|line"),
+        ("Dr. Smith\nMr. Jones\r\n20\tapples", "Dr.|Smith|Mr.|Jones|20|apples"),
+        ("the Kubernetes\nZyxxwort\tand me", "the|Kubernetes|Zyxxwort|and|me"),
+        ("the Zyxxwort\n-\nKubernetes end", "the|Zyxxwort|Kubernetes|end"),
+    ] {
+        let speech = tts.synthesize(text).unwrap();
+        let written: Vec<&str> = speech.words().iter().map(|word| &text[word.source()]).collect();
+        assert_eq!(written.join("|"), expected);
+        assert!(speech
+            .words()
+            .iter()
+            .all(|word| !word.text().contains(char::is_whitespace) && word.start() < word.end()));
+    }
+}
+
+#[test]
+fn words_are_heard_when_they_say() {
+    // The commas make pauses, so that every word is between silences.
+    let text = "Apples, oranges, bananas, melons.";
+    for model in models() {
+        let speech = KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let whole = loudness(&speech, Duration::ZERO, speech.duration());
+        for word in speech.words() {
+            assert!(loudness(&speech, word.start(), word.end()) > 0.5 * whole, "{model:?} {word:?}");
+        }
+        let first = speech.words()[0].start();
+        assert!(loudness(&speech, Duration::ZERO, first.saturating_sub(Duration::from_millis(100))) < 0.05 * whole);
+    }
+}
+
+#[test]
+fn words_of_a_stream_are_those_of_the_whole_in_order() {
+    // Long enough for several pieces, beyond the front end's limit, and with pieces that must be split at low speed.
+    let text =
+        "The kitten… looked at the moon, and the moon… looked back. Dr. Smith paid $5 for it in 1999. ".repeat(9);
+    for (model, padding) in models().into_iter().zip([10_000, 0, 0, 0]) {
+        let text = format!("{text}\n\n{}{text}", " ".repeat(padding));
+        let mut tts = KittenTts::builder().threads(4).open(&model).unwrap();
+        let mut words: Vec<Word> = Vec::new();
+        for speech in tts.stream(Utterance::new(&text).speed(if padding > 0 { 0.5 } else { 4.0 })).unwrap() {
+            let speech = speech.unwrap();
+            let (start, end) = (speech.start(), speech.start() + speech.duration());
+            assert!(speech.words().iter().all(|word| start <= word.start() && word.end() <= end), "{model:?}");
+            words.extend_from_slice(speech.words());
+        }
+        for pair in words.windows(2) {
+            assert!(pair[0].start() < pair[0].end() && pair[0].end() <= pair[1].start(), "{model:?} {pair:?}");
+            assert!(pair[0].source().start <= pair[1].source().start, "{model:?} {pair:?}");
+        }
+        // "1999." is two words, "Dr." and "$5" are said differently, and nothing else changes
+        assert_eq!(words.len(), 18 * 21, "{model:?}");
+        assert!(words.iter().all(|word| !text[word.source()].contains(char::is_whitespace)), "{model:?}");
+    }
+}

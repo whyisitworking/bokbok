@@ -6,8 +6,8 @@
 //!
 //! The text model has its own shaders, in the same folder, and its own file: [`text`].
 //!
-//! An utterance is one submission of about 90 steps. It cannot be cut up along time, because the normalisations
-//! look at all of it.
+//! An utterance is one submission of about 120 steps, or 160 for the big models. It cannot be cut up along time,
+//! because the normalisations look at all of it.
 mod device;
 mod text;
 
@@ -43,6 +43,7 @@ struct Kernels {
     moments: Kernel,
     affine: Kernel,
     snake: Kernel,
+    /// Of the features and what the residual blocks made, before the upsampling and before the last convolution.
     average: Kernel,
     average_half: Kernel,
     upsample: Kernel,
@@ -85,7 +86,7 @@ struct GpuStage {
     excitation_block: GpuBlock,
     upsample: Texels,
     upsample_bias: Range<usize>,
-    blocks: [GpuBlock; 2],
+    blocks: Vec<GpuBlock>,
 }
 
 /// Groups of four channels, and taps.
@@ -117,8 +118,8 @@ struct Work {
     activated_features: Buffer,
     /// The input of a snake convolution, activated.
     activated: Buffer,
-    /// The two copies of the signal that go through the residual blocks.
-    streams: [Buffer; 2],
+    /// The copies of the signal that go through the residual blocks: two or three.
+    streams: Vec<Buffer>,
     middle: Buffer,
     moments: Buffer,
     affine: Buffer,
@@ -140,7 +141,7 @@ impl VulkanBackend {
             |i: usize| GpuStage::new(&gpu, &kernels, &core.stages[i], &plans[i], &weights, &mut singles, &mut params);
         let stages = [stage(0)?, stage(1)?];
         let steps = MIN_SECONDS * STEPS_PER_SECOND;
-        check!(gpu.fits(most_texels(&stages, steps / 60, steps)), "this GPU's buffers are too small");
+        check!(can_hold(&gpu, most_elements(&stages, steps / 60, steps)), "this GPU's buffers are too small");
         let spectrum = GpuConv::new(&core.spectrum, &mut singles);
         Ok(Self {
             kernels,
@@ -176,7 +177,7 @@ impl VulkanBackend {
 
 impl Backend for VulkanBackend {
     fn fits(&self, inputs: &CoreInputs) -> bool {
-        self.gpu.fits(most_texels(&self.stages, inputs.features.len(), inputs.excitation.len()))
+        can_hold(&self.gpu, most_elements(&self.stages, inputs.features.len(), inputs.excitation.len()))
     }
 
     fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
@@ -198,9 +199,11 @@ impl Backend for VulkanBackend {
 
         let mut recorder = Recorder { core: self, work: &work, steps: Vec::new() };
         let len = inputs.features.len() * self.stages[0].rate;
-        let from = (inputs.features.len(), [&work.features; 2]);
+        let features = vec![&work.features; work.streams.len()];
+        let from = (inputs.features.len(), &features[..]);
         recorder.stage(&self.stages[0], from, (&work.coarse, inputs.coarse.len()), len, false);
-        let from = (len, work.streams.each_ref());
+        let streams: Vec<_> = work.streams.iter().collect();
+        let from = (len, &streams[..]);
         recorder.stage(&self.stages[1], from, (&work.excitation, steps), steps, true);
         recorder.output(steps);
         self.gpu.submit(&recorder.steps, patience(steps))?;
@@ -261,17 +264,17 @@ struct Recorder<'a> {
 }
 
 impl<'a> Recorder<'a> {
-    /// See [`Stage`]. `from` is the length of the input and two buffers, whose average it is.
+    /// See [`Stage`]. `from` is the length of the input and as many buffers as there are streams, whose average it is.
     fn stage(
         &mut self,
         stage: &'a GpuStage,
-        (input_len, from): (usize, [&'a Buffer; 2]),
+        (input_len, from): (usize, &[&'a Buffer]),
         (excitation, excitation_len): (&'a Buffer, usize),
         len: usize,
         mirror: bool,
     ) {
         let (kernels, work) = (&self.core.kernels, self.work);
-        let [stream, other] = &work.streams;
+        let (stream, other) = (&work.streams[0], &work.streams[1]);
         self.average(&kernels.average_half, from, &work.activated_features, stage.inputs, input_len, UPSAMPLE_SLOPE);
 
         // The steering signal is made where the upsampled signal is added to it.
@@ -297,15 +300,22 @@ impl<'a> Recorder<'a> {
             // One more step of the input than there is: the second half of its last filter.
             workgroups: [(input_len + 1).div_ceil(GROUP_STEPS) as u32, stage.channels as u32, stage.rate as u32],
         });
-        self.block(&stage.blocks[0], stream, stage.channels, len);
-        self.block(&stage.blocks[1], other, stage.channels, len);
+        for copy in &work.streams[2..] {
+            // The average of a signal with itself, and a leaky ReLU that does nothing.
+            let same = vec![stream; work.streams.len()];
+            self.average(&kernels.average, &same, copy, stage.channels, len, 1.0);
+        }
+        for (block, stream) in stage.blocks.iter().zip(&work.streams) {
+            self.block(block, stream, stage.channels, len);
+        }
     }
 
     /// The last convolution, from the streams to the spectrum.
     fn output(&mut self, len: usize) {
         let (work, conv) = (self.work, &self.core.spectrum);
         let average = &self.core.kernels.average;
-        self.average(average, work.streams.each_ref(), &work.middle, conv.inputs, len, OUTPUT_SLOPE);
+        let streams: Vec<_> = work.streams.iter().collect();
+        self.average(average, &streams, &work.middle, conv.inputs, len, OUTPUT_SLOPE);
         self.conv(conv, (&work.middle, len), &work.spectrum, len, conv.taps / 2);
     }
 
@@ -364,7 +374,7 @@ impl<'a> Recorder<'a> {
     fn average(
         &mut self,
         kernel: &'a Kernel,
-        [a, b]: [&'a Buffer; 2],
+        from: &[&'a Buffer],
         to: &'a Buffer,
         channels: usize,
         len: usize,
@@ -372,7 +382,13 @@ impl<'a> Recorder<'a> {
     ) {
         self.steps.push(Dispatch {
             kernel,
-            bindings: vec![Binding::AllStorage(a), Binding::AllStorage(b), Binding::AllStorage(to)],
+            // The shader has room for three, and does not look at the last if there are only two.
+            bindings: vec![
+                Binding::AllStorage(from[0]),
+                Binding::AllStorage(from[1]),
+                Binding::AllStorage(from[from.len() - 1]),
+                Binding::AllStorage(to),
+            ],
             push: Push { slope, ..shape(len, channels) },
             workgroups: workgroups(stride(len), channels),
         });
@@ -406,8 +422,14 @@ fn patience(steps: usize) -> Duration {
     Duration::from_secs(1) + Duration::from_secs_f64(steps as f64 / STEPS_PER_SECOND as f64 / 10.0)
 }
 
-/// The size of the largest buffer that shaders read as texels. See [`Work`].
-fn most_texels(stages: &[GpuStage; 2], frames: usize, steps: usize) -> usize {
+/// Whether the working memory can have buffers of this many elements, in halves that shaders read as texels and in
+/// singles.
+fn can_hold(gpu: &Gpu, elements: usize) -> bool {
+    gpu.fits(elements) && gpu.fits_singles(elements)
+}
+
+/// The elements of the largest buffer. See [`Work`].
+fn most_elements(stages: &[GpuStage; 2], frames: usize, steps: usize) -> usize {
     let middle = frames * stages[0].rate;
     let inputs = [(stages[0].inputs, frames), (stages[1].inputs, middle)];
     let signals = [(stages[0].channels, middle), (stages[1].channels, steps)];
@@ -533,7 +555,7 @@ impl GpuStage {
             rate: stage.upsample.phases.len(),
             excitation: GpuConv::new(&stage.excitation, singles),
             excitation_block: block(0, &stage.excitation_block)?,
-            blocks: [block(1, &stage.blocks[0])?, block(2, &stage.blocks[1])?],
+            blocks: stage.blocks.iter().enumerate().map(|(i, snakes)| block(i + 1, snakes)).collect::<Result<_>>()?,
             upsample: gpu.texels(weights, plan.upsample.clone())?,
             upsample_bias: singles.push_channels(&stage.upsample.bias),
         })
@@ -591,6 +613,8 @@ impl Kernels {
     fn new(gpu: &Arc<Gpu>, core: &VocoderCore) -> Result<Self> {
         const STORAGE: [Kind; 4] = [Kind::Storage; 4];
         const TEXELS: [Kind; 5] = [Kind::Texels, Kind::Texels, Kind::Storage, Kind::Storage, Kind::Storage];
+        let streams = core.stages[0].blocks.len();
+        check!(matches!(streams, 2 | 3) && core.stages[1].blocks.len() == streams, "no shader for this vocoder");
         let mut shapes: Vec<SnakeShape> = core.stages.iter().flat_map(blocks).map(snake_shape).collect();
         shapes.sort_unstable();
         shapes.dedup();
@@ -607,8 +631,8 @@ impl Kernels {
                 moments: gpu.kernel(include_bytes!("shaders/moments.spv"), &STORAGE[..2], &[])?,
                 affine: gpu.kernel(include_bytes!("shaders/affine.spv"), &STORAGE[..3], &[])?,
                 snake: gpu.kernel(include_bytes!("shaders/snake.spv"), &STORAGE, &[])?,
-                average: gpu.kernel(include_bytes!("shaders/average.spv"), &STORAGE[..3], &[])?,
-                average_half: gpu.kernel(include_bytes!("shaders/average_half.spv"), &STORAGE[..3], &[])?,
+                average: gpu.kernel(include_bytes!("shaders/average.spv"), &STORAGE, &[streams as i32])?,
+                average_half: gpu.kernel(include_bytes!("shaders/average_half.spv"), &STORAGE, &[streams as i32])?,
                 upsample: gpu.kernel(include_bytes!("shaders/upsample.spv"), &TEXELS, &[])?,
                 conv: gpu.kernel(include_bytes!("shaders/conv.spv"), &STORAGE, &[])?,
             };
@@ -639,7 +663,7 @@ impl Work {
             excitation: singles(elements(stages[1].excitation.inputs, steps), Placement::Upload)?,
             activated_features: halves(features.max(elements(stages[1].inputs, lens[0])))?,
             activated: halves(signal)?,
-            streams: [singles(signal, Placement::Device)?, singles(signal, Placement::Device)?],
+            streams: stages[0].blocks.iter().map(|_| singles(signal, Placement::Device)).collect::<Result<_>>()?,
             middle: singles(signal, Placement::Device)?,
             moments: singles(2 * either(&|stage, len| stage.channels * len.div_ceil(GROUP_STEPS)), Placement::Device)?,
             affine: singles(2 * stages[0].channels.max(stages[1].channels), Placement::Device)?,
@@ -650,10 +674,9 @@ impl Work {
 
 impl Work {
     fn bytes(&self) -> usize {
-        let [stream, other] = &self.streams;
         let inputs = [&self.features, &self.coarse, &self.excitation, &self.activated_features, &self.activated];
-        let rest = [stream, other, &self.middle, &self.moments, &self.affine, &self.spectrum];
-        inputs.into_iter().chain(rest).map(Buffer::size).sum()
+        let rest = [&self.middle, &self.moments, &self.affine, &self.spectrum];
+        inputs.into_iter().chain(rest).chain(&self.streams).map(Buffer::size).sum()
     }
 }
 

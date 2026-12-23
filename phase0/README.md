@@ -1,16 +1,17 @@
 # Kitten TTS 2 native port: Phase 0 (reference and test harness, English)
 
 Phase 0 builds the yardstick for the Rust port: fp32 reference outputs ("goldens") for
-pico, nano and mini, a grader that checks a port against them, and ONNX Runtime baselines to beat.
+pico, nano, mini and Kokoro-82M, a grader that checks a port against them, and ONNX Runtime baselines to beat.
 It covers only the English path: the espeak-free front end and the Apache-2.0 weights.
 
 | What | Where |
 |---|---|
 | Upstream reference code, pinned | `third_party/KittenTTS` @ `7dbd28f` (2026-12-14) |
+| Kokoro's network, pinned | `third_party/kokoro` @ `dfb907a` (2025-08-06), used by `kitten_ref/kokoro.py` |
 | Model files, pinned Hub revisions | `models/<family>/`, `models/revisions.json` |
 | Instrumented fp32 reference | `kitten_ref/reference.py` |
 | Metrics and acceptance tiers | `kitten_ref/metrics.py` |
-| Synthesis goldens (11 cases x 3 families) | `goldens/<family>/<case>.npz`, `goldens/<family>/manifest.json` |
+| Synthesis goldens (11 cases x 4 families) | `goldens/<family>/<case>.npz`, `goldens/<family>/manifest.json` |
 | Front-end goldens (40 lines x 2 phonemizers) | `goldens/frontend_v1.jsonl` (pico, nano), `goldens/frontend_v2.jsonl` (mini) |
 | Grader | `scripts/compare.py` |
 | ONNX Runtime baseline | `scripts/bench_ort.py`, results in `baselines/` |
@@ -20,7 +21,7 @@ It covers only the English path: the espeak-free front end and the Apache-2.0 we
 
 ```bash
 uv venv -p 3.11 .venv && uv pip install -p .venv/bin/python -r requirements.txt
-.venv/bin/python scripts/fetch_models.py          # ~600 MB, English files only
+.venv/bin/python scripts/fetch_models.py          # ~950 MB, English files only
 .venv/bin/python scripts/make_goldens.py          # ~470 MB, about 2 minutes on an M5
 .venv/bin/python -m pytest -q tests               # 14 tests, under 10 s
 ```

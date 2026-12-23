@@ -1,5 +1,5 @@
 //! `Decoder`: merges text features, pitch and energy into the generator's input.
-use super::layers::{ConvLayer, HalfPower, Loader, ResidualBlock};
+use super::layers::{ConvLayer, Loader, ResidualBlock};
 use super::{Config, Runtime};
 use crate::error::Result;
 use crate::kernels::Conv;
@@ -26,9 +26,11 @@ struct Downsample {
 
 impl Decoder {
     pub fn load(loader: &Loader, config: &Config) -> Result<Self> {
-        let (hidden, channels) = (config.hidden, config.decoder_channels);
-        let block = |name: &str, inputs, upsample| {
-            ResidualBlock::load(&loader.scope(name), [inputs, channels], upsample, config.style, HalfPower::Multiply)
+        let (hidden, channels) = (config.hidden, config.vocoder.front_channels);
+        let block = |name: &str, inputs, is_last| {
+            let outputs = if is_last { config.decoder_channels } else { channels };
+            let shape = [inputs, outputs];
+            ResidualBlock::load(&loader.scope(name), shape, is_last, config.style, config.vocoder.half_power)
         };
         Ok(Self {
             pitch: Downsample::load(&loader.scope("F0_conv"))?,
