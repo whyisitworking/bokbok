@@ -60,7 +60,7 @@ impl Weights {
     /// [module docs](self).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
-        Self::parse(Mapping::open(path)?).map_err(|e| e.in_file(path))
+        Mapping::open(path).and_then(Self::parse).map_err(|e| e.in_file(path))
     }
 
     fn parse(file: Mapping) -> Result<Self> {
@@ -300,6 +300,6 @@ mod tests {
         assert!(open("offset", |file| file[HEADER + NAME + 31] = 0xff).is_err());
         assert!(open("size", |file| file[HEADER + NAME + 32] = 9).is_err());
         assert!(open("short", |file| file.truncate(100)).is_err());
-        assert!(open("empty", Vec::clear).is_err());
+        assert!(matches!(open("empty", Vec::clear), Err(Error::InvalidFile { .. })));
     }
 }
