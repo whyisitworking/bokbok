@@ -48,7 +48,8 @@ afplay hello.wav
 ## Use it in an app
 
 - **Swift:** start from the [iOS demo](examples/ios/README.md).
-- **Kotlin and C:** follow the [app guide](docs/apps.md).
+- **Kotlin:** start from the [Android demo](examples/android/README.md).
+- **C:** follow the [app guide](docs/apps.md).
 - **Rust:** add `kitten-oxide = { path = "../kitten-oxide/rust" }` to your dependencies.
 
 ## Speed
