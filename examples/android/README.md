@@ -32,8 +32,9 @@ It is signed with your debug key, which is enough for your own phone.
 
 ## Files
 
-The app uses the two [Android libraries](../../android) and nothing else for the speech. They are not on Maven
-Central yet, so an `includeBuild` in [`settings.gradle.kts`](settings.gradle.kts) builds them from this repository.
+The app uses the two [Android libraries](../../android) and nothing else for the speech. Your own app
+takes them from Maven Central; here, an `includeBuild` in [`settings.gradle.kts`](settings.gradle.kts) builds them from
+this repository.
 
 | File | Contents |
 |---|---|

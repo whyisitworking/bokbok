@@ -1,62 +1,260 @@
 # Using the library in an app
 
-An app ships the library and three data files. The [quick start](../README.md#quick-start) downloads
-those of nano to `engine/models`; for pico, use `pico` in place of `nano` in its command.
+There is a package for Swift and one for Kotlin. They speak a text aloud or return its samples, and download the voice
+model if you ask them to. The speech is made on the device, in English only.
 
-| File | nano | pico |
+[Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
+[GPU](#gpu) · [C](#c) · [Limits](#limits)
+
+## Swift
+
+For iOS 16.4 or macOS 13.3 and later, on Arm, with Xcode 16 or later. In Xcode, choose File > Add Package Dependencies and
+enter `https://github.com/whyisitworking/kitten-oxide`. In a `Package.swift`, add this and the product `KittenOxide`:
+
+```swift
+.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0")
+```
+
+Then, in an async function:
+
+```swift
+import KittenOxide
+
+let files = try await KittenModel.nano.download { print($0.fraction) } // 95 MB, only the first time
+let tts = try await KittenTTS(files)
+try await tts.speak("Hello from Swift.")
+```
+
+**If the linker misses symbols such as `_kt_last_error`,** the project also builds for Intel, as release builds for the
+simulator or the Mac do. The library has no Intel code, so set Excluded Architectures (`EXCLUDED_ARCHS`) of the app's
+target to `x86_64`.
+
+The [iOS demo](../examples/ios) is a complete app.
+
+## Kotlin
+
+For Android 8 (API 26) and later, on 64-bit Arm. The packages are on Maven Central:
+
+```kotlin
+dependencies {
+    implementation("io.github.whyisitworking:kitten-oxide:0.1.0")
+    implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0") // adds the INTERNET permission
+}
+```
+
+The second one only downloads models. Leave it out if the [app contains the model](#a-model-inside-the-app). Then, in a
+coroutine:
+
+```kotlin
+import io.github.whyisitworking.kittenoxide.KittenModel
+import io.github.whyisitworking.kittenoxide.KittenTts
+import io.github.whyisitworking.kittenoxide.download.download
+
+val files = KittenModel.NANO.download(context) { println(it.fraction) } // 95 MB, only the first time
+val tts = KittenTts.open(context, files)
+tts.speak("Hello from Kotlin.")
+tts.close()
+```
+
+**Other processors:** an app whose only native code is this library does not install on 32-bit phones. If other
+libraries bring code for them, as Jetpack Compose does, it installs, and `KittenTts.isSupported` is false there: hide the
+speech, because `open` throws `UnsupportedDevice`. For an emulator, take an `arm64-v8a` image.
+
+The [Android demo](../examples/android) is a complete app.
+
+## Speaking
+
+Open the engine once and keep it. Every call can be made from the main thread; the work happens on another.
+
+| | Swift | Kotlin |
+|---|---|---|
+| Voice and speed (0.5 to 4) | `tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
+| Names of the voices | `tts.voices` | `tts.voices` |
+| Silence | `tts.stop()` | `tts.stop()` |
+| Samples instead of sound, 24 kHz mono | `for try await samples in tts.stream("Hi.") {}` | `tts.stream("Hi.").collect { samples -> }` |
+| Free the memory | `tts.close()`, or let go of it | `tts.close()`, always |
+| Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
+
+- `speak` returns when the last sound has been heard, or after `stop`. Text can be any length.
+- An engine says one text at a time. A new one ends the current one, whose `speak` throws `interrupted` (Kotlin:
+  `Interrupted`). To queue texts, wait for each call.
+- On a phone, an incoming call or unplugged headphones also end it with `interrupted`. It does not resume by itself.
+- On a phone, other apps' music gets quieter meanwhile. If your app plays or records sound itself, open the engine with
+  `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
+- All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation and errors of the file system.
+
+## Models
+
+| File | nano, ten voices | pico, four voices |
 |---|---|---|
 | Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB |
 | Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB |
 | Text processing data, `en_frontend.ktf` | 24.7 MB | the same file |
+| Together | 95 MB | 55 MB |
 
-Keep the three next to each other. `kt_tts_open("engine/models/nano", 2)` then finds them all.
+nano sounds better; pico is smaller and [about twice as fast](results.md#speed).
 
-- Text can be any length. It comes back in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76: play them one after another.
-- Every step computes, so call the library from a thread of its own, not from the one that plays the sound.
-- Use as many threads as the phone has fast cores. The default is 2.
-- Speed goes from 0.5 to 4, and voice names ignore case.
-- Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
-  [`engine/licenses`](../engine/licenses) with the app.
+### Downloading
 
-Rust apps use the crate directly, as in the [project README](../README.md#use-it-in-an-app).
+| | Swift | Kotlin |
+|---|---|---|
+| Is it there? | `KittenModel.nano.isDownloaded()` | `KittenModel.NANO.isDownloaded(context)` |
+| Size in bytes | `KittenModel.nano.downloadSize` | `KittenModel.NANO.downloadSize` |
+| Download it, or find it | `KittenModel.nano.download()` | `KittenModel.NANO.download(context)` |
+| Delete it | `KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
 
-## Precision
+In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.download`.
 
-| Mode | What it does |
-|---|---|
-| `fp32` | The standard mode, closest to the original |
-| `fp16` | Computes the sound in half precision. The length of every sound stays the same |
-| `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
+- **Ask the user first,** and show the size. Nothing is downloaded until you call `download`.
+- **It goes on where it stopped** if you call it again after an error or a cancellation. It does not go on
+  while iOS suspends the app. On Android, call it from WorkManager if it should outlive the app's screen.
+- **Once the model is there,** `download` returns at once and needs no network. Call it at every start and do not store the
+  path, which changes with updates.
+- **After an update of your app,** `isDownloaded` can be false. `download` then fetches only the files that have changed.
+- **If opening throws `modelDamaged`** (Kotlin: `ModelDamaged`), call `deleteDownload` and offer the download again.
+  Otherwise `download` finds the same files and returns them.
 
-`fast` leaves out whatever the CPU has no instructions for. On Apple devices every mode runs as `fp32`, which is
-quickest there. [Measurements](../engine/README.md#later-speed-work)
+**Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
+sees the user's IP address. To avoid that, put the files of
+[this revision](https://huggingface.co/gareeeb/kitten-oxide/tree/9672350e9a2836e80733143200a02042ee682576/tts) into a
+folder on your server and name it. Other versions of the files are refused.
+
+```swift
+let files = try await KittenModel.nano.download(from: URL(string: "https://example.com/kitten")!)
+```
+
+```kotlin
+val files = KittenModel.NANO.download(context, "https://example.com/kitten")
+```
+
+### A model inside the app
+
+The app then speaks without ever using the network, and is larger by the size of the model. Get the three files as in the
+[quick start](../README.md#quick-start); for pico, use `pico` in place of `nano` in its command.
+
+**Swift:** add the files to the app's target, so that they are at the top of its resources.
+
+```swift
+let files = try KittenModel.nano.bundled()
+```
+
+**Kotlin:** put the files into `src/main/assets/kitten`. The first call after each installation or update copies them,
+because the library cannot open assets, so the model takes up its space twice.
+
+```kotlin
+import io.github.whyisitworking.kittenoxide.fromAssets
+
+val files = KittenModel.NANO.fromAssets(context)
+```
+
+## Long texts
+
+An app that reads articles or books aloud should go on in the background, and stop when the user takes out the headphones.
+
+### In the background
+
+**iOS:** add the capability Background Modes and select "Audio, AirPlay, and Picture in Picture", as
+[Apple describes](https://developer.apple.com/documentation/avfoundation/configuring-your-app-for-media-playback). Without
+it, iOS suspends the app, and `speak` goes on or throws `interrupted` when the app returns.
+
+**Android:** run a [foreground service of the type `mediaPlayback`](https://developer.android.com/develop/background-work/services/fgs/service-types#media),
+and start it while the app is visible. Without one, an app that targets Android 15 or later
+[gets no audio focus](https://developer.android.com/about/versions/15/behavior-changes-15#audio-focus) in the background, so
+`speak` throws `Interrupted`. Android 17
+[silences such apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
+
+Neither has been tried with this library yet.
+
+### Headphones taken out of the ears
+
+Unplugged or disconnected headphones always stop the speech. Wireless ones that stay connected do not, unless the app
+listens for the pause command.
+
+**iOS** sends that command only to the Now Playing app, which needs
+[a handler for it and a session that does not mix](https://developer.apple.com/videos/play/wwdc2022/110338/) with other
+sound. Other apps' music then stops instead of getting quieter. This setup worked on an iPhone 14 Pro; the code is a shorter version of what ran there:
+
+```swift
+import AVFoundation
+import KittenOxide
+import MediaPlayer
+
+/// Make one for the whole app.
+actor Reader {
+    private let tts: KittenTTS
+    private var running = 0
+
+    init(_ files: KittenModelFiles) async throws {
+        let tts = try await KittenTTS(files, managesAudioSession: false)
+        self.tts = tts
+        MPRemoteCommandCenter.shared().pauseCommand.addTarget { @Sendable _ in
+            tts.stop()
+            return .success
+        }
+    }
+
+    func read(_ text: String) async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .spokenAudio) // without options, it does not mix
+        try session.setActive(true)
+        running += 1
+        defer {
+            running -= 1
+            // Not if a newer text has taken over.
+            if running == 0 { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        }
+        try await tts.speak(text)
+    }
+}
+```
+
+**Android** sends the buttons of headphones to the app's
+[media session](https://developer.android.com/media/media3/session/control-playback). The Media3 library needs a `Player`
+for one, which this library does not have. The platform's own
+[`MediaSession`](https://developer.android.com/reference/android/media/session/MediaSession) does not: call `tts.stop()` in
+`onPause` of its callback, and make it active while you speak. This is untried, and Google's guide does not say whether
+taking headphones out counts as a button.
 
 ## GPU
 
-On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default. To use
-it, [build the library](../rust/README.md#with-the-gpu) with `--features vulkan`, which adds about 0.24 MB and one dependency,
-and turn it on:
+On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default:
 
-```rust
-use kitten_oxide::{Accelerator, KittenTts};
+```kotlin
+import io.github.whyisitworking.kittenoxide.Accelerator
+import io.github.whyisitworking.kittenoxide.Precision
 
-let mut tts = KittenTts::builder().accelerator(Accelerator::Gpu).open("engine/models/nano")?;
-```
-
-```c
-kt_tts_set_accelerator(tts, KT_ACCELERATOR_GPU); /* returns the one in use from now on */
+val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)
 ```
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
-- **Do it early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
+  `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
+- **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
-- **Try it on your phones.** It was about [twice as fast](results.md#gpu) on a Snapdragon 8 Elite, the only phone tested.
-  Battery use has not been measured. iPhones and Macs stay on the CPU.
+- **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
+  only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
+
+iPhones and Macs stay on the CPU. In C and Rust, the library has to be [built for it](../rust/README.md#with-the-gpu).
+
+## Precision
+
+An option for opening the engine:
+
+| Swift, Kotlin | C, Rust and [results](results.md) | What it does |
+|---|---|---|
+| `.exact`, `EXACT` | `fp32`, standard | The default, closest to the original |
+| `.halfPrecision`, `HALF_PRECISION` | `fp16` | Computes the sound in half precision. The length of every sound stays the same |
+| `.fast`, `FAST` | `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
+
+`fast` leaves out whatever the CPU has no instructions for. On Apple devices every mode runs as the exact one, which is
+quickest there. [Measurements](../engine/README.md#later-speed-work)
+
+The engine computes with 2 threads. As many as the phone has fast cores is best; `threads` changes it.
 
 ## C
 
-Seven functions are all that most apps need. [`kitten_tts.h`](../engine/include/kitten_tts.h) describes them, and the
-parts behind them for more control.
+For other languages, [build the library](../rust/README.md#build) and download nano as in the
+[quick start](../README.md#quick-start). Seven functions are all that most apps need.
+[`kitten_tts.h`](../engine/include/kitten_tts.h) describes them, and the parts behind them for more control.
 
 ```c
 #include <stdio.h>
@@ -85,44 +283,10 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 ./say > hello.f32
 ```
 
-## Kotlin
-
-The [Android demo](../examples/android) is a complete app. It uses the libraries in [`android`](../android), which are not
-published yet: one speaks, the other downloads the models. The download is large, so ask the user first, with the size in
-bytes from `KittenModel.NANO.downloadSize`. Then, in a coroutine:
-
-```kotlin
-import io.github.whyisitworking.kittenoxide.KittenModel
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.download.download
-
-val tts = KittenTts.open(context, KittenModel.NANO.download(context))
-tts.speak("Hello from Kotlin.")
-tts.close()
-```
-
-## Swift
-
-The [iOS demo](../examples/ios) is a complete app. This [module map](../swift/CKittenOxide/module.modulemap) makes
-the C API importable, and speaking is then:
-
-```swift
-import CKittenOxide
-
-guard let tts = kt_tts_open("engine/models/nano", 2),
-      kt_tts_start(tts, "Hello from Swift.", "eleanor", 1) == 0
-else { fatalError(String(cString: kt_last_error())) }
-
-var samples: UnsafePointer<Float>?
-var count: Int64 = 0
-while kt_tts_next(tts, &samples, &count) > 0 {
-    let piece = Array(UnsafeBufferPointer(start: samples, count: Int(count))) // 24 kHz mono
-    print(piece.count, "samples")
-}
-kt_tts_free(tts)
-```
-
-In an app, pass the full path of the model in the bundle, without the `.ktw`.
+- Keep the three files of a model next to each other: `kt_tts_open` finds them all from the one path.
+- Each call of `kt_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
+- Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
+  [`engine/licenses`](../engine/licenses) with the app.
 
 ## Convert the models yourself
 
@@ -143,10 +307,10 @@ For pico, use `pico` in place of `nano`.
 ## Limits
 
 - It speaks English only.
+- It runs on 64-bit Arm only: no Intel Macs, no x86 emulators, no 32-bit phones.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with nano or pico.
-- Speech arrives in pieces that usually last up to 20 seconds (76 at most), and memory grows by about
-  4 MB for each second in a piece.
-- There are no ready-made Android or iOS packages yet.
+- Speech is computed in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76.
+  Memory grows by about 4 MB for each second in a piece.
 
 ## Related projects
 

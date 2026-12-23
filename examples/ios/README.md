@@ -7,23 +7,30 @@ library took to compute the speech.
 
 ## Run it
 
-You need a Mac with Apple silicon, Xcode 16 or later (tested with 27.3) and [Rust](https://rustup.rs). Build the library
-first, then open the project:
+You need a Mac with Apple silicon and Xcode 16 or later (tested with 27.3). Open the project:
 
 ```bash
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
-scripts/build-xcframework.sh
 open examples/ios/KittenDemo.xcodeproj
 ```
 
 Pick a simulator and press Run. The app contains no model: it offers to download nano, 95 MB, from
 [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
 
-If you opened the project before the library was built, Xcode keeps looking for it on the web. Choose File > Packages >
-Reset Package Caches, or run `swift package purge-cache` in the root of the repository.
-
 For an iPhone, choose your team under Signing & Capabilities and change the bundle identifier `com.example.KittenDemo`
 to one of your own. The scheme runs the Release build, which is the one to measure.
+
+### With your own build of the library
+
+The demo uses the library of the latest release. To change the Rust code, you also need [Rust](https://rustup.rs). Build
+the library before you open the project, and again after each change:
+
+```bash
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+scripts/build-xcframework.sh
+```
+
+If Xcode had the project open before, it may keep the released library. Choose File > Packages > Reset Package Caches, or
+run `swift package purge-cache` in the root of the repository.
 
 ## Files
 

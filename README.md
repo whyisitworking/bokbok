@@ -8,18 +8,10 @@
 # kitten-oxide
 
 **English text to speech that runs on the phone itself.**<br>
-No network, no dependencies, and an optional GPU mode for Android.<br>
-Written in Rust, with a C API for Swift and Kotlin.
+Packages for Swift and Kotlin, and an optional GPU mode for Android.<br>
+Written in Rust, with a C API.
 
 </div>
-
-```rust
-use kitten_oxide::{KittenTts, Utterance};
-
-let mut tts = KittenTts::open("engine/models/nano")?;
-tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
-tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
-```
 
 - **Fast:** nano speaks 45 times faster than real time on an iPhone's CPU. On an Android phone it reaches 66 times,
   for long texts on the GPU in `fast` mode, and 17 times on the CPU in standard mode.
@@ -29,17 +21,64 @@ tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.w
   less than half the memory. In `fast` mode on the GPU it is 4 times as fast with about half.
 - **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
   KittenTTS' own PyTorch code. `fast` mode passes a looser one.
-- **Small:** the library is 1.4 MB for Android, or 1.6 MB with GPU support. nano's files add 95 MB, pico's 55 MB.
-- **Private:** everything is computed on the device, so an app needs no network access for it.
+- **Small:** the library in the Android package is 1.5 MB, with GPU support. nano's files add 95 MB, pico's 55 MB.
+- **Private:** everything is computed on the device. The network is used only if your app downloads a model.
 
 It runs [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, with ten voices, and the smaller pico, with four.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
+## Use it in an app
+
+**Swift:** add the package `https://github.com/whyisitworking/kitten-oxide` in Xcode, or in `Package.swift`:
+
+```swift
+.package(url: "https://github.com/whyisitworking/kitten-oxide", from: "0.1.0")
+```
+
+```swift
+import KittenOxide
+
+let files = try await KittenModel.nano.download { print($0.fraction) } // 95 MB, only the first time
+let tts = try await KittenTTS(files)
+try await tts.speak("Hello from Swift.")
+```
+
+**Kotlin:** the package is on Maven Central. This one downloads models and brings the speech with it:
+
+```kotlin
+implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0")
+```
+
+```kotlin
+import io.github.whyisitworking.kittenoxide.KittenModel
+import io.github.whyisitworking.kittenoxide.KittenTts
+import io.github.whyisitworking.kittenoxide.download.download
+
+val files = KittenModel.NANO.download(context) { println(it.fraction) } // 95 MB, only the first time
+val tts = KittenTts.open(context, files)
+tts.speak("Hello from Kotlin.")
+tts.close()
+```
+
+The [app guide](docs/apps.md) goes on from there: models inside the app, long texts, the GPU, C and the limits. There is a
+demo app for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
+
+**Rust:** in a clone of this repository next to your project, add `kitten-oxide = { path = "../kitten-oxide/rust" }` to
+your dependencies:
+
+```rust
+use kitten_oxide::{KittenTts, Utterance};
+
+let mut tts = KittenTts::open("engine/models/nano")?;
+tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
+tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
+```
+
 ## Quick start
 
-You need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later. Clone the repository, then
-download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide):
+To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
+Clone the repository, then download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide):
 
 ```bash
 git clone https://github.com/whyisitworking/kitten-oxide
@@ -55,13 +94,6 @@ cargo build --release --manifest-path rust/Cargo.toml
 rust/target/release/kitten-say engine/models/nano "Hello there." hello.wav
 afplay hello.wav
 ```
-
-## Use it in an app
-
-- **Swift:** start from the [iOS demo](examples/ios/README.md).
-- **Kotlin:** start from the [Android demo](examples/android/README.md).
-- **C:** follow the [app guide](docs/apps.md).
-- **Rust:** add `kitten-oxide = { path = "../kitten-oxide/rust" }` to your dependencies.
 
 ## Speed
 
@@ -93,11 +125,12 @@ are the only two phones measured, and the time to turn text into sounds is not i
 | macOS on Apple silicon | Tested on an M5 |
 | Linux on arm64 | Expected to work, untested |
 
-x86-64 and Windows are not supported. This is version 0.1.0, unreleased. See the [limits](docs/apps.md#limits).
+x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](docs/apps.md#limits).
 
 ## Licence
 
-[Apache-2.0](LICENSE). Apps must also ship the [third-party notices](engine/THIRD_PARTY_NOTICES.md).
+[Apache-2.0](LICENSE). Apps must also show the [third-party notices](engine/THIRD_PARTY_NOTICES.md), which the packages
+[return as a text](docs/apps.md#speaking).
 
 The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS). This is an independent port, not a
 KittenML release. There are [other Rust ports](docs/apps.md#related-projects) too.
