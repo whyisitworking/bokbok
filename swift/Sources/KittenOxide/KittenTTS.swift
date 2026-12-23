@@ -13,7 +13,10 @@ public final class KittenTTS: Sendable {
     /// The trade between speed and fidelity. On Apple devices the exact mode is the fastest, so all three run as
     /// that one.
     ///
-    /// Minor versions may add cases, so a `switch` needs a `default`.
+    /// Minor versions may add cases, so a `switch` needs an `@unknown default`.
+    #if hasAttribute(nonexhaustive)
+    @nonexhaustive
+    #endif
     public enum Precision: Sendable {
         /// Everything in 32-bit floating point.
         case exact

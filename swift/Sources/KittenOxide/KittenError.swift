@@ -2,7 +2,10 @@ import Foundation
 
 /// Why something failed. Cancelling a task throws `CancellationError` instead.
 ///
-/// Minor versions may add cases, so a `switch` needs a `default`.
+/// Minor versions may add cases, so a `switch` needs an `@unknown default`.
+#if hasAttribute(nonexhaustive)
+@nonexhaustive
+#endif
 public enum KittenError: LocalizedError, Equatable {
     /// The model has no file of this name in its folder.
     case modelMissing(file: String)

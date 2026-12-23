@@ -2,7 +2,10 @@ import Foundation
 
 /// The models there are. Both speak English.
 ///
-/// Minor versions may add models, so a `switch` needs a `default`.
+/// Minor versions may add models, so a `switch` needs an `@unknown default`.
+#if hasAttribute(nonexhaustive)
+@nonexhaustive
+#endif
 public enum KittenModel: String, CaseIterable, Sendable {
     /// The better sound.
     case nano
