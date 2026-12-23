@@ -629,6 +629,8 @@ impl TtsNorm {
             Rule::replace(r"\s+([.,!?;])", r"\1")?,
             Rule::replace(r#"([.,!?;])(?=[^\s"',.!?;])"#, r"\1 ")?,
             Rule::replace(r"\s{2,}", " ")?,
+            // Again, since the rules for punctuation take spaces away.
+            Rule::BreakLongRuns,
         ]);
         Ok(TtsNorm { rules })
     }
@@ -691,5 +693,7 @@ mod tests {
         assert_eq!(longest(&"x".repeat(MAX_RUN)), Some(MAX_RUN));
         // One character that means "p.m."
         assert!(longest(&"\u{33D8}".repeat(MAX_RUN)) <= Some(MAX_RUN));
+        // Columns of SQL. The space before a comma goes, and before a quote none comes back.
+        assert!(longest(&"\n,'name'".repeat(MAX_RUN)) <= Some(MAX_RUN));
     }
 }

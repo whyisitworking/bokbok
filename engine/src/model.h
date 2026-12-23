@@ -66,7 +66,7 @@ class Context {
   void set_dump(DumpFn f) { dump_ = std::move(f); }
   bool pin(const std::vector<int>& cpus) { return tp_.pin(cpus); }
   void trim() { s_.trim(); }
-  // FP16_VOCODER runs the generator's resblock convolutions in fp16 (needs Model::has_f16()).
+  // FP16_VOCODER runs the generator's resblock convolutions in fp16 (fp32 without Model::has_f16()).
   void set_precision(Precision p);
   Precision precision() const { return prec_; }
   bool albert_i8() const { return alb_i8_; }

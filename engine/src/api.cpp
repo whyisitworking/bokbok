@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "../include/kitten_tts.h"
+#include "kitten_tts_test.h"
 #include "model.h"
 #include "fe/frontend.h"
 
@@ -151,7 +151,7 @@ const char* kt_profile(const kt_ctx* c) {
 }
 int kt_ctx_set_precision(kt_ctx* c, int mode) {
   if (!c || mode < KT_PRECISION_FP32 || mode > KT_PRECISION_FAST) return set_err("kt_ctx_set_precision: bad argument");
-  return guard([&]() -> int { c->c->set_precision((kt::Precision)mode); return 0; }, -1);
+  return guard([&]() -> int { c->c->set_precision((kt::Precision)mode); return (int)c->c->precision(); }, -1);
 }
 int kt_ctx_get_precision(const kt_ctx* c) { return c ? (int)c->c->precision() : -1; }
 int kt_fp16_supported(void) { return kt::fp16_supported() ? 1 : 0; }

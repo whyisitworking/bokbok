@@ -41,13 +41,17 @@ impl Voices {
         check!(word(8) == Some(STYLE_LEN), "bad voices header");
         check!(count <= (bytes.len() - HEADER) / RECORD, "bad voices header");
 
+        // Every voice has its own part of the file, so all of them together are no larger than it.
+        let mut unclaimed = bytes.len();
         let voice = |i: usize| {
             let start = HEADER + i * RECORD;
             let name = bytes.get(start..start + NAME)?;
             let name = name.split(|&b| b == 0).next()?;
             let rows = word(start + NAME).filter(|&rows| rows > 0)?;
             let offset = u64::from_le_bytes(*bytes.get(start + NAME + 8..)?.first_chunk()?);
-            let data = bytes.get(usize::try_from(offset).ok()?..)?.get(..rows.checked_mul(STYLE_LEN * 4)?)?;
+            let size = rows.checked_mul(STYLE_LEN * 4)?;
+            unclaimed = unclaimed.checked_sub(size)?;
+            let data = bytes.get(usize::try_from(offset).ok()?..)?.get(..size)?;
             let style = |row: &[u8; STYLE_LEN * 4]| {
                 let values = row.as_chunks::<4>().0;
                 std::array::from_fn(|i| f32::from_le_bytes(values[i]))
@@ -106,5 +110,19 @@ mod tests {
         }
         let good = file(2, 64);
         (0..good.len()).for_each(|len| assert!(Voices::parse(&good[..len]).is_err()));
+    }
+
+    /// Each voice is copied, so many that share their styles would make a small file fill the memory.
+    #[test]
+    fn rejects_voices_that_share_their_styles() {
+        let one = file(2, 0);
+        let mut bytes = one[..HEADER].to_vec();
+        bytes[4] = 3;
+        for _ in 0..3 {
+            bytes.extend(&one[HEADER..HEADER + RECORD - 8]);
+            bytes.extend(((HEADER + 3 * RECORD) as u64).to_le_bytes());
+        }
+        bytes.extend(&one[HEADER + RECORD..]);
+        assert!(Voices::parse(&bytes).is_err());
     }
 }

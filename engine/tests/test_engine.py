@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import ctypes as C
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +21,9 @@ sys.path.insert(0, str(PHASE0))
 from run_engine import Engine, golden_chunks, manifest  # noqa: E402
 
 FAMILIES = [f for f in ("nano", "pico") if (ROOT / "engine" / "models" / f"{f}.ktw").exists()]
+
+# With Apple's Accelerate, every precision runs as fp32.
+ACCELERATE = sys.platform == "darwin" and os.environ.get("KT_ACCELERATE") != "0"
 
 
 def _compare(family, cand_dir, tier):
@@ -171,7 +175,7 @@ def test_fp16_vocoder(family, tmp_path):
         pytest.skip("CPU lacks fp16 arithmetic")
     L.kt_ctx_set_precision.argtypes = [C.c_void_p, C.c_int]
     assert L.kt_ctx_set_precision(eng.ctx, 7) == -1
-    assert L.kt_ctx_set_precision(eng.ctx, 1) == 0
+    assert L.kt_ctx_set_precision(eng.ctx, 1) == (0 if ACCELERATE else 1)
     _write_candidates(eng, family, tmp_path, dumps=False)
     code, out = _compare(family, tmp_path, "reduced")
     assert code == 0, out
@@ -193,7 +197,7 @@ def test_fast_mode(family, tmp_path):
     if not L.kt_i8mm_supported():
         pytest.skip("CPU lacks I8MM")
     L.kt_ctx_set_precision.argtypes = [C.c_void_p, C.c_int]
-    assert L.kt_ctx_set_precision(eng.ctx, 2) == 0
+    assert L.kt_ctx_set_precision(eng.ctx, 2) == (0 if ACCELERATE else 2)
     man = manifest(family)
     for case in man["cases"]:
         res = {}

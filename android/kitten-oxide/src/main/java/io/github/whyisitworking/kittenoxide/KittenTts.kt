@@ -99,7 +99,7 @@ public class KittenTts internal constructor(
         var samples = 0L
         var computing = Duration.ZERO
         var firstAudio: Duration? = null
-        var usedGpu = true
+        var accelerator: Accelerator? = null
         try {
             while (true) {
                 val piece = engine.next(request) ?: break
@@ -109,7 +109,7 @@ public class KittenTts internal constructor(
                 }
                 samples += piece.samples.size
                 computing += piece.computing
-                usedGpu = usedGpu && piece.accelerator == Accelerator.GPU
+                accelerator = piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
                 speech.output.enqueue(piece.samples)
             }
         } catch (e: Throwable) {
@@ -123,7 +123,7 @@ public class KittenTts internal constructor(
         ending.getOrThrow()
         SpeechResult(
             audio = (samples.toDouble() / SAMPLE_RATE).seconds, computing, firstAudio ?: Duration.ZERO,
-            usedGpu = usedGpu && samples > 0,
+            accelerator ?: Accelerator.CPU,
         )
     }
 
@@ -215,11 +215,11 @@ public class KittenTts internal constructor(
  * @property audio The length of the speech. After [KittenTts.stop], of the part that was ready to be played.
  * @property computing How long it took to compute.
  * @property firstAudio The time from the call until the first sound was ready to be played.
- * @property usedGpu Whether the GPU did every piece.
+ * @property accelerator What did every piece. [Accelerator.CPU] if it did any of them, or if there was nothing to say.
  */
 @ConsistentCopyVisibility
 public data class SpeechResult internal constructor(
-    val audio: Duration, val computing: Duration, val firstAudio: Duration, val usedGpu: Boolean,
+    val audio: Duration, val computing: Duration, val firstAudio: Duration, val accelerator: Accelerator,
 )
 
 /** A running `speak`: its output, and how it ended. The first ending counts, and stops the output. */

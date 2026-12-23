@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "kitten_tts.h"
+#include "kitten_tts_test.h"
 
 #if defined(__linux__) || defined(__ANDROID__)
 #include <sys/resource.h>

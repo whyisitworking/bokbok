@@ -119,7 +119,7 @@ struct ModelStore: Sendable {
                 // It costs space only, and the next call tries again.
                 try? removeOldRevisions(of: model)
             }
-            return KittenModelFiles(path: folder.appendingPathComponent(model.rawValue).path)
+            return KittenModelFiles(url: folder.appendingPathComponent(model.rawValue))
         } catch {
             work.withLock { $0.calls[id] = nil }
             if Task.isCancelled { throw CancellationError() }
@@ -253,14 +253,14 @@ struct ModelStore: Sendable {
         }
     }
 
-    /// Hashing takes a while, so not on the threads that all Swift tasks share.
-    private static let hashing = DispatchQueue(label: "KittenOxide.hashing", attributes: .concurrent)
+    /// For work that takes a while, and so must not hold up the threads that all Swift tasks share.
+    private static let disk = DispatchQueue(label: "KittenOxide.disk", attributes: .concurrent)
 
     private func sha256(of url: URL) async throws -> String {
         let isCancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                Self.hashing.async {
+                Self.disk.async {
                     continuation.resume(with: Result {
                         try Self.sha256(of: url) { isCancelled.withLock { $0 } }
                     })
@@ -289,8 +289,14 @@ struct ModelStore: Sendable {
 
     // MARK: Deleting
 
-    /// Ends the downloads of the model with `CancellationError`.
-    func deleteDownload(_ model: KittenModel) throws {
+    /// Ends the downloads of the model with `CancellationError`. Goes on if its own task is cancelled.
+    func deleteDownload(_ model: KittenModel) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            Self.disk.async { continuation.resume(with: Result { try delete(model) }) }
+        }
+    }
+
+    private func delete(_ model: KittenModel) throws {
         while true {
             let running = work.withLock { work in
                 work.calls.values.filter { $0.model == model && !$0.task.isCancelled }.map(\.task)

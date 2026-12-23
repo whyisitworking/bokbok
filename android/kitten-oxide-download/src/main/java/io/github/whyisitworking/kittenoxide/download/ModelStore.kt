@@ -227,7 +227,11 @@ internal class ModelStore(
             // The system would keep the connection for a while. After a change of the network it may be dead.
             connection.setRequestProperty("Connection", "close")
             if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
-            connection.connect()
+            try {
+                connection.connect()
+            } catch (e: IllegalArgumentException) { // as for a port that is too large
+                throw IOException("The address $source cannot be used: ${e.message}", e)
+            }
             ensureActive() // before the connection was there, `watch` could not end it
             val start = check(connection, file, offset)
             if (start != null) {

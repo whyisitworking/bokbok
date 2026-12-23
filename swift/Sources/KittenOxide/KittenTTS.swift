@@ -4,7 +4,7 @@ import os
 /// Turns English text into speech, on the device.
 ///
 /// ```swift
-/// let tts = try await KittenTTS(KittenModelFiles(path: "/some/folder/nano"))
+/// let tts = try await KittenTTS(KittenModelFiles(url: URL(filePath: "/some/folder/nano")))
 /// try await tts.speak("Hello there.")
 /// ```
 ///
@@ -13,7 +13,10 @@ public final class KittenTTS: Sendable {
     /// The trade between speed and fidelity. On Apple devices the exact mode is the fastest, so all three run as
     /// that one.
     ///
-    /// Minor versions may add cases, so a `switch` needs a `default`.
+    /// Minor versions may add cases, so a `switch` needs an `@unknown default`.
+    #if hasAttribute(nonexhaustive)
+    @nonexhaustive
+    #endif
     public enum Precision: Sendable {
         /// Everything in 32-bit floating point.
         case exact

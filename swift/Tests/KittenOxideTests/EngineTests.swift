@@ -122,10 +122,11 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     @Test func missingAndDamagedModels() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        // The name shows that paths survive the way through a URL to C.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Kätzchen 🙂 %20 \(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let files = KittenModelFiles(path: folder.appendingPathComponent("pico").path)
+        let files = KittenModelFiles(url: folder.appendingPathComponent("pico"))
         for name in ["pico.ktw", "en_frontend.ktf"] {
             try FileManager.default.createSymbolicLink(
                 at: folder.appendingPathComponent(name), withDestinationURL: models().appendingPathComponent(name))
@@ -154,7 +155,7 @@ extension AllTests { @Suite struct EngineTests {
             let path = folder.appendingPathComponent(name).path
             try #require(chmod(path, 0) == 0)
             await #expect(throws: KittenError.engine("\(name): Permission denied (os error 13)")) {
-                try await KittenTTS(KittenModelFiles(path: folder.appendingPathComponent("pico").path))
+                try await KittenTTS(KittenModelFiles(url: folder.appendingPathComponent("pico")))
             }
             try #require(chmod(path, 0o600) == 0)
         }
@@ -170,16 +171,21 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     @Test func openingErrors() {
-        let files = KittenModelFiles(path: "/a: b/nano")
-        for (message, error) in [
-            ("kitten: /a: b/nano.ktw: not a KTW1 file", KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
-            ("kitten: /a: b/nano_en.ktv: bad voices header", .modelDamaged("nano_en.ktv: bad voices header")),
-            ("kitten: /a: b/nano.ktw: Cannot allocate memory (os error 12)",
+        let files = KittenModelFiles(url: URL(filePath: "/a: b/nano"))
+        for (message, kind, error) in [
+            ("kitten: /a: b/nano.ktw: not a KTW1 file", KT_ERROR_DAMAGED_FILE,
+                KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
+            ("kitten: /a: b/nano_en.ktv: bad voices header", KT_ERROR_DAMAGED_FILE,
+                .modelDamaged("nano_en.ktv: bad voices header")),
+            // The kind decides, not the words.
+            ("kitten: something new", KT_ERROR_DAMAGED_FILE, .modelDamaged("kitten: something new")),
+            ("kitten: /a: b/nano.ktw: something new", KT_ERROR_FILE, .engine("nano.ktw: something new")),
+            ("kitten: /a: b/nano.ktw: Cannot allocate memory (os error 12)", KT_ERROR_FILE,
                 .engine("nano.ktw: Cannot allocate memory (os error 12)")),
-            ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)",
+            ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)", KT_ERROR_OTHER,
                 .engine("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
         ] {
-            #expect(files.openingError(message) == error)
+            #expect(files.openingError(message, kind: kind) == error)
         }
     }
 
@@ -198,7 +204,7 @@ extension AllTests { @Suite struct EngineTests {
             }
             try Data().write(to: folder.appendingPathComponent(name))
             await #expect(throws: KittenError.modelDamaged("\(name): \(reason)")) {
-                try await KittenTTS(KittenModelFiles(path: folder.appendingPathComponent("pico").path))
+                try await KittenTTS(KittenModelFiles(url: folder.appendingPathComponent("pico")))
             }
         }
     }
@@ -256,12 +262,12 @@ func models() -> URL {
 }
 
 func pico() -> KittenModelFiles {
-    KittenModelFiles(path: models().appendingPathComponent("pico").path)
+    KittenModelFiles(url: models().appendingPathComponent("pico"))
 }
 
 /// The pieces of a text from a new engine, without the package.
 func speakWithTheCApi(_ text: String) throws -> [[Float]] {
-    let tts = try #require(kt_tts_open(pico().path, 2), "\(String(cString: kt_last_error()))")
+    let tts = try #require(kt_tts_open(pico().url.path, 2), "\(String(cString: kt_last_error()))")
     defer { kt_tts_free(tts) }
     try #require(kt_tts_start(tts, text, nil, 1) == 0)
     var pieces: [[Float]] = []

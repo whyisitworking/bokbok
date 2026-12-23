@@ -25,6 +25,16 @@ cp -R "$here/Package.swift" "$here/Sources" "$work/app/"
 swift build -c release --package-path "$work/app"
 app="$(swift build -c release --package-path "$work/app" --show-bin-path)/Customer"
 
+# Without the attribute @nonexhaustive in the package, this would build, and the next case would break apps.
+refused=$(swift build --package-path "$work/app" --scratch-path "$work/closed" -Xswiftc -DCLOSED_SWITCHES 2>&1) || true
+for type in KittenModel KittenTTS.Precision KittenError; do
+    case $refused in
+        *"'$type' may have additional unknown values"*) ;;
+        *) echo "error: a switch over $type without a default should not compile. The compiler said:
+$refused" >&2; exit 1 ;;
+    esac
+done
+
 # A home of its own: the model is downloaded even if this Mac has it, and what other apps have there stays.
 export CFFIXED_USER_HOME="$work/home"
 no_network='(version 1) (allow default) (deny network*)'

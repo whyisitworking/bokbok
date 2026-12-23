@@ -176,9 +176,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             try {
                 val result = tts.speak(request.text, request.voice, request.speed)
                 Log.i("KittenDemo", "$inUse fast=$isFast $result")
-                val isMixed = inUse == Accelerator.GPU && !result.usedGpu
-                // Not if the text or the voice has changed since.
-                if (result.audio > Duration.ZERO && !isMixed && request == this@SpeechModel.request) {
+                // Not if the GPU failed on the way, or if the text or the voice has changed since.
+                if (result.audio > Duration.ZERO && result.accelerator == inUse && request == this@SpeechModel.request) {
                     timings[inUse] = result
                 }
             } catch (_: KittenException.Interrupted) {

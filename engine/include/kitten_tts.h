@@ -32,8 +32,19 @@ typedef struct kt_model kt_model;
 typedef struct kt_ctx kt_ctx;
 typedef struct kt_voices kt_voices;
 
-/* Last error message of this thread ("" if none). */
+/* Last error message of this thread ("" if none). It is for people to read, and its wording may change. */
 KT_API const char* kt_last_error(void);
+/* What kind of error that was, for programs (Rust library only). Look at it only after a function has reported a
+ * failure: some neither set nor clear it. Later versions may add kinds: treat one that you do not know like
+ * KT_ERROR_OTHER. */
+KT_API int kt_last_error_kind(void);
+#define KT_ERROR_NONE 0          /* no error recorded */
+#define KT_ERROR_OTHER 1         /* anything else, such as a bad argument or a lack of memory */
+#define KT_ERROR_FILE 2          /* the system could not open or read a file; its contents may be good */
+#define KT_ERROR_DAMAGED_FILE 3  /* a file is damaged, or not of the right kind */
+#define KT_ERROR_UNKNOWN_VOICE 4 /* the model has no voice of this name */
+#define KT_ERROR_SPEED 5         /* the speed is out of range */
+#define KT_ERROR_TOO_LONG 6      /* more than KT_MAX_FRAMES in one kt_synthesize: use shorter chunks */
 
 /* ---- text to speech: all that most apps need (Rust library only) ----
  *
@@ -130,9 +141,9 @@ KT_API void kt_ctx_trim(kt_ctx* c);
 #define KT_PRECISION_FP32 0         /* everything fp32 (default; matches PyTorch in the `exact` tier) */
 #define KT_PRECISION_FP16_VOCODER 1 /* vocoder resblock convs in fp16 with fp32 accumulation flushes */
 #define KT_PRECISION_FAST 2         /* fastest available: fp16 vocoder (FEAT_FP16) + int8 ALBERT (FEAT_I8MM);
-                                       durations may differ by +-1 frame. Never refused: missing features
-                                       fall back to fp32 parts (see kt_ctx_get_precision). */
-/* Returns 0, or -1 if the mode is unknown or is FP16_VOCODER and the CPU lacks ARMv8.2 FEAT_FP16.
+                                       durations may differ by +-1 frame */
+/* No mode is refused: what the CPU has no instructions for runs in fp32 instead (see kt_ctx_get_precision). */
+/* Like its kt_tts_* namesake: returns the mode in effect (see kt_ctx_get_precision), or -1 for bad arguments.
  * The environment variable KT_PRECISION=fp16|fast sets the mode for new contexts. */
 KT_API int kt_ctx_set_precision(kt_ctx* c, int mode);
 /* The mode actually in effect: KT_PRECISION_FAST may become FP16_VOCODER or FP32 on CPUs without I8MM/FP16,
@@ -187,14 +198,6 @@ KT_API int kt_voices_count(const kt_voices* v);
 KT_API const char* kt_voices_name(const kt_voices* v, int i);
 /* Copies the style row for a chunk of n_tokens tokens into out[256]. Returns 0, or -1 if no such voice. */
 KT_API int kt_voices_style(const kt_voices* v, const char* name, int n_tokens, float* out);
-
-/* ---- test hooks (used by the golden-test harness) ---- */
-/* Use this sine noise (N(0,1), [S][9] row major, S = 600 * sum(durations)) for the next kt_synthesize only.
- * If its length does not match, kt_synthesize fails. The data is copied. */
-KT_API int kt_set_noise(kt_ctx* c, const float* sine_noise, int64_t n);
-/* No function may be called on c from the callback. Called at every stage boundary with the stage tensor in the reference (PyTorch) layout. */
-typedef void (*kt_dump_fn)(void* user, const char* stage, const float* data, int ndim, const int64_t* shape);
-KT_API int kt_set_dump(kt_ctx* c, kt_dump_fn fn, void* user);
 
 #ifdef __cplusplus
 }

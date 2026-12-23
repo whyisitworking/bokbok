@@ -86,7 +86,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
   resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
   engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
 - All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
-  models and options: give a `switch` a `default`, and a `when` an `else`.
+  models and options: give a `switch` an `@unknown default`, and a `when` an `else`.
 
 ## Models
 
@@ -106,7 +106,7 @@ nano sounds better; pico is smaller and [about twice as fast](results.md#speed).
 | Is it there? | `KittenModel.nano.isDownloaded()` | `KittenModel.NANO.isDownloaded(context)` |
 | Size in bytes | `KittenModel.nano.downloadSize` | `KittenModel.NANO.downloadSize` |
 | Download it, or find it | `try await KittenModel.nano.download()` | `KittenModel.NANO.download(context)` |
-| Delete it | `try KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
+| Delete it | `try await KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
 
 In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.download`. The last two suspend.
 
@@ -298,6 +298,7 @@ cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
 ./say > hello.f32
 ```
 
+- `kt_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
 - Keep the three files of a model next to each other: `kt_tts_open` finds them all from the one path.
 - Each call of `kt_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
 - Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
