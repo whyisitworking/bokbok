@@ -1,6 +1,17 @@
 package io.github.whyisitworking.kittenoxide
 
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
 /** The models there are. Both speak English. */
 public enum class KittenModel {
@@ -18,7 +29,7 @@ public enum class KittenModel {
  * and `en_frontend.ktf` in `/some/folder`. They must not change while an engine uses them.
  */
 public class KittenModelFiles(public val path: File) {
-    private val names = listOf("${path.name}.ktw", "${path.name}_en.ktv", "en_frontend.ktf")
+    internal val names = listOf("${path.name}.ktw", "${path.name}_en.ktv", "en_frontend.ktf")
 
     /** Throws [KittenException.ModelMissing] for the first file that is not there. */
     internal fun check() {
@@ -29,5 +40,65 @@ public class KittenModelFiles(public val path: File) {
     internal fun withoutFolder(message: String): String {
         val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 } ?: 0
         return message.substring(start)
+    }
+}
+
+/**
+ * The model that the app contains, as the assets in [folder]: for nano, these are `nano.ktw`, `nano_en.ktv` and
+ * `en_frontend.ktf`.
+ *
+ * The engine cannot open assets, so the first call after each installation or update of the app copies the files. The
+ * model then takes up its space twice. Later calls return at once. Apps with several processes must call this in one of
+ * them only.
+ *
+ * @throws KittenException.ModelMissing With the name of the first file that is not there.
+ * @throws IOException If a file cannot be copied, for example because there is not enough free space.
+ */
+public suspend fun KittenModel.fromAssets(context: Context, folder: String = "kitten"): KittenModelFiles =
+    withContext(Dispatchers.IO) {
+        val root = File(context.noBackupFilesDir, "kitten-oxide")
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        val copies = File(root, "assets-$version")
+        val files = KittenModelFiles(File(copies, name.lowercase()))
+        copying.withLock {
+            Files.createDirectories(copies.toPath())
+            for (name in files.names) {
+                val copy = File(copies, name)
+                if (!copy.exists()) copyAsset(context, "$folder/$name", copy)
+            }
+            root.listFiles { file -> file.name.startsWith("assets-") && file != copies }
+                ?.forEach { it.deleteRecursively() }
+        }
+        files
+    }
+
+/** Two calls at once would write to the same file. */
+private val copying = Mutex()
+
+/** The copy gets its name only when it is complete. */
+private suspend fun copyAsset(context: Context, asset: String, copy: File) {
+    val input = try {
+        context.assets.open(asset)
+    } catch (_: FileNotFoundException) {
+        throw KittenException.ModelMissing(copy.name)
+    }
+    val partial = File("$copy.part")
+    try {
+        input.use {
+            partial.outputStream().use { output ->
+                val block = ByteArray(1 shl 16)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = input.read(block)
+                    if (count < 0) break
+                    output.write(block, 0, count)
+                }
+                // Otherwise the new name could survive a power failure, and the contents not.
+                output.fd.sync()
+            }
+        }
+        Files.move(partial.toPath(), copy.toPath(), ATOMIC_MOVE)
+    } finally {
+        partial.delete() // it is not there any more if all went well
     }
 }

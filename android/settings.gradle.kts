@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "KittenOxide"
 include(":kitten-oxide")
+include(":kitten-oxide-download")
