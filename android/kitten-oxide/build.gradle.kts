@@ -99,6 +99,7 @@ tasks.matching { it.name == "preDebugAndroidTestBuild" }.configureEach { depends
 
 dependencies {
     api(libs.kotlinx.coroutines.core)
+    testImplementation(libs.junit)
     androidTestImplementation(libs.kotlinx.coroutines.android) // the main thread
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.runner)

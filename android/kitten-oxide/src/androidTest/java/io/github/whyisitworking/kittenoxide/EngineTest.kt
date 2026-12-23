@@ -14,22 +14,18 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 import kotlin.time.measureTimedValue
@@ -67,7 +63,7 @@ class EngineTest {
             delay(1.seconds)
 
             // What the engine makes next tells how many pieces the stream has already taken from it.
-            val (piece, waited) = measureTimedValue { tts.engine.next(request = 1)!! }
+            val (piece, waited) = measureTimedValue { tts.engine.next(tts.engine.newest!!)!! }
             assertTrue(waited >= piece.computing)
             val computed = expected.indexOfFirst { it.contentEquals(piece.samples) }
             assertTrue("$computed pieces", computed in 1..2)
@@ -275,10 +271,6 @@ class EngineTest {
 
     // Helpers
 
-    /** Fails rather than hangs. */
-    private fun test(body: suspend CoroutineScope.() -> Unit) =
-        runBlocking { withTimeout(2.minutes) { supervisorScope { body() } } }
-
     private suspend fun open(
         files: KittenModelFiles = pico(), precision: Precision = Precision.EXACT,
         accelerator: Accelerator = Accelerator.CPU,
@@ -300,19 +292,6 @@ class EngineTest {
         expected.zip(actual).forEach { (one, other) -> assertArrayEquals(one, other, 0f) }
     }
 
-    private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
-        try {
-            body()
-        } catch (e: Throwable) {
-            if (e is E) return e
-            throw e
-        }
-        fail("${E::class.simpleName} expected")
-        error("not reached")
-    }
-
-    private fun pico() = KittenModelFiles(File(models, "pico"))
-
     /** The pieces of a text from a new engine, without the package's own. */
     private fun speakWithTheCApi(text: String): List<FloatArray> {
         assertTrue(Native.loaded)
@@ -325,20 +304,6 @@ class EngineTest {
             return pieces
         } finally {
             Native.free(tts)
-        }
-    }
-
-    private companion object {
-        /** The model as files, copied out of the test's assets once. */
-        val models: File by lazy {
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val assets = InstrumentationRegistry.getInstrumentation().context.assets
-            File(context.cacheDir, "models").also { folder ->
-                folder.mkdirs()
-                for (name in assets.list("models")!!) {
-                    assets.open("models/$name").use { from -> File(folder, name).outputStream().use(from::copyTo) }
-                }
-            }
         }
     }
 }

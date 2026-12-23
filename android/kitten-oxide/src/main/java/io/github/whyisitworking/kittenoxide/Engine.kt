@@ -16,6 +16,19 @@ import kotlin.time.measureTimedValue
 /** A piece of speech, how long it took to compute, and what computed it. */
 internal class Piece(val samples: FloatArray, val computing: Duration, val accelerator: Accelerator)
 
+/** What an [Engine] speaks with. Used on its thread only. */
+internal interface SpeechModel {
+    /** The one in use. */
+    val accelerator: Accelerator
+
+    fun start(text: String, voice: String?, speed: Float)
+
+    /** Null at the end. */
+    fun next(): FloatArray?
+
+    fun free()
+}
+
 /**
  * The native engine on a thread of its own, which makes every native call: they compute for long and cannot be
  * interrupted, so they must not hold up the shared threads of coroutines.
@@ -23,24 +36,29 @@ internal class Piece(val samples: FloatArray, val computing: Duration, val accel
  * It serves one request at a time, the newest. Whatever ends a request also answers the call that waits for it, at
  * once; when the thread gets there, it finds nobody waiting and drops the result.
  */
-internal class Engine private constructor(
-    private val tts: Long,
+internal class Engine(
+    private val model: SpeechModel,
     /** The first is the default. */
     val voices: List<String>,
-    accelerator: Accelerator,
     val acceleratorProblem: String?,
     private val thread: ExecutorService,
 ) {
     /** The one in use. The CPU takes over if the GPU fails. */
-    @Volatile var accelerator = accelerator
+    @Volatile var accelerator = model.accelerator
         private set
+
+    /** One text to speak. */
+    class Request {
+        /** Whether [endCurrent] ended it. Under the engine's lock. */
+        var stopped = false
+    }
 
     /** Guards what follows. Coroutines are resumed without it, since that may run their code. */
     private val lock = Any()
     private var closed = false
 
-    /** The number of the newest request, counted from 1. */
-    private var newest = 0
+    var newest: Request? = null
+        private set
 
     /** Whether the newest request is over: cancelled, ended, failed or read to the end. */
     private var over = true
@@ -48,8 +66,18 @@ internal class Engine private constructor(
     /** The call that waits for the thread. It always belongs to the newest request, which is not over. */
     private var waiting: CancellableContinuation<Piece?>? = null
 
-    /** Begins a text and returns its number. Ends the request before, unless the voice or the speed is wrong. */
-    suspend fun begin(text: String, voice: String?, speed: Float): Int {
+    /** Tells the owner of the newest request that something else ended it, even if it has been read to the end. */
+    private var onEnd: ((Result<Unit>) -> Unit)? = null
+
+    /**
+     * Begins a text. Ends the request before, unless the voice or the speed is wrong.
+     *
+     * [onEnd] is called at most once, when something else ends the request: successfully by [endCurrent], otherwise by
+     * a newer request or by [close]. The caller then has to call [end], if this did not throw.
+     */
+    suspend fun begin(
+        text: String, voice: String?, speed: Float, onEnd: ((Result<Unit>) -> Unit)? = null,
+    ): Request {
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw KittenException.Closed()
         if (speed !in 0.5f..4f) throw KittenException.SpeedOutOfRange(speed)
@@ -58,19 +86,19 @@ internal class Engine private constructor(
             voices.firstOrNull { name -> name.equals(it, ignoreCase = true) } ?: throw KittenException.UnknownVoice(it)
         }
 
-        val old: CancellableContinuation<Piece?>?
-        val request: Int
-        synchronized(lock) {
+        val request = Request()
+        val old = synchronized(lock) {
             if (closed) throw KittenException.Closed()
-            old = takeWaiting()
-            request = ++newest
-            over = false
+            takeOwner().also {
+                newest = request
+                over = false
+                this.onEnd = onEnd
+            }
         }
-        old?.resumeWithException(KittenException.Interrupted())
+        old.tell(Result.failure(KittenException.Interrupted()))
         try {
             onThread(request) {
-                val utf8 = text.replace("\u0000", "").toByteArray() // C would take a NUL for the end
-                if (Native.start(tts, utf8, known?.toByteArray(), speed) < 0) throw KittenException.Engine(lastError())
+                model.start(text, known, speed)
                 null
             }
         } catch (e: Throwable) {
@@ -81,28 +109,38 @@ internal class Engine private constructor(
     }
 
     /** Computes the next piece of a request, or returns null at the end. One call at a time. */
-    suspend fun next(request: Int): Piece? {
+    suspend fun next(request: Request): Piece? {
         val piece = onThread(request) {
-            val (samples, computing) = measureTimedValue { Native.next(tts) }
-            if (samples == null) {
-                lastError().let { if (it.isNotEmpty()) throw KittenException.Engine(it) }
-                return@onThread null
-            }
-            accelerator = acceleratorOf(Native.getAccelerator(tts))
+            val (samples, computing) = measureTimedValue { model.next() }
+            if (samples == null) return@onThread null
+            accelerator = model.accelerator
             Piece(samples, computing, accelerator)
         }
-        if (piece == null) end(request)
+        if (piece == null) synchronized(lock) { if (request === newest) over = true }
         return piece
     }
 
-    /** Ends a request, if it is still the newest: [next] then returns null, also a call that is waiting. */
-    fun end(request: Int) {
-        val old = synchronized(lock) {
-            if (request != newest) return
+    /**
+     * Ends a request, if it is still the newest: [next] then returns null, also a call that is waiting. `onEnd` is not
+     * called any more.
+     */
+    fun end(request: Request) {
+        val owner = synchronized(lock) {
+            if (request !== newest) return
             over = true
-            takeWaiting()
+            takeOwner()
         }
-        old?.resume(null)
+        owner.waiting?.resume(null)
+    }
+
+    /** Ends the newest request, whichever it is. Its [next] returns null from now on, also after a newer request. */
+    fun endCurrent() {
+        val owner = synchronized(lock) {
+            newest?.stopped = true
+            over = true
+            takeOwner()
+        }
+        owner.tell(Result.success(Unit))
     }
 
     /** Ends everything and returns at once. The memory is freed after the running native call. */
@@ -110,22 +148,33 @@ internal class Engine private constructor(
         val old = synchronized(lock) {
             if (closed) return
             closed = true
-            thread.execute { Native.free(tts) }
+            thread.execute { model.free() }
             thread.shutdown() // still runs what was queued
-            takeWaiting()
+            takeOwner()
         }
-        old?.resumeWithException(KittenException.Closed())
+        old.tell(Result.failure(KittenException.Closed()))
     }
 
-    /** Under the lock. */
-    private fun takeWaiting() = waiting.also { waiting = null }
+    private class Owner(val waiting: CancellableContinuation<Piece?>?, val onEnd: ((Result<Unit>) -> Unit)?) {
+        fun tell(ending: Result<Unit>) {
+            onEnd?.invoke(ending) // first, since it silences the sound
+            waiting?.resumeWith(ending.map { null })
+        }
+    }
+
+    /** Under the lock. What it returns is for use without it. */
+    private fun takeOwner() = Owner(waiting, onEnd).also {
+        waiting = null
+        onEnd = null
+    }
 
     /** Runs [work] on the thread and waits for it, until the request ends. */
-    private suspend fun onThread(request: Int, work: () -> Piece?): Piece? = suspendCancellableCoroutine { call ->
+    private suspend fun onThread(request: Request, work: () -> Piece?): Piece? = suspendCancellableCoroutine { call ->
         val refusal = synchronized(lock) {
             when {
                 closed -> Result.failure(KittenException.Closed())
-                request != newest -> Result.failure(KittenException.Interrupted())
+                request.stopped -> Result.success(null)
+                request !== newest -> Result.failure(KittenException.Interrupted())
                 over -> Result.success(null)
                 else -> {
                     check(waiting == null) { "two calls at once for one request" }
@@ -189,16 +238,35 @@ internal class Engine private constructor(
                 val voices = generateSequence(0) { it + 1 }.map { Native.voiceName(tts, it) }
                     .takeWhile { it != null }.map { it!!.decodeToString() }.toList()
                 if (Native.setPrecision(tts, precision.native) < 0) throw KittenException.Engine(lastError())
-                if (wanted == Accelerator.CPU) return Engine(tts, voices, wanted, null, thread)
-                val inUse = acceleratorOf(Native.setAccelerator(tts, wanted.native))
-                val problem = if (inUse == wanted) null else lastError()
-                return Engine(tts, voices, inUse, problem, thread)
+                val problem = when {
+                    wanted == Accelerator.CPU -> null
+                    acceleratorOf(Native.setAccelerator(tts, wanted.native)) == wanted -> null
+                    else -> lastError()
+                }
+                return Engine(NativeModel(tts), voices, problem, thread)
             } catch (e: Throwable) {
                 Native.free(tts)
                 throw e
             }
         }
     }
+}
+
+private class NativeModel(private val tts: Long) : SpeechModel {
+    override val accelerator get() = acceleratorOf(Native.getAccelerator(tts))
+
+    override fun start(text: String, voice: String?, speed: Float) {
+        val utf8 = text.replace("\u0000", "").toByteArray() // C would take a NUL for the end
+        if (Native.start(tts, utf8, voice?.toByteArray(), speed) < 0) throw KittenException.Engine(lastError())
+    }
+
+    override fun next(): FloatArray? {
+        val samples = Native.next(tts)
+        if (samples == null) lastError().let { if (it.isNotEmpty()) throw KittenException.Engine(it) }
+        return samples
+    }
+
+    override fun free() = Native.free(tts)
 }
 
 /** The library keeps its last error per thread, so this follows the call that failed. */
