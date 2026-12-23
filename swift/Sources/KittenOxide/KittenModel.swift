@@ -29,3 +29,115 @@ public struct KittenModelFiles: Sendable, Equatable {
         }
     }
 }
+
+// MARK: Models in the app
+
+extension KittenModel {
+    /// The model that the app contains. Add its three files to the app target as resources: for nano, these are
+    /// `nano.ktw`, `nano_en.ktv` and `en_frontend.ktf`. They have to be at the top of the bundle's resources, and are
+    /// opened where they are.
+    ///
+    /// - Throws: ``KittenError/modelMissing(file:)`` with the name of the first file that is not there.
+    public func bundled(in bundle: Bundle = .main) throws -> KittenModelFiles {
+        let files = KittenModelFiles(
+            path: (bundle.resourceURL ?? bundle.bundleURL).appendingPathComponent(rawValue).path)
+        try files.check()
+        return files
+    }
+}
+
+// MARK: Downloaded models
+
+/// How far a download is, in bytes.
+public struct DownloadProgress: Sendable, Equatable {
+    /// With what was already on the device.
+    public let received: Int64
+    /// The size of the whole model.
+    public let total: Int64
+    /// 0 to 1.
+    public var fraction: Double { total > 0 ? Double(received) / Double(total) : 1 }
+}
+
+extension KittenModel {
+    /// Where ``download(from:progress:)`` finds the models: a folder on Hugging Face, at a fixed revision. Hugging Face
+    /// sees the IP address of the user.
+    public static let defaultSource = URL(
+        string: "https://huggingface.co/gareeeb/kitten-oxide/resolve/\(ModelStore.standard.revision)/tts/")!
+
+    /// The size of the model in bytes: 95 MB for nano, 55 MB for pico. 25 MB of each are a file that both use, which is
+    /// downloaded once.
+    public var downloadSize: Int64 { ModelStore.standard.downloadSize(self) }
+
+    /// Whether the model has been downloaded completely. Looks at the names and sizes of the files, and does not use
+    /// the network.
+    ///
+    /// It can be false after an update of the app that needs newer files. ``download(from:progress:)`` then downloads
+    /// only those that have changed.
+    public func isDownloaded() -> Bool { ModelStore.standard.isDownloaded(self) }
+
+    /// Downloads the model, unless it is already there, and returns where it is.
+    ///
+    /// Nothing is ever downloaded without this call. A model is large, see ``downloadSize``: ask the user first if they
+    /// may be on mobile data. The server at `source` sees the user's IP address. Apart from what every request of the
+    /// app says, nothing about the app or the user is sent.
+    ///
+    /// Every file is checked before it is used. The files go to the app's Application Support folder, and are not part
+    /// of backups. If the download fails or its task is cancelled, the next call goes on where it stopped. It does not
+    /// go on while the app is suspended.
+    ///
+    /// Several calls at once share one download. It uses the source of the first, and ends when all of them have been
+    /// cancelled.
+    ///
+    /// - Parameters:
+    ///   - source: The folder with the files, by https, or by http if the app allows that. Name your own server here to
+    ///     host them yourself; the files must be those of ``defaultSource``.
+    ///   - progress: Is called often, on a background thread. It begins with what is already on the device, and falls
+    ///     only if a file has to be started again.
+    /// - Throws: ``KittenError/download(_:)``, also when there is not enough free space, and `CancellationError`.
+    public func download(
+        from source: URL = defaultSource, progress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
+    ) async throws -> KittenModelFiles {
+        try await ModelStore.standard.download(self, from: source, progress: progress)
+    }
+
+    /// Deletes what has been downloaded of the model. The file that both models use stays if the other model is
+    /// complete or being downloaded.
+    ///
+    /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
+    /// go on speaking.
+    ///
+    /// - Throws: The error of the file system if a file cannot be deleted.
+    public func deleteDownload() throws { try ModelStore.standard.deleteDownload(self) }
+}
+
+extension ModelStore {
+    /// The files of this release.
+    static let standard: ModelStore = {
+        let frontend = ModelFile(
+            name: "en_frontend.ktf", size: 24_652_160,
+            sha256: "6531494be33b3129aa4268a2ec0fe75adca10223af69df591a4562f9157ab3b6")
+        return ModelStore(
+            root: .applicationSupportDirectory.appendingPathComponent("kitten-oxide", isDirectory: true),
+            revision: "9672350e9a2836e80733143200a02042ee682576",
+            files: [
+                .nano: [
+                    ModelFile(
+                        name: "nano.ktw", size: 65_449_024,
+                        sha256: "1b083d435efea26963fac5d47268d0884ccb86041087e5280be663696a21c62d"),
+                    ModelFile(
+                        name: "nano_en.ktv", size: 5_222_896,
+                        sha256: "6a6b697cc80cd8d36c0134b37e32e065cb5cf2749d2df35834a1d07704e5706d"),
+                    frontend,
+                ],
+                .pico: [
+                    ModelFile(
+                        name: "pico.ktw", size: 28_379_328,
+                        sha256: "587a8f5f975e2e5ea2a5e734d626735a95a903304a3fd513187817e01ea9c006"),
+                    ModelFile(
+                        name: "pico_en.ktv", size: 2_089_168,
+                        sha256: "22fef11eda324a9ad05ffb8213c035613f8e8f03081e627f7909728a840eaeed"),
+                    frontend,
+                ],
+            ])
+    }()
+}

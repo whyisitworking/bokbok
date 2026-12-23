@@ -476,10 +476,10 @@ private final class Fakes: Sendable {
     }
 }
 
-private struct WaitedTooLong: Error {}
+struct WaitedTooLong: Error {}
 
 /// Waits for a condition, but not forever.
-private func wait(until condition: () -> Bool) async throws {
+func wait(until condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(10)
     while !condition() {
         if ContinuousClock.now > deadline { throw WaitedTooLong() }
