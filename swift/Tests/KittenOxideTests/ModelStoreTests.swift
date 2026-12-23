@@ -260,6 +260,36 @@ extension AllTests { @Suite struct ModelStoreTests {
         try expectWhole(pico + [shared])
     }
 
+    /// The file is large, and empty on the disk, so that checking it takes long enough to be caught at it.
+    @Test func cancelledWhileChecking() async throws {
+        let size = 1 << 30
+        var expected = SHA256()
+        let block = Data(count: 1 << 20)
+        let whole = ContinuousClock().measure { for _ in 0..<(size >> 20) { expected.update(data: block) } }
+        let sum = expected.finalize().map { String(format: "%02x", $0) }.joined()
+        let store = ModelStore(
+            root: folder.url, revision: "r1",
+            files: [.pico: [ModelFile(name: "pico.ktw", size: Int64(size), sha256: sum)]], freeSpace: { _ in .max })
+        let server = try await serve()
+        try folder.write(Data(), "r1/pico.ktw.part")
+        let partial = folder.url.appendingPathComponent("r1/pico.ktw.part").path
+        #expect(truncate(partial, off_t(size)) == 0)
+
+        let call = Task { try await store.download(.pico, from: server.url) }
+        // Nothing is missing, so only the check opens it.
+        try await wait { isOpen(partial) }
+        let cancelled = ContinuousClock.now
+        call.cancel()
+        await #expect(throws: CancellationError.self) { try await call.value }
+        try await wait { !isOpen(partial) }
+        #expect(ContinuousClock.now - cancelled < whole / 2, "it went on to the end")
+        #expect(folder.names("r1") == ["pico.ktw.part"])
+
+        _ = try await store.download(.pico, from: server.url)
+        #expect(folder.names("r1") == ["pico.ktw"])
+        #expect(server.requests.isEmpty)
+    }
+
     @Test func cancelledBeforeItBegins() async throws {
         let (store, server) = (makeStore(), try await serve())
         let call = Task {
@@ -516,6 +546,17 @@ extension AllTests { @Suite struct ModelStoreTests {
 } }
 
 private func hash(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
+/// Whether this process has the file open.
+private func isOpen(_ path: String) -> Bool {
+    var file = stat()
+    guard stat(path, &file) == 0 else { return false }
+    // New descriptors get the lowest free number.
+    return (Int32(0)..<1024).contains { descriptor in
+        var other = stat()
+        return fstat(descriptor, &other) == 0 && other.st_ino == file.st_ino && other.st_dev == file.st_dev
+    }
+}
 
 /// A small file in the place of one of a model.
 struct Fake: Sendable {
