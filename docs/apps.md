@@ -4,7 +4,7 @@ There is a package for Swift and one for Kotlin. They speak a text aloud or retu
 model if you ask them to. The speech is made on the device, in English only.
 
 [Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
-[GPU](#gpu) · [C](#c) · [Limits](#limits)
+[Captions](#captions) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
 
 ## Swift
 
@@ -91,14 +91,15 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 ## Models
 
-| File | nano, ten voices | pico, four voices |
-|---|---|---|
-| Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB |
-| Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB |
-| Text processing data, `en_frontend.ktf` | 24.7 MB | the same file |
-| Together | 95 MB | 55 MB |
+| File | nano, ten voices | pico, four voices | mini | Kokoro |
+|---|---|---|---|---|
+| Network weights, `<model>.ktw` | 65.4 MB | 28.4 MB | 324.6 MB | 324.6 MB |
+| Voices, `<model>_en.ktv` | 5.2 MB | 2.1 MB | 5.7 MB | 14.7 MB |
+| Text processing data, `en_frontend.ktf` | 24.7 MB | the same file | the same file | the same file |
+| Together | 95 MB | 55 MB | 355 MB | 364 MB |
 
-nano sounds better; pico is smaller and [about twice as fast](results.md#speed).
+nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
+[about eight times the computing](results.md#mini-and-kokoro) of nano. You [convert them yourself](#convert-the-models-yourself).
 
 ### Downloading
 
@@ -231,6 +232,28 @@ for one, which this library does not have. The platform's own
 
 This is untried, and Google's guide does not say whether taking headphones out counts as a button.
 
+## Captions
+
+In Rust and C, every piece of speech lists its words, whichever the model. Each has the text as it is spoken, its place in the text you
+gave, and when it is heard, counted from the start of the whole text:
+
+```rust
+let text = "It cost $5.";
+for word in tts.synthesize(text)?.words() {
+    println!("{:?} {:?} {} {}", word.start(), word.end(), word.text(), &text[word.source()]);
+}
+```
+
+"$5" is spoken as two words, "five" and "dollars", and both point to it. So highlight `source()` to follow the text as
+it was written, and show `text()` to caption what is said. Where a stretch of several numbers or symbols is spelled out, all
+of its words point to the whole stretch.
+
+In C, call `kt_tts_words` after `kt_tts_next`.
+
+The times come from the lengths that the network plans for its sounds, by the rule that Kokoro's own package uses. No
+audio is analysed, so they cost next to nothing. After pauses, sounds began within about 0.05 s of them in most
+of the measurements; between words that run together, there is no such check.
+
 ## GPU
 
 On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default:
@@ -245,7 +268,8 @@ val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
   `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
-- **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode.
+- **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro took 1 s
+  on a warm phone.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
   only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
@@ -254,7 +278,7 @@ iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, 
 [built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
 with macOS 26. On an M5, the only Mac tested, nano is then [1.8 times as fast](../engine/README.md#5-gpu-vocoder), or
 2.8 times in `fast` mode, where the text model of pieces of any length runs on the GPU too. Preparing the GPU takes about
-0.6 s there the first time, and up to 0.08 s from then on.
+0.6 s there the first time, and up to 0.08 s from then on. The decoder stays on the Mac's CPU.
 
 ## Precision
 
@@ -323,15 +347,17 @@ phase0/.venv/bin/python engine/tools/convert_weights.py nano
 phase0/.venv/bin/python engine/tools/convert_frontend.py
 ```
 
-For pico, use `pico` in place of `nano`.
+For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so for
+Kokoro alone, fetch `nano` too.
 
 ## Limits
 
-- It speaks English only.
+- It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
 - It runs on 64-bit Arm only.
+- The files on Hugging Face are only nano and pico.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with nano or pico.
 - Speech is computed in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76.
-  Memory grows by about 4 MB for each second in a piece.
+  On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
 
 ## Related projects
 
@@ -339,6 +365,10 @@ For pico, use `pico` in place of `nano`.
 - [kittentts-rs](https://github.com/eugenehp/kittentts-rs) and
   [kitten_tts_rs](https://github.com/second-state/kitten_tts_rs): Rust, on ONNX Runtime. The first also covers phones
   and Windows, the second has an API server.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): C++ on ONNX Runtime, with KittenTTS, Kokoro and many other models for
+  phones and computers.
+- [SC Kokoro](https://github.com/speech-central/sc-voices-android): an Android voice that runs Kokoro on the GPU through
+  OpenCL.
 - [quickwah](https://github.com/emerconn/quickwah): a Home Assistant voice assistant with its own pure-Rust engine for
   nano and pico, including x86-64 kernels.
 

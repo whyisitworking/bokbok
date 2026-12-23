@@ -336,6 +336,7 @@ mod tests {
 
     #[test]
     fn grids_cover_what_they_say_and_steps_run_in_order() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let library = gpu.library(SOURCE).unwrap();
         let (one, group) = (library.kernel("one").unwrap(), library.kernel("group").unwrap());
@@ -358,6 +359,7 @@ mod tests {
 
     #[test]
     fn bad_offsets_are_errors_and_right_ones_work_afterwards() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = gpu.library(SOURCE).unwrap().kernel("one").unwrap();
         let mut buffer = gpu.buffer(1024).unwrap();
@@ -387,6 +389,7 @@ mod tests {
 
     #[test]
     fn a_hang_ends_the_wait_and_hides_what_is_in_use() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let mut buffer = gpu.buffer(1024).unwrap();
         let never = hang(&gpu, Duration::from_millis(200));
@@ -409,6 +412,7 @@ mod tests {
 
     #[test]
     fn slow_work_is_waited_for_until_it_is_done() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let never = hang(&gpu, PATIENCE);
         // Longer than one round of the wait.
@@ -426,6 +430,7 @@ mod tests {
 
     #[test]
     fn work_that_was_done_in_time_counts_however_late_one_asks() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         gpu.submit(&[], Duration::ZERO).unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -434,6 +439,7 @@ mod tests {
 
     #[test]
     fn anything_can_be_dropped_while_the_gpu_works() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         for _ in 0..20 {
             let library = gpu.library(SOURCE).unwrap();

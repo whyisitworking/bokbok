@@ -33,6 +33,7 @@ from kittenml.kittentts2_tiny.torch_model import TorchModel, _length_to_mask  # 
 
 MODELS = ROOT / "models"
 FAMILIES = ("pico", "nano", "mini")
+ALL_FAMILIES = (*FAMILIES, "kokoro")
 
 # Stage tensors every golden carries, in pipeline order. Layouts are PyTorch's (batch 1 kept).
 #   T = tokens, F = duration frames (sum of durations), S = samples = 600 * F
@@ -130,8 +131,18 @@ class ChunkResult:
     tensors: dict = field(default_factory=dict)
 
 
+def open_reference(family: str, threads: int = 1) -> "Reference":
+    """The reference for any of ALL_FAMILIES."""
+    if family == "kokoro":
+        from .kokoro import KokoroReference
+        return KokoroReference(threads)
+    return Reference(family, threads)
+
+
 class Reference:
     """One English model (pico / nano / mini): front end + fp32 network + post-processing."""
+
+    END_TOKENS = (END_TOKEN, 0)
 
     def __init__(self, family: str, threads: int = 1):
         if family not in FAMILIES:
@@ -191,6 +202,10 @@ class Reference:
     def style(self, voice_key: str, n_tokens: int) -> np.ndarray:
         pack = self.voices[voice_key]
         return pack[min(n_tokens - 1, pack.shape[0] - 1)][None]
+
+    def voice_rows(self, voice_key: str) -> np.ndarray:
+        """A voice pack by the number of tokens minus one."""
+        return self.voices[voice_key].reshape(-1, 256)
 
     # ---- network -----------------------------------------------------------------------------------------
     @torch.no_grad()

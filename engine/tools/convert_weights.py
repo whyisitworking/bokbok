@@ -1,4 +1,4 @@
-"""Convert a KittenTTS 2 pico/nano English checkpoint into the native engine's .ktw file.
+"""Convert a KittenTTS 2 pico/nano/mini or Kokoro checkpoint, with its English voices, into the native engine's .ktw file.
 
     .venv/bin/python ../engine/tools/convert_weights.py nano  ->  engine/models/nano.ktw (+ voices)
 
@@ -32,7 +32,7 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 PHASE0 = ROOT / "phase0"
 sys.path.insert(0, str(PHASE0))
-from kitten_ref.reference import Reference  # noqa: E402
+from kitten_ref.reference import open_reference  # noqa: E402
 
 MR = 8
 KIND_F32, KIND_PACKED, KIND_I32 = 0, 1, 2
@@ -50,6 +50,16 @@ def pack_conv(w: np.ndarray) -> np.ndarray:
     p = np.zeros((nb * MR, ci, k), np.float32)
     p[:co] = w
     return np.ascontiguousarray(p.reshape(nb, MR, ci, k).transpose(0, 3, 2, 1))
+
+
+# How the decoder types differ, besides their sizes: channels of the decoder in front of the generator (None: as many
+# as the generator takes), the function that makes magnitudes (0: exp, 1: softplus), the spelling of "divide by the
+# square root of two" (0: multiply by its inverse, 1: divide), and the residual blocks' kernels.
+VOCODERS = {
+    "istftnet_mini_2": dict(front=None, magnitude=0, division=0, kernels=[3, 3]),    # pico, nano
+    "istftnet": dict(front=1024, magnitude=1, division=1, kernels=[3, 7, 11]),       # mini
+    "kokoro": dict(front=1024, magnitude=0, division=0, kernels=[3, 7, 11]),
+}
 
 
 class Writer:
@@ -102,15 +112,18 @@ def baked_state(model) -> dict[str, np.ndarray]:
     for mod in model.modules():
         if hasattr(mod, "weight_g") and hasattr(mod, "weight_v"):
             torch.nn.utils.remove_weight_norm(mod)
+        elif torch.nn.utils.parametrize.is_parametrized(mod, "weight"):          # weight norm in Kokoro's spelling
+            torch.nn.utils.parametrize.remove_parametrizations(mod, "weight")
     return {k: v.detach().cpu().numpy().astype(np.float32) for k, v in model.state_dict().items()}
 
 
 def convert(family: str, out_dir: Path):
-    ref = Reference(family)
+    ref = open_reference(family)
     arch = ref.config["models"][ref.entry["model"]]["architecture"]
     dec = arch["decoder"]
-    if dec["type"] != "istftnet_mini_2":
-        raise SystemExit(f"{family}: decoder {dec['type']} is not supported by the engine yet (pico/nano only)")
+    if dec["type"] not in VOCODERS:
+        raise SystemExit(f"{family}: unknown decoder {dec['type']}")
+    vocoder = VOCODERS[dec["type"]]
     sd = baked_state(ref.model.net)
     W = Writer()
     H, S, C = arch["hidden_dim"], arch["style_dim"], dec["upsample_initial_channel"]
@@ -122,7 +135,8 @@ def convert(family: str, out_dir: Path):
                alb_maxpos=alb["max_position_embeddings"],
                n_fft=dec["gen_istft_n_fft"], hop=dec["gen_istft_hop_size"])
     assert dec["upsample_rates"] == [10, 6] and dec["upsample_kernel_sizes"] == [20, 12]
-    assert dec["resblock_kernel_sizes"] == [3, 3] and dec["resblock_dilation_sizes"] == [[1, 3, 5], [1, 3, 5]]
+    kernels = vocoder["kernels"]
+    assert dec["resblock_kernel_sizes"] == kernels and dec["resblock_dilation_sizes"] == [[1, 3, 5]] * len(kernels)
     assert alb["num_hidden_groups"] == 1 and alb["inner_group_num"] == 1 and alb["hidden_act"] == "gelu_new"
     # the engine hard-codes these
     assert alb["layer_norm_eps"] == 1e-12 and alb["position_embedding_type"] == "absolute"
@@ -130,6 +144,10 @@ def convert(family: str, out_dir: Path):
     assert alb["type_vocab_size"] == 2 and arch["style_dim"] == 128
     keys = list(cfg)
     W.add("config", np.array([cfg[k] for k in keys], np.int32), KIND_I32)
+    if dec["type"] != "istftnet_mini_2":            # the engine's default, for files from before there was a choice
+        W.add("vocoder", np.array([vocoder["front"], vocoder["magnitude"], vocoder["division"], *kernels], np.int32), KIND_I32)
+    if tuple(ref.END_TOKENS) != (10, 0):            # likewise
+        W.add("end_tokens", np.array(ref.END_TOKENS, np.int32), KIND_I32)
     used = set()
 
     def g(k):
@@ -182,14 +200,20 @@ def convert(family: str, out_dir: Path):
     W.conv("dur.proj", g("predictor.duration_proj.linear_layer.weight"), g("predictor.duration_proj.linear_layer.bias"))
     lstm("shared", "predictor.shared")
 
-    def adain_res(dst, src, affine):
-        """AdainResBlk1d: norm1/norm2 (fc + optional InstanceNorm affine), conv1, conv2, [conv1x1], [pool]."""
+    def adain(dst, src):
+        """AdaIN1d: fc, and the InstanceNorm's own gains and biases if it has any that do something."""
+        W.add(f"{dst}.fc.w", g(f"{src}.fc.weight"))
+        W.add(f"{dst}.fc.b", g(f"{src}.fc.bias"))
+        if f"{src}.norm.weight" in sd:
+            gain, bias = g(f"{src}.norm.weight"), g(f"{src}.norm.bias")
+            if (gain != 1).any() or (bias != 0).any():       # Kokoro's are not in its checkpoint, so never trained
+                W.add(f"{dst}.nw", gain)
+                W.add(f"{dst}.nb", bias)
+
+    def adain_res(dst, src):
+        """AdainResBlk1d: norm1/norm2, conv1, conv2, [conv1x1], [pool]."""
         for n in ("norm1", "norm2"):
-            W.add(f"{dst}.{n}.fc.w", g(f"{src}.{n}.fc.weight"))
-            W.add(f"{dst}.{n}.fc.b", g(f"{src}.{n}.fc.bias"))
-            if affine:
-                W.add(f"{dst}.{n}.nw", g(f"{src}.{n}.norm.weight"))
-                W.add(f"{dst}.{n}.nb", g(f"{src}.{n}.norm.bias"))
+            adain(f"{dst}.{n}", f"{src}.{n}")
         W.conv(f"{dst}.conv1", g(f"{src}.conv1.weight"), g(f"{src}.conv1.bias"))
         W.conv(f"{dst}.conv2", g(f"{src}.conv2.weight"), g(f"{src}.conv2.bias"))
         if f"{src}.conv1x1.weight" in sd:
@@ -200,7 +224,7 @@ def convert(family: str, out_dir: Path):
 
     for br in ("F0", "N"):
         for i in range(3):
-            adain_res(f"{br}{i}", f"predictor.{br}.{i}", affine=False)
+            adain_res(f"{br}{i}", f"predictor.{br}.{i}")
         W.conv(f"{br}.proj", g(f"predictor.{br}_proj.weight"), g(f"predictor.{br}_proj.bias"))
 
     # ---- decoder ----
@@ -208,9 +232,9 @@ def convert(family: str, out_dir: Path):
         W.add(f"dec.{n}.w", g(f"decoder.{n}.weight").reshape(3))
         W.add(f"dec.{n}.b", g(f"decoder.{n}.bias"))
     W.conv("dec.asr_res", g("decoder.asr_res.0.weight"), g("decoder.asr_res.0.bias"))
-    adain_res("dec.encode", "decoder.encode", affine=True)
+    adain_res("dec.encode", "decoder.encode")
     for i in range(4):
-        adain_res(f"dec.decode{i}", f"decoder.decode.{i}", affine=True)
+        adain_res(f"dec.decode{i}", f"decoder.decode.{i}")
 
     gp = "decoder.generator"
     W.add("gen.src.w", g(f"{gp}.m_source.l_linear.weight").reshape(9))
@@ -239,10 +263,7 @@ def convert(family: str, out_dir: Path):
     def res1(dst, src):
         for a in ("adain1", "adain2"):
             for j in range(3):
-                W.add(f"{dst}.{a}.{j}.fc.w", g(f"{src}.{a}.{j}.fc.weight"))
-                W.add(f"{dst}.{a}.{j}.fc.b", g(f"{src}.{a}.{j}.fc.bias"))
-                W.add(f"{dst}.{a}.{j}.nw", g(f"{src}.{a}.{j}.norm.weight"))
-                W.add(f"{dst}.{a}.{j}.nb", g(f"{src}.{a}.{j}.norm.bias"))
+                adain(f"{dst}.{a}.{j}", f"{src}.{a}.{j}")
         for a in ("alpha1", "alpha2"):
             for j in range(3):
                 W.add(f"{dst}.{a}.{j}", g(f"{src}.{a}.{j}").reshape(-1))
@@ -252,7 +273,7 @@ def convert(family: str, out_dir: Path):
 
     for i in range(2):
         res1(f"gen.nres{i}", f"{gp}.noise_res.{i}")
-    for i in range(4):
+    for i in range(2 * len(kernels)):
         res1(f"gen.rb{i}", f"{gp}.resblocks.{i}")
     W.conv("gen.post", g(f"{gp}.conv_post.weight"), g(f"{gp}.conv_post.bias"))
 
@@ -269,7 +290,7 @@ def convert(family: str, out_dir: Path):
     off = 16 + 48 * len(names)
     blobs = []
     for nm in names:
-        arr = np.ascontiguousarray(ref.voices[nm].reshape(-1, 256), np.float32)
+        arr = np.ascontiguousarray(ref.voice_rows(nm), np.float32)
         vbuf += struct.pack("<32sIIQ", nm.encode(), arr.shape[0], 0, off)
         blobs.append(arr.tobytes())
         off += len(blobs[-1])

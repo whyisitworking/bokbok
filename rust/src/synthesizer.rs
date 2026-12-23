@@ -68,7 +68,7 @@ pub struct Synthesizer {
     runtime: Runtime,
     /// Two smaller runtimes for overlapped synthesis, kept once made.
     halves: Option<Box<[Runtime; 2]>>,
-    /// Computes the bulk of the vocoder, unless the CPU does.
+    /// Computes the bulk of the vocoder, and perhaps the decoder, unless the CPU does.
     backend: Option<Box<dyn Backend>>,
     precision: Precision,
     /// Whether speed was preferred to the exact timing of the speech.
@@ -152,8 +152,8 @@ impl Synthesizer {
         }
     }
 
-    /// Moves the bulk of the vocoder to other hardware, which mixes half and single precision whatever the
-    /// [`Precision`]. Prepares it right away, which can take a few tenths of a second.
+    /// Moves the bulk of the vocoder and, through Vulkan, the decoder to other hardware, which mixes half and single
+    /// precision whatever the [`Precision`]. Prepares it right away, which can take a few tenths of a second.
     ///
     /// Fails if this device or build cannot do it, and leaves the CPU in charge. Should the hardware fail later,
     /// the CPU takes over in the middle of the synthesis, and keeps the work: [`Synthesizer::accelerator`] tells.

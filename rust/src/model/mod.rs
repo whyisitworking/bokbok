@@ -1,4 +1,4 @@
-//! The KittenTTS 2 network, as used by nano and pico: phoneme tokens in, waveform out.
+//! The KittenTTS 2 network, as used by nano, pico and mini: phoneme tokens in, waveform out.
 //!
 //! ```text
 //! tokens ─┬─ TextEncoder ────────────────────────────┐
@@ -20,11 +20,15 @@ mod spectral;
 mod text_encoder;
 
 pub(crate) use bert::Bert;
+#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
+pub(crate) use decoder::DecoderInputs;
 pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
 pub(crate) use layers::ConvLayer;
+#[cfg(all(feature = "vulkan", not(all(feature = "metal", target_os = "macos"))))]
+pub(crate) use layers::{AdaIn, ResidualBlock};
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
 #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
@@ -40,8 +44,9 @@ use decoder::Decoder;
 use generator::Generator;
 #[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
 use layers::ConvLayer;
-use layers::Loader;
+use layers::{HalfPower, Loader};
 use prosody::ProsodyPredictor;
+use spectral::Magnitude;
 use std::path::Path;
 use text_encoder::TextEncoder;
 
@@ -52,7 +57,7 @@ pub const STYLE_LEN: usize = 256;
 pub const SAMPLES_PER_FRAME: usize = 600;
 
 /// Longest utterance in duration frames, 40 to the second: 75 s. The generator keeps whole-utterance tensors
-/// (about 100 KB per frame for nano), so this bounds one call to roughly 300 MB.
+/// (about 100 KB per frame for nano, 300 KB for mini and Kokoro), so this bounds one call to roughly 300 or 900 MB.
 pub const MAX_FRAMES: usize = 3000;
 
 /// Layer sizes, from the weight file.
@@ -71,6 +76,76 @@ pub(crate) struct Config {
     pub bert_heads: usize,
     pub bert_ffn: usize,
     pub max_tokens: usize,
+    pub vocoder: VocoderConfig,
+}
+
+/// What tells the decoder and generator of the big models from those of the small ones.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct VocoderConfig {
+    /// Channels within the decoder. What it hands to the generator has [`Config::decoder_channels`].
+    pub front_channels: usize,
+    pub magnitude: Magnitude,
+    pub half_power: HalfPower,
+    /// Kernels of the residual blocks that work side by side in each stage of the generator.
+    pub residual_kernels: &'static [usize],
+}
+
+/// What goes around the phonemes of a chunk, and what to make of the sound of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Framing {
+    /// Tokens after the last phoneme.
+    pub end_tokens: &'static [i32],
+    /// Whether the silence that the start and end tokens make is cut off and replaced by a fixed pause. Kokoro begins
+    /// to speak up to 0.15 s before its durations say, so its own package leaves the silence in.
+    pub is_trimmed: bool,
+}
+
+impl Framing {
+    pub const KITTEN: Self = Self { end_tokens: &[10, 0], is_trimmed: true };
+    pub const KOKORO: Self = Self { end_tokens: &[0], is_trimmed: false };
+
+    /// Files without a record are KittenTTS'.
+    fn load(weights: &Weights) -> Result<Self> {
+        if !weights.has("end_tokens") {
+            return Ok(Self::KITTEN);
+        }
+        let end_tokens = weights.i32("end_tokens")?;
+        let known = [Self::KITTEN, Self::KOKORO].into_iter().find(|known| *known.end_tokens == end_tokens[..]);
+        known.ok_or_else(|| Error::new("unsupported end tokens"))
+    }
+}
+
+impl VocoderConfig {
+    /// Files without a record are from when nano and pico were the only models.
+    fn load(weights: &Weights, decoder_channels: usize) -> Result<Self> {
+        if !weights.has("vocoder") {
+            return Ok(Self {
+                front_channels: decoder_channels,
+                magnitude: Magnitude::Exp,
+                half_power: HalfPower::Multiply,
+                residual_kernels: &[3, 3],
+            });
+        }
+        let record = weights.i32("vocoder")?;
+        let &[front, magnitude, division, 3, 7, 11] = &record[..] else {
+            return Err(Error::new("unsupported vocoder"));
+        };
+        let front_channels = usize::try_from(front).ok().filter(|&channels| channels > 0 && channels % 4 == 0);
+        Ok(Self {
+            front_channels: front_channels.ok_or_else(|| Error::new("unsupported vocoder"))?,
+            magnitude: match magnitude {
+                0 => Magnitude::Exp,
+                1 => Magnitude::Softplus,
+                _ => return Err(Error::new("unsupported vocoder")),
+            },
+            half_power: match division {
+                0 => HalfPower::Multiply,
+                1 => HalfPower::Divide,
+                _ => return Err(Error::new("unsupported vocoder")),
+            },
+            residual_kernels: &[3, 7, 11],
+        })
+    }
 }
 
 impl Config {
@@ -111,6 +186,7 @@ impl Config {
             bert_heads,
             bert_ffn,
             max_tokens,
+            vocoder: VocoderConfig::load(weights, decoder_channels)?,
         })
     }
 }
@@ -118,11 +194,11 @@ impl Config {
 /// A loaded voice model. Cheap to share between threads behind an `Arc`; the weights stay on disk until used.
 pub struct Model {
     config: Config,
+    framing: Framing,
     text_encoder: TextEncoder,
     bert: Bert,
     bert_projection: ConvLayer,
     prosody: ProsodyPredictor,
-    decoder: Decoder,
     generator: Generator,
 }
 
@@ -160,12 +236,12 @@ impl Model {
         let loader = Loader::new(weights);
         Ok(Self {
             config,
+            framing: Framing::load(weights)?,
             text_encoder: TextEncoder::load(&loader.scope("te"), &config)?,
             bert: Bert::load(&loader.scope("bert"), &config)?,
             bert_projection: loader.conv("bert_enc", [config.hidden, config.bert_hidden, 1])?,
             prosody: ProsodyPredictor::load(&loader, &config)?,
-            decoder: Decoder::load(&loader.scope("dec"), &config)?,
-            generator: Generator::load(&loader.scope("gen"), &config)?,
+            generator: Generator::load(&loader.scope("gen"), Decoder::load(&loader.scope("dec"), &config)?, &config)?,
         })
     }
 
@@ -239,6 +315,11 @@ impl Model {
         &self.bert
     }
 
+    /// What the front end and the player need to know of the model.
+    pub(crate) fn framing(&self) -> Framing {
+        self.framing
+    }
+
     /// The part of the network that an accelerator always runs.
     pub(crate) fn vocoder_core(&self) -> &VocoderCore {
         &self.generator.core
@@ -260,10 +341,10 @@ impl Model {
         let text = Tensor::from_rows(&rt.scratch, self.config.hidden, frames, |c, row| {
             row.copy_from_slice(&prosody.text[c * frames..][..frames]);
         });
-        let features = self.decoder.run(rt, text, &prosody.pitch, &prosody.energy, timbre);
-        rt.stage_done("decoder");
-        rt.observe("dec_decode", &features);
-        self.generator.start(rt, backend, features, &prosody.pitch, timbre, noise)
+        let decoder = self.generator.core.decoder.prepare(rt, &text, &prosody.pitch, &prosody.energy);
+        drop(text);
+        rt.stage_done("decoder_inputs");
+        self.generator.start(rt, backend, decoder, &prosody.pitch, timbre, noise)
     }
 
     /// Finishes what [`Model::start_render`] started with the same `backend`.

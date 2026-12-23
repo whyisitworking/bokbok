@@ -29,6 +29,14 @@ impl ConvWeights<'_> {
         self.packed[(((o / ROWS) * self.taps + k) * self.in_channels + i) * ROWS + o % ROWS]
     }
 
+    /// The weights from input `i` to the four outputs from `4 * group` at tap `k`. Zero for outputs past the last.
+    #[cfg(all(feature = "vulkan", not(all(feature = "metal", target_os = "macos"))))]
+    pub fn four(&self, group: usize, i: usize, k: usize) -> &[f32; 4] {
+        const GROUPS: usize = ROWS / 4;
+        &self.packed.as_chunks().0
+            [(((group / GROUPS) * self.taps + k) * self.in_channels + i) * GROUPS + group % GROUPS]
+    }
+
     /// Unpacks to `[tap][out][in]`.
     pub fn to_row_major(self) -> Vec<f32> {
         let index = |k| (0..self.out_channels).flat_map(move |o| (0..self.in_channels).map(move |i| (o, i, k)));

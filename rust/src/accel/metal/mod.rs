@@ -6,6 +6,8 @@
 //! shapes of the model at hand, which takes about half a second the first time on a Mac. After that the system
 //! remembers them.
 //!
+//! The decoder stays on the CPU, which runs it before the rest is submitted.
+//!
 //! An utterance is one submission. It cannot be cut up along time, because the normalisations look at all of it.
 //! The text model has its own kernels and its own file: [`text`].
 mod device;
@@ -42,6 +44,7 @@ struct Kernels {
     affine: Kernel,
     snake: Kernel,
     add: Kernel,
+    copy: Kernel,
     average: Kernel,
 }
 
@@ -85,7 +88,8 @@ struct GpuStage {
     excitation_block: GpuBlock,
     /// One for each phase of the output.
     upsample: Vec<GpuConv>,
-    blocks: [GpuBlock; 2],
+    /// Two or three.
+    blocks: Vec<GpuBlock>,
 }
 
 /// Convolutions with their dilations, in the order they run: dilated, plain, dilated, ...
@@ -100,11 +104,12 @@ struct Work {
     features: Buffer,
     coarse: Buffer,
     excitation: Buffer,
-    lanes: [Lane; 2],
+    /// One for each of a stage's blocks that work side by side.
+    lanes: Vec<Lane>,
     spectrum: Buffer,
 }
 
-/// What a [`GpuBlock`] works with. Two of them can run at the same time.
+/// What a [`GpuBlock`] works with. Those with different ones can run at the same time.
 struct Lane {
     /// The signal that goes through the block.
     stream: Buffer,
@@ -117,13 +122,15 @@ struct Lane {
 
 impl MetalBackend {
     pub fn new(core: &VocoderCore) -> Result<Self> {
+        let streams = core.stages[0].blocks.len();
+        check!(matches!(streams, 2 | 3) && core.stages[1].blocks.len() == streams, "no kernels for this vocoder");
         let gpu = Gpu::open()?;
         let mut packer = Packer::default();
         let mut stage = |i: usize| GpuStage::new(&core.stages[i], &mut packer);
         let stages = [stage(0)?, stage(1)?];
         let spectrum = packer.conv(&core.spectrum, core.spectrum.singles().bias);
         let (weights, params) = packer.upload(&gpu)?;
-        let kernels = Kernels::new(&gpu, &packer.shapes)?;
+        let kernels = Kernels::new(&gpu, &packer.shapes, streams)?;
         Ok(Self { gpu, kernels, stages, spectrum, weights, params, text: None, work: None, started: None })
     }
 
@@ -156,11 +163,16 @@ impl Backend for MetalBackend {
 
     fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
         self.started = None;
+        check!(inputs.decoder.front.len() > 0, "nothing to compute");
+        // Before anything waits for the GPU, which may be at work on a text.
+        let decoder = inputs.decoder.copy(rt);
+        let features = core.decoder.run(rt, decoder, style);
+        rt.stage_done("decoder");
+        rt.observe("dec_decode", &features);
         // The GPU does one thing at a time, and whoever wants the text later should not have to wait for this.
         if let Some(text) = &mut self.text {
             text.collect(rt);
         }
-        check!(inputs.features.len() > 0, "nothing to compute");
         self.gpu.wait()?;
         self.set_style(core, style);
         let steps = inputs.excitation.len();
@@ -168,7 +180,7 @@ impl Backend for MetalBackend {
             Some(work) => work,
             None => Work::new(&self.gpu, &Sizes::new(&self.stages, &self.spectrum, inputs), steps)?,
         };
-        write(rt, &inputs.features, &mut work.features);
+        write(rt, &features, &mut work.features);
         write(rt, &inputs.coarse, &mut work.coarse);
         write(rt, &inputs.excitation, &mut work.excitation);
 
@@ -233,31 +245,39 @@ impl<'a> Recorder<'a> {
     fn record(core: &'a MetalBackend, work: &'a Work, inputs: &CoreInputs) -> Vec<Vec<Dispatch<'a>>> {
         let mut recorder = Self { core, work, steps: Vec::new() };
         let [first, second] = &core.stages;
-        let (frames, steps) = (inputs.features.len(), inputs.excitation.len());
-        let len = frames * first.upsample.len();
-        recorder.stage(first, [&work.features; 2], frames, (&work.coarse, inputs.coarse.len()), len, false);
-        let streams = work.lanes.each_ref().map(|lane| &lane.stream);
-        recorder.stage(second, streams, len, (&work.excitation, steps), steps, true);
+        let (input_len, steps) = (2 * inputs.decoder.front.len(), inputs.excitation.len());
+        let len = input_len * first.upsample.len();
+        let features = vec![&work.features; work.lanes.len()];
+        recorder.stage(first, &features, input_len, (&work.coarse, inputs.coarse.len()), len, false);
+        let streams: Vec<_> = work.lanes.iter().map(|lane| &lane.stream).collect();
+        recorder.stage(second, &streams, len, (&work.excitation, steps), steps, true);
         recorder.output(steps);
         recorder.steps
     }
 
-    /// See [`Stage`]. The input is the average of two buffers.
+    /// See [`Stage`]. `from` has as many buffers as there are streams, and the input is their average.
     fn stage(
         &mut self,
         stage: &'a GpuStage,
-        from: [&'a Buffer; 2],
+        from: &[&'a Buffer],
         input_len: usize,
         (excitation, excitation_len): (&'a Buffer, usize),
         len: usize,
         mirror: bool,
     ) {
-        let [lane, other] = &self.work.lanes;
+        let lanes = &self.work.lanes;
+        let (lane, other) = (&lanes[0], &lanes[1]);
         let channels = stage.channels;
         // Into half precision. The excitation is the average of itself, and a slope of one leaves it alone.
         self.steps.push(vec![
             self.average(from, &lane.activated, stage.upsample[0].shape.inputs, input_len, UPSAMPLE_SLOPE),
-            self.average([excitation; 2], &other.activated, stage.excitation.shape.inputs, excitation_len, 1.0),
+            self.average(
+                &vec![excitation; lanes.len()],
+                &other.activated,
+                stage.excitation.shape.inputs,
+                excitation_len,
+                1.0,
+            ),
         ]);
 
         // Each phase of the upsampling writes every `rate`-th step, for one more step of the input than there is: the
@@ -280,19 +300,28 @@ impl<'a> Recorder<'a> {
             push: Push { flag: mirror.into(), ..push(len) },
             grid: Grid::Invocations([channels / 4, len]),
         }]);
-        let [block, other_block] = &stage.blocks;
-        let both = [(block, Resources::of(lane)), (other_block, Resources::of(other))];
-        self.blocks(&both, channels, len);
+        let copies = lanes[2..].iter().map(|copy| Dispatch {
+            kernel: &self.core.kernels.copy,
+            bindings: vec![(&lane.stream, 0), (&copy.stream, 0)],
+            push: push(len),
+            grid: Grid::Invocations([channels / 4, len]),
+        });
+        let copies: Vec<_> = copies.collect();
+        if !copies.is_empty() {
+            self.steps.push(copies);
+        }
+        let all: Vec<_> = stage.blocks.iter().zip(lanes.iter().map(Resources::of)).collect();
+        self.blocks(&all, channels, len);
     }
 
     /// The last convolution, from the streams to the spectrum.
     fn output(&mut self, len: usize) {
         let (work, conv) = (self.work, &self.core.spectrum);
-        let [lane, other] = &work.lanes;
-        let streams = [&lane.stream, &other.stream];
-        self.steps.push(vec![self.average(streams, &lane.activated, conv.shape.inputs, len, OUTPUT_SLOPE)]);
+        let activated = &work.lanes[0].activated;
+        let streams: Vec<_> = work.lanes.iter().map(|lane| &lane.stream).collect();
+        self.steps.push(vec![self.average(&streams, activated, conv.shape.inputs, len, OUTPUT_SLOPE)]);
         let push = Push { pad: (conv.shape.taps / 2) as i32, ..push(len) };
-        self.steps.push(vec![self.conv(conv, &lane.activated, &work.spectrum, push)]);
+        self.steps.push(vec![self.conv(conv, activated, &work.spectrum, push)]);
     }
 
     /// See [`SnakeBlock`]. Works in place, on all the given blocks at the same time.
@@ -335,17 +364,11 @@ impl<'a> Recorder<'a> {
         }
     }
 
-    fn average(
-        &self,
-        [a, b]: [&'a Buffer; 2],
-        to: &'a Buffer,
-        channels: usize,
-        len: usize,
-        slope: f32,
-    ) -> Dispatch<'a> {
+    fn average(&self, from: &[&'a Buffer], to: &'a Buffer, channels: usize, len: usize, slope: f32) -> Dispatch<'a> {
         Dispatch {
             kernel: &self.core.kernels.average,
-            bindings: vec![(a, 0), (b, 0), (to, 0)],
+            // The kernel has room for three, and does not look at the last if there are only two.
+            bindings: vec![(from[0], 0), (from[1], 0), (from[from.len() - 1], 0), (to, 0)],
             push: Push { scale: slope, ..push(len) },
             grid: Grid::Invocations([channels / 4, rows(len)]),
         }
@@ -489,7 +512,7 @@ impl GpuStage {
             excitation,
             excitation_block: packer.block(&stage.excitation_block)?,
             upsample: phases.map(|phase| packer.conv(phase, Some(&stage.upsample.bias))).collect(),
-            blocks: [packer.block(&stage.blocks[0])?, packer.block(&stage.blocks[1])?],
+            blocks: stage.blocks.iter().map(|block| packer.block(block)).collect::<Result<_>>()?,
         })
     }
 
@@ -500,13 +523,13 @@ impl GpuStage {
 }
 
 impl Kernels {
-    fn new(gpu: &Gpu, shapes: &[Shape]) -> Result<Self> {
-        let library = gpu.library(&source(shapes))?;
+    fn new(gpu: &Gpu, shapes: &[Shape], streams: usize) -> Result<Self> {
+        let library = gpu.library(&source(shapes, streams))?;
         let names: Vec<_> = shapes.iter().map(|shape| shape.name()).collect();
         let convs = compile_all(&library, &names)?;
-        let [moments, affine, snake, add, average] =
-            compile(&library, ["moments", "affine", "snake", "add", "average"])?;
-        Ok(Self { convs: shapes.iter().copied().zip(convs).collect(), moments, affine, snake, add, average })
+        let [moments, affine, snake, add, copy, average] =
+            compile(&library, ["moments", "affine", "snake", "add", "copy", "average"])?;
+        Ok(Self { convs: shapes.iter().copied().zip(convs).collect(), moments, affine, snake, add, copy, average })
     }
 }
 
@@ -527,9 +550,9 @@ fn compile<const N: usize>(library: &Library, names: [&str; N]) -> Result<[Kerne
     compile_all(library, &names)?.try_into().map_err(|_| Error::new("a kernel is missing"))
 }
 
-/// The source code of all kernels, with convolutions of these shapes.
-fn source(shapes: &[Shape]) -> String {
-    let mut source = format!("constant int HALO = {HALO}, TILE = {TILE}, ROWS = {ROWS};\n");
+/// The source code of all kernels, with convolutions of these shapes and an average of this many streams.
+fn source(shapes: &[Shape], streams: usize) -> String {
+    let mut source = format!("constant int HALO = {HALO}, TILE = {TILE}, ROWS = {ROWS}, STREAMS = {streams};\n");
     source += include_str!("common.metal");
     source += include_str!("vocoder.metal");
     for shape in shapes {
@@ -550,6 +573,8 @@ struct Sizes {
     features: usize,
     coarse: usize,
     excitation: usize,
+    /// One for each of a stage's blocks.
+    lanes: usize,
     /// A lane's signals in single precision; half of that in half precision.
     signal: usize,
     activated: usize,
@@ -560,14 +585,15 @@ struct Sizes {
 
 impl Sizes {
     fn new(stages: &[GpuStage; 2], spectrum: &GpuConv, inputs: &CoreInputs) -> Self {
-        let (frames, coarse, steps) = (inputs.features.len(), inputs.coarse.len(), inputs.excitation.len());
-        let lens = [frames * stages[0].upsample.len(), steps];
+        let (coarse, steps) = (inputs.coarse.len(), inputs.excitation.len());
+        let input_len = 2 * inputs.decoder.front.len();
+        let lens = [input_len * stages[0].upsample.len(), steps];
         // The most of the two stages, which use the same buffers.
         let either =
             |size: &dyn Fn(&GpuStage, usize) -> usize| size(&stages[0], lens[0]).max(size(&stages[1], lens[1]));
         // The last tile of each phase of the upsampling reaches this far past the end.
         let signal = either(&|stage, len| stage.channels * (rows(len) + TILE * stage.upsample.len()));
-        let features = stages[0].upsample[0].shape.inputs * rows(frames);
+        let features = stages[0].upsample[0].shape.inputs * rows(input_len);
         let coarse = stages[0].excitation.shape.inputs * rows(coarse);
         let excitation = stages[1].excitation.shape.inputs * rows(steps);
         let second_input = stages[1].upsample[0].shape.inputs * rows(lens[0]);
@@ -575,6 +601,7 @@ impl Sizes {
             features: 4 * features,
             coarse: 4 * coarse,
             excitation: 4 * excitation,
+            lanes: stages[0].blocks.len(),
             signal: 4 * signal,
             activated: 2 * signal.max(features).max(coarse).max(excitation).max(second_input),
             moments: 4 * 2 * either(&|stage, len| stage.channels * len.div_ceil(ROWS)),
@@ -605,7 +632,7 @@ impl Work {
             features: gpu.buffer(sizes.features)?,
             coarse: gpu.buffer(sizes.coarse)?,
             excitation: gpu.buffer(sizes.excitation)?,
-            lanes: [lane()?, lane()?],
+            lanes: (0..sizes.lanes).map(|_| lane()).collect::<Result<_>>()?,
             spectrum: gpu.buffer(sizes.spectrum)?,
         })
     }
@@ -662,8 +689,8 @@ mod tests {
     #[test]
     fn the_source_has_one_convolution_per_shape() {
         let shapes = [Shape { inputs: 144, outputs: 96, taps: 2 }, Shape { inputs: 48, outputs: 48, taps: 11 }];
-        let source = source(&shapes);
-        assert!(source.starts_with("constant int HALO = 64, TILE = 16, ROWS = 256;"));
+        let source = source(&shapes, 3);
+        assert!(source.starts_with("constant int HALO = 64, TILE = 16, ROWS = 256, STREAMS = 3;"));
         for instance in ["conv<144, 96, 2, 32> conv", "conv<48, 48, 11, 48> conv"] {
             let instance = instance.strip_suffix(" conv").unwrap();
             assert_eq!(source.matches(&format!("{instance};")).count(), 1, "{instance}");
@@ -722,9 +749,12 @@ mod tests {
                 } else if is(&kernels.add) {
                     assert_eq!(count, push.len as usize);
                     (vec![signal], vec![signal; 2])
+                } else if is(&kernels.copy) {
+                    assert_eq!(count, push.len as usize);
+                    (vec![signal], vec![signal])
                 } else {
                     assert!(is(&kernels.average));
-                    (vec![signal; 2], vec![8 * fours * count])
+                    (vec![signal; 3], vec![8 * fours * count])
                 }
             }
         }
@@ -762,7 +792,7 @@ mod tests {
 
     #[test]
     fn nothing_reaches_past_a_buffer_or_races() {
-        for name in ["nano.ktw", "pico.ktw"] {
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let core = model.vocoder_core();
             let Ok(backend) = MetalBackend::new(core) else {
@@ -787,7 +817,7 @@ mod tests {
         let Ok(mut backend) = MetalBackend::new(core) else { return };
         let rt = &mut Runtime::new(1).unwrap();
         let mut inputs = made_up_inputs(rt, core, 1, 3);
-        inputs.features = Tensor::new(&rt.scratch, inputs.features.channels(), 0);
+        inputs.decoder.front = Tensor::new(&rt.scratch, inputs.decoder.front.channels(), 0);
         assert!(backend.start(rt, core, &inputs, &[]).is_err() && backend.finish(rt).is_err());
     }
 }

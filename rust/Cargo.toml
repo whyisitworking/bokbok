@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
 license = "Apache-2.0"
-description = "On-device KittenTTS 2 (nano, pico): text front end, acoustic model and vocoder"
+description = "On-device KittenTTS 2 (pico, nano, mini) and Kokoro: text front end, acoustic model and vocoder"
 publish = false
 
 [lib]
@@ -26,9 +26,9 @@ objc2-metal = { version = "0.3", default-features = false, features = [
 ], optional = true }
 
 [features]
-# Runs the vocoder on the GPU, if asked to (see `Accelerator`)
+# Runs the decoder and the vocoder on the GPU, if asked to (see `Accelerator`)
 vulkan = ["dep:ash"]
-# The same on Macs, through Metal. Changes nothing elsewhere, and goes before `vulkan` if both are on
+# The vocoder on a Mac's GPU, through Metal. Changes nothing elsewhere, and goes before `vulkan` if both are on
 metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 # For the comparisons in engine/tests: the programs that test_fe.py runs, and the hooks that test_engine.py needs in the
 # C API (engine/src/kitten_tts_test.h). Not for apps

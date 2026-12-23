@@ -12,8 +12,10 @@ use super::misaki::{FallbackWord, G2p};
 use super::regex::Regex;
 use super::tts_norm::TtsNorm;
 use super::unicode;
+use super::words::{words_in_chunks, ChunkWord, SpokenWord};
 use crate::check;
 use crate::error::Result;
+use crate::model::{Framing, Model};
 use crate::weights::Weights;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -26,7 +28,6 @@ const MAX_PHONEMES: usize = 350;
 pub(crate) const MAX_CHARS: usize = 10_000;
 
 const START_TOKEN: i32 = 0;
-const END_TOKENS: [i32; 2] = [10, 0];
 
 /// What the front end made of a text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -45,6 +46,15 @@ pub struct FeResult {
     pub chunks: Vec<String>,
     /// The token ids of every chunk, with start and end tokens.
     pub tokens: Vec<Vec<i32>>,
+    /// The words of every chunk.
+    pub words: Vec<Vec<ChunkWord>>,
+}
+
+/// One chunk to speak.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Piece {
+    pub tokens: Vec<i32>,
+    pub words: Vec<ChunkWord>,
 }
 
 /// The English front end.
@@ -68,6 +78,7 @@ pub struct Frontend {
 /// Phonemes the model can read, and what was lost on the way.
 struct Phonemes {
     phonemes: String,
+    words: Vec<SpokenWord>,
     fallback: Vec<FallbackWord>,
     skipped: Vec<String>,
     dropped: Vec<String>,
@@ -90,6 +101,11 @@ impl Frontend {
         })
     }
 
+    /// Makes tokens for this model from now on. A new front end makes them for KittenTTS; Kokoro's end differently.
+    pub fn set_model(&mut self, model: &Model) {
+        self.symbols.framing = model.framing();
+    }
+
     /// Converts UTF-8 text; invalid bytes are replaced by U+FFFD. Fails for text over 10,000 characters.
     pub fn run(&mut self, utf8: &[u8]) -> Result<FeResult> {
         // No character takes more than four bytes, so this much is too long even before decoding.
@@ -101,30 +117,41 @@ impl Frontend {
         let normalized = self.norm.normalize(&input);
         let whole = self.phonemize(&normalized);
         let text = normalized.iter().collect();
-        let result = if whole.phonemes.chars().count() <= MAX_PHONEMES {
-            let Phonemes { phonemes, fallback, skipped, dropped } = whole;
+        let (result, words) = if whole.phonemes.chars().count() <= MAX_PHONEMES {
+            let Phonemes { phonemes, words, fallback, skipped, dropped } = whole;
             let chunks = if phonemes.is_empty() { Vec::new() } else { vec![phonemes.clone()] };
-            FeResult { text, phonemes, fallback, skipped, dropped, chunks, tokens: Vec::new() }
+            (FeResult { text, phonemes, fallback, skipped, dropped, chunks, ..FeResult::default() }, words)
         } else {
             self.phonemize_sentences(text, &normalized)
         };
         let tokens = result.chunks.iter().map(|chunk| self.symbols.tokens(chunk)).collect();
-        Ok(FeResult { tokens, ..result })
+        let words = words_in_chunks(&result.chunks, &words, &input);
+        Ok(FeResult { tokens, words, ..result })
     }
 
     /// Splits a chunk in two, at the space nearest to its middle if it has one. `None` if it is too short to.
-    pub(crate) fn split_tokens(&self, tokens: &[i32]) -> Option<[Vec<i32>; 2]> {
-        let phonemes = tokens.strip_prefix(&[START_TOKEN])?.strip_suffix(&END_TOKENS)?;
+    pub(crate) fn split(&self, piece: &Piece) -> Option<[Piece; 2]> {
+        let end = self.symbols.framing.end_tokens;
+        let phonemes = piece.tokens.strip_prefix(&[START_TOKEN])?.strip_suffix(end)?;
         let middle = phonemes.len() / 2;
         let space = self.symbols.ids.get(&' ');
         let spaces = (1..phonemes.len()).filter(|&i| Some(&phonemes[i]) == space);
         let cut = spaces.min_by_key(|i| i.abs_diff(middle)).unwrap_or(middle);
         let (first, second) = phonemes.split_at(cut);
-        let chunk = |phonemes: &[i32]| [&[START_TOKEN], phonemes, &END_TOKENS].concat();
-        (!first.is_empty()).then(|| [chunk(first), chunk(second)])
+        let chunk = |phonemes: &[i32], offset: usize| {
+            let own = 1 + offset..1 + offset + phonemes.len();
+            let words = piece.words.iter().filter_map(|word| {
+                let tokens = word.tokens.start.max(own.start)..word.tokens.end.min(own.end);
+                let tokens = (!tokens.is_empty()).then(|| tokens.start - offset..tokens.end - offset)?;
+                Some(ChunkWord { tokens, ..word.clone() })
+            });
+            Piece { words: words.collect(), tokens: [&[START_TOKEN], phonemes, end].concat() }
+        };
+        (!first.is_empty()).then(|| [chunk(first, 0), chunk(second, cut)])
     }
 
-    fn phonemize_sentences(&mut self, text: String, normalized: &[char]) -> FeResult {
+    fn phonemize_sentences(&mut self, text: String, normalized: &[char]) -> (FeResult, Vec<SpokenWord>) {
+        let mut words = Vec::new();
         let mut result = FeResult { text, ..FeResult::default() };
         let mut chunk = String::new();
         for sentence in self.sentence_break.split(normalized, None).into_iter().flatten() {
@@ -132,6 +159,7 @@ impl Frontend {
                 continue;
             }
             let sentence = self.phonemize(sentence);
+            words.extend(sentence.words);
             extend_with_new(&mut result.fallback, sentence.fallback);
             extend_with_new(&mut result.skipped, sentence.skipped);
             extend_with_new(&mut result.dropped, sentence.dropped);
@@ -148,7 +176,7 @@ impl Frontend {
             result.chunks.push(chunk);
         }
         result.phonemes = result.chunks.join(" | ");
-        result
+        (result, words)
     }
 
     /// Pronounces normalized text with the symbols the model was trained on.
@@ -156,6 +184,11 @@ impl Frontend {
         let pronunciation = self.g2p.pronounce(text);
         let (known, unknown): (Vec<char>, Vec<char>) =
             trim(&pronunciation.phonemes).chars().filter_map(fold).partition(|&symbol| self.symbols.is_phoneme(symbol));
+        let words = pronunciation.words.into_iter().map(|(text, phonemes)| {
+            let is_read = |&symbol: &char| symbol != ' ' && self.symbols.is_phoneme(symbol);
+            SpokenWord { text, phonemes: phonemes.chars().filter_map(fold).filter(is_read).count() }
+        });
+        let words = words.collect();
         let dropped: BTreeSet<char> = unknown.into_iter().collect();
         let mut skipped = Vec::new();
         for text in pronunciation.skipped {
@@ -165,6 +198,7 @@ impl Frontend {
         }
         Phonemes {
             phonemes: known.into_iter().collect(),
+            words,
             fallback: pronunciation.fallback,
             skipped,
             dropped: dropped.into_iter().map(String::from).collect(),
@@ -220,6 +254,7 @@ fn fold(c: char) -> Option<char> {
 /// The model's symbols and their token ids.
 struct SymbolTable {
     ids: HashMap<char, i32>,
+    framing: Framing,
 }
 
 impl SymbolTable {
@@ -231,7 +266,7 @@ impl SymbolTable {
             let [symbol] = <[char; 1]>::try_from(text(symbol).chars().collect::<Vec<_>>()).ok()?;
             Some((symbol, i32::from_le_bytes(*id.first_chunk()?)))
         };
-        Ok(SymbolTable { ids: table.iter().filter_map(entry).collect() })
+        Ok(SymbolTable { ids: table.iter().filter_map(entry).collect(), framing: Framing::KITTEN })
     }
 
     /// Whether English phonemes may contain the symbol. The model also has ʉ, but was not trained with it
@@ -248,7 +283,7 @@ impl SymbolTable {
         };
         let mut tokens = vec![START_TOKEN];
         tokens.extend(chunk.chars().filter_map(id));
-        tokens.extend(END_TOKENS);
+        tokens.extend(self.framing.end_tokens);
         tokens
     }
 }
@@ -283,8 +318,19 @@ mod tests {
         else {
             return;
         };
-        let split = |text| frontend.split_tokens(&frontend.symbols.tokens(text));
-        let expected = |halves: [&str; 2]| Some(halves.map(|text| frontend.symbols.tokens(text)));
+        // One word per run of letters, named after its place in the whole.
+        let piece = |text: &str| {
+            let word = |(at, letters): (usize, &str)| ChunkWord {
+                text: String::new(),
+                source: 0..0,
+                tokens: 1 + at..1 + at + letters.len(),
+            };
+            let words = text.split(' ').map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word));
+            let words = words.filter(|(_, letters)| !letters.is_empty()).map(word).collect();
+            Piece { tokens: frontend.symbols.tokens(text), words }
+        };
+        let split = |text| frontend.split(&piece(text));
+        let expected = |halves: [&str; 2]| Some(halves.map(piece));
         assert_eq!(split("a bit of it"), expected(["a bit", " of it"]));
         assert_eq!(split("abcd"), expected(["ab", "cd"]));
         assert_eq!(split("a"), None);

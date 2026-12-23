@@ -58,6 +58,69 @@ ONNX Runtime has not been measured on the iPhone.
 
 [More results](../engine/README.md#results) · [Raw data](../engine/baselines)
 
+### mini and Kokoro
+
+Times faster than real time on the Snapdragon 8 Elite, with two threads, for the same 12 pieces of text as above. The phone held
+its fast cores at 1.69 GHz of their 4.32 throughout, so nano is here for comparison: its CPU speed was about half of that
+in the table above. 2026-12-23, two rounds:
+
+| At 1.69 GHz | Kokoro | mini | nano |
+|---|---|---|---|
+| CPU, standard | 1.1 to 1.2× | | 8.9 to 9.5× |
+| CPU, `fast` | 1.5 to 1.8× | | |
+| `fast` on the GPU | **7.3×** | 6.7 to 7.2× | 35 to 38× |
+| The same, overlapping pieces, one run | 8.0× | | |
+
+- **The CPU alone is too slow** for Kokoro on a phone in this state. A third run in standard mode took 1.4 times as long as the
+  speech lasts.
+- **First sound:** a short "Hello there." took 0.25 s on the GPU, and a piece of 19 s took 2.4 s.
+- **Memory:** 496 MB at the peak on the GPU, with the model file.
+- **Accuracy:** Kokoro passed `exact` on the phone for 12 of 12 chunks, on the CPU and, in standard mode, on the GPU.
+
+[Raw data](../engine/baselines/kokoro_phone_2026-12-23.txt)
+
+Since 2026-12-24 the decoder runs on the GPU too. Before and after on the same phone, in `fast` mode with two threads. The long
+text is two pieces, 31 s of speech, and not the 12 of the table above, so compare only within this one:
+
+| Kokoro, `fast` on the GPU | Before | After |
+|---|---|---|
+| Long text, fast cores at 4.32 GHz | 11.9× | **17.7×** |
+| Long text, at 1.69 GHz | 8.6× | **13.7×** |
+| "Hello there.", at 1.96 GHz | 0.20 s | 0.14 s |
+| Opening the model, at 1.69 GHz | 0.8 s | 1.0 s |
+| Memory at the peak | 470 MB | 531 MB |
+
+With mini, "Hello there." went from 0.17 to 0.12 s. Nano changed little. The sound is the same as before to 47 dB or better.
+The accuracy tiers were checked again on a Mac only.
+
+[Raw data](../engine/baselines/kokoro_phone_gpu_decoder_2026-12-24.txt)
+
+On a Mac with an M5, for two pieces of text, 7 s of speech from mini and 11 s from Kokoro. 2026-12-23:
+
+| On the M5 | mini | Kokoro |
+|---|---|---|
+| CPU, 1 thread, standard (Apple's matrix unit) | 8× | 13× |
+| CPU, 4 threads, standard (Apple's matrix unit) | 13× | 14× |
+| CPU, 1 thread, with the kernels that Android uses, standard | 2.0× | 2.2× |
+| The same in `fast` mode | 2.8× | 2.8× |
+| The same with 4 threads | 9.1× | 9.7× |
+| `fast` on the GPU, through MoltenVK | 26× | 28× |
+
+ONNX Runtime with KittenML's int8 mini reached 2.0× with one thread and 5.0× with four on the same Mac, in an earlier
+run. Kokoro has not been compared with ONNX Runtime. A piece of 19 seconds took 228 MB of working memory with Kokoro on
+the CPU, and 283 MB on the GPU, besides the model file.
+
+Through Metal, with the decoder on the CPU and 2 threads, over the 12 test texts (70 s of speech from mini, 78 s from
+Kokoro). 2026-12-24:
+
+| On the M5's GPU, through Metal | mini | Kokoro |
+|---|---|---|
+| Standard | 56× | 58× |
+| `fast` | 68× | 70× |
+
+There, a piece of 19 seconds took 415 MB of working memory with Kokoro. All 12 texts of both models passed the `exact`
+tier in standard mode and the `reduced` tier in `fast` mode.
+
 ## GPU
 
 With nano, the optional [GPU mode](apps.md#gpu) was 1.8 times as fast as the CPU in `fast` mode above, and 2.7 times with
@@ -84,5 +147,10 @@ The library is compared with KittenTTS' own Python and PyTorch code. Results of 
 
 A chunk is a stretch of up to 350 phonemes. Among other checks, `exact` requires every sound to have the same length and
 the waveform to match at 25 dB or better; the phones reached 37 to 72 dB. `reduced` allows 25 ms of difference per
-sound. [How the tiers work](../phase0/README.md#acceptance-tiers) ·
+sound.
+
+On the Mac, mini and Kokoro pass `exact` for 12 of 12 chunks each, and `reduced` in `fp16` and on the GPU. Kokoro is held to
+20 dB instead of 25, and reached 21 to 46: its waveform is so sensitive to rounding that PyTorch's own fp32 output is only 22 to
+42 dB from its float64 output. Its reference is hexgrad's published network, with the text processing of KittenTTS.
+[How the tiers work](../phase0/README.md#acceptance-tiers) ·
 [Run the tests](../rust/README.md#test)

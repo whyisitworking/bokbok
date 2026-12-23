@@ -27,6 +27,7 @@ The table names the C++ files; the Rust library in `rust/` is ported from them a
 | `src/fe/misaki.cpp` (`Lexicon`, `Misaki`) | misaki 0.9.4, `misaki/en.py` | Apache-2.0 (`licenses/Apache-2.0-misaki.txt`) | © hexgrad | C++ port of the US-English `Lexicon` and `G2P`. Link-markup features are dropped (they can't reach it after normalisation), and inputs that raise in Python return "no phonemes". |
 | `src/fe/spacy.cpp` | spaCy 3.8 `spacy/tokenizer.pyx`, `spacy/lang/lex_attrs.py`; thinc 8 layers (`hashembed`, `maxout`, `layernorm`, `expand_window`) and the hash in `numpy_ops.pyx` | MIT (`licenses/MIT-spaCy.txt`) | © 2016-2024 ExplosionAI GmbH, 2016 spaCy GmbH, 2015 Matthew Honnibal | C++ port of the tokenizer algorithm and of the tok2vec + tagger forward pass. The tokenizer cache is omitted. |
 | `src/fe/tts_norm.cpp`, `src/fe/frontend.cpp`, `src/fe/misaki.cpp` (`Fallback`), `src/fe/bart.cpp` | KittenTTS `kittenml/kittentts2_tiny/frontend/` (`tts_norm.py`, `english.py`, `phonemize_v1.py`, `__init__.py`) | Apache-2.0 (`licenses/Apache-2.0-KittenTTS.txt`) | © KittenML | C++ port. Adds an input cap (10,000 code points) and breaks whitespace-free runs at 80 characters. |
+| `rust/src/tts.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
 
 ## Crates linked into the library
 
@@ -87,4 +88,5 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 | G2P model (`bart.*`) | `PeterReid/graphemes_to_phonemes_en_us`, via the KittenTTS model repository | Apache-2.0 | its author (Hugging Face user PeterReid) |
 | Phoneme vocabulary (`vocab`) | KittenTTS 2 model repository `vocab.json` | Apache-2.0 | © KittenML |
 
-The model weights (`*.ktw`, `*.ktv`) come from the KittenTTS 2 model repositories under Apache-2.0.
+The model weights (`*.ktw`, `*.ktv`) come from the KittenTTS 2 model repositories and, for `kokoro`, from `hexgrad/Kokoro-82M`,
+both under Apache-2.0. They are converted to another file format.

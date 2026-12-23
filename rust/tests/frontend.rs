@@ -58,6 +58,28 @@ fn output_is_the_same_as_in_python() {
     }
 }
 
+/// In a debug build this also checks that every phoneme belongs to a word.
+#[test]
+fn words_are_in_order_whatever_separates_them() {
+    let Some(mut frontend) = frontend() else { return };
+    let goldens = goldens();
+    for (i, few) in goldens.chunks(3).enumerate() {
+        let texts: Vec<&str> = few.iter().map(|golden| golden.text).collect();
+        let text = texts.join(["\n", "\t", " \n", "\n\n"][i % 4]);
+        let result = frontend.run(text.as_bytes()).unwrap();
+        let mut last = 0;
+        for (words, tokens) in result.words.iter().zip(&result.tokens) {
+            let mut token = 1;
+            for word in words {
+                assert!(token <= word.tokens.start && word.tokens.start < word.tokens.end, "{word:?} in {text:?}");
+                assert!(last <= word.source.start && text.get(word.source.clone()).is_some(), "{word:?} in {text:?}");
+                (token, last) = (word.tokens.end, word.source.start);
+            }
+            assert!(token < tokens.len());
+        }
+    }
+}
+
 #[test]
 fn unknown_words_are_reported_with_their_source() {
     let Some(mut frontend) = frontend() else { return };

@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn nothing_reaches_past_a_buffer_or_races() {
-        for name in ["nano.ktw", "pico.ktw"] {
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let Ok(gpu) = Gpu::open() else {
                 assert!(std::env::var_os("KT_REQUIRE_GPU").is_none());

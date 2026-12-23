@@ -1,4 +1,4 @@
-//! On-device text to speech with KittenTTS 2 (nano and pico), written for phones.
+//! On-device text to speech with KittenTTS 2 (pico, nano and mini) and Kokoro, written for phones.
 //!
 //! ```no_run
 //! use kitten_oxide::{KittenTts, Utterance};
@@ -26,7 +26,7 @@
 //! | [`KittenTts`] | text to speech, with everything below |
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
-//! | `accel` | runs the heavy part of the vocoder on a GPU |
+//! | `accel` | runs the heavy part of the vocoder and, through Vulkan, the decoder on a GPU |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
 //! | [`Synthesizer`] | runs a model: threads, precision, batches |
 //! | `tensor`, `pool`, `simd`, `math` | what the kernels are made of |
@@ -67,5 +67,5 @@ pub(crate) use error::check;
 pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};
 pub use synthesizer::{Audio, Chunk, Precision, Synthesizer, MAX_THREADS};
-pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, SPEEDS};
+pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, Word, SPEEDS};
 pub use voices::Voices;

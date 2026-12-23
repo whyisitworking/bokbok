@@ -1,4 +1,4 @@
-// The kernels of the vocoder core. The library puts `common.metal` and the constants HALO, TILE and ROWS in front of this
+// The kernels of the vocoder core. The library puts `common.metal` and the constants HALO, TILE, ROWS and STREAMS in front of this
 // file, and behind it one instance of `conv` for each kind of convolution in the model.
 //
 // Tensors are [HALO + time + HALO][channel], with zeros in the halos of everything that is convolved. That order makes
@@ -112,9 +112,18 @@ kernel void add(device const float4* upsampled [[buffer(0)]], device float4* a [
   b[at] = v;
 }
 
-// x = leaky_relu((a + b) / 2), rounded to half precision.
+// For the third stream, which `add` has no room for.
+kernel void copy(device const float4* a [[buffer(0)]], device float4* b [[buffer(1)]],
+                 constant Push& p [[buffer(2)]], uint2 id [[thread_position_in_grid]],
+                 uint2 grid [[threads_per_grid]]) {
+  const uint at = (uint(HALO) + id.y) * grid.x + id.x;
+  b[at] = a[at];
+}
+
+// x = leaky_relu of the average of a, b and, if there are three streams, c, rounded to half precision.
 kernel void average(device const float4* a [[buffer(0)]], device const float4* b [[buffer(1)]],
-                    device half4* x [[buffer(2)]], constant Push& p [[buffer(3)]],
+                    device const float4* c [[buffer(2)]], device half4* x [[buffer(3)]],
+                    constant Push& p [[buffer(4)]],
                     uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
   const uint at = id.y * grid.x + id.x;
   const int t = int(id.y) - HALO;
@@ -122,6 +131,6 @@ kernel void average(device const float4* a [[buffer(0)]], device const float4* b
     x[at] = 0;
     return;
   }
-  const float4 v = (a[at] + b[at]) / 2.0f;
+  const float4 v = STREAMS == 3 ? (a[at] + b[at] + c[at]) / 3.0f : (a[at] + b[at]) / 2.0f;
   x[at] = half4(select(v, v * p.scale, v < 0.0f));
 }

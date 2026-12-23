@@ -296,6 +296,9 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
   taps in fp16 and over the channels in fp32, and computes four time steps per invocation, 64 apart, so that
   neighbouring invocations read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or
   three output groups at once were no better or worse.
+- **The decoder** joined the vocoder on the GPU on 2026-12-24; the figures here are from before that. On an M5 through
+  MoltenVK it takes 39 ms there instead of 375 for 31 s of Kokoro's speech, and its weights take 62 MB more GPU memory
+  for mini and Kokoro.
 - **Batches:** all CPU threads work out the next chunk's prosody while the GPU renders. Splitting the threads was slower.
 - **Not measured:** battery use, use inside an app, and any other phone or GPU. OpenCL ran the same
   convolution at the same speed as Vulkan.
@@ -474,7 +477,7 @@ BSD-2 CMUdict, Unicode v3). Ship both with an app.
 
 **Not covered:**
 - Other languages (espeak-ng, GPL).
-- mini's phonemizer v2 fold.
+- mini's phonemizer v2 fold, which changes nothing in English.
 - Markdown-style `[text](/phonemes/)` overrides, which misaki supports but which can't survive `tts_norm`
   (it removes brackets).
 
@@ -537,4 +540,5 @@ failing call.
 - **SME2 kernels** (KleidiAI) for Android phones with Arm C1 cores.
 - **Other devices.** The Android build targets baseline ARMv8.0 (no `-march` flags) but has only run on the
   Snapdragon 8 Elite. The Rust library also runs on an iPhone 14 Pro. x86-64 is out of scope.
-- **mini** (`istftnet` decoder) is not supported; the converter refuses it.
+- **mini** and **Kokoro** (`istftnet` decoder) run in the Rust library only. This C++ engine cannot speak with their files:
+  synthesis fails with "missing weight".

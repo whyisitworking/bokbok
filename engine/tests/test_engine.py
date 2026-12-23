@@ -1,7 +1,10 @@
 """Engine-level tests against the Phase 0 goldens. Run from phase0/ with its venv, after building the engine
-(engine/build/mac) and converting the weights (engine/models/{nano,pico}.ktw):
+(engine/build/mac) and converting the weights (engine/models/{nano,pico,mini,kokoro}.ktw):
 
     .venv/bin/python -m pytest -q ../engine/tests/test_engine.py
+
+and for the Rust library, built with `--features probes`, the same with
+KT_LIB=../rust/target/release/libkitten_oxide.dylib.
 """
 from __future__ import annotations
 
@@ -20,7 +23,9 @@ sys.path.insert(0, str(ROOT / "engine" / "tools"))
 sys.path.insert(0, str(PHASE0))
 from run_engine import Engine, golden_chunks, manifest  # noqa: E402
 
-FAMILIES = [f for f in ("nano", "pico") if (ROOT / "engine" / "models" / f"{f}.ktw").exists()]
+# The C++ engine has only the small decoder. KT_LIB names another library: the Rust one.
+SUPPORTED = ("nano", "pico", "mini", "kokoro") if os.environ.get("KT_LIB") else ("nano", "pico")
+FAMILIES = [f for f in SUPPORTED if (ROOT / "engine" / "models" / f"{f}.ktw").exists()]
 
 # With Apple's Accelerate, every precision runs as fp32.
 ACCELERATE = sys.platform == "darwin" and os.environ.get("KT_ACCELERATE") != "0"

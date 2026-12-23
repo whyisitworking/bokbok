@@ -200,30 +200,30 @@ impl AdaIn {
 }
 
 /// Which of the original's two spellings of "divide by the square root of two" a block uses.
-#[derive(Clone, Copy)]
-pub(super) enum HalfPower {
-    /// `x / math.sqrt(2)`, in the prosody predictor.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HalfPower {
+    /// `x / math.sqrt(2)`, in the prosody predictor and the decoder of mini.
     Divide,
-    /// `x * torch.rsqrt(torch.tensor(2))`, in the decoder.
+    /// `x * torch.rsqrt(torch.tensor(2))`, in the other decoders.
     Multiply,
 }
 
 /// `AdainResBlk1d`: two normalised, activated convolutions plus a shortcut, optionally doubling the time axis.
-pub(super) struct ResidualBlock {
-    norm1: AdaIn,
+pub(crate) struct ResidualBlock {
+    pub norm1: AdaIn,
     /// A depthwise transposed convolution with stride 2, as `[channel][3]` weights and biases.
-    upsample: Option<(View<f32>, View<f32>)>,
-    conv1: ConvLayer,
-    norm2: AdaIn,
-    conv2: ConvLayer,
-    shortcut: Option<ConvLayer>,
+    pub upsample: Option<(View<f32>, View<f32>)>,
+    pub conv1: ConvLayer,
+    pub norm2: AdaIn,
+    pub conv2: ConvLayer,
+    pub shortcut: Option<ConvLayer>,
     half_power: HalfPower,
 }
 
 impl ResidualBlock {
-    const SLOPE: f32 = 0.2;
+    pub const SLOPE: f32 = 0.2;
 
-    pub fn load(
+    pub(super) fn load(
         loader: &Loader,
         [inputs, outputs]: [usize; 2],
         upsample: bool,

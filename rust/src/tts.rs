@@ -2,19 +2,19 @@
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::error::{Error, Result};
-use crate::fe::{Frontend, MAX_CHARS};
-use crate::model::{Model, Prosody};
+use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
+use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
 use crate::voices::Voices;
 use crate::weights::Weights;
 use std::collections::VecDeque;
 use std::iter::FusedIterator;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Silence between pieces, as in the KittenTTS Python package: 0.15 s.
+/// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
 const PAUSE: usize = SAMPLE_RATE * 15 / 100;
 
 /// The speeds an [`Utterance`] may have.
@@ -86,11 +86,13 @@ impl KittenTts {
     /// Speaks a text, and returns once all of it is ready. For long text, [`stream`](Self::stream) has the first
     /// sound sooner.
     pub fn synthesize(&mut self, utterance: impl Into<Utterance>) -> Result<Speech> {
-        let mut samples = Vec::new();
+        let mut whole = Speech::default();
         for speech in self.stream(utterance)? {
-            samples.extend(speech?.samples);
+            let speech = speech?;
+            whole.samples.extend(speech.samples);
+            whole.words.extend(speech.words);
         }
-        Ok(Speech { samples, start: 0 })
+        Ok(whole)
     }
 
     /// Speaks a text piece by piece. A piece usually lasts up to 20 seconds, longer at low speed or with many
@@ -216,8 +218,9 @@ impl Builder {
         model: Arc<Model>,
         voices: Voices,
         language: Arc<Weights>,
-        frontend: Frontend,
+        mut frontend: Frontend,
     ) -> Result<KittenTts> {
+        frontend.set_model(&model);
         let mut synthesizer = Synthesizer::new(Arc::clone(&model), self.threads)?;
         synthesizer.set_precision(self.precision);
         synthesizer.set_seed(self.seed);
@@ -275,6 +278,48 @@ pub struct Speech {
     samples: Vec<f32>,
     /// Samples of the utterance before this.
     start: usize,
+    words: Vec<Word>,
+}
+
+/// A spoken word and when it is heard, for captions and highlighting.
+///
+/// The times come from the lengths that the network gave the sounds, so they cost nothing extra. Expect them to be right
+/// to within a few hundredths of a second.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+    text: String,
+    source: Range<usize>,
+    /// Samples since the start of the utterance.
+    start: usize,
+    end: usize,
+}
+
+impl Word {
+    /// The word as it is spoken, with its punctuation: "$5" makes the words "five" and "dollars".
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The bytes of the [`Utterance`]'s text that the word stands for. Words that were written as one, like those of
+    /// "$5", all have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".
+    pub fn source(&self) -> Range<usize> {
+        self.source.clone()
+    }
+
+    /// The samples of the utterance in which the word is heard.
+    pub(crate) fn samples(&self) -> Range<usize> {
+        self.start..self.end
+    }
+
+    /// When the word begins, counted from the start of the utterance.
+    pub fn start(&self) -> Duration {
+        time(self.start)
+    }
+
+    /// When the word ends, counted from the start of the utterance.
+    pub fn end(&self) -> Duration {
+        time(self.end)
+    }
 }
 
 impl std::fmt::Debug for Speech {
@@ -292,6 +337,12 @@ impl Speech {
     /// The samples, without copying them.
     pub fn into_samples(self) -> Vec<f32> {
         self.samples
+    }
+
+    /// The words in it, in order. What makes no sound, like a dash, is not among them. A word too long for one piece is in
+    /// each that has a part of it.
+    pub fn words(&self) -> &[Word] {
+        &self.words
     }
 
     /// When this begins, counted from the start of the utterance.
@@ -313,6 +364,41 @@ impl Speech {
 
 fn time(samples: usize) -> Duration {
     Duration::from_secs_f64(samples as f64 / SAMPLE_RATE as f64)
+}
+
+/// When words are heard, by the frames of the tokens: Kokoro's rule (`KPipeline.join_timestamps`), which fits
+/// KittenTTS too. The sound runs three frames ahead of the durations, and the space between two words is shared. Unlike
+/// there, a word after punctuation begins with its first sound, not in the space before. `offset` is the time of the first
+/// frame and `limits` are those of what is played, all in samples since the start of the utterance.
+fn timed(words: Vec<ChunkWord>, durations: &[i32], base: usize, offset: i64, limits: Range<usize>) -> Vec<Word> {
+    const LEAD: i64 = 3;
+    let half_frame = SAMPLES_PER_FRAME as i64 / 2;
+    // In half frames, the time at which every token begins, and the last one ends.
+    let mut starts = vec![0];
+    for &frames in durations {
+        starts.push(starts[starts.len() - 1] + 2 * i64::from(frames));
+    }
+    let lead = 2 * LEAD.min(durations.first().map_or(0, |&frames| i64::from(frames)));
+    let time = |half_frames: i64| {
+        let sample = offset + (half_frames - lead) * half_frame;
+        usize::try_from(sample).unwrap_or(0).clamp(limits.start, limits.end)
+    };
+    let half = |token: usize| (starts[token + 1] - starts[token]) / 2;
+    let mut timed: Vec<Word> = Vec::with_capacity(words.len());
+    for (i, word) in words.iter().enumerate() {
+        let Range { start, end } = word.tokens;
+        // One token between two words is the space.
+        let is_near = |a: usize, b: usize| a + 1 == b;
+        let before = if i > 0 && is_near(words[i - 1].tokens.end, start) { half(start - 1) } else { 0 };
+        let after = if words.get(i + 1).is_some_and(|next| is_near(end, next.tokens.start)) { half(end) } else { 0 };
+        timed.push(Word {
+            text: word.text.clone(),
+            source: base + word.source.start..base + word.source.end,
+            start: time(starts[start] - before),
+            end: time(starts[end] + after),
+        });
+    }
+    timed
 }
 
 /// The pieces of an utterance, each spoken when asked for. Made by [`KittenTts::stream`].
@@ -341,8 +427,8 @@ pub(crate) struct Reading {
     voice: String,
     /// Bytes of the text that the front end has read.
     read: usize,
-    /// Tokens of the pieces still to speak.
-    pieces: VecDeque<Vec<i32>>,
+    /// The pieces still to speak, each with the byte of the text that its words count from.
+    pieces: VecDeque<(Piece, usize)>,
     /// The first piece's prosody, if worked out already.
     ready: Option<Result<Prosody>>,
     /// Samples returned so far.
@@ -380,43 +466,52 @@ impl Reading {
         let wanted = 1 + usize::from(tts.synthesizer.overlaps());
         while self.pieces.len() < wanted && self.read < self.utterance.text.len() {
             let section = first_section(&self.utterance.text[self.read..]);
+            let base = self.read;
             self.read += section.len();
-            self.pieces.extend(tts.frontend.run(section.as_bytes())?.tokens);
+            let result = tts.frontend.run(section.as_bytes())?;
+            let pieces = result.tokens.into_iter().zip(result.words);
+            self.pieces.extend(pieces.map(|(tokens, words)| (Piece { tokens, words }, base)));
         }
-        let Some(mut audio) = self.synthesize(tts)? else { return Ok(None) };
+        let Some((mut audio, words, base)) = self.synthesize(tts)? else { return Ok(None) };
 
-        let first = self.spoken == 0;
-        let playable = audio::postprocess(&mut audio.samples, &audio.durations, first);
-        let mut samples = Vec::with_capacity(PAUSE + playable.len());
-        if !first {
-            samples.resize(PAUSE, 0.0);
-        }
-        samples.extend_from_slice(&audio.samples[playable]);
         let start = self.spoken;
+        let (samples, offset) = if tts.model.framing().is_trimmed {
+            let playable = audio::postprocess(&mut audio.samples, &audio.durations, start == 0);
+            let pause = if start == 0 { 0 } else { PAUSE };
+            let mut samples = Vec::with_capacity(pause + playable.len());
+            samples.resize(pause, 0.0);
+            samples.extend_from_slice(&audio.samples[playable.clone()]);
+            (samples, (start + pause) as i64 - playable.start as i64)
+        } else {
+            audio::make_playable(&mut audio.samples);
+            (audio.samples, start as i64)
+        };
         self.spoken += samples.len();
-        Ok(Some(Speech { samples, start }))
+        let words = timed(words, &audio.durations, base, offset, start..self.spoken);
+        Ok(Some(Speech { samples, start, words }))
     }
 
     /// The network's audio for the next piece, which is split if it turns out too long to speak at once. That takes
     /// a slow voice and many pauses.
-    fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<Audio>> {
-        while let Some(tokens) = self.pieces.pop_front() {
+    fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<(Audio, Vec<ChunkWord>, usize)>> {
+        while let Some((piece, base)) = self.pieces.pop_front() {
             let voices = &tts.voices;
             let chunk = |tokens| -> Result<_> { Ok(Chunk { tokens, style: voices.style(&self.voice, tokens.len())? }) };
             // An accelerated synthesis would let the first sound wait for the second piece's prosody.
             let waiting = self.spoken == 0 && tts.synthesizer.accelerator() != Accelerator::Cpu;
-            let next = self.pieces.front().filter(|_| !waiting).map(|tokens| chunk(tokens)).transpose()?;
+            let next = self.pieces.front().filter(|_| !waiting).map(|(piece, _)| chunk(&piece.tokens)).transpose()?;
             let speed = self.utterance.speed;
             let ready = self.ready.take().transpose();
-            let result = ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&tokens)?, ready, next, speed));
+            let result =
+                ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&piece.tokens)?, ready, next, speed));
             match result {
                 Ok((audio, ready)) => {
                     self.ready = ready;
-                    return Ok(Some(audio));
+                    return Ok(Some((audio, piece.words, base)));
                 }
                 Err(Error::TooLong) => {
-                    let halves = tts.frontend.split_tokens(&tokens).ok_or(Error::TooLong)?;
-                    halves.into_iter().rev().for_each(|half| self.pieces.push_front(half));
+                    let halves = tts.frontend.split(&piece).ok_or(Error::TooLong)?;
+                    halves.into_iter().rev().for_each(|half| self.pieces.push_front((half, base)));
                 }
                 Err(error) => return Err(error),
             }
@@ -461,6 +556,21 @@ mod tests {
         is_send::<Utterance>();
         is_send::<Speech>();
         is_send::<Error>();
+    }
+
+    /// "hI ju, bI." with the times that Kokoro's `KPipeline.join_timestamps` gives, but for the last word: there it begins
+    /// at 20,400, halfway through the space.
+    #[test]
+    fn words_are_timed_like_kokoros() {
+        let word = |tokens| ChunkWord { text: String::new(), source: 0..1, tokens };
+        let words = vec![word(1..3), word(4..6), word(8..10)];
+        let durations = [13, 2, 3, 1, 4, 5, 8, 2, 3, 6, 18, 1];
+        let samples = |offset, limits| -> Vec<_> {
+            timed(words.clone(), &durations, 0, offset, limits).iter().map(Word::samples).collect()
+        };
+        assert_eq!(samples(0, 0..40_000), [6_000..9_300, 9_300..15_000, 21_000..26_400]);
+        // later in the text, with some of the silence before it cut off, and never outside of what is played
+        assert_eq!(samples(94_000, 101_000..120_000), [101_000..103_300, 103_300..109_000, 115_000..120_000]);
     }
 
     #[test]

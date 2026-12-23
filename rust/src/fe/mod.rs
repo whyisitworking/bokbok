@@ -27,10 +27,12 @@ pub(crate) mod tts_norm;
 pub(crate) mod unicode;
 #[rustfmt::skip] // generated
 mod unicode_tables;
+mod words;
 
-pub(crate) use frontend::MAX_CHARS;
 pub use frontend::{FeResult, Frontend};
+pub(crate) use frontend::{Piece, MAX_CHARS};
 pub use misaki::{FallbackWord, Source};
+pub use words::ChunkWord;
 
 /// The parts of the pipeline, for the probe binaries that compare them with Python (`engine/tests/test_fe.py`). Not
 /// part of the API.

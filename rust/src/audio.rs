@@ -10,6 +10,8 @@ const MAX_FADE: usize = 120;
 /// Trims the silent padding tokens, clips to [-1, 1] and fades both ends, in place. Returns the part of `samples`
 /// to play.
 ///
+/// For KittenTTS only: Kokoro speaks into its padding, so play what it makes as it is.
+///
 /// `keep_start` leaves the leading silence, as wanted for the first chunk of a text. Identical to what the
 /// KittenTTS Python package does to each chunk, but for NaN, which becomes silence here. The nano network overflows to
 /// NaN in some very long pauses, in PyTorch too.
@@ -24,10 +26,14 @@ pub fn postprocess(samples: &mut [f32], durations: &[i32], keep_start: bool) -> 
     let trail = padding(last);
     let range = if lead + trail + per_frame < len { lead..len - trail } else { 0..len };
 
-    let speech = &mut samples[range.clone()];
+    make_playable(&mut samples[range.clone()]);
+    range
+}
+
+/// Clips to [-1, 1] and fades both ends. NaN becomes silence.
+pub(crate) fn make_playable(speech: &mut [f32]) {
     speech.iter_mut().for_each(|x| *x = if x.is_nan() { 0.0 } else { x.clamp(-1.0, 1.0) });
     fade(speech);
-    range
 }
 
 /// Linear ramps from and to silence.

@@ -257,6 +257,11 @@ impl Gpu {
         texels <= self.max_texels
     }
 
+    /// Whether one buffer can have this many elements of four singles.
+    pub fn fits_singles(&self, elements: usize) -> bool {
+        elements <= self.max_range / 16
+    }
+
     /// A buffer of `size` bytes, and with `texels` one that shaders can read as halves. Its contents are
     /// unspecified.
     pub fn buffer(self: &Arc<Self>, size: usize, placement: Placement, texels: bool) -> Result<Buffer> {
@@ -653,9 +658,9 @@ mod tests {
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);
-    const KINDS: [Kind; 3] = [Kind::Storage; 3];
+    const KINDS: [Kind; 4] = [Kind::Storage; 4];
 
-    /// Averages `a` and `b` into a third buffer.
+    /// Averages the first two buffers into the last.
     fn average(gpu: &Arc<Gpu>) -> Kernel {
         gpu.kernel(include_bytes!("shaders/average.spv"), &KINDS, &[]).unwrap()
     }
@@ -668,10 +673,14 @@ mod tests {
 
     #[test]
     fn bad_sizes_are_errors() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         for placement in [Placement::Device, Placement::Upload, Placement::Readback] {
             assert!(gpu.buffer(0, placement, false).is_err());
             assert!(gpu.buffer(usize::MAX, placement, false).is_err());
+            let most = gpu.max_range / 16;
+            assert!(gpu.fits_singles(most) && !gpu.fits_singles(most + 1));
+            assert!(gpu.buffer(16 * (most + 1), placement, false).is_err());
         }
         let plain = gpu.buffer(1024, Placement::Device, false).unwrap();
         assert!(gpu.texels(&plain, 0..64).is_err(), "made without texels");
@@ -682,6 +691,7 @@ mod tests {
 
     #[test]
     fn only_the_gpu_sees_device_buffers() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let mut buffer = gpu.buffer(1024, Placement::Device, false).unwrap();
         assert!(buffer.singles().is_empty() && buffer.singles_mut().is_empty() && buffer.halves_mut().is_empty());
@@ -691,6 +701,7 @@ mod tests {
 
     #[test]
     fn wrong_bindings_are_errors_and_right_ones_work_afterwards() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let submit = |steps: &[Dispatch]| gpu.submit(steps, PATIENCE);
@@ -699,11 +710,14 @@ mod tests {
         let texels = gpu.buffer(66 * 16, Placement::Upload, true).unwrap();
         let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
         let all = Binding::AllStorage;
-        assert!(submit(&[step(&kernel, vec![all(&a), all(&a)])]).is_err(), "too few");
-        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), Binding::AllTexels(&texels)])]).is_err(), "kind");
-        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), Binding::Storage(&out, 4..64)])]).is_err());
-        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), Binding::Storage(&out, 0..4096)])]).is_err());
-        let many = || (0..=MAX_DISPATCHES).map(|_| step(&kernel, vec![all(&a), all(&a), all(&out)]));
+        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), all(&a)])]).is_err(), "too few");
+        assert!(
+            submit(&[step(&kernel, vec![all(&a), all(&a), all(&a), Binding::AllTexels(&texels)])]).is_err(),
+            "kind"
+        );
+        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), all(&a), Binding::Storage(&out, 4..64)])]).is_err());
+        assert!(submit(&[step(&kernel, vec![all(&a), all(&a), all(&a), Binding::Storage(&out, 0..4096)])]).is_err());
+        let many = || (0..=MAX_DISPATCHES).map(|_| step(&kernel, vec![all(&a), all(&a), all(&a), all(&out)]));
         assert!(submit(&many().collect::<Vec<_>>()).is_err(), "too many");
         submit(&many().skip(1).collect::<Vec<_>>()).unwrap();
         // Zeros in the halo, the leaky average inside.
@@ -713,6 +727,7 @@ mod tests {
 
     #[test]
     fn a_hang_ends_the_wait_and_nothing_in_use_is_freed() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let mut buffer = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
@@ -740,6 +755,7 @@ mod tests {
 
     #[test]
     fn work_that_was_done_in_time_counts_however_late_one_asks() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         gpu.submit(&[], Duration::ZERO).unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -748,12 +764,13 @@ mod tests {
 
     #[test]
     fn everything_is_freed() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
         let buffer = gpu.buffer(4096, Placement::Upload, true).unwrap();
         let texels = gpu.texels(&buffer, 0..2048).unwrap();
         let storage = || Binding::AllStorage(&buffer);
-        gpu.submit(&[step(&kernel, vec![storage(), storage(), storage()])], PATIENCE).unwrap();
+        gpu.submit(&[step(&kernel, vec![storage(), storage(), storage(), storage()])], PATIENCE).unwrap();
         let alive = Arc::downgrade(&gpu);
         drop((gpu, kernel, buffer, texels));
         assert_eq!(alive.strong_count(), 0);
@@ -761,6 +778,7 @@ mod tests {
 
     #[test]
     fn waiting_for_nothing_returns_at_once() {
+        let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         gpu.wait().unwrap();
         gpu.submit(&[], PATIENCE).unwrap();

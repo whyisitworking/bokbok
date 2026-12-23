@@ -35,6 +35,37 @@ pub struct KtTts {
     reading: Option<Reading>,
     /// The latest piece, which the caller may still be looking at.
     speech: Speech,
+    /// Its words, whose texts are in `word_texts`.
+    words: Vec<KtWord>,
+    word_texts: Vec<CString>,
+}
+
+impl KtTts {
+    fn set_speech(&mut self, speech: Speech) {
+        self.words.clear();
+        self.word_texts = speech.words().iter().map(|word| c_string(word.text())).collect();
+        self.words.extend(speech.words().iter().zip(&self.word_texts).map(|(word, text)| {
+            let (source, samples) = (word.source(), word.samples());
+            KtWord {
+                text: text.as_ptr(),
+                text_start: source.start as i64,
+                text_end: source.end as i64,
+                start: samples.start as i64,
+                end: samples.end as i64,
+            }
+        }));
+        self.speech = speech;
+    }
+}
+
+/// `kt_word` in the header.
+#[repr(C)]
+pub struct KtWord {
+    text: *const c_char,
+    text_start: i64,
+    text_end: i64,
+    start: i64,
+    end: i64,
 }
 
 /// A context. Callbacks hold a pointer to it while a synthesis is running on it, so nothing here may borrow it
@@ -205,7 +236,14 @@ pub unsafe extern "C" fn kt_tts_open(model: *const c_char, n_threads: c_int) -> 
         }
         let tts = options.open(model)?;
         let voices = tts.voices().names().map(c_string).collect();
-        Ok(into_handle(KtTts { tts, voices, reading: None, speech: Speech::default() }))
+        Ok(into_handle(KtTts {
+            tts,
+            voices,
+            reading: None,
+            speech: Speech::default(),
+            words: Vec::new(),
+            word_texts: Vec::new(),
+        }))
     })
 }
 
@@ -298,15 +336,23 @@ pub unsafe extern "C" fn kt_tts_next(tts: *mut KtTts, samples: *mut *const f32, 
     guard(-1, || {
         // SAFETY: by the header's contract.
         let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
-        tts.speech = Speech::default();
+        tts.set_speech(Speech::default());
         // Put back only after success, so that neither an error nor a panic is followed by more of the text.
         let Some(mut reading) = tts.reading.take() else { return Ok(0) };
         let Some(speech) = reading.next(&mut tts.tts) else { return Ok(0) };
-        tts.speech = speech?;
+        tts.set_speech(speech?);
         tts.reading = Some(reading);
         publish(tts.speech.samples());
         Ok(1)
     })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn kt_tts_words(tts: *const KtTts, n_words: *mut c_int) -> *const KtWord {
+    // SAFETY: by the header's contract.
+    let tts = unsafe { tts.as_ref() };
+    // SAFETY: by the header's contract.
+    unsafe { export(tts.map(|tts| &tts.words[..]), n_words) }
 }
 
 // ---- model and context ----
@@ -648,6 +694,16 @@ pub unsafe extern "C" fn kt_frontend_free(frontend: *mut KtFrontend) {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn kt_frontend_set_model(frontend: *mut KtFrontend, model: *const KtModel) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (frontend, model) = unsafe { (frontend.as_mut().ok_or_else(null)?, model.as_ref().ok_or_else(null)?) };
+        frontend.frontend.set_model(&model.0);
+        Ok(0)
+    })
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn kt_frontend_run(frontend: *mut KtFrontend, utf8_text: *const c_char) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
@@ -781,6 +837,12 @@ mod tests {
             assert_eq!(kt_last_error_kind(), 5);
             assert_eq!(kt_tts_start(tts, c"Hello. Is it you?".as_ptr(), c"OTIS".as_ptr(), 1.0), 0);
             assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 1);
+            let mut n_words = 0;
+            let words = std::slice::from_raw_parts(kt_tts_words(tts, &mut n_words), 4);
+            assert_eq!(n_words, 4);
+            assert_eq!(CStr::from_ptr(words[0].text), c"Hello.");
+            assert_eq!((words[3].text_start, words[3].text_end), (13, 17));
+            assert!(words.iter().all(|word| 0 <= word.start && word.start < word.end && word.end <= count));
             assert!(std::slice::from_raw_parts(samples, count as usize) == expected.samples());
             assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0);
             assert!(samples.is_null() && count == 0);
@@ -792,6 +854,8 @@ mod tests {
 
     #[test]
     fn the_accelerator_can_change_in_the_middle_of_a_text() {
+        #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+        let _shared = crate::accel::tests::share_gpu();
         let folder = std::env::var("KT_MODELS");
         let folder = folder.unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/models").into());
         let path = c_string(&format!("{folder}/pico"));

@@ -1,5 +1,5 @@
 //! `Decoder`: merges text features, pitch and energy into the generator's input.
-use super::layers::{ConvLayer, HalfPower, Loader, ResidualBlock};
+use super::layers::{ConvLayer, Loader, ResidualBlock};
 use super::{Config, Runtime};
 use crate::error::Result;
 use crate::kernels::Conv;
@@ -9,13 +9,30 @@ use crate::weights::View;
 /// Channels of the text features that every decoding block sees again.
 const TEXT_CHANNELS: usize = 64;
 
-pub(super) struct Decoder {
+pub(crate) struct Decoder {
     pitch: Downsample,
     energy: Downsample,
-    encode: ResidualBlock,
+    pub encode: ResidualBlock,
     text: ConvLayer,
     /// The last one doubles the time axis.
-    decode: Vec<ResidualBlock>,
+    pub decode: Vec<ResidualBlock>,
+}
+
+/// What the residual blocks of a [`Decoder`] work on, at one step per frame.
+pub(crate) struct DecoderInputs {
+    /// Goes into the first block: the text features, pitch and energy.
+    pub front: Tensor,
+    /// Joins what each block hands to the next: fewer text features, pitch and energy.
+    pub skip: Tensor,
+}
+
+#[cfg(any(all(feature = "metal", target_os = "macos"), test))]
+impl DecoderInputs {
+    pub fn copy(&self, rt: &Runtime) -> Self {
+        let copy =
+            |x: &Tensor| Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)));
+        Self { front: copy(&self.front), skip: copy(&self.skip) }
+    }
 }
 
 /// `Conv1d(1, 1, kernel 3, stride 2, padding 1)`
@@ -25,10 +42,12 @@ struct Downsample {
 }
 
 impl Decoder {
-    pub fn load(loader: &Loader, config: &Config) -> Result<Self> {
-        let (hidden, channels) = (config.hidden, config.decoder_channels);
-        let block = |name: &str, inputs, upsample| {
-            ResidualBlock::load(&loader.scope(name), [inputs, channels], upsample, config.style, HalfPower::Multiply)
+    pub(super) fn load(loader: &Loader, config: &Config) -> Result<Self> {
+        let (hidden, channels) = (config.hidden, config.vocoder.front_channels);
+        let block = |name: &str, inputs, is_last| {
+            let outputs = if is_last { config.decoder_channels } else { channels };
+            let shape = [inputs, outputs];
+            ResidualBlock::load(&loader.scope(name), shape, is_last, config.style, config.vocoder.half_power)
         };
         Ok(Self {
             pitch: Downsample::load(&loader.scope("F0_conv"))?,
@@ -41,17 +60,24 @@ impl Decoder {
         })
     }
 
-    /// `pitch` and `energy` have two values per frame.
-    pub fn run(&self, rt: &mut Runtime, text: Tensor, pitch: &[f32], energy: &[f32], style: &[f32]) -> Tensor {
+    /// Everything before the residual blocks. `pitch` and `energy` have two values per frame.
+    pub(super) fn prepare(&self, rt: &mut Runtime, text: &Tensor, pitch: &[f32], energy: &[f32]) -> DecoderInputs {
         let contours = [self.pitch.run(rt, pitch), self.energy.run(rt, energy)];
-        let input = stack(rt, &[&text, &contours[0], &contours[1]]);
-        let mut x = self.encode.run(rt, input, style);
-        rt.observe("dec_encode", &x);
         let mut residual = Tensor::new(&rt.scratch, TEXT_CHANNELS, text.len());
-        Conv::new(self.text.singles()).run(&mut rt.pool, &text, &mut residual);
-        drop(text);
+        Conv::new(self.text.singles()).run(&mut rt.pool, text, &mut residual);
+        DecoderInputs {
+            front: stack(rt, &[text, &contours[0], &contours[1]]),
+            skip: stack(rt, &[&residual, &contours[0], &contours[1]]),
+        }
+    }
+
+    /// The residual blocks. The result has two steps per frame.
+    pub fn run(&self, rt: &mut Runtime, inputs: DecoderInputs, style: &[f32]) -> Tensor {
+        let DecoderInputs { front, skip } = inputs;
+        let mut x = self.encode.run(rt, front, style);
+        rt.observe("dec_encode", &x);
         for block in &self.decode {
-            let input = stack(rt, &[&x, &residual, &contours[0], &contours[1]]);
+            let input = stack(rt, &[&x, &skip]);
             drop(x);
             x = block.run(rt, input, style);
         }

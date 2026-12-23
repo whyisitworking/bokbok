@@ -71,7 +71,7 @@ def synth(args) -> int:
                 reports.append({"case": case, "chunk": i, "ok": False, "error": "chunk missing"})
                 continue
             try:
-                r = compare_chunk(case, i, cand[i], g, args.tier)
+                r = compare_chunk(case, i, cand[i], g, args.tier, manifest["family"])
             except Exception as e:                       # one malformed file must not stop the suite
                 print(f"FAIL {case}[{i}]: grader error {type(e).__name__}: {e}")
                 failed += 1

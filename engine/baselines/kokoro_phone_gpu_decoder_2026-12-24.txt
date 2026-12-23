@@ -1,0 +1,43 @@
+The decoder on the GPU ('dec') against the version before it ('base'). OnePlus 13, 2 threads, --precision fast --accelerator gpu, plugged in, 2026-12-24.
+T is the battery in tenths of a degree, cap the limit of the fast cores in MHz, 'ready' the time to open the model and prepare the GPU.
+This is before the weights were converted four at a time, which cut 'ready' for Kokoro at 1.69 GHz from 1273-1309 to 992-1007 ms ('base': 800-826).
+
+== cool
+cool kokoro klong base [T308 cap4320] ready 428ms long_chunked.c0 1506.2ms 283.3MB; long_chunked.c1 1141.2ms 275.2MB; decoder 902.6 accelerator_wait 1213.4 RSS 468
+cool kokoro klong dec [T308 cap4320] ready 694ms long_chunked.c0 1036.8ms 290.8MB; long_chunked.c1 736.1ms 283.0MB; decoder_inputs 0.7 accelerator_wait 1289.2 RSS 530
+cool kokoro klong dec [T308 cap4320] ready 714ms long_chunked.c0 1041.1ms 290.8MB; long_chunked.c1 735.9ms 283.0MB; decoder_inputs 0.8 accelerator_wait 1290.1 RSS 530
+cool kokoro klong base [T308 cap2438] ready 597ms long_chunked.c0 1956.2ms 283.3MB; long_chunked.c1 1381.0ms 275.2MB; decoder 1258.6 accelerator_wait 1212.7 RSS 470
+cool kokoro klong base [T310 cap1958] ready 708ms long_chunked.c0 1957.6ms 283.3MB; long_chunked.c1 1380.4ms 275.2MB; decoder 1255.2 accelerator_wait 1206.9 RSS 469
+cool kokoro klong dec [T310 cap1958] ready 1181ms long_chunked.c0 1271.7ms 290.8MB; long_chunked.c1 897.3ms 283.0MB; decoder_inputs 1.9 accelerator_wait 1297.6 RSS 530
+== short
+short kokoro kshort base [T315 cap3801] ready 390ms hello.c0 200.8ms 27.0MB; decoder 67.0 accelerator_wait 84.5 RSS 417
+short mini mshort base [T315 cap1958] ready 751ms hello.c0 169.6ms 21.2MB; decoder 57.1 accelerator_wait 68.7 RSS 418
+short nano nmid base [T315 cap1958] ready 382ms names.c0 87.0ms 23.1MB; decoder 7.3 accelerator_wait 14.9 RSS 137
+short kokoro kshort dec [T315 cap1958] ready 1147ms hello.c0 139.7ms 28.1MB; decoder_inputs 0.1 accelerator_wait 89.1 RSS 478
+short mini mshort dec [T315 cap1958] ready 1125ms hello.c0 122.2ms 22.4MB; decoder_inputs 0.1 accelerator_wait 79.3 RSS 477
+short nano nmid dec [T315 cap1958] ready 477ms names.c0 82.2ms 23.8MB; decoder_inputs 0.1 accelerator_wait 18.3 RSS 140
+short kokoro kshort dec [T315 cap1958] ready 1141ms hello.c0 140.8ms 28.1MB; decoder_inputs 0.1 accelerator_wait 89.8 RSS 478
+short mini mshort dec [T315 cap1958] ready 1164ms hello.c0 120.9ms 22.4MB; decoder_inputs 0.1 accelerator_wait 75.7 RSS 477
+short nano nmid dec [T315 cap1958] ready 457ms names.c0 86.4ms 23.8MB; decoder_inputs 0.1 accelerator_wait 18.8 RSS 140
+short kokoro kshort base [T315 cap1958] ready 734ms hello.c0 198.6ms 27.0MB; decoder 67.2 accelerator_wait 82.4 RSS 418
+short mini mshort base [T315 cap1958] ready 713ms hello.c0 168.7ms 21.2MB; decoder 57.3 accelerator_wait 68.3 RSS 417
+short nano nmid base [T319 cap1958] ready 420ms names.c0 88.0ms 23.1MB; decoder 7.3 accelerator_wait 16.9 RSS 137
+short kokoro kshort base [T320 cap1958] ready 720ms hello.c0 199.9ms 27.0MB; decoder 67.1 accelerator_wait 83.7 RSS 418
+short mini mshort base [T320 cap1958] ready 701ms hello.c0 169.2ms 21.2MB; decoder 57.0 accelerator_wait 68.8 RSS 417
+short nano nmid base [T320 cap1958] ready 391ms names.c0 91.4ms 23.1MB; decoder 7.3 accelerator_wait 16.8 RSS 137
+short kokoro kshort dec [T320 cap1958] ready 1116ms hello.c0 140.8ms 28.1MB; decoder_inputs 0.1 accelerator_wait 87.9 RSS 478
+short mini mshort dec [T320 cap1958] ready 1167ms hello.c0 122.0ms 22.4MB; decoder_inputs 0.1 accelerator_wait 77.1 RSS 477
+short nano nmid dec [T320 cap1958] ready 465ms names.c0 83.8ms 23.8MB; decoder_inputs 0.1 accelerator_wait 18.5 RSS 139
+== audio
+total: 0.0789 x real time over 31.4 s of audio
+total: 0.1331 x real time over 31.4 s of audio
+total: 0.6050 x real time over 31.4 s of audio
+== hot
+warmup kokoro klong dec [T324 cap1958] ready 1148ms long_chunked.c0 1343.2ms 290.8MB; long_chunked.c1 941.7ms 283.0MB; decoder_inputs 1.8 accelerator_wait 1310.0 RSS 530
+hot kokoro klong base [T330 cap1689] ready 785ms long_chunked.c0 2138.6ms 283.3MB; long_chunked.c1 1506.1ms 275.2MB; decoder 1457.9 accelerator_wait 1203.2 RSS 470
+hot kokoro klong dec [T330 cap1689] ready 1229ms long_chunked.c0 1345.3ms 290.8MB; long_chunked.c1 942.3ms 283.0MB; decoder_inputs 2.4 accelerator_wait 1291.5 RSS 531
+hot kokoro klong dec [T341 cap1689] ready 1265ms long_chunked.c0 1347.0ms 290.8MB; long_chunked.c1 945.8ms 283.0MB; decoder_inputs 2.2 accelerator_wait 1289.5 RSS 531
+hot kokoro klong base [T344 cap1689] ready 790ms long_chunked.c0 2146.3ms 283.3MB; long_chunked.c1 1504.2ms 275.2MB; decoder 1452.5 accelerator_wait 1210.9 RSS 470
+hot kokoro klong base [T344 cap1689] ready 816ms long_chunked.c0 2141.3ms 283.3MB; long_chunked.c1 1514.1ms 275.2MB; decoder 1449.7 accelerator_wait 1212.8 RSS 470
+hot kokoro klong dec [T344 cap1689] ready 1278ms long_chunked.c0 1349.6ms 290.8MB; long_chunked.c1 946.5ms 283.0MB; decoder_inputs 2.7 accelerator_wait 1287.9 RSS 530
+== done

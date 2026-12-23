@@ -1,6 +1,6 @@
 # kitten-oxide
 
-The Rust library: English text to 24 kHz speech with KittenTTS 2 nano and pico, without dependencies unless you
+The Rust library: English text to 24 kHz speech with KittenTTS 2 (pico, nano and mini) and Kokoro-82M, without dependencies unless you
 turn on the [GPU](#with-the-gpu). The
 [project README](../README.md) has the quick start and supported platforms, and
 [Using the library in an app](../docs/apps.md) has the ready-made packages for Swift and Kotlin, an example in C, and the
@@ -39,7 +39,7 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 ### With the GPU
 
 Add `--features vulkan` to build in the Vulkan backend, 0.24 MB more and the one direct dependency (`ash`), and turn it on with
-`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the vocoder's convolutions to
+`KittenTts::builder().accelerator(Accelerator::Gpu)` or `kt_tts_set_accelerator`. It moves the decoder and the vocoder's convolutions to
 the GPU, which makes speech about twice as fast on a Snapdragon 8 Elite. With the precision `Fastest`, ALBERT, the text
 model, goes there too, for texts from 100 tokens; shorter ones are sooner done on the CPU. The library loads Vulkan at
 run time, so an app with it also starts on phones without.
@@ -52,7 +52,7 @@ use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes about 
 After changing a shader in `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 
 **On a Mac,** add `--features metal` instead, and turn it on the same way. It needs macOS 26, and makes speech about 1.8 times
-as fast on an M5, the only Mac tested. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
+as fast on an M5, the only Mac tested. The decoder stays on the CPU there. With `Fastest`, ALBERT goes there too, for texts of any length, and nano gets 2.8 times
 as fast, pico 2.2 times. It adds 0.10 MB, three direct dependencies with Apple's
 interfaces (`objc2`, `objc2-foundation` and `objc2-metal`) and no build tools: macOS compiles the kernels, the
 `.metal` files in `src/accel/metal`, when the engine opens. That takes about 0.6 s the first time and up to 0.08 s from
@@ -64,7 +64,7 @@ A program that links `libkitten_oxide.a` needs `-framework Metal -framework Foun
 
 | Command | What it does |
 |---|---|
-| `kitten-say MODEL TEXT OUT.wav` | Speaks a text. `MODEL` is a path like `models/nano`, for `nano.ktw` and the files next to it. Options: `--voice`, `--speed`, `--threads`, `--precision fp32\|fp16\|fast`, `--accelerator cpu\|gpu`, `--seed` |
+| `kitten-say MODEL TEXT OUT.wav` | Speaks a text. `MODEL` is a path like `models/nano`, for `nano.ktw` and the files next to it. Options: `--voice`, `--speed`, `--threads`, `--precision fp32\|fp16\|fast`, `--accelerator cpu\|gpu`, `--seed`, and `--words` to list when each word is heard |
 | `kitten-bench MODEL.ktw CASES.ktin` | Times synthesis, by stage with `--profile`. `--accelerator gpu` uses the GPU, `--batch` times overlapped chunks, `--pin` picks the CPUs and `--out` saves the audio for grading |
 
 `engine/tools/run_engine.py make-inputs` writes the `.ktin` files, from the reference outputs.
@@ -95,7 +95,7 @@ KT_ACCELERATE=0 cargo test --release
 ```
 
 The second run is for Macs: it tests the kernels that phones use instead of Apple's matrix unit. The tests of synthesis
-need pico in `engine/models` and those of the front end need `en_frontend.ktf`; without them they pass without testing
+need pico in `engine/models`, those of word timings take whichever models are there, and those of the front end need `en_frontend.ktf`; without them they pass without testing
 anything.
 
 With `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
