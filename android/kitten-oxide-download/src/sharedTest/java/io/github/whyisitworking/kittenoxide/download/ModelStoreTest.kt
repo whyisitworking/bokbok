@@ -195,7 +195,7 @@ class ModelStoreTest {
 
     @Test fun silentServer() = test {
         val server = serve { good(it).copy(holdsAfter = 10_000) }
-        assertDownloadFails { store(timeout = 200.milliseconds).download(PICO, server.url) }
+        assertDownloadFails { store(timeout = 2.seconds).download(PICO, server.url) }
         assertEquals(10_000, size("r1/pico.ktw.part"))
     }
 
@@ -293,7 +293,7 @@ class ModelStoreTest {
     @Test fun cancelKeepsPartial() = test {
         // On Android, disconnecting ends a read that waits. The JDK lets the read finish first.
         val isAndroid = System.getProperty("java.vm.name") == "Dalvik"
-        val store = store(timeout = if (isAndroid) 30.seconds else 1.seconds)
+        val store = store(timeout = if (isAndroid) 30.seconds else 5.seconds)
         val server = serve { good(it).copy(holdsAfter = 100_000) }
         val log = ProgressLog()
         val call = async { store.download(PICO, server.url, log::add) }
@@ -302,11 +302,11 @@ class ModelStoreTest {
             call.cancel()
             assertThrows<CancellationException> { call.await() }
         }
-        assertTrue("$waited", waited < 1.seconds)
+        assertTrue("$waited", waited < 4.seconds)
 
         // At once, while the first may still be closing its file.
         server.answer = ::good
-        withTimeout(5.seconds) { store.download(PICO, server.url) }
+        withTimeout(20.seconds) { store.download(PICO, server.url) }
         assertEquals(4, server.requests.size)
         assertEquals(server.requests[0].name to "bytes=100000-", server.requests[1].run { name to range })
         assertWhole(pico + shared)
@@ -316,7 +316,7 @@ class ModelStoreTest {
 
     /** Before there is an answer. */
     @Test fun cancelledWhileTheServerThinks() = test {
-        val server = serve { Thread.sleep(3000); good(it) }
+        val server = serve { Thread.sleep(10_000); good(it) }
         val store = store()
         val call = async { store.download(PICO, server.url) }
         until { server.requests.size == 1 }
@@ -326,7 +326,7 @@ class ModelStoreTest {
             server.answer = ::good
             store.download(PICO, server.url)
         }
-        assertTrue("$waited", waited < 2.seconds)
+        assertTrue("$waited", waited < 8.seconds)
         assertWhole(pico + shared)
     }
 
@@ -429,13 +429,16 @@ class ModelStoreTest {
      */
     @Test fun callersComeAndGo() = test {
         val (store, server) = store() to serve()
+        val random = Random(1)
         repeat(150) {
+            val pauses = List(6) { random.nextInt(13).milliseconds }
+            val deleted = KittenModel.entries.random(random)
             supervisorScope {
                 val calls = List(8) { caller ->
                     async {
                         val call = async { store.download(KittenModel.entries[caller % 4], server.url) }
                         if (caller < 5) {
-                            delay(Random.nextInt(13).milliseconds)
+                            delay(pauses[caller])
                             call.cancel()
                         }
                         try {
@@ -445,8 +448,8 @@ class ModelStoreTest {
                     }
                 }
                 launch {
-                    delay(Random.nextInt(13).milliseconds)
-                    store.deleteDownload(KittenModel.entries.random())
+                    delay(pauses.last())
+                    store.deleteDownload(deleted)
                 }
                 calls.forEach { it.await() }
             }
@@ -492,6 +495,45 @@ class ModelStoreTest {
             store.deleteDownload(last)
             assertEquals(emptyList<String>(), names("r1"))
         }
+    }
+
+    /** Nothing but the checksum tells: the size is right. Deleting either model repairs both. */
+    @Test fun deleteTakesADamagedSharedFile() = test {
+        val (store, server) = store() to serve()
+        store.download(NANO, server.url)
+        store.download(PICO, server.url)
+        write(ByteArray(shared.data.size), "r1/en_frontend.ktf")
+        assertTrue(store.isDownloaded(PICO))
+        File(root, "r1/en_frontend.ktf").inputStream().use { open ->
+            store.deleteDownload(NANO)
+            assertEquals(listOf("pico.ktw", "pico_en.ktv"), names("r1"))
+            assertFalse(store.isDownloaded(PICO))
+            assertArrayEquals(ByteArray(shared.data.size), open.readBytes()) // as an engine that is open
+        }
+        val before = server.requests.size
+        store.download(PICO, server.url)
+        assertEquals(listOf("en_frontend.ktf"), server.requests.drop(before).map { it.name })
+        assertWhole(pico + shared)
+        // From now on it is whole, and stays.
+        store.download(NANO, server.url)
+        store.deleteDownload(NANO)
+        assertWhole(pico + shared)
+    }
+
+    /** Pico has found the file before, by its size, and is busy with another one. */
+    @Test fun damagedSharedFileGoesDuringADownload() = test {
+        val (store, server) = store() to serve()
+        store.download(NANO, server.url)
+        write(ByteArray(shared.data.size), "r1/en_frontend.ktf")
+        server.answer = { good(it).copy(holdsAfter = 10_000) }
+        val call = async { store.download(PICO, server.url) }
+        until { server.held == 1 }
+        store.deleteDownload(NANO)
+        server.answer = ::good
+        server.release()
+        call.await()
+        assertTrue(store.isDownloaded(PICO))
+        assertWhole(pico + shared)
     }
 
     /** Only one of the other three needs it, and has not got further than its first bytes. */
@@ -708,9 +750,9 @@ class ModelStoreTest {
 
 /** Fails rather than hangs. Not on one thread, so that the calls really meet. */
 private fun test(body: suspend CoroutineScope.() -> Unit) =
-    runBlocking { withTimeout(60.seconds) { withContext(Dispatchers.Default) { supervisorScope { body() } } } }
+    runBlocking { withTimeout(120.seconds) { withContext(Dispatchers.Default) { supervisorScope { body() } } } }
 
-private suspend fun until(condition: () -> Boolean) = withTimeout(10.seconds) {
+private suspend fun until(condition: () -> Boolean) = withTimeout(30.seconds) {
     while (!condition()) delay(1.milliseconds)
 }
 

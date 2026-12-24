@@ -64,12 +64,13 @@ public suspend fun KittenModel.download(
 ): KittenModelFiles = withContext(Dispatchers.IO) { store(context) }.download(this, source, onProgress)
 
 /**
- * Deletes what has been downloaded of the model. The file that all models use stays while another one needs it.
+ * Deletes what has been downloaded of the model. The file that all models use stays while another one needs it, unless
+ * it is damaged: then [isDownloaded] is false for the others too, and [download] brings that file only.
  *
  * A download of this model that is under way ends with [CancellationException]. An engine that has the model open can
  * go on speaking.
  *
- * @throws KittenException.Storage If a file cannot be deleted.
+ * @throws KittenException.Storage If a file cannot be deleted or checked.
  */
 public suspend fun KittenModel.deleteDownload(context: Context): Unit =
     withContext(Dispatchers.IO) { store(context) }.deleteDownload(this)
