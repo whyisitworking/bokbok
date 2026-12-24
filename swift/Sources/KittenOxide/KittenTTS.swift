@@ -53,6 +53,9 @@ public final class KittenTTS: Sendable {
     ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:onWord:)`` activates an audio session for
     ///     speech, which lowers the sound of other apps, and releases it at the end. Turn it off if the app
     ///     has a session of its own, for example because it also records or plays music. It has no effect on macOS.
+    ///
+    ///     The session keeps the category `.playback`, with the mode `.spokenAudio` and the option `.duckOthers`, after
+    ///     the speech too. An app that needs another one afterwards has to set it again.
     /// - Throws: ``KittenError/modelMissing(file:)``, ``KittenError/modelDamaged(_:)``, or ``KittenError/engine(_:)``
     ///   if the system lacks something, such as memory. The files are probably good then.
     public convenience init(
@@ -74,7 +77,7 @@ public final class KittenTTS: Sendable {
 
     /// Speaks a text of any length aloud, and returns when the last of it has been heard, or after ``stop()``.
     ///
-    /// Cancelling the task silences it at once. So does an incoming call or unplugged headphones, which throws
+    /// Cancelling the task silences it at once. So does, on iOS, an incoming call or unplugged headphones, which throws
     /// ``KittenError/interrupted``; the speech does not resume by itself. It goes on in the background only if the app
     /// has the background mode for audio.
     ///
@@ -104,12 +107,14 @@ public final class KittenTTS: Sendable {
     ///     the words after it, and the return of `speak`, which waits for a call that is under way.
     ///
     ///     This follows the clock of the sound output, with the delay that the system reports for it. After ``stop()``,
-    ///     or when anything else ends the speech, no more words come, and none at all once `speak` has returned.
+    ///     or when anything else ends the speech, a call that is under way or just beginning can still finish. No
+    ///     others come, and none at all once `speak` has returned.
     /// - Returns: How long it was and how fast it was computed.
     /// - Throws: ``KittenError`` for a voice or speed that does not exist, which does not end the current speech;
     ///   ``KittenError/interrupted`` when the system stops the sound; ``KittenError/replaced`` when a newer text takes
     ///   over; ``KittenError/audioOutput(_:)`` when the sound cannot be played; ``KittenError/closed`` after
-    ///   ``close()``; and `CancellationError`.
+    ///   ``close()``; ``KittenError/modelDamaged(_:)`` when the damage shows only now; ``KittenError/engine(_:)`` for
+    ///   anything else that goes wrong while it computes; and `CancellationError`.
     @discardableResult
     public func speak(
         _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
@@ -151,7 +156,7 @@ public final class KittenTTS: Sendable {
     }
 
     /// Ends the current speech and silences it at once: ``speak(_:voice:speed:onWord:)`` returns, and an open stream
-    /// ends without an error.
+    /// ends without an error. A call of `onWord` that is under way or just beginning can still finish.
     public func stop() {
         engine.endCurrent()
     }
@@ -161,8 +166,9 @@ public final class KittenTTS: Sendable {
     ///
     /// The speech begins with the first step of the loop, and the loop is also what throws: ``KittenError`` for a voice
     /// or speed that does not exist, ``KittenError/replaced`` when a newer text takes over, ``KittenError/closed``
-    /// after ``close()``, and `CancellationError` when the task is cancelled. A request with an unknown voice or a
-    /// wrong speed does not end the current speech.
+    /// after ``close()``, ``KittenError/modelDamaged(_:)`` when the damage shows only now, ``KittenError/engine(_:)``
+    /// for anything else that goes wrong while it computes, and `CancellationError` when the task is cancelled. A
+    /// request with an unknown voice or a wrong speed does not end the current speech.
     ///
     /// - Parameters:
     ///   - text: What to say. Text with nothing to say gives no pieces, or silence.

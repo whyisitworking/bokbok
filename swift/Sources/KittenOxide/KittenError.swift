@@ -10,13 +10,14 @@ public enum KittenError: LocalizedError, Equatable {
     /// The model has no file of this name in its folder.
     case modelMissing(file: String)
     /// A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
-    /// ``KittenModel/deleteDownload()``, and download it again.
+    /// ``KittenModel/deleteDownload()``, and download it again. Usually opening the model throws this, but some damage
+    /// shows only when it speaks.
     case modelDamaged(String)
     /// The model has no voice of this name.
     case unknownVoice(String)
     /// The speed is not in 0.5 to 4.
     case speedOutOfRange(Float)
-    /// The system stopped the sound, for example for a call, or because the headphones were unplugged.
+    /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged.
     case interrupted
     /// A newer call of ``KittenTTS/speak(_:voice:speed:onWord:)`` or ``KittenTTS/stream(_:voice:speed:)`` took over.
     case replaced

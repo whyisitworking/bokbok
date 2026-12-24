@@ -51,9 +51,9 @@ public struct KittenModelFiles: Sendable, Equatable {
         }
     }
 
-    /// What a failed opening means. `kind` is the library's `KT_ERROR_*`: only a damaged file is worth another
+    /// What a failure of the library means. `kind` is the library's `KT_ERROR_*`: only a damaged file is worth another
     /// download.
-    func openingError(_ message: String, kind: Int32) -> KittenError {
+    func error(_ message: String, kind: Int32) -> KittenError {
         // From the file's name on: the whole path would fill the screen of a phone.
         let starts = names.lazy.compactMap { message.range(of: "\($0): ", options: .backwards)?.lowerBound }
         let reason = starts.first.map { String(message[$0...]) } ?? message
@@ -116,6 +116,9 @@ extension KittenModel {
     /// the download fails or its task is cancelled, the next call goes on where it stopped. It does not go on while the
     /// app is suspended.
     ///
+    /// On a Mac, do not download in two processes at the same time that share this folder: they would write to the same
+    /// files, and both downloads can fail. Within one process there is no such limit.
+    ///
     /// Several calls at once share one download. It uses the source of the first, and ends when all of them have been
     /// cancelled. If it fails, it fails for all of them.
     ///
@@ -132,7 +135,8 @@ extension KittenModel {
     }
 
     /// Deletes what has been downloaded of the model. The file that all models use stays while another
-    /// model is complete or being downloaded.
+    /// model is complete or being downloaded, unless it is damaged. It then goes too, and the other models are not
+    /// downloaded completely any more: ``download(from:progress:)`` brings back just that file.
     ///
     /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
     /// go on speaking. Cancelling the task that calls this does not stop it.

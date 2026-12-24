@@ -23,6 +23,7 @@ protocol AudioOutput: Sendable {
 final class Player: AudioOutput, @unchecked Sendable {
     private let managesAudioSession: Bool
     private let volume: Float
+    private let extraLatency: Double
     let queue = DispatchQueue(label: "KittenOxide.Player", qos: .userInitiated) // the tests keep it busy
 
     // MARK: Under the lock
@@ -56,8 +57,10 @@ final class Player: AudioOutput, @unchecked Sendable {
     private var holdsSession = false
     /// The first one is playing.
     private var pieces: [Piece] = []
-    /// When the first piece began to play.
+    /// When the first piece began to play, before the latency of the device.
     private var began = ContinuousClock.now
+    /// That latency, from when something was scheduled last: once the output has changed, it is that of the new one.
+    private var latency = Duration.zero
     /// When the engine was found to have stopped by itself. It has then dropped all pieces.
     private var halted: ContinuousClock.Instant?
     /// Counts the times that everything was scheduled anew: news of an earlier time is out of date.
@@ -69,9 +72,11 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(KittenTTS.sampleRate), channels: 1)!
 
-    init(managesAudioSession: Bool, volume: Float = 1) {
+    /// The tests pretend with `extraLatency`, in seconds, that the device is slow.
+    init(managesAudioSession: Bool, volume: Float = 1, extraLatency: Double = 0) {
         self.managesAudioSession = managesAudioSession
         self.volume = volume
+        self.extraLatency = extraLatency
     }
 
     /// For the tests.
@@ -96,7 +101,7 @@ final class Player: AudioOutput, @unchecked Sendable {
             engine.mainMixerNode.outputVolume = volume
             observe(engine)
             try engine.start()
-            guard play(node, on: engine) else { return interrupt() }
+            guard Self.play(node, on: engine) else { return interrupt() }
             watch(since: nil)
         }
     }
@@ -160,7 +165,13 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     /// Returns false if the system has stopped the engine since it was started: `play` would then raise an exception of
     /// Objective-C, which ends the app.
-    private func play(_ node: AVAudioPlayerNode, on engine: AVAudioEngine) -> Bool {
+    ///
+    /// Since version 27 of the systems, there is a function that throws an error instead. Before that, the engine could
+    /// still stop between the look at it and `play`; Apple documents no way to rule that out.
+    static func play(_ node: AVAudioPlayerNode, on engine: AVAudioEngine) -> Bool {
+        #if compiler(>=6.4) // Xcode 27, whose SDK has it
+        if #available(iOS 27, macOS 27, *) { return (try? node.playAudio()) != nil }
+        #endif
         guard engine.isRunning else { return false }
         node.play()
         return true
@@ -190,6 +201,7 @@ final class Player: AudioOutput, @unchecked Sendable {
         }
         // Right after the one before, or about now if that is over: the node says no more than “in the very near
         // future”. On a Mac it was this time, read after the call. If it is one buffer later, so is the sound.
+        latency = sound.map { .seconds(latency(of: $0.node)) } ?? .zero
         pieces[index].starts = max(scheduled, rendered.map { Int($0.sampleTime) } ?? 0)
         scheduled = pieces[index].starts + count
     }
@@ -203,15 +215,17 @@ final class Player: AudioOutput, @unchecked Sendable {
         return sound.node.playerTime(forNodeTime: time)
     }
 
+    /// From the node to the ear, in seconds. Bluetooth, for example, can take a fifth of a second. It has to be asked
+    /// for each time, since it changes with the output.
+    private func latency(of node: AVAudioPlayerNode) -> Double { node.outputPresentationLatency + extraLatency }
+
     /// For `heard`.
     private func position() -> Int? {
         guard let sound else { return nil }
         guard let last = pieces.last else { return added > 0 ? added : nil }
         guard let rendered else { return nil }
-        // Bluetooth, for example, can take a fifth of a second from there to the ear. It is asked for each time, since
-        // it changes with the output.
         let since = AVAudioTime.seconds(forHostTime: mach_absolute_time())
-            - AVAudioTime.seconds(forHostTime: rendered.hostTime) - sound.node.outputPresentationLatency
+            - AVAudioTime.seconds(forHostTime: rendered.hostTime) - latency(of: sound.node)
         // If the device has stopped without a word, its sound does not go on either.
         let now = Int(rendered.sampleTime) + Int(min(since, 0.1) * rendered.sampleRate)
         let piece = pieces.first { now < $0.starts + $0.samples.count - $0.from } ?? last
@@ -227,7 +241,7 @@ final class Player: AudioOutput, @unchecked Sendable {
             return
         }
         pieces.removeFirst()
-        began = now
+        began = now - latency
         let waiting = state.withLock { state in
             state.unheard -= 1
             return state.unheard <= 2 ? state.waitingForRoom.take() : nil
@@ -247,8 +261,8 @@ final class Player: AudioOutput, @unchecked Sendable {
     private func restart() {
         guard !isStopped, let sound else { return }
         if !pieces.isEmpty {
-            // Rather a syllable twice than one lost.
-            let heard = (halted ?? .now) - began - .milliseconds(200)
+            // Rather a syllable twice than one lost: what is on its way to the ear is gone, and a little more.
+            let heard = (halted ?? .now) - began - latency - .milliseconds(200)
             let from = pieces[0].from + max(Int(heard / .seconds(1) * Double(KittenTTS.sampleRate)), 0)
             // The clock went on for far longer than the piece: the app was suspended, and nobody knows where.
             guard from < pieces[0].samples.count + KittenTTS.sampleRate else { return interrupt() }
@@ -258,7 +272,7 @@ final class Player: AudioOutput, @unchecked Sendable {
         halted = nil
         sound.node.stop()
         do { try sound.engine.start() } catch { return interrupt() }
-        guard play(sound.node, on: sound.engine) else { return interrupt() }
+        guard Self.play(sound.node, on: sound.engine) else { return interrupt() }
         began = .now
         scheduled = 0
         pieces.indices.forEach(schedule)
