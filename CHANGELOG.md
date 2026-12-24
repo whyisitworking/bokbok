@@ -8,7 +8,7 @@ here.
 The first release.
 
 - English text to speech on the device, with the models KittenTTS 2 pico, nano and mini, and Kokoro.
-- A Swift package for iOS and macOS, and Kotlin packages for Android: speaking, streaming, the time of each word,
-  downloading the models.
+- A Swift package for iOS and macOS, and Kotlin packages for Android: speaking, pausing, streaming, saving as
+  WAV, the time of each word, downloading the models.
 - A Rust library and a C API.
 - Optional GPU mode: Vulkan on Android, Metal on Macs (Rust and C only).

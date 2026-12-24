@@ -21,6 +21,8 @@ scripts/fetch-models.sh # 760 MB
 | Android, without a device | `cd android && ./gradlew testDebugUnitTest lint` |
 | Android, on an emulator or a phone | `cd android && ./gradlew connectedDebugAndroidTest` |
 
+On a machine without a sound output, set `KT_NO_SOUND=1` for the Swift tests. It skips those that play something.
+
 [rust/README.md](rust/README.md) describes the structure of the library and its GPU tests, and
 [engine/README.md](engine/README.md) how its sound is compared with the original models.
 

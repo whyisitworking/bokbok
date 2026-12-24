@@ -1,7 +1,8 @@
 # iOS demo
 
-A small SwiftUI app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. It shows each
-word as it is heard, and how long the library took to compute the speech.
+A small SwiftUI app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. You can
+pause it, and a call or unplugged headphones pause it too. It shows each word as it is heard, and how long the library
+took to compute the speech.
 
 <img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The demo on an iPhone 14 Pro: 3.58 seconds of speech made in 82 ms">
 
@@ -38,12 +39,12 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.swift`](KittenDemo/SpeechModel.swift) | Downloads and opens a model, speaks and stops |
+| [`SpeechModel.swift`](KittenDemo/SpeechModel.swift) | Downloads and opens a model, speaks, pauses and stops |
 | [`ContentView.swift`](KittenDemo/ContentView.swift) | The screen, and the licences that an app has to show |
 
 ## Status
 
 The release build ran on an iPhone 14 Pro on 2026-12-23, with nano. It made short speech 41 to 51 times faster than real
 time (17 times on the very first run) and 67 s of speech about 45 times; a download cancelled at 20 MB went on from the same
-byte, and Stop silenced it at once. Not tried: a call, headphones that disconnect, and music from another app. The picture
-is from the version before it.
+byte, and Stop silenced it at once. Not tried: Pause, a call, headphones that disconnect, and music from another
+app. The picture is from the version before it.

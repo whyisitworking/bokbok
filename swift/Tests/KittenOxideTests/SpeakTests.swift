@@ -392,7 +392,7 @@ extension AllTests { @Suite struct SpeakTests {
     // MARK: With the real one, almost silent
 
     /// Each word comes when its place in the sound is heard: a second after the first sound if it is at 1 s.
-    @Test func wordsWithTheRealPlayer() async throws {
+    @Test(.needsSound) func wordsWithTheRealPlayer() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let (start, log) = (ContinuousClock.now, WordLog())
@@ -406,7 +406,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// The sound stops for half a second, and goes on a little before where it was.
-    @Test func wordsAfterTheOutputChanges() async throws {
+    @Test(.needsSound) func wordsAfterTheOutputChanges() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let (start, log) = (ContinuousClock.now, WordLog())
@@ -425,7 +425,7 @@ extension AllTests { @Suite struct SpeakTests {
         }
     }
 
-    @Test func realPlayer() async throws {
+    @Test(.needsSound) func realPlayer() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let start = ContinuousClock.now
@@ -443,7 +443,7 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(took < result.audio + result.firstAudio + .seconds(2))
     }
 
-    @Test func outputChanges() async throws {
+    @Test(.needsSound) func outputChanges() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let start = ContinuousClock.now
@@ -454,7 +454,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// As in a real change: the engine has stopped, and has dropped all that it was given.
-    @Test func outputChangesAndStops() async throws {
+    @Test(.needsSound) func outputChangesAndStops() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let start = ContinuousClock.now
@@ -471,7 +471,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// As after the system suspended the app: the sound has stopped, and nobody said so.
-    @Test func soundStopsWithoutNotice() async throws {
+    @Test(.needsSound) func soundStopsWithoutNotice() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let speech = Task { try await tts.speak(sentence) }
@@ -482,7 +482,7 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(ContinuousClock.now - start < .seconds(10))
     }
 
-    @Test func realPlayerStops() async throws {
+    @Test(.needsSound) func realPlayerStops() async throws {
         let player = quietPlayer()
         let tts = try await KittenTTS(pico()) { player }
         let speech = Task { try await tts.speak(text) }
@@ -497,7 +497,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// While the player's queue is busy, as it is when it starts the engine again.
-    @Test(arguments: End.allCases.filter { $0 != .interrupt })
+    @Test(.needsSound, arguments: End.allCases.filter { $0 != .interrupt })
     func endsAtOnceAlthoughThePlayerIsBusy(_ end: End) async throws {
         let (first, made) = (quietPlayer(), Flag())
         let (tts, log) = (try await KittenTTS(pico()) { made.set() ? first : quietPlayer() }, WordLog())
@@ -517,7 +517,7 @@ extension AllTests { @Suite struct SpeakTests {
 
     // MARK: The real one alone, with silent pieces
 
-    @Test func stopReleasesWhoeverAsksForTheClock() async throws {
+    @Test(.needsSound) func stopReleasesWhoeverAsksForTheClock() async throws {
         let playing = try Playing()
         await playing.enqueue(1)
         playing.player.queue.async { Thread.sleep(forTimeInterval: 2) }
@@ -532,7 +532,7 @@ extension AllTests { @Suite struct SpeakTests {
 
     /// The first sample of each piece is a click. A tap tells when the device gets it, and the player when it is
     /// heard. The pieces come at the start, right after another, after a gap, and after a change of the output.
-    @Test func theClockIsThatOfTheSound() async throws {
+    @Test(.needsSound) func theClockIsThatOfTheSound() async throws {
         let playing = try Playing()
         let clicks = playing.clicks()
         let second = 24_000
@@ -587,7 +587,7 @@ extension AllTests { @Suite struct SpeakTests {
         }
     }
 
-    @Test func playsPiecesInARow() async throws {
+    @Test(.needsSound) func playsPiecesInARow() async throws {
         let playing = try Playing()
         var returned: [Duration] = []
         for _ in 0..<5 {
@@ -603,7 +603,7 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(!playing.interrupted.isSet)
     }
 
-    @Test func goesOnWithThePiecesAfterAChange() async throws {
+    @Test(.needsSound) func goesOnWithThePiecesAfterAChange() async throws {
         let playing = try Playing()
         let change = Task {
             try await playing.sleep(until: 0.6)
@@ -619,7 +619,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// What has gone to the device but not to the ear yet is played again: 2.6 s in, only 1.6 s have been heard.
-    @Test func goesOnFromWhatWasHeardWithASlowDevice() async throws {
+    @Test(.needsSound) func goesOnFromWhatWasHeardWithASlowDevice() async throws {
         let playing = try Playing(extraLatency: 1)
         let began = playing.time
         await playing.enqueue(3)
@@ -628,7 +628,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// The first piece has been heard 1 s after the node is done with it, when the second one has long begun.
-    @Test func goesOnInTheSecondPieceWithASlowDevice() async throws {
+    @Test(.needsSound) func goesOnInTheSecondPieceWithASlowDevice() async throws {
         let playing = try Playing(extraLatency: 1)
         let began = playing.time
         await playing.enqueue(1)
@@ -638,7 +638,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// The node has nothing to play for 0.7 s, so the second piece begins that much after the end of the first.
-    @Test func goesOnAfterAGapWithASlowDevice() async throws {
+    @Test(.needsSound) func goesOnAfterAGapWithASlowDevice() async throws {
         let playing = try Playing(extraLatency: 1)
         await playing.enqueue(0.5)
         try await playing.sleep(until: 1.2)
@@ -665,7 +665,7 @@ extension AllTests { @Suite struct SpeakTests {
 
     /// The system can stop the engine at any moment, also between a look at `isRunning` and `play`, which would end the
     /// app. On systems before 27 this shows only that the player looks.
-    @Test func playingWithoutARunningEngine() throws {
+    @Test(.needsSound) func playingWithoutARunningEngine() throws {
         let (engine, node) = (AVAudioEngine(), AVAudioPlayerNode())
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: nil)
@@ -678,7 +678,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// The regular check, after 2 to 2.2 s, finds an engine that has stopped, and the notice comes only then.
-    @Test func checkComesBeforeTheNoticeOfAChange() async throws {
+    @Test(.needsSound) func checkComesBeforeTheNoticeOfAChange() async throws {
         let playing = try Playing()
         for _ in 0..<2 { await playing.enqueue(1.5) }
         try await playing.sleep(until: 1.7)
@@ -691,7 +691,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// On a busy phone, the news that a piece was heard may come late, and that of the next one on time.
-    @Test func lateNewsDoesNotEndTheSpeech() async throws {
+    @Test(.needsSound) func lateNewsDoesNotEndTheSpeech() async throws {
         let playing = try Playing()
         await playing.enqueue(0.3)
         playing.delayNews(by: 0.5)
@@ -702,7 +702,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     /// As after a suspension: the engine has dropped the last piece, and says so when it could have been heard.
-    @Test func lateNewsOfADroppedPiece() async throws {
+    @Test(.needsSound) func lateNewsOfADroppedPiece() async throws {
         let playing = try Playing()
         await playing.enqueue(0.2)
         playing.delayNews(by: 1)
@@ -714,7 +714,7 @@ extension AllTests { @Suite struct SpeakTests {
     }
 
     #if os(iOS)
-    @Test func systemInterruptions() async throws {
+    @Test(.needsSound) func systemInterruptions() async throws {
         let headphonesGone = AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue
         let began = AVAudioSession.InterruptionType.began.rawValue
         for (name, info) in [
@@ -730,7 +730,7 @@ extension AllTests { @Suite struct SpeakTests {
         }
     }
 
-    @Test(arguments: [true, false]) func audioSession(isManaged: Bool) async throws {
+    @Test(.needsSound, arguments: [true, false]) func audioSession(isManaged: Bool) async throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.ambient, mode: .default, options: .mixWithOthers)
         let tts = try await KittenTTS(pico()) { Player(managesAudioSession: isManaged, volume: 0.001) }
@@ -829,9 +829,10 @@ extension AllTests { @Suite struct SpeakTests {
 } }
 
 /// A real player that has started, without a speech.
-private final class Playing: @unchecked Sendable {
+final class Playing: @unchecked Sendable {
     let player: Player
-    let engine: AVAudioEngine
+    /// Another one after a pause.
+    var engine: AVAudioEngine { player.audioEngine! }
     let interrupted = Flag()
     let start: ContinuousClock.Instant
 
@@ -839,12 +840,11 @@ private final class Playing: @unchecked Sendable {
         // Almost silent, because of the clicks.
         player = Player(managesAudioSession: true, volume: 0.001, extraLatency: extraLatency)
         let (player, interrupted) = (player, interrupted)
-        try player.start {
+        try player.start { _ in
             interrupted.set()
             player.stop()
         }
         start = .now
-        engine = player.audioEngine!
     }
 
     deinit { player.stop() }
@@ -896,21 +896,21 @@ private final class Playing: @unchecked Sendable {
     }
 }
 
-private final class Clicks: Sendable {
+final class Clicks: Sendable {
     private let times = OSAllocatedUnfairLock(initialState: [Double]())
     var all: [Double] { times.withLock { $0 } }
     func add(_ time: Double) { times.withLock { $0.append(time) } }
 }
 
 /// The words that an app has been told, and when.
-private final class WordLog: Sendable {
+final class WordLog: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: [(word: SpokenWord, time: ContinuousClock.Instant)]())
     var all: [SpokenWord] { state.withLock { $0.map(\.word) } }
     var times: [ContinuousClock.Instant] { state.withLock { $0.map(\.time) } }
     @Sendable func add(_ word: SpokenWord) { state.withLock { $0.append((word, .now)) } }
 }
 
-private final class Flag: Sendable {
+final class Flag: Sendable {
     private let value = OSAllocatedUnfairLock(initialState: false)
     var isSet: Bool { value.withLock { $0 } }
     /// Returns whether this was the first time.
@@ -923,7 +923,7 @@ private final class Flag: Sendable {
 }
 
 /// The outputs that an engine has made, one per speech.
-private final class Fakes: Sendable {
+final class Fakes: Sendable {
     private let made = OSAllocatedUnfairLock(initialState: [FakeOutput]())
     private let make: @Sendable () -> FakeOutput
     private let engine = OSAllocatedUnfairLock<KittenTTS?>(initialState: nil)
@@ -956,6 +956,13 @@ private final class Fakes: Sendable {
     }
 }
 
+extension Trait where Self == ConditionTrait {
+    /// For tests with the real player. A machine without any sound output, as in a data centre, sets `KT_NO_SOUND=1`.
+    static var needsSound: Self {
+        .disabled(if: ProcessInfo.processInfo.environment["KT_NO_SOUND"] == "1", "It needs a sound output.")
+    }
+}
+
 struct WaitedTooLong: Error {}
 
 /// Waits for a condition, but not forever.
@@ -970,14 +977,16 @@ func wait(
 }
 
 /// Plays everything at once, or keeps it.
-private final class FakeOutput: AudioOutput, @unchecked Sendable {
+final class FakeOutput: AudioOutput, @unchecked Sendable {
     struct State {
         var started = false
         var stopped = false
+        var paused = false
+        var pauses = 0
         var finishing = false
         var pieces = 0
         var samples = 0
-        var onInterruption: (@Sendable () -> Void)?
+        var onInterruption: (@Sendable (String?) -> Void)?
         var waiting: [CheckedContinuation<Void, Never>] = []
         /// Instead of what it has got.
         var clock: Int??
@@ -995,6 +1004,17 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
     enum SlowClock { case never, always, onceStopped }
     private let slowClock: SlowClock
     private let runsFrom: Int?
+    /// Whether the system allows it to go on, and how long that takes.
+    private let resuming = OSAllocatedUnfairLock(initialState: (allowed: true, delay: 0.0))
+    var allowsResume: Bool {
+        get { resuming.withLock { $0.allowed } }
+        set { resuming.withLock { $0.allowed = newValue } }
+    }
+    var resumeDelay: Double {
+        get { resuming.withLock { $0.delay } }
+        set { resuming.withLock { $0.delay = newValue } }
+    }
+    private let queue = DispatchQueue(label: "FakeOutput")
     weak var fakes: Fakes?
 
     init(
@@ -1010,6 +1030,8 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
 
     var started: Bool { state.withLock { $0.started } }
     var stopped: Bool { state.withLock { $0.stopped } }
+    var paused: Bool { state.withLock { $0.paused } }
+    var pauses: Int { state.withLock { $0.pauses } }
     var pieces: Int { state.withLock { $0.pieces } }
     var samples: Int { state.withLock { $0.samples } }
     /// How often somebody has asked for its clock.
@@ -1026,6 +1048,7 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         if slowClock == .always || slowClock == .onceStopped && stopped { return await heardLate() }
         return state.withLock { state in
             state.looks += 1
+            if state.paused { return nil }
             if let runsFrom {
                 let since = state.ranSince ?? .now
                 state.ranSince = since
@@ -1048,7 +1071,7 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         }
     }
 
-    func start(onInterruption: @escaping @Sendable () -> Void) throws {
+    func start(onInterruption: @escaping @Sendable (String?) -> Void) throws {
         if let startError { throw startError }
         state.withLock {
             precondition(!$0.started)
@@ -1068,7 +1091,24 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
     func finish() async {
         await hold { state in
             state.finishing = true
-            return self.holdsFinish
+            return self.holdsFinish || state.paused
+        }
+    }
+
+    func pause() {
+        queue.async { [state] in state.withLock { ($0.paused, $0.pauses) = (true, $0.pauses + 1) } }
+    }
+
+    func resume(_ done: @escaping @Sendable (Bool) -> Void) {
+        queue.async { [self] in
+            Thread.sleep(forTimeInterval: resumeDelay)
+            let succeeds = allowsResume
+            let goesOn = state.withLock { state in
+                if succeeds { state.paused = false }
+                return !state.stopped && succeeds
+            }
+            done(goesOn)
+            if goesOn, !holdsFinish, consumes { releaseAll() }
         }
     }
 
@@ -1081,7 +1121,8 @@ private final class FakeOutput: AudioOutput, @unchecked Sendable {
         releaseAll()
     }
 
-    func interrupt() { state.withLock { $0.onInterruption }?() }
+    /// With `failure`, it cannot be repaired.
+    func interrupt(failure: String? = nil) { state.withLock { $0.onInterruption }?(failure) }
 
     func releaseAll() {
         let waiting = state.withLock { state in

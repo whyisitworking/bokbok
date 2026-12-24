@@ -430,10 +430,12 @@ extension AllTests { @Suite struct EngineTests {
 let atOnce = Duration.milliseconds(500)
 
 /// The second piece of `slowText` takes this engine 2 s on an M5. The first is short.
-func openSlow(makeOutput: @escaping @Sendable () -> any AudioOutput = { Player(managesAudioSession: true) })
-    async throws -> KittenTTS {
+func openSlow(
+    interruptions: InterruptionBehavior = .stop,
+    makeOutput: @escaping @Sendable () -> any AudioOutput = { Player(managesAudioSession: true) }
+) async throws -> KittenTTS {
     let mini = KittenModelFiles(url: models().appendingPathComponent("mini"))
-    return try await KittenTTS(mini, threads: 1, makeOutput: makeOutput)
+    return try await KittenTTS(mini, threads: 1, interruptions: interruptions, makeOutput: makeOutput)
 }
 
 let slowText = "One \(String(repeating: "W", count: 79)) more."

@@ -631,7 +631,7 @@ private final class Connection: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
 }
 
-private extension POSIXError {
+extension POSIXError {
     /// Of the call that has just failed.
     static var last: POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }

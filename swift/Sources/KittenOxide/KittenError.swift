@@ -17,9 +17,11 @@ public enum KittenError: LocalizedError, Equatable {
     case unknownVoice(String)
     /// The speed is not in 0.7 to 4.
     case speedOutOfRange(Float)
-    /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged.
+    /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged. With
+    /// ``InterruptionBehavior/pause``, the speech pauses instead.
     case interrupted
-    /// A newer call of ``KittenTTS/speak(_:voice:speed:onWord:)`` or ``KittenTTS/stream(_:voice:speed:)`` took over.
+    /// A newer call of ``KittenTTS/speak(_:voice:speed:onWord:)``, ``KittenTTS/stream(_:voice:speed:)`` or
+    /// ``KittenTTS/save(_:to:voice:speed:)`` took over.
     case replaced
     /// The engine has been closed.
     case closed
@@ -27,7 +29,7 @@ public enum KittenError: LocalizedError, Equatable {
     case audioOutput(String)
     /// The model could not be downloaded.
     case download(String)
-    /// The model's files could not be deleted.
+    /// A file could not be written or deleted: that of ``KittenTTS/save(_:to:voice:speed:)``, or those of a model.
     case storage(String)
     /// Anything else that the library reports, also when the system lacks something to open a model.
     case engine(String)
@@ -43,7 +45,7 @@ public enum KittenError: LocalizedError, Equatable {
         case .closed: "The speech engine has been closed."
         case .audioOutput(let message): "The sound could not be played: \(message)"
         case .download(let message): "The model could not be downloaded: \(message)"
-        case .storage(let message): "The model's files could not be deleted: \(message)"
+        case .storage(let message): "A file could not be written or deleted: \(message)"
         case .engine(let message): "The speech engine failed: \(message)"
         }
     }

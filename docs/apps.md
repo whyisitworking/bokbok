@@ -1,7 +1,7 @@
 # Using the library in an app
 
-There is a package for Swift and one for Kotlin. They speak a text aloud or return its samples, and download the voice
-model if you ask them to. The speech is made on the device, in English only.
+There is a package for Swift and one for Kotlin. They speak a text aloud, save it as a WAV file or return its samples,
+and download the voice model if you ask them to. The speech is made on the device, in English only.
 
 [Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
 [Captions](#captions) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
@@ -73,22 +73,54 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | | Swift | Kotlin |
 |---|---|---|
 | Voice and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
-| Names of the voices | `tts.voices` | `tts.voices` |
-| Silence | `tts.stop()` | `tts.stop()` |
+| Names of the [voices](#voices) | `tts.voices` | `tts.voices` |
+| End it | `tts.stop()` | `tts.stop()` |
+| [Pause](#pause-and-resume) and go on | `tts.pause()`, `await tts.resume()` | `tts.pause()`, `tts.resume()` |
 | Each word as it is heard, for [captions](#captions) | `try await tts.speak("Hi.") { word in }` | `tts.speak("Hi.") { word -> }` |
 | Samples instead of sound, 24 kHz mono | `for try await piece in tts.stream("Hi.") { piece.samples }` | `tts.stream("Hi.").collect { piece -> piece.samples }` |
+| A WAV file instead of sound | `try await tts.save("Hi.", to: url)` | `tts.save("Hi.", file)` |
 | Free the memory | `tts.close()`, or let go of it | `tts.close()`, always |
 | Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
 
-- `speak` returns when the last sound has been heard, or after `stop`. Text can be any length.
-- An engine says one text at a time. A new one ends the current one, whose `speak` or `stream` throws `replaced` (Kotlin:
-  `Replaced`). To queue texts, wait for each call.
-- On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`). It does not
-  resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
-  engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
+- `speak` returns when the last sound has been heard, or after `stop`. During a pause it waits. Text can be any length.
+- An engine says one text at a time. A new one ends the current one, whose `speak`, `stream` or `save` throws `replaced`
+  (Kotlin: `Replaced`). To queue texts, wait for each call.
+- `save` writes 24 kHz mono with 16 bits, 173 MB for an hour, and takes no more memory for a long text. The file appears
+  only when it is complete, and replaces the one that was there. After an error, or if you cancel it, what was there
+  before is unchanged. After `stop` too, so `save` then throws the cancellation error of the language. If the file cannot
+  be written, it throws `storage` (Kotlin: `Storage`).
+- On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`), or
+  [pause it](#pause-and-resume) if you choose that. Other apps' music gets quieter while it speaks. If your app plays or
+  records sound itself, open the engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage
+  this yourself.
 - All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
-  models and options: give a `switch` an `@unknown default`, and a `when` an `else`. Only the
-  Swift 6 language mode insists on it; in Swift 5 mode there is a warning, and none from compilers before 6.2.3.
+  models, options, speech states, ways to treat interruptions, genders and accents: give a `switch` an
+  `@unknown default`, and a `when` an `else`. Only the Swift 6 language mode insists on it; in Swift 5 mode there is a
+  warning, and none from compilers before 6.2.3.
+
+### Pause and resume
+
+| | Swift | Kotlin |
+|---|---|---|
+| Pause | `tts.pause()` | `tts.pause()` |
+| Go on | `await tts.resume()` | `tts.resume()`, which suspends |
+| What it is doing: idle, speaking or paused | `tts.state` | `tts.state.value` |
+| Each change, for the button | `for await state in tts.states { }` | `tts.state.collect { state -> }` |
+| Pause instead of ending when the system stops the sound | `try await KittenTTS(files, interruptions: .pause)` | `KittenTts.open(context, files, interruptions = InterruptionBehavior.PAUSE)` |
+
+- **What can be paused:** `speak`. With `stream` and `save`, your app decides when it takes the next piece.
+- **`resume` goes on where the voice stopped,** and repeats up to a fifth of a second. The calls for the
+  [words](#captions) go on too, each word once.
+- **It returns false** if it does not speak again: nothing was paused, or the system allows no sound now, as it can be
+  during a call. In that case the speech stays paused, and you can try again. If the sound cannot be started at all,
+  or stops again at once, `speak` throws `audioOutput` (Kotlin: `AudioOutput`).
+- **The library never resumes by itself.** With the option in the last row, a call or unplugged headphones pause the
+  speech. Watch the state to change your button, and call `resume` when the user presses it.
+- **During a pause,** other apps' music gets louder again. `stop`, `close`, a cancellation or a newer text end a paused
+  speech too. The newer text is not paused.
+- **If your app manages the sound itself** (`managesAudioSession: false`, in Kotlin `managesAudioFocus = false`), the
+  library does not react to unplugged headphones. Call `pause` or `stop` then, as in the examples
+  [below](#headphones-taken-out-of-the-ears).
 
 ## Models
 
@@ -102,6 +134,25 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
 [about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
 not chosen by itself: the CPU could barely keep up there. On an iPhone, their speed has not been measured, so try it first.
+
+### Voices
+
+`KittenModel.nano.voices` (Kotlin: `KittenModel.NANO.voices`) lists the voices of a model without a download, for example to
+let the user choose one. Each has a `name`, and a `gender` and an `accent` if the authors of the model state them. The
+first voice of each model is the default.
+
+| Model | Female | Male |
+|---|---|---|
+| nano | `eleanor`, `martha`, `serena`, `iris`, `grace`, `edith` | `otis`, `vincent`, `max`, `danny` |
+| pico | `eleanor`, `edith` | `otis`, `frank` |
+| mini | `eleanor`, `martha`, `serena`, `iris`, `grace`, `edith`, `diana` | `otis`, `vincent`, `max`, `danny` |
+| Kokoro, American | `af_heart`, `af_alloy`, `af_aoede`, `af_bella`, `af_jessica`, `af_kore`, `af_nicole`, `af_nova`, `af_river`, `af_sarah`, `af_sky` | `am_adam`, `am_echo`, `am_eric`, `am_fenrir`, `am_liam`, `am_michael`, `am_onyx`, `am_puck`, `am_santa` |
+| Kokoro, British | `bf_alice`, `bf_emma`, `bf_isabella`, `bf_lily` | `bm_daniel`, `bm_fable`, `bm_george`, `bm_lewis` |
+
+This is what KittenML states for [nano](https://huggingface.co/KittenML/kitten-tts-2-nano),
+[pico](https://huggingface.co/KittenML/kitten-tts-2-pico) and [mini](https://huggingface.co/KittenML/kitten-tts-2-mini),
+and hexgrad for [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md). KittenML names no accents, so
+`accent` is empty for its models. The British voices [read American pronunciations](#limits).
 
 ### Downloading
 
@@ -168,25 +219,27 @@ An app that reads articles or books aloud should go on in the background, and st
 
 **iOS:** add the capability Background Modes and select "Audio, AirPlay, and Picture in Picture", as
 [Apple describes](https://developer.apple.com/documentation/avfoundation/configuring-your-app-for-media-playback). Without
-it, iOS suspends the app, and `speak` goes on or throws `interrupted` when the app returns.
+it, iOS suspends the app, and when it returns, `speak` goes on, throws `interrupted` or is paused, depending on the option
+[above](#pause-and-resume).
 
 **Android:** run a [foreground service of the type `mediaPlayback`](https://developer.android.com/develop/background-work/services/fgs/service-types#media),
 and start it while the app is visible. Without one, an app that targets Android 15 or later
 [gets no audio focus](https://developer.android.com/about/versions/15/behavior-changes-15#audio-focus) in the background, so
-`speak` throws `Interrupted`. Android 17
+`speak` throws `Interrupted` or pauses. Android 17
 [silences such apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
 
 Neither has been tried with this library yet.
 
 ### Headphones taken out of the ears
 
-Unplugged or disconnected headphones always stop the speech. Wireless ones that stay connected do not, unless the app
+Unplugged or disconnected headphones stop the speech, or [pause it](#pause-and-resume) if you choose that. If your app
+manages the sound itself, the library ignores them. Wireless ones that stay connected change nothing, unless the app
 listens for the pause command.
 
 **iOS** sends that command only to the Now Playing app, which needs
 [a handler for it and a session that does not mix](https://developer.apple.com/videos/play/wwdc2022/110338/) with other
-sound. Other apps' music then stops instead of getting quieter. This setup worked on an iPhone
-14 Pro; the code is a shorter version of what ran there:
+sound. Other apps' music then stops instead of getting quieter. Because the app has a session of its own, it also has to
+[watch for unplugged headphones](https://developer.apple.com/documentation/avfaudio/responding-to-audio-route-changes):
 
 ```swift
 import AVFoundation
@@ -199,11 +252,22 @@ actor Reader {
     private var running = 0
 
     init(_ files: KittenModelFiles) async throws {
-        let tts = try await KittenTTS(files, managesAudioSession: false)
+        let tts = try await KittenTTS(files, managesAudioSession: false, interruptions: .pause)
         self.tts = tts
-        MPRemoteCommandCenter.shared().pauseCommand.addTarget { @Sendable _ in
-            tts.stop()
+        let commands = MPRemoteCommandCenter.shared()
+        commands.pauseCommand.addTarget { @Sendable _ in
+            tts.pause()
             return .success
+        }
+        commands.playCommand.addTarget { @Sendable _ in
+            Task { await self.resume() }
+            return .success
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil
+        ) { @Sendable change in
+            let reason = change.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { tts.pause() }
         }
     }
 
@@ -219,40 +283,73 @@ actor Reader {
         }
         try await tts.speak(text)
     }
+
+    /// Also for a button of the app.
+    @discardableResult
+    func resume() async -> Bool {
+        guard tts.state == .paused else { return false }
+        let session = AVAudioSession.sharedInstance()
+        // A call, for example, has ended the session.
+        guard (try? session.setActive(true)) != nil else { return false }
+        if await tts.resume() { return true }
+        if running == 0 { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        return false
+    }
 }
 ```
 
+An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro. This one has been compiled,
+but not tried on an iPhone yet.
+
 **Android** sends the buttons of headphones to
 [the last app that played sound and has an active `MediaSession`](https://developer.android.com/media/legacy/media-buttons).
-Some headphones press pause when they are taken out. This stopped the speech on a OnePlus phone with one pair of Bluetooth
-earphones; the code is a shorter version of what the demo app does. Other apps' music still only gets quieter:
+Some headphones press pause when they are taken out. Other apps' music still only gets quieter:
 
 ```kotlin
 import android.content.Context
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import io.github.whyisitworking.kittenoxide.KittenTts
+import io.github.whyisitworking.kittenoxide.SpeechState
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /** Call this on the main thread. */
-suspend fun KittenTts.read(context: Context, text: String) {
+suspend fun KittenTts.read(context: Context, text: String) = coroutineScope {
+    val tts = this@read
     val session = MediaSession(context, "Reader")
     session.setCallback(object : MediaSession.Callback() {
-        override fun onPause() = stop()
-        override fun onStop() = stop()
+        override fun onPlay() { launch { tts.resume() } }
+        override fun onPause() = tts.pause()
+        override fun onStop() = tts.stop()
     })
-    // Without the actions, onPause is not called.
-    val actions = PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-    session.setPlaybackState(
-        PlaybackState.Builder().setActions(actions).setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
-    )
+    val watching = launch {
+        tts.state.collect { state ->
+            val isPaused = state == SpeechState.PAUSED
+            // Without the actions, the callbacks are not called.
+            val actions = PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
+                if (isPaused) PlaybackState.ACTION_PLAY else PlaybackState.ACTION_PAUSE
+            session.setPlaybackState(
+                PlaybackState.Builder().setActions(actions).setState(
+                    if (isPaused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING,
+                    PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPaused) 0f else 1f,
+                ).build()
+            )
+        }
+    }
     session.isActive = true
     try {
-        speak(text)
+        tts.speak(text)
     } finally {
+        watching.cancel()
         session.release()
     }
 }
 ```
+
+An earlier version, which stopped the speech instead of pausing it, worked on a OnePlus phone with one pair of Bluetooth
+earphones. If you open the engine with `managesAudioFocus = false`, also pause it on
+[`ACTION_AUDIO_BECOMING_NOISY`](https://developer.android.com/media/platform/output#becoming-noisy).
 
 An app that has a media session already, for example because it plays music, should use that one.
 

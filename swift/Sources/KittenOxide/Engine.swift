@@ -112,10 +112,12 @@ final class Engine: Sendable {
 
     /// Begins a text. Ends the request before, unless the voice or the speed is wrong.
     ///
-    /// `onEnd` is called at most once, when something else ends the request: a newer one, `endCurrent` or `close`. The
-    /// caller then has to call `end`, if this did not throw.
+    /// `onBegin` is called when the request becomes the newest one, before anything else can happen to it. It is called
+    /// under the lock, so it must not call the engine. `onEnd` is called at most once, when something else ends the
+    /// request: a newer one, `endCurrent` or `close`. The caller then has to call `end`, if this did not throw.
     func begin(
-        text: String, voice: String?, speed: Float, onEnd: (@Sendable (Ending) -> Void)? = nil
+        text: String, voice: String?, speed: Float, onBegin: (@Sendable () -> Void)? = nil,
+        onEnd: (@Sendable (Ending) -> Void)? = nil
     ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw KittenError.closed }
@@ -135,6 +137,7 @@ final class Engine: Sendable {
             state.newest = request
             state.over = false
             state.onEnd = onEnd
+            onBegin?()
             return old
         }
         old.tell(.failure(KittenError.replaced))
@@ -178,6 +181,18 @@ final class Engine: Sendable {
             return state.takeOwner()
         }
         owner?.waiting?.resume(returning: nil)
+    }
+
+    /// Ends a request that has been read to the end. Throws if anything else has ended it before, `CancellationError`
+    /// also after `endCurrent`; from here on, nothing else can.
+    func complete(_ request: Request) throws {
+        try state.withLock { state in
+            if request.stopped || Task.isCancelled { throw CancellationError() }
+            if state.closed { throw KittenError.closed }
+            if state.newest !== request { throw KittenError.replaced }
+            state.over = true
+            state.onEnd = nil
+        }
     }
 
     /// Ends the newest request, whichever it is. Its `next` returns nil from now on, also after a newer request.
