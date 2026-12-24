@@ -205,11 +205,13 @@ impl Fallback {
 
     /// Pronounces a word.
     pub fn pronounce(&mut self, word: &str) -> Answer {
-        let mut unaccented = unicode::nfkd(transliterate(word).chars());
-        unaccented.retain(|&c| unicode::combining_class(c) == 0);
+        let mut latin: Vec<char> = transliterate(word).chars().collect();
+        // Before "2½" becomes "21⁄2", and "10²" "102".
         if self.says_whole_numbers {
-            unaccented = write_out_numbers(&unaccented);
+            latin = write_out_numbers(&latin);
         }
+        let mut unaccented = unicode::nfkd(latin);
+        unaccented.retain(|&c| unicode::combining_class(c) == 0);
         let mut spoken: Vec<Spoken> = Vec::new();
         let mut skipped = Vec::new();
         for piece in pieces(&unaccented, self.bart.graphemes()) {
@@ -326,6 +328,9 @@ mod tests {
         };
         assert_eq!(say("10km", false), "wˈʌn zˈɪɹO kˈAm");
         assert_eq!(say("10km", true), "tˈɛn kˈAm");
-        assert_eq!(say("km", true), say("km", false));
+        for word in ["km", "2½kg", "1½lb", "2²km", "3①km", "½km"] {
+            assert_eq!(say(word, true), say(word, false), "{word}");
+        }
+        assert_eq!(say("10²km", true), "tˈɛn tˈu kˈAm");
     }
 }

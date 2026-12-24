@@ -168,7 +168,7 @@ impl Runs {
         Runs { sums }
     }
 
-    /// False only if [`Lexicon::pronounce`] would surely give up on these parts together.
+    /// False only if [`Lexicon::pronounce`] would give up on these parts together, but for a few oddities such as the letter "ı".
     pub fn may_be_known(&self, start: usize, end: usize) -> bool {
         let has_no = |what: usize, start: usize, end: usize| self.sums[start.max(end)][what] == self.sums[start][what];
         if end - start <= 3 || self.sums[end][0] - self.sums[start][0] <= LONGEST_KNOWN {
@@ -176,9 +176,9 @@ impl Runs {
         }
         // Of the first two letters, some may belong to those before the run.
         (has_no(1, start, end) && has_no(2, start + 2, end))
-            // The first part can be a small letter or a minus, and the last two an ending: an apostrophe and an "s".
-            || has_no(3, start + 1, end - 2)
-            || has_no(4, start + 1, end - 2)
+            // The first part can be a small letter or a minus, and the last three an ending: an apostrophe and an "s", or "ⓘⓝⓖ".
+            || has_no(3, start + 1, end - 3)
+            || has_no(4, start + 1, end - 3)
     }
 }
 

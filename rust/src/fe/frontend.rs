@@ -353,8 +353,9 @@ fn wrap(phonemes: &str) -> Vec<&str> {
 
 /// Cuts the pieces of a line into chunks for Kokoro (`en_tokenize`), after a sentence or a pause where possible.
 ///
-/// A chunk still comes out too long if a single word is, or by a symbol, as spaces are miscounted. The Python leaves out
-/// the rest. Here only a rest of a symbol or two is left out, which by itself would be a noise: it is marked with `true`.
+/// A chunk still comes out longer if a single word is, or by a symbol, as spaces are miscounted. The Python leaves out
+/// what is beyond the 510 that the network takes. Here only a rest of a symbol or two is left out, which by itself would
+/// be a noise: it is marked with `true`.
 fn pack(tokens: &[(String, bool)], max_phonemes: usize) -> Vec<(String, bool)> {
     let mut chunks = Vec::new();
     // the chunk being filled, and its length as the Python counts it: without the space at its end after a cut
@@ -377,7 +378,7 @@ fn pack(tokens: &[(String, bool)], max_phonemes: usize) -> Vec<(String, bool)> {
     let mut pieces = Vec::new();
     for chunk in chunks {
         let phonemes: Vec<char> = chunk.chars().collect();
-        for (i, piece) in phonemes.chunks(max_phonemes).enumerate() {
+        for (i, piece) in phonemes.chunks(MAX_KOKORO_PHONEMES).enumerate() {
             pieces.push((piece.iter().collect(), i > 0 && piece.len() <= 2));
         }
     }
@@ -499,6 +500,10 @@ mod tests {
         assert_eq!(lens(&[word(300), word(200), word(100)]), [501, 100]);
         assert_eq!(lens(&[word(1100)]), [510, 510, 80]);
         let is_remnant = |tokens: &[(String, bool)]| pack(tokens).last().is_some_and(|chunk| chunk.1);
+        // Kept to fewer phonemes, nothing is lost up to 510.
+        let short = super::pack(&[(format!("{} ", "a".repeat(175)), false), word(175), mark("!")], 350);
+        assert_eq!(short.iter().map(|(chunk, _)| chunk.len()).sum::<usize>(), 352);
+        assert!(super::pack(&[word(351)], 350) == [("a".repeat(351), false)]);
         assert!(is_remnant(&[word(512)]) && !is_remnant(&[word(513)]) && !is_remnant(&[word(510), word(1)]));
         assert!(pack(&[mark("")]).is_empty() && pack(&[]).is_empty());
     }

@@ -413,6 +413,7 @@ its stress. The other models do not know them.
 - It runs on 64-bit Arm only.
 - Kokoro reads text like its own Python package, and the other models like KittenTTS, so the same text can be read
   differently. KittenTTS' models read "12/24/2026" as a date, Kokoro as three numbers.
+- Kokoro leaves out some negative numbers, as its own package does: "It is -5 degrees" loses the number. Write "minus 5".
 - Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak.
 - pico, nano and mini read a few things wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
   "half". Write them out if you can.
