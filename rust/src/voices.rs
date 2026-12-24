@@ -56,7 +56,10 @@ impl Voices {
                 let values = row.as_chunks::<4>().0;
                 std::array::from_fn(|i| f32::from_le_bytes(values[i]))
             };
-            let styles = data.as_chunks().0.iter().map(style).collect();
+            let styles: Vec<[f32; STYLE_LEN]> = data.as_chunks().0.iter().map(style).collect();
+            if !styles.as_flattened().iter().all(|x| x.is_finite()) {
+                return None;
+            }
             Some(Voice { name: String::from_utf8_lossy(name).into_owned(), styles })
         };
         (0..count).map(voice).collect::<Option<_>>().map(Self).ok_or_else(corrupt)
@@ -110,6 +113,16 @@ mod tests {
         }
         let good = file(2, 64);
         (0..good.len()).for_each(|len| assert!(Voices::parse(&good[..len]).is_err()));
+    }
+
+    #[test]
+    fn rejects_numbers_that_are_not_finite() {
+        for number in [f32::NAN, f32::INFINITY] {
+            let mut bytes = file(2, 64);
+            let last = bytes.len() - 4;
+            bytes[last..].copy_from_slice(&number.to_le_bytes());
+            assert!(Voices::parse(&bytes).is_err());
+        }
     }
 
     /// Each voice is copied, so many that share their styles would make a small file fill the memory.

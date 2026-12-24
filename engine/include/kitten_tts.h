@@ -79,8 +79,9 @@ KT_API const char* kt_tts_voice_name(const kt_tts* t, int i);
 KT_API int kt_tts_start(kt_tts* t, const char* utf8_text, const char* voice, float speed);
 /* Speaks the next piece: 24 kHz mono in [-1, 1], to be played right after the one before. Usually up to 20 s,
  * longer at low speed or with many pauses, but never more than 76 s.
- * Returns 1, 0 at the end of the text, or -1, which also ends it. The samples stay valid until the next call of
- * kt_tts_next or kt_tts_free. To stop early, just stop calling. */
+ * Returns 1, 0 at the end of the text, or -1, which also ends it. The kind KT_ERROR_DAMAGED_FILE then means that the
+ * model made no valid sound: some damage shows only here, and not in kt_tts_open. The samples stay valid until the
+ * next call of kt_tts_next or kt_tts_free. To stop early, just stop calling. */
 KT_API int kt_tts_next(kt_tts* t, const float** samples, int64_t* n_samples);
 /* The words in the piece that kt_tts_next returned last, in order, for captions and highlighting. What
  * makes no sound, like a dash, is not among them. A word too long for one piece is in each that has a part of it. */
