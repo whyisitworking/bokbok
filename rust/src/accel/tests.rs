@@ -1050,6 +1050,32 @@ mod gpu {
         });
     }
 
+    /// Two engines in one app, or in two: a short sentence has to wait until the GPU is done with the other's long one.
+    #[test]
+    fn a_short_text_waits_for_the_longest_of_another_engine() {
+        /// The most that [`KittenTts`](crate::KittenTts) speaks in one piece, 31 s.
+        const LONG: usize = 1240;
+        let _alone = GPU.write().unwrap_or_else(PoisonError::into_inner);
+        let Some(model) = model("mini.ktw") else { return };
+        let core = model.vocoder_core();
+        let Some(mut busy) = open(core) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        let long = made_up_inputs(rt, core, LONG, 1);
+        let mut other = open(core).unwrap();
+        let short = made_up_inputs(rt, core, 4, 2);
+        let expected = run(&mut *other, rt, core, &short).unwrap();
+        for _ in 0..3 {
+            busy.start(rt, core, &long, &STYLE).unwrap();
+            let found = run(&mut *other, rt, core, &short).unwrap();
+            assert!(same(&found, &expected));
+            busy.finish(rt).unwrap();
+        }
+        // Opening one tries it out, which has to wait just as long.
+        busy.start(rt, core, &long, &STYLE).unwrap();
+        assert!(super::super::open(Accelerator::Gpu, core).is_ok());
+        busy.finish(rt).unwrap();
+    }
+
     #[test]
     fn a_backend_can_move_to_another_thread_while_it_works() {
         let _shared = share_gpu();

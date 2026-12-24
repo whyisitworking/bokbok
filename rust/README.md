@@ -46,7 +46,7 @@ The library loads Vulkan at run time, so an app with it also starts on phones wi
 
 The CPU does the work wherever the GPU cannot: without Vulkan 1.1, half-precision arithmetic, subgroups or large enough
 buffers, if a short self-test at the start gives wrong results, or if the GPU fails in the middle of a text. If it
-hangs, the CPU waits for 1 s and a tenth of the piece's duration at most before it does that piece itself.
+hangs, the CPU waits for 10 s and a tenth of the piece's duration at most before it does that piece itself.
 `KittenTts::accelerator` tells which is in use. Tested on one phone, with an Adreno 830 GPU. Preparing the GPU takes
 about 0.25 s, or up to 0.5 s with ALBERT, so open the engine early.
 
