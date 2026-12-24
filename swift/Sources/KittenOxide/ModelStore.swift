@@ -359,9 +359,8 @@ struct ModelStore: Sendable {
     private func removeDamaged(_ files: [ModelFile]) throws {
         for file in files where isPresent(file) {
             let checked = number(of: url(file))
-            // Not under the lock, since it takes a while. A file that cannot be read may be good.
-            guard let hash = try? Self.sha256(of: url(file), isCancelled: { false }), hash != file.sha256
-            else { continue }
+            // Not under the lock, since it takes a while. A file that cannot be read counts as damaged.
+            if (try? Self.sha256(of: url(file), isCancelled: { false })) == file.sha256 { continue }
             // Unless a download has replaced it since.
             try work.withLock { _ in if number(of: url(file)) == checked { try remove(url(file)) } }
         }
