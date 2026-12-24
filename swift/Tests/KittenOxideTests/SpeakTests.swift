@@ -621,17 +621,45 @@ extension AllTests { @Suite struct SpeakTests {
     /// What has gone to the device but not to the ear yet is played again: 1.6 s in, only 0.6 s have been heard.
     @Test func goesOnFromWhatWasHeardWithASlowDevice() async throws {
         let playing = try Playing(extraLatency: 1)
+        let began = playing.time
         await playing.enqueue(3)
         try await playing.sleep(until: 1.6)
+        try await expectToGoOn(playing, in: .seconds(3), since: began)
+    }
+
+    /// The first piece has been heard 1 s after the node is done with it, when the second one has long begun.
+    @Test func goesOnInTheSecondPieceWithASlowDevice() async throws {
+        let playing = try Playing(extraLatency: 1)
+        let began = playing.time
+        await playing.enqueue(1)
+        await playing.enqueue(2)
+        try await playing.sleep(until: 3.4)
+        try await expectToGoOn(playing, in: .seconds(2), since: began + .seconds(1))
+    }
+
+    /// The node has nothing to play for 0.7 s, so the second piece begins that much after the end of the first.
+    @Test func goesOnAfterAGapWithASlowDevice() async throws {
+        let playing = try Playing(extraLatency: 1)
+        await playing.enqueue(0.5)
+        try await playing.sleep(until: 1.2)
+        let began = playing.time
+        await playing.enqueue(2)
+        try await playing.sleep(until: 3.2)
+        try await expectToGoOn(playing, in: .seconds(2), since: began)
+    }
+
+    /// Stops the engine in the last piece, which began at `began`, on a device with a latency of 1 s. Nothing that has
+    /// not been heard may be lost, and little more than the 0.2 s that the player goes back may come twice.
+    private func expectToGoOn(_ playing: Playing, in piece: Duration, since began: Duration) async throws {
+        let stopped = playing.time
         playing.engine.stop()
         playing.notifyOfChange()
-        let heard = try #require(await playing.player.heard())
-        #expect(heard < 24_000 * 6 / 10)
-        let changed = playing.time
         await playing.player.finish()
+        // The end is heard 1 s after the node is done, too.
+        let left = piece - (stopped - began - .seconds(1)) + .seconds(1)
         #expect(!playing.interrupted.isSet)
-        #expect(playing.time - changed > .seconds(2.4))
-        #expect(playing.time - changed < .seconds(3 + 1.5))
+        #expect(playing.time - stopped > left)
+        #expect(playing.time - stopped < left + .seconds(0.2 + 0.5))
     }
 
     /// The system can stop the engine at any moment, also between a look at `isRunning` and `play`, which would end the

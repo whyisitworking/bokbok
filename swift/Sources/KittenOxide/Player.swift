@@ -49,6 +49,8 @@ final class Player: AudioOutput, @unchecked Sendable {
         var from = 0
         /// When it does, by the clock of the node.
         var starts = 0
+        /// When it was given to the node.
+        var given = ContinuousClock.now
     }
 
     private var sound: (engine: AVAudioEngine, node: AVAudioPlayerNode)?
@@ -59,7 +61,8 @@ final class Player: AudioOutput, @unchecked Sendable {
     private var pieces: [Piece] = []
     /// When the first piece began to play, before the latency of the device.
     private var began = ContinuousClock.now
-    /// That latency, from when something was scheduled last: once the output has changed, it is that of the new one.
+    /// That latency, from when something was scheduled last while the engine ran: once the output has changed, which
+    /// stops the engine, it could be that of the new one.
     private var latency = Duration.zero
     /// When the engine was found to have stopped by itself. It has then dropped all pieces.
     private var halted: ContinuousClock.Instant?
@@ -169,7 +172,8 @@ final class Player: AudioOutput, @unchecked Sendable {
     /// Since version 27 of the systems, there is a function that throws an error instead. Before that, the engine could
     /// still stop between the look at it and `play`; Apple documents no way to rule that out.
     static func play(_ node: AVAudioPlayerNode, on engine: AVAudioEngine) -> Bool {
-        #if compiler(>=6.4) // Xcode 27, whose SDK has it
+        // This looks at the compiler, since nothing tells the SDK: it assumes the one that Xcode 27 ships with it.
+        #if compiler(>=6.4)
         if #available(iOS 27, macOS 27, *) { return (try? node.playAudio()) != nil }
         #endif
         guard engine.isRunning else { return false }
@@ -197,11 +201,14 @@ final class Player: AudioOutput, @unchecked Sendable {
         sound?.node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self, round] _ in
             let now = ContinuousClock.now
             guard let self else { return }
-            queue.async { self.ended(round: round, at: now) }
+            guard extraLatency > 0 else { return queue.async { self.ended(round: round, at: now) } }
+            // A slow device plays it back later.
+            queue.asyncAfter(deadline: .now() + extraLatency) { self.ended(round: round, at: .now) }
         }
         // Right after the one before, or about now if that is over: the node says no more than “in the very near
         // future”. On a Mac it was this time, read after the call. If it is one buffer later, so is the sound.
-        latency = sound.map { .seconds(latency(of: $0.node)) } ?? .zero
+        if let sound, sound.engine.isRunning { latency = .seconds(latency(of: sound.node)) }
+        pieces[index].given = .now
         pieces[index].starts = max(scheduled, rendered.map { Int($0.sampleTime) } ?? 0)
         scheduled = pieces[index].starts + count
     }
@@ -241,7 +248,8 @@ final class Player: AudioOutput, @unchecked Sendable {
             return
         }
         pieces.removeFirst()
-        began = now - latency
+        // The next one began right after it, or later if the node had run dry before it came.
+        began = max(now - latency, pieces.first?.given ?? now)
         let waiting = state.withLock { state in
             state.unheard -= 1
             return state.unheard <= 2 ? state.waitingForRoom.take() : nil
