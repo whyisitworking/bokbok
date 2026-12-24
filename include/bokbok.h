@@ -34,7 +34,7 @@ typedef struct bb_voices bb_voices;
 
 /* Last error message of this thread ("" if none). It is for people to read, and its wording may change. */
 BB_API const char* bb_last_error(void);
-/* What kind of error that was, for programs (Rust library only). Look at it only after a function has reported a
+/* What kind of error that was, for programs. Look at it only after a function has reported a
  * failure: some neither set nor clear it. Later versions may add kinds: treat one that you do not know like
  * BB_ERROR_OTHER. */
 BB_API int bb_last_error_kind(void);
@@ -46,7 +46,7 @@ BB_API int bb_last_error_kind(void);
 #define BB_ERROR_SPEED 5         /* the speed is out of range */
 #define BB_ERROR_TOO_LONG 6      /* more than BB_MAX_FRAMES in one bb_synthesize: use shorter chunks */
 
-/* ---- text to speech: all that most apps need (Rust library only) ----
+/* ---- text to speech: all that most apps need ----
  *
  *     bb_tts* tts = bb_tts_open("models/nano", 2);
  *     if (!tts || bb_tts_start(tts, "Hello there.", "eleanor", 1.0f) < 0) ... bb_last_error() ...
@@ -166,7 +166,7 @@ BB_API int bb_ctx_set_precision(bb_ctx* c, int mode);
  * and on Apple (Accelerate) every mode runs as FP32, which is fastest there. With ALBERT on a GPU, it is
  * BB_PRECISION_FAST whatever the CPU can do; texts too short for the GPU still use the best the CPU supports. */
 BB_API int bb_ctx_get_precision(const bb_ctx* c);
-/* ---- accelerator (Rust library only) ---- */
+/* ---- accelerator ---- */
 #define BB_ACCELERATOR_CPU 0 /* the default */
 #define BB_ACCELERATOR_GPU 1 /* the decoder and the vocoder's convolutions on the GPU, in fp16 and fp32 whatever the
                                 precision mode.
@@ -198,7 +198,7 @@ BB_API void bb_set_seed(bb_ctx* c, uint64_t seed);
 typedef struct bb_frontend bb_frontend;
 BB_API bb_frontend* bb_frontend_load(const char* ktf_path);
 BB_API void bb_frontend_free(bb_frontend* f);
-/* Read for this model from now on (Rust library only). Needed for Kokoro, which reads like its own Python package:
+/* Read for this model from now on. Needed for Kokoro, which reads like its own Python package:
  * without tts_norm, line by line. m is not kept. Returns 0, or -1 for NULL. */
 BB_API int bb_frontend_set_model(bb_frontend* f, const bb_model* m);
 /* Run on NUL-terminated UTF-8 text of at most 10,000 code points (about 10 minutes of speech; split longer

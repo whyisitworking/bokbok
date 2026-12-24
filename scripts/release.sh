@@ -26,7 +26,7 @@ version=$1
 check_version() {
     [ "$2" = "$version" ] || fail "$1 has version $2, not $version. Change one of them"
 }
-check_version rust/Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)"
+check_version Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
 check_version android/build.gradle.kts "$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)"
 
 scripts/make-licences.sh --check
@@ -35,15 +35,15 @@ sources=$(scripts/library-sources.sh)
 # The library contains parts of Rust's standard library, and the notices list the crates that come with it.
 rust=$("${RUSTC:-rustc}" --version) || fail "rustc does not run. Install Rust from https://rustup.rs"
 rust=$(echo "$rust" | cut -d ' ' -f 2)
-noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/THIRD_PARTY_NOTICES.md)
-[ "$rust" = "$noticed" ] || fail "this is Rust $rust, but engine/THIRD_PARTY_NOTICES.md is about Rust $noticed. Check the
+noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
+[ "$rust" = "$noticed" ] || fail "this is Rust $rust, but THIRD_PARTY_NOTICES.md is about Rust $noticed. Check the
 crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
 and run scripts/make-licences.sh. Or build with Rust $noticed"
 
 # Without BB_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
-export BB_MODELS="$root/engine/models" BB_REQUIRE_MODELS=1
+export BB_MODELS="$root/models" BB_REQUIRE_MODELS=1
 for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
-    [ -f "$BB_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
+    [ -f "$BB_MODELS/$file" ] || fail "the tests need models/$file. docs/apps.md says where to get it"
 done
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
@@ -56,7 +56,7 @@ mkdir dist
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/bokbok/build.gradle.kts)
-GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" rust/src/accel/vulkan/shaders/build.sh --check ||
+GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" src/accel/vulkan/shaders/build.sh --check ||
     fail "the compiled shaders for the GPU do not match their sources, or NDK $ndk is not installed"
 (cd android && ./gradlew testDebugUnitTest)
 scripts/make-maven.sh "$version"
@@ -65,9 +65,9 @@ scripts/make-maven.sh "$version"
 
 scripts/build-xcframework.sh
 
-cargo test --release --locked --manifest-path rust/Cargo.toml
-BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
-BB_REQUIRE_GPU=1 cargo test --release --locked --features metal --manifest-path rust/Cargo.toml # needs macOS 26
+cargo test --release --locked
+BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
+BB_REQUIRE_GPU=1 cargo test --release --locked --features metal # needs macOS 26
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
 xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios

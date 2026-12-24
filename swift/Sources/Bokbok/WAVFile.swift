@@ -1,6 +1,6 @@
 import Foundation
 
-/// A WAV file that is being written: mono, 16 bits, with the same bytes as `audio::wav` in rust/src/audio.rs.
+/// A WAV file that is being written: mono, 16 bits, with the same bytes as `audio::wav` in src/audio.rs.
 ///
 /// Until it replaces the target, it is in a temporary folder that the system chooses, on the same volume. In the folder
 /// of the target, a sandboxed Mac app may only write the file that the user has chosen there.

@@ -12,7 +12,7 @@ plugins {
 // .github/workflows/release.yml uploads them.
 subprojects {
     group = "io.github.whyisitworking"
-    version = "0.1.0" // the one of rust/Cargo.toml
+    version = "0.1.0" // the one of Cargo.toml
 
     // From ORG_GRADLE_PROJECT_signingInMemoryKey. Local files need no signature.
     val signed = providers.gradleProperty("signingInMemoryKey").isPresent

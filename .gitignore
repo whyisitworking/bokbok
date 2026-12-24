@@ -1,29 +1,20 @@
 # Build output
-/engine/build/
-/engine/gpu/vk_conv_bench
 target/
 /swift/Artifacts/
 /dist/
 /.build/
 /.swiftpm/
 
-# Weights and data files. Fetched from the Hub at the revisions in
-# phase0/models/revisions.json, or converted from them by engine/tools/convert*.py.
-/phase0/models/*
-!/phase0/models/revisions.json
-/engine/models/
+# Model files, downloaded by scripts/fetch-models.sh or converted by reference/convert_*.py
+/models/
 
-# Reference outputs, about 470 MB. Rebuilt by phase0/scripts/make_goldens.py and
-# engine/tools/make_fe_goldens.py; the manifests that describe them are kept.
-/phase0/goldens/**/*.npz
-/engine/tests/fe/goldens.jsonl
-/engine/tests/fe/goldens_kokoro.jsonl
-
-# What the engines wrote when they were run
-/engine/out/
-
-# Downloaded packages (ONNX Runtime for Android)
-/third_party_dl/
+# What the comparison with the original models downloads and writes. reference/README.md says how.
+/reference/originals/
+/reference/weights/*
+!/reference/weights/revisions.json
+/reference/goldens/**/*.npz
+/reference/goldens/corpus.jsonl
+/reference/goldens/corpus_kokoro.jsonl
 
 # Python
 .venv/

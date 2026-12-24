@@ -747,8 +747,10 @@ pub unsafe extern "C" fn bb_frontend_text(frontend: *const BbFrontend) -> *const
     unsafe { frontend.as_ref() }.map_or(ptr::null(), |frontend| frontend.text.as_ptr())
 }
 
-// ---- test hooks, declared in `engine/src/bokbok_test.h` ----
+// ---- hooks for reference/library.py. Not in the header, since they are not for apps ----
 
+/// Uses this sine noise, `[samples][9]`, for the next `bb_synthesize` only, which fails if the length does not match.
+/// The values are copied.
 #[cfg(feature = "probes")]
 #[no_mangle]
 pub unsafe extern "C" fn bb_set_noise(ctx: *mut BbCtx, noise: *const f32, n: i64) -> c_int {
@@ -757,12 +759,14 @@ pub unsafe extern "C" fn bb_set_noise(ctx: *mut BbCtx, noise: *const f32, n: i64
         let ctx = unsafe { enter(ctx) }?;
         let n = usize::try_from(n).ok().filter(|&n| n > 0).ok_or_else(|| Error::new("bad noise length"))?;
         check!(!noise.is_null(), "null argument");
-        // SAFETY: `n` values long by the header's contract.
+        // SAFETY: the caller passes `n` values.
         ctx.synthesizer.set_test_noise(unsafe { std::slice::from_raw_parts(noise, n) }.to_vec());
         Ok(0)
     })
 }
 
+/// Calls back at every stage of the network with its output, in PyTorch's layout. No function may be called on `ctx`
+/// from there.
 #[cfg(feature = "probes")]
 #[no_mangle]
 pub unsafe extern "C" fn bb_set_dump(ctx: *mut BbCtx, callback: Option<DumpCallback>, user: *mut c_void) -> c_int {

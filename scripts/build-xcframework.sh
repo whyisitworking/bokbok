@@ -9,21 +9,21 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 export IPHONEOS_DEPLOYMENT_TARGET=16.4 MACOSX_DEPLOYMENT_TARGET=13.3
 
 # A target folder of its own: cargo does not notice when only the versions above differ from an earlier build.
-target_dir="$root/rust/target/xcframework"
+target_dir="$root/target/xcframework"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # In a folder named after the module, where the compiler looks too: Xcode copies the headers of all XCFrameworks of
 # an app into one place, and two module maps at the top would collide.
 mkdir -p "$work/include/CBokbok"
-cp "$root/engine/include/bokbok.h" "$root/swift/CBokbok/module.modulemap" "$work/include/CBokbok/"
+cp "$root/include/bokbok.h" "$root/swift/CBokbok/module.modulemap" "$work/include/CBokbok/"
 
 command -v cargo >/dev/null || { echo "error: cargo not found. Install Rust from https://rustup.rs" >&2; exit 1; }
 command -v rustup >/dev/null || {
     echo "error: rustup not found. It installs the Rust targets for iPhone: https://rustup.rs" >&2; exit 1
 }
 
-api=$(grep -oE 'bb_[a-z0-9_]+\(' "$root/engine/include/bokbok.h" | sed 's/^/_/; s/($//' | LC_ALL=C sort -u)
+api=$(grep -oE 'bb_[a-z0-9_]+\(' "$root/include/bokbok.h" | sed 's/^/_/; s/($//' | LC_ALL=C sort -u)
 printf '%s\n' "$api" > "$work/api"
 
 # slice <Rust target> <the linker's name of the platform> <SDK> <oldest version of the system>
@@ -31,7 +31,7 @@ slice() {
     if ! rustup target list --installed | grep -qx "$1"; then
         echo "error: Rust target missing. Run: rustup target add $1" >&2; exit 1
     fi
-    cargo rustc --release --locked --lib --crate-type staticlib --target "$1" --manifest-path "$root/rust/Cargo.toml" \
+    cargo rustc --release --locked --lib --crate-type staticlib --target "$1" --manifest-path "$root/Cargo.toml" \
         --target-dir "$target_dir" -- --remap-path-prefix "$HOME=/build" # keeps the builder's name out of messages
     mkdir "$work/$1"
     # Links the library with the parts of Rust that it needs into one object that shows the C API only. Otherwise an app

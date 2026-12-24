@@ -12,7 +12,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 /**
- * Writes a WAV file piece by piece, with the same bytes as `audio::wav` in rust/src/audio.rs: mono, 16 bits.
+ * Writes a WAV file piece by piece, with the same bytes as `audio::wav` in src/audio.rs: mono, 16 bits.
  *
  * Until [moveToTarget], all goes to a temporary file in the same folder, which [close] deletes. All functions block,
  * and throw an [IOException] if something goes wrong.

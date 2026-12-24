@@ -26,7 +26,7 @@ android {
         ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
         externalNativeBuild {
             cmake {
-                arguments += "-DBOKBOK_INCLUDE=$repository/engine/include"
+                arguments += "-DBOKBOK_INCLUDE=$repository/include"
                 arguments += "-DBOKBOK_LIBRARY=${generated.get()}/jniLibs/arm64-v8a/libbokbok.so"
             }
         }
@@ -59,7 +59,7 @@ val buildRustLibrary by tasks.registering(Exec::class) {
     val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile
     val home = System.getProperty("user.home")
     val cargo = File(home, ".cargo/bin/cargo")
-    workingDir = File(repository, "rust")
+    workingDir = repository
     environment(
         "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER",
         "$ndk/toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android26-clang",
@@ -70,17 +70,17 @@ val buildRustLibrary by tasks.registering(Exec::class) {
         if (cargo.exists()) cargo.path else "cargo",
         // Only this crate type: cargo skips link-time optimisation when it makes a Rust library along with it.
         "rustc", "--locked", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
-        "--target-dir", "$repository/rust/target/android-package", // not the one of the demo and of other builds
+        "--target-dir", "$repository/target/android-package", // not the one of the demo and of other builds
     )
 }
 
 val copyRustLibrary by tasks.registering(Copy::class) {
     dependsOn(buildRustLibrary)
-    from(File(repository, "rust/target/android-package/$rustTarget/release/libbokbok.so"))
+    from(File(repository, "target/android-package/$rustTarget/release/libbokbok.so"))
     into(generated.map { it.dir("jniLibs/arm64-v8a") })
 }
 
-val modelFolder = repository.resolve(providers.environmentVariable("BB_MODELS").getOrElse("engine/models"))
+val modelFolder = repository.resolve(providers.environmentVariable("BB_MODELS").getOrElse("models"))
 
 val copyTestModel by tasks.registering {
     description = "Puts pico into the tests, from the folder BB_MODELS."

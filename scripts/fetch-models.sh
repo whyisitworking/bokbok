@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads the nine model files that the tests need into engine/models, in the revision that the packages use, and
+# Downloads the nine model files that the tests need into models, in the revision that the packages use, and
 # checks them. Files that are there already and right are kept.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
@@ -13,8 +13,8 @@ if [ -z "$revision" ] || [ "$(wc -l < "$list")" -ne 9 ]; then
     echo "error: cannot read the revision and the nine files from $source" >&2; exit 1
 fi
 
-mkdir -p "$root/engine/models"
-cd "$root/engine/models"
+mkdir -p "$root/models"
+cd "$root/models"
 while read -r sum file; do
     if [ -f "$file" ] && echo "$sum  $file" | shasum -a 256 --check --status; then continue; fi
     # Under another name first: one that is there may be a link to a file elsewhere.

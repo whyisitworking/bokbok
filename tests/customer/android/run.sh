@@ -23,7 +23,7 @@ device() { "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" "$@"; }
 files="$root/dist/maven"
 version=$(ls "$files/io/github/whyisitworking/bokbok" 2> /dev/null | grep -v '^maven-metadata') ||
     fail "there is nothing in $files. Run: scripts/release.sh <version>"
-models=${BB_MODELS:-$root/engine/models}
+models=${BB_MODELS:-$root/models}
 for file in pico.ktw pico_en.ktv en_frontend.ktf; do
     [ -f "$models/$file" ] || fail "the app's assets need $models/$file. docs/apps.md says where to get it"
 done

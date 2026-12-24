@@ -2,7 +2,7 @@
 # Writes the licence text that the Swift and Android packages ship. With --check, writes nothing and fails if
 # either copy is out of date.
 set -eu
-export LC_ALL=C # the same order of engine/licenses on every machine
+export LC_ALL=C # the same order of licenses on every machine
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 
 case "${1-}" in
@@ -15,7 +15,7 @@ trap 'rm -f "$text"' EXIT
 {
     printf '==== Bokbok ====\n\n'
     cat "$root/LICENSE"
-    for file in "$root/engine/THIRD_PARTY_NOTICES.md" "$root"/engine/licenses/*; do
+    for file in "$root/THIRD_PARTY_NOTICES.md" "$root"/licenses/*; do
         printf '\n\n==== %s ====\n\n' "${file##*/}" # some texts do not end with a newline
         cat "$file"
     done

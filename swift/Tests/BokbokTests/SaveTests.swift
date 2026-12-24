@@ -8,7 +8,7 @@ extension AllTests { @Suite struct SaveTests {
 
     // MARK: The file
 
-    /// Computed by hand, from what `audio::wav` in rust/src/audio.rs does.
+    /// Computed by hand, from what `audio::wav` in src/audio.rs does.
     @Test func sameBytesAsRust() async throws {
         try makeFolder()
         let file = try await WAVFile(replacing: target)

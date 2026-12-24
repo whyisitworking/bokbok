@@ -64,7 +64,7 @@ libraries=$(cd "$work" && find . -name '*.so' | LC_ALL=C sort)
 size=$(wc -c < "$work/bokbok/jni/arm64-v8a/libbokbok.so" | tr -d ' ')
 [ "$size" -lt 2000000 ] || fail "libbokbok.so has $size bytes, and should have less than 2 MB. Is it stripped?"
 # The C API and nothing else. Hooks for tests, for example, need a build of their own.
-api=$(grep -oE 'bb_[a-z0-9_]+\(' engine/include/bokbok.h | tr -d '(' | LC_ALL=C sort -u)
+api=$(grep -oE 'bb_[a-z0-9_]+\(' include/bokbok.h | tr -d '(' | LC_ALL=C sort -u)
 shown=$("${readelf%readelf}nm" -D --defined-only "$work/bokbok/jni/arm64-v8a/libbokbok.so" | awk '{ print $NF }' | LC_ALL=C sort)
 [ -n "$shown" ] && [ "$shown" = "$api" ] || fail "libbokbok.so should show the functions of bokbok.h, and shows: $shown"
 for library in "$work"/bokbok/jni/arm64-v8a/*.so; do

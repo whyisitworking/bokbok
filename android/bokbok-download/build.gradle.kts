@@ -25,7 +25,7 @@ android {
     }
     testOptions {
         unitTests.all {
-            val models = providers.environmentVariable("BB_MODELS").getOrElse("engine/models")
+            val models = providers.environmentVariable("BB_MODELS").getOrElse("models")
             it.systemProperty("bokbok.models", rootProject.file("..").resolve(models).path)
         }
     }

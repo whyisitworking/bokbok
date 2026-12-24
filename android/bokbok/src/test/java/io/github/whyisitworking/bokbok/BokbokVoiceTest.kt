@@ -15,7 +15,7 @@ import java.nio.ByteOrder
 class BokbokVoiceTest {
     /** As in the voice files, whose order the engine keeps. The tests on a device ask the engine itself. */
     @Test fun sameVoicesAsTheFiles() {
-        val folder = File(System.getenv("BB_MODELS") ?: "../../engine/models")
+        val folder = File(System.getenv("BB_MODELS") ?: "../../models")
         val present = BokbokModel.entries.filter { File(folder, "${it.name.lowercase()}_en.ktv").exists() }
         assumeTrue("no models in $folder", present.isNotEmpty())
         for (model in present) {
@@ -75,7 +75,7 @@ class BokbokVoiceTest {
         }
     }
 
-    /** The layout is in rust/src/voices.rs. */
+    /** The layout is in src/voices.rs. */
     private fun voiceNames(file: File): List<String> = file.inputStream().use { input ->
         val header = ByteArray(16).also { assertEquals(it.size, input.read(it)) }
         List(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(4)) {

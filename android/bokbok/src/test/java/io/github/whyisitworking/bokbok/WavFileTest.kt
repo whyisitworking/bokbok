@@ -18,7 +18,7 @@ class WavFileTest {
 
     private val target by lazy { File(folder.root, "speech.wav") }
 
-    /** By hand, from the rules of `audio::wav` in rust/src/audio.rs. */
+    /** By hand, from the rules of `audio::wav` in src/audio.rs. */
     @Test fun sameBytesAsRust() {
         write(
             floatArrayOf(0f, 1f, -1f, 0.5f, -0.5f, 0.25f), // the halves are at 16383.5, which goes away from zero

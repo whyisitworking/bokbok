@@ -11,14 +11,13 @@ case "${1-}" in
     *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
-# All of rust/ but what is known not to matter, so that anything new counts. The first three do not exist today, and cargo
-# and rustup would obey them.
-files=$(git ls-tree -r HEAD -- .cargo rust-toolchain rust-toolchain.toml rust engine/include swift/CBokbok \
-    scripts/build-xcframework.sh)
-files=$(printf '%s\n' "$files" |
-    grep -vE '[[:space:]]rust/(tests/|tools/|(README\.md|rustfmt\.toml|\.gitignore)$)')
-rust=$(git show HEAD:engine/THIRD_PARTY_NOTICES.md | grep -o 'standard library of Rust [0-9.]*[0-9]') # what builds it
-for expected in rust/Cargo.toml rust/Cargo.lock rust/src/ engine/include/ swift/CBokbok/ scripts/build-xcframework.sh; do
+# Everything but what is known not to matter, so that anything new counts, such as a build.rs or a rust-toolchain.toml.
+files=$(git ls-tree -r HEAD |
+    grep -vE '[[:space:]](\.github|android|benchmarks|docs|examples|licenses|reference|scripts|swift/Sources|swift/Tests|tests)/' |
+    grep -vE '[[:space:]]([^/]*\.md|LICENSE|Package\.swift|\.gitignore|rustfmt\.toml)$'
+    git ls-tree HEAD scripts/build-xcframework.sh)
+rust=$(git show HEAD:THIRD_PARTY_NOTICES.md | grep -o 'standard library of Rust [0-9.]*[0-9]') # what builds it
+for expected in Cargo.toml Cargo.lock src/ include/ swift/CBokbok/ scripts/build-xcframework.sh; do
     case $files in
         *"$expected"*) ;;
         *) echo "error: there is no $expected any more. Name what replaces it in $0" >&2; exit 1 ;;

@@ -445,7 +445,7 @@ let slowText = "One \(String(repeating: "W", count: 79)) more."
 /// The folder with the model files.
 func models() -> URL {
     if let folder = ProcessInfo.processInfo.environment["BB_MODELS"] { return URL(fileURLWithPath: folder) }
-    return URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../engine/models").standardizedFileURL
+    return URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../models").standardizedFileURL
 }
 
 func pico() -> BokbokModelFiles {

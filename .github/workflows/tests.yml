@@ -32,9 +32,9 @@ jobs:
       - name: Format and lints
         run: |
           rustup component add rustfmt clippy
-          cargo fmt --check --manifest-path rust/Cargo.toml
+          cargo fmt --check
           for feature in "" vulkan metal; do
-            cargo clippy --release --locked --all-targets --features "$feature" --manifest-path rust/Cargo.toml -- -D warnings
+            cargo clippy --release --locked --all-targets --features "$feature" -- -D warnings
           done
       - name: Models
         run: scripts/fetch-models.sh
@@ -42,8 +42,8 @@ jobs:
         env:
           BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
-          cargo test --release --locked --manifest-path rust/Cargo.toml
-          BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+          cargo test --release --locked
+          BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
       - name: Notices
         run: scripts/make-licences.sh --check
 
@@ -64,7 +64,7 @@ jobs:
       - name: Tests
         env:
           BB_NO_SOUND: 1 # skips the tests that need a sound output
-        run: BB_MODELS="$PWD/engine/models" swift test
+        run: BB_MODELS="$PWD/models" swift test
       - name: Build for iPhones
         run: xcodebuild build -scheme Bokbok -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 
@@ -78,9 +78,9 @@ jobs:
           persist-credentials: false
       - name: Rust, JDK and CMake
         run: |
-          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/THIRD_PARTY_NOTICES.md)
+          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
           if [ -z "$rust" ]; then
-            echo "::error::engine/THIRD_PARTY_NOTICES.md does not name a version of Rust"
+            echo "::error::THIRD_PARTY_NOTICES.md does not name a version of Rust"
             exit 1
           fi
           rustup toolchain install "$rust" --profile minimal --target aarch64-linux-android

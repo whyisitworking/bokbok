@@ -64,10 +64,10 @@ jobs:
             echo "::error::A release is made from main only, not from $GITHUB_REF"
             exit 1
           fi
-          rust=$(sed -n 's/^version = "\(.*\)"$/\1/p' rust/Cargo.toml)
+          rust=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
           android=$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)
           if [ -z "$VERSION" ] || [ "$VERSION" != "$rust" ] || [ "$VERSION" != "$android" ]; then
-            echo "::error::The version asked for is not the one of rust/Cargo.toml ($rust) and android/build.gradle.kts ($android)"
+            echo "::error::The version asked for is not the one of Cargo.toml ($rust) and android/build.gradle.kts ($android)"
             exit 1
           fi
           tag=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$VERSION")
@@ -119,9 +119,9 @@ jobs:
       - &tools
         name: Rust, JDK and CMake
         run: |
-          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/THIRD_PARTY_NOTICES.md)
+          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
           if [ -z "$rust" ]; then
-            echo "::error::engine/THIRD_PARTY_NOTICES.md does not name a version of Rust"
+            echo "::error::THIRD_PARTY_NOTICES.md does not name a version of Rust"
             exit 1
           fi
           rustup toolchain install "$rust" --profile minimal --target aarch64-linux-android
@@ -134,8 +134,8 @@ jobs:
         env:
           BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
-          cargo test --release --locked --manifest-path rust/Cargo.toml
-          BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+          cargo test --release --locked
+          BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
       - name: Android, without a device
         working-directory: android
         run: ./gradlew testDebugUnitTest
