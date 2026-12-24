@@ -520,6 +520,35 @@ class ModelStoreTest {
         assertWhole(pico + shared)
     }
 
+    /** The app can end at any moment. Once the model has gone, nobody would ask to delete the damaged file. */
+    @Test fun damagedSharedFileGoesFirst() = test {
+        val (store, server) = store() to serve()
+        listOf(NANO, PICO).forEach { store.download(it, server.url) }
+        write(ByteArray(shared.data.size), "r1/en_frontend.ktf")
+        File(root, "r1/nano.ktw").delete()
+        write(ByteArray(1), "r1/nano.ktw/file") // cannot be deleted like a file
+        assertThrows<KittenException.Storage> { store.deleteDownload(NANO) }
+        assertEquals(listOf("nano.ktw", "nano_en.ktv", "pico.ktw", "pico_en.ktv"), names("r1"))
+    }
+
+    /** The app can then try again, since the model is still there. */
+    @Test fun damagedSharedFileCannotBeDeleted() = test {
+        val (store, server) = store() to serve()
+        listOf(NANO, PICO).forEach { store.download(it, server.url) }
+        write(ByteArray(shared.data.size), "r1/en_frontend.ktf")
+        val folder = File(root, "r1")
+        assertTrue(folder.setWritable(false))
+        try {
+            val error = assertThrows<KittenException.Storage> { store.deleteDownload(NANO) }
+            assertTrue(error.message!!, "en_frontend.ktf" in error.message!!)
+        } finally {
+            folder.setWritable(true)
+        }
+        assertWhole(nano + pico)
+        store.deleteDownload(NANO)
+        assertEquals(listOf("pico.ktw", "pico_en.ktv"), names("r1"))
+    }
+
     /** Pico has found the file before, by its size, and is busy with another one. */
     @Test fun damagedSharedFileGoesDuringADownload() = test {
         val (store, server) = store() to serve()

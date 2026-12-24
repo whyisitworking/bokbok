@@ -361,6 +361,8 @@ internal class ModelStore(
     /** Ends the downloads of the model with [CancellationException]. */
     suspend fun deleteDownload(model: KittenModel): Unit = withContext(Dispatchers.IO) {
         deleting.withLock {
+            // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
+            deleteDamaged(files.getValue(model).filter { it.name !in ownNames(model) })
             while (true) {
                 synchronized(lock) { calls.filter { it.model == model } }.forEach { it.job.cancel() }
                 val isDone = synchronized(lock) {
@@ -369,13 +371,12 @@ internal class ModelStore(
                 }
                 if (isDone) break
             }
-            deleteDamaged(files.getValue(model).filter { it.name !in ownNames(model) })
         }
     }
 
     /**
-     * Of the [shared] files that other models still need. The app may delete this model because one of them is damaged,
-     * and [isPresent] would never notice. The others then need a download too.
+     * Of the [shared] files, which may stay for other models. The app may delete this model because one of them is
+     * damaged, and [isPresent] would never notice. The others then need a download too.
      */
     private suspend fun deleteDamaged(shared: List<ModelFile>) = try {
         for (file in shared.filter(::isPresent)) {

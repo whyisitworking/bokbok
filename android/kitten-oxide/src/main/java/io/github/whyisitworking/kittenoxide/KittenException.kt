@@ -11,7 +11,10 @@ public abstract class KittenException internal constructor(message: String, caus
     public class UnsupportedDevice internal constructor() :
         KittenException("The speech engine needs a 64-bit Arm device.")
 
-    /** The model has no file of the name [file] in its folder. */
+    /**
+     * The model has no file of the name [file] in its folder. If the model was downloaded, download it again: another
+     * call of `deleteDownload` may have found just then that a file which models share is damaged.
+     */
     public class ModelMissing internal constructor(public val file: String) :
         KittenException("The model file $file is missing.")
 
