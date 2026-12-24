@@ -34,29 +34,35 @@ Times faster than real time, on a OnePlus phone with a Snapdragon 8 Elite. Highe
 
 Times faster than real time, on an iPhone 14 Pro in standard mode, which is the quickest there.
 
-| | 1 thread | 2 threads | Peak memory, 2 threads |
-|---|---|---|---|
-| nano | 39× | **45×** | 136 MB |
-| pico | 69× | **86×** | 75 MB |
+| | 1 thread | 2 threads | "Hello there.", 2 threads | Peak memory, 2 threads |
+|---|---|---|---|---|
+| pico | 71× | **88 to 89×** | 18 ms | 87 MB |
+| nano | 39× | **47×** | 40 ms | 140 MB |
+| Kokoro | 8.4× | **9.1 to 9.4×** | 156 ms | 544 MB |
+| mini | 6.7× | **7.4×** | 128 ms | 531 MB |
 
-ONNX Runtime has not been measured on the iPhone.
+Through the Swift package, with text processing and in a warmer phone, a text of 51 to 59 seconds ran at 6.0 to 8.2 times
+with Kokoro, 7.3 to 8.3 with mini, 31 to 35 with nano, and 79 to 86 with pico. The first piece of that text took Kokoro
+2.1 to 2.7 seconds, and nano half a second.
+
+ONNX Runtime has not been measured on the iPhone. [Raw data](../engine/baselines/iphone-14-pro_2026-12-24.txt)
 
 ### How this was measured
 
-- **Both phones:** 2026-12-23, the same 12 pieces of text, about 70 seconds of speech, two alternating rounds. Turning
-  text into sounds is not included, on either side.
+- **Both phones:** the same 12 pieces of text, about 70 seconds of speech, in two rounds. Turning text into sounds is not
+  included, on either side. The Android phone was measured on 2026-12-23, and the iPhone on 2026-12-24.
 - **Android:** from the command line, on battery. The nano runs began with the fast cores allowed their full 4.32 GHz,
   except two of Bokbok with 8 threads, which began at 3.51. In most, the phone lowered that to 2.44 GHz on the way.
   The pico runs began at 3.51 GHz.
 - **ONNX Runtime:** version 1.32.0 with KittenML's int8 model, a 17 MB file against 65 MB here. Its sound passes the same
   `reduced` accuracy tier as `fast` mode; standard mode passes the stricter `exact` tier.
-- **iPhone:** inside an app. Apple's memory figure leaves out the model file (65 MB for nano), and Android's counts it, so
+- **iPhone:** inside an app, with one round for a single thread. Apple's memory figure leaves out the model file (65 MB for nano), and Android's counts it, so
   do not compare the two.
 - **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `bb_synthesize_batch` in the C API,
   and needs a text long enough for several pieces.
 - **Heat:** phones slow down as they warm up, so expect less in long use.
 
-[More results](../engine/README.md#results) · [Raw data](../engine/baselines)
+[More results](../engine/README.md#results) · [Raw data](../engine/baselines), which calls the library by its first name, kitten-oxide
 
 ### mini and Kokoro
 
@@ -137,7 +143,7 @@ overlapping pieces. With pico it was 1.6 and 2.2 times.
 
 ## Accuracy
 
-The library is compared with KittenTTS' own Python and PyTorch code. Results of 2026-12-23:
+The library is compared with KittenTTS' own Python and PyTorch code. Results of 2026-12-23, and for the iPhone of 2026-12-24:
 
 | | Android phone | iPhone | Mac |
 |---|---|---|---|
@@ -145,6 +151,7 @@ The library is compared with KittenTTS' own Python and PyTorch code. Results of 
 | Text processing for Kokoro, phonemes and tokens | not run | not run | 15,123 of 15,124 texts |
 | Audio, `exact` tier, nano | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
 | Audio, `exact` tier, pico | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
+| Audio, `exact` tier, mini and Kokoro | [see above](#mini-and-kokoro) | 12 of 12 chunks each | 12 of 12 chunks each |
 | Audio in `fast` mode, `reduced` tier, nano and pico | 12 of 12 chunks each | runs as standard mode | runs as standard mode |
 
 Kokoro's text processing is compared with that of its own Python package, given KittenTTS' way to say unknown words in
@@ -156,7 +163,7 @@ A chunk is a stretch of up to 350 phonemes. Among other checks, `exact` requires
 the waveform to match at 25 dB or better; the phones reached 37 to 72 dB. `reduced` allows 25 ms of difference per
 sound.
 
-On the Mac, mini and Kokoro pass `exact` for 12 of 12 chunks each, and `reduced` in `fp16` and on the GPU. Kokoro is held to
+On the Mac, mini and Kokoro also pass `reduced` in `fp16` and on the GPU. Kokoro is held to
 20 dB instead of 25, and reached 21 to 46: its waveform is so sensitive to rounding that PyTorch's own fp32 output is only 22 to
 42 dB from its float64 output. Its reference is hexgrad's published network, with the text processing of KittenTTS.
 [How the tiers work](../phase0/README.md#acceptance-tiers) ·

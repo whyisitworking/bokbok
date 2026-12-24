@@ -134,7 +134,8 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
 [about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
-not chosen by itself: the CPU could barely keep up there. On an iPhone, their speed has not been measured, so try it first.
+not chosen by itself: the CPU could barely keep up there. On an iPhone 14 Pro, the CPU made both 7 to 9 times faster
+than real time. Older iPhones have not been measured.
 
 ### Voices
 
@@ -310,8 +311,8 @@ actor Reader {
 }
 ```
 
-An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro. This one has been compiled,
-but not tried on an iPhone yet.
+An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro when earphones were taken out.
+This one has been compiled, but not tried on an iPhone yet.
 
 **Android** sends the buttons of headphones to
 [the last app that played sound and has an active `MediaSession`](https://developer.android.com/media/legacy/media-buttons).
@@ -529,8 +530,8 @@ its stress. The other models do not know them: there, spell a name the way it so
   and "½" is not read as "half". Write them out if you can.
 - Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ among
   themselves, by up to 9 dB.
-- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.", as
-  in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
+- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.",
+  as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
