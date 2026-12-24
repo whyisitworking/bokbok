@@ -5,14 +5,14 @@
 //! know to the `Fallback`. Where the Python would raise (it never does on the reference corpus), a word
 //! is left unpronounced instead.
 //!
-//! `G2P.preprocess` is not here: it strips markdown-style links (`[text](feature)`), but
-//! [`tts_norm`](super::tts_norm) has replaced every bracket by then. The token features that only such
-//! links can set are left out too.
+//! KittenTTS' own rules ([`tts_norm`](super::tts_norm)) run before it, and leave neither digits nor brackets. Kokoro
+//! gets the text as it is, so only there it reads numbers and follows [`hints`].
 //!
 //! Derived from misaki 0.9.4 (misaki/en.py, Copyright hexgrad, Apache-2.0) and KittenTTS english.py
 //! (Copyright KittenML, Apache-2.0). Changed: ported to Rust. See THIRD_PARTY_NOTICES.md.
 mod fallback;
 mod g2p;
+mod hints;
 mod lexicon;
 mod numbers;
 mod phonology;

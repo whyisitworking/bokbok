@@ -1,6 +1,6 @@
-//! `fe_probe <en_frontend.ktf> [--stages]`: reads NUL-separated texts on stdin and prints one JSON object
+//! `fe_probe <en_frontend.ktf> [--stages | --kokoro]`: reads NUL-separated texts on stdin and prints one JSON object
 //! per line. With `--stages` it holds every stage that `engine/tests/fe/test_frontend.py` compares with the
-//! Python reference. Timings go to stderr.
+//! Python reference. With `--kokoro` it reads like Kokoro's own package. Timings go to stderr.
 use kitten_oxide::error::Result;
 use kitten_oxide::fe::probe::unicode::{decode_utf8, trim_start};
 use kitten_oxide::fe::probe::{G2p, Tagger, Tokenizer, TtsNorm};
@@ -93,12 +93,16 @@ fn milliseconds(duration: Duration) -> f64 {
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let path = args.first().ok_or("usage: fe_probe file.ktf [--stages] < texts")?;
+    let path = args.first().ok_or("usage: fe_probe file.ktf [--stages | --kokoro] < texts")?;
     let start = Instant::now();
     let mut frontend = Frontend::load(path)?;
     eprintln!("load {:.1} ms", milliseconds(start.elapsed()));
     let mut stages = match args.get(1).map(String::as_str) {
         Some("--stages") => Some(Stages::load(path)?),
+        Some("--kokoro") => {
+            frontend.read_like_kokoro();
+            None
+        }
         _ => None,
     };
     let mut out = String::new();

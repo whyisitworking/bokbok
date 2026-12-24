@@ -8,6 +8,9 @@
 //! 3. `misaki` turns tokens into phonemes: lexicon first, then CMUdict, then the small `bart` model;
 //! 4. `frontend` folds the phonemes to the model's symbols and splits them into chunks of token ids.
 //!
+//! For Kokoro it does what that model's own Python package does: the first step is left out, since misaki can read
+//! numbers and symbols too, and the last one cuts elsewhere.
+//!
 //! Below those sit `regex` (Python `re` semantics), `unicode` (CPython 3.11's Unicode 14 tables),
 //! `num2words`, and `data` (the string tables of the `.ktf` data file).
 //!

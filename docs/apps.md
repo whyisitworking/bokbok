@@ -405,7 +405,11 @@ Kokoro alone, fetch `nano` too.
 
 - It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
 - It runs on 64-bit Arm only.
-- A few things are read wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
+- Kokoro reads text like its own Python package, and the other models like KittenTTS, so the same text can be read
+  differently. KittenTTS' models read "12/24/2026" as a date, Kokoro as three numbers. With Kokoro, a number written
+  together with a unit, such as "10km" or "25°C", is read digit by digit.
+- Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak.
+- pico, nano and mini read a few things wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
   "half". Write them out if you can.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, and at most 31.

@@ -17,6 +17,7 @@ target/
 # engine/tools/make_fe_goldens.py; the manifests that describe them are kept.
 /phase0/goldens/**/*.npz
 /engine/tests/fe/goldens.jsonl
+/engine/tests/fe/goldens_kokoro.jsonl
 
 # What the engines wrote when they were run
 /engine/out/

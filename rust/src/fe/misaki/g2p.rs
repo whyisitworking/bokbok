@@ -3,6 +3,7 @@
 //! A word is looked up as a whole first, then in ever smaller pieces if it has several [parts](super::word::Part).
 //! Words are handled from the last to the first, because the sound of "the" and "to" depends on what follows.
 use super::fallback::{Fallback, FallbackWord};
+use super::hints::take_hints;
 use super::lexicon::{is_infinitive_to, Lexicon};
 use super::phonology::{is_consonant, is_pause, is_vowel, respell_taps, Emphasis, PRIMARY};
 use super::split::Splitter;
@@ -20,8 +21,12 @@ fn is_joiner(c: char) -> bool {
 /// The result of [`G2p::pronounce`].
 #[derive(Clone, Debug, Default)]
 pub struct Pronunciation {
+    /// The text without the links of hints.
+    pub text: String,
     /// The phonemes of the whole text, with spaces and punctuation.
     pub phonemes: String,
+    /// The phonemes in the pieces that misaki has them in: words and punctuation, and whether a space follows.
+    pub tokens: Vec<(String, bool)>,
     /// The text up to every space, with its share of the phonemes.
     pub words: Vec<(String, String)>,
     /// Words that were not in the lexicon, from the last to the first.
@@ -49,7 +54,8 @@ impl G2p {
 
     /// Pronounces `text`.
     pub fn pronounce(&mut self, text: &[char]) -> Pronunciation {
-        let mut words = self.splitter.words(unicode::trim_start(text));
+        let (text, hints) = take_hints(unicode::trim_start(text));
+        let mut words = self.splitter.words(&text, &hints);
         let mut speaker =
             Speaker { lexicon: &self.lexicon, fallback: &mut self.fallback, result: Pronunciation::default() };
         let mut context = Context::default();
@@ -59,7 +65,7 @@ impl G2p {
                 parts => speaker.say_parts(parts, context),
             };
         }
-        let mut result = speaker.result;
+        let mut result = Pronunciation { text: text.iter().collect(), ..speaker.result };
         let mut is_word_open = false;
         for word in &words {
             let phonemes = respell_taps(&joined_phonemes(word));
@@ -77,6 +83,7 @@ impl G2p {
             if !is_word_open {
                 result.phonemes.push(' ');
             }
+            result.tokens.push((phonemes, !is_word_open));
         }
         result
     }

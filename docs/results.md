@@ -142,11 +142,15 @@ The library is compared with KittenTTS' own Python and PyTorch code. Results of 
 | | Android phone | iPhone | Mac |
 |---|---|---|---|
 | Text processing, every step identical | 15,111 of 15,111 texts | not run | 15,111 of 15,111 texts |
+| Text processing for Kokoro, phonemes and tokens | not run | not run | 15,123 of 15,124 texts |
 | Audio, `exact` tier, nano | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
 | Audio, `exact` tier, pico | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
 | Audio in `fast` mode, `reduced` tier, nano and pico | 12 of 12 chunks each | runs as standard mode | runs as standard mode |
 
-A chunk is a stretch of up to 350 phonemes. Among other checks, `exact` requires every sound to have the same length and
+Kokoro's text processing is compared with that of its own Python package, given KittenTTS' way to say unknown words in
+place of espeak. The text that differs has a web address so long that the package leaves out its end. 2026-12-24.
+
+A chunk is a stretch of up to 350 phonemes, or 510 for Kokoro. Among other checks, `exact` requires every sound to have the same length and
 the waveform to match at 25 dB or better; the phones reached 37 to 72 dB. `reduced` allows 25 ms of difference per
 sound.
 

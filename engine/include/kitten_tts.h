@@ -191,14 +191,14 @@ KT_API int kt_i8mm_supported(void);
 KT_API void kt_set_seed(kt_ctx* c, uint64_t seed);
 
 /* ---- English text front end ----
- * Text -> phoneme token chunks, exactly as KittenTTS' Python front end for nano / pico (tts_norm, misaki
+ * Text -> phoneme token chunks, exactly as KittenTTS' Python front end for its models (tts_norm, misaki
  * with spaCy's tagger, CMUdict and the BART fallback, 350-phoneme chunks). Data: en_frontend.ktf.
  * A kt_frontend is not thread-safe: use one per thread. */
 typedef struct kt_frontend kt_frontend;
 KT_API kt_frontend* kt_frontend_load(const char* ktf_path);
 KT_API void kt_frontend_free(kt_frontend* f);
-/* Make tokens for this model from now on (Rust library only). Needed for Kokoro, whose chunks end differently. m is not
- * kept. Returns 0, or -1 for NULL. */
+/* Read for this model from now on (Rust library only). Needed for Kokoro, which reads like its own Python package:
+ * without tts_norm, line by line, in chunks of up to 510 phonemes. m is not kept. Returns 0, or -1 for NULL. */
 KT_API int kt_frontend_set_model(kt_frontend* f, const kt_model* m);
 /* Run on NUL-terminated UTF-8 text of at most 10,000 code points (about 10 minutes of speech; split longer
  * text by paragraph). Returns the number of chunks (0 for text with nothing to say), or -1. Runs of more

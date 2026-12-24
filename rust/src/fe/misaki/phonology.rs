@@ -28,12 +28,16 @@ fn flaps_following_t(c: char) -> bool {
 pub enum Emphasis {
     /// -2: no stress at all
     None,
+    /// -1: one step less
+    Weaker,
     /// -0.5: primary stress becomes secondary
     Reduced,
     /// 0: exactly secondary stress
     Secondary,
     /// 0.5: at least secondary stress
     AtLeastSecondary,
+    /// 1: one step more
+    Stronger,
     /// 2: primary stress
     Primary,
 }
@@ -45,12 +49,15 @@ impl Emphasis {
         let has_stress = has_primary || phonemes.contains(SECONDARY);
         match self {
             Emphasis::None => phonemes.replace([PRIMARY, SECONDARY], ""),
-            Emphasis::Reduced | Emphasis::Secondary if has_primary => {
+            Emphasis::Weaker if !has_primary => phonemes.replace(SECONDARY, ""),
+            Emphasis::Weaker | Emphasis::Reduced | Emphasis::Secondary if has_primary => {
                 phonemes.chars().filter(|&c| c != SECONDARY).map(|c| if c == PRIMARY { SECONDARY } else { c }).collect()
             }
-            Emphasis::Secondary | Emphasis::AtLeastSecondary if !has_stress => stress_first_vowel(phonemes, SECONDARY),
+            Emphasis::Secondary | Emphasis::AtLeastSecondary | Emphasis::Stronger if !has_stress => {
+                stress_first_vowel(phonemes, SECONDARY)
+            }
             Emphasis::Primary if !has_stress => stress_first_vowel(phonemes, PRIMARY),
-            Emphasis::Primary if !has_primary => phonemes.replace(SECONDARY, "ˈ"),
+            Emphasis::Stronger | Emphasis::Primary if !has_primary => phonemes.replace(SECONDARY, "ˈ"),
             _ => phonemes.to_string(),
         }
     }

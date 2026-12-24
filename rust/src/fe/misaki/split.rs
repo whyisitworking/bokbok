@@ -3,6 +3,7 @@
 //! spaCy's tokens are cut further where scripts, cases and digits meet ("iPhone12" -> "i", "Phone", "12"), and parts
 //! written without spaces between them are gathered into words again, across spaCy's tokens. Punctuation and symbols
 //! get their phonemes here already.
+use super::hints::Hint;
 use super::phonology::is_pause;
 use super::word::{Currency, Part, Tag};
 use crate::error::Result;
@@ -10,6 +11,7 @@ use crate::fe::regex::{Dialect, Options, Regex};
 use crate::fe::spacy::{Tagger, Tokenizer};
 use crate::fe::unicode;
 use crate::weights::Weights;
+use std::ops::Range;
 
 /// The parts of a token. The first alternative that matches wins, so their order matters.
 const PART: &str = concat!(
@@ -53,20 +55,28 @@ impl Splitter {
         })
     }
 
-    /// The words of `text`.
-    pub fn words(&mut self, text: &[char]) -> Vec<Word<'_>> {
+    /// The words of `text`, with the hints for its characters.
+    pub fn words(&mut self, text: &[char], hints: &[(Range<usize>, Hint)]) -> Vec<Word<'_>> {
         let tokens = self.tokenizer.tokenize(text);
-        let tags: Vec<Tag> = self.tagger.tag(&tokens).into_iter().map(Tag).collect();
+        let tags = self.tagger.tag(&tokens).into_iter().map(Tag);
+        let tokens = tokens.iter().zip(tags).map(|(token, tag)| Part::new(token.text.clone(), tag, token.space_after));
+        let tokens = follow_hints(tokens.collect(), hints);
         let mut words: Vec<Word> = Vec::new();
         // whether the next part belongs to the last word
         let mut is_word_open = false;
         let mut currency = None;
         for (i, token) in tokens.iter().enumerate() {
-            let mut parts = split_token(&self.part, &token.text, tags[i], token.space_after);
-            let is_last_number = tags.get(i + 1) != Some(&Tag::NUMBER);
-            for j in 0..parts.len() {
-                settle(&mut parts, j, is_last_number, &mut currency);
-            }
+            let parts = if token.is_settled() {
+                vec![token.clone()]
+            } else {
+                let mut parts = split_token(&self.part, &token.text, token.tag, token.space_after);
+                parts.iter_mut().for_each(|part| part.stress = token.stress);
+                let is_last_number = tokens.get(i + 1).map(|next| next.tag) != Some(Tag::NUMBER);
+                for j in 0..parts.len() {
+                    settle(&mut parts, j, is_last_number, &mut currency);
+                }
+                parts
+            };
             for mut part in parts {
                 let is_settled = part.is_settled();
                 let stays_open = !is_settled && !part.space_after;
@@ -82,6 +92,39 @@ impl Splitter {
         }
         words
     }
+}
+
+/// Gives tokens the stress they should have, and makes one of those that phonemes are given for.
+fn follow_hints<'a>(tokens: Vec<Part<'a>>, hints: &[(Range<usize>, Hint)]) -> Vec<Part<'a>> {
+    if hints.is_empty() {
+        return tokens;
+    }
+    let mut followed: Vec<Part> = Vec::with_capacity(tokens.len());
+    let mut end = 0;
+    let mut last_hint = None;
+    for mut token in tokens {
+        let start = end;
+        end += token.text.chars().count();
+        // Spaces can be tokens too, and belong to a hint only between its words.
+        let hint = hints.iter().position(|(range, _)| range.start < end && start < range.end);
+        end += usize::from(token.space_after);
+        match hint.map(|hint| &hints[hint].1) {
+            Some(Hint::Stress(stress)) => token.stress = Some(*stress),
+            Some(Hint::Phonemes(phonemes)) => {
+                token.phonemes = Some(phonemes.clone());
+                if let Some(first) = followed.last_mut().filter(|_| hint == last_hint) {
+                    if let Some(merged) = Part::merged(&[first.clone(), token.clone()]) {
+                        *first = Part { phonemes: token.phonemes, ..merged };
+                    }
+                    continue;
+                }
+            }
+            None => {}
+        }
+        last_hint = hint;
+        followed.push(token);
+    }
+    followed
 }
 
 fn split_token<'a>(part: &Regex, token: &str, tag: Tag<'a>, space_after: bool) -> Vec<Part<'a>> {

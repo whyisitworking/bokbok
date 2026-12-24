@@ -88,9 +88,17 @@ pub(crate) struct VocoderConfig {
     pub residual_kernels: &'static [usize],
 }
 
+/// Whose Python code decides how English is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reading {
+    KittenTts,
+    Kokoro,
+}
+
 /// What goes around the phonemes of a chunk, and what to make of the sound of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Framing {
+    pub reading: Reading,
     /// Tokens after the last phoneme.
     pub end_tokens: &'static [i32],
     /// Whether the silence that the start and end tokens make is cut off and replaced by a fixed pause. Kokoro begins
@@ -99,8 +107,8 @@ pub(crate) struct Framing {
 }
 
 impl Framing {
-    pub const KITTEN: Self = Self { end_tokens: &[10, 0], is_trimmed: true };
-    pub const KOKORO: Self = Self { end_tokens: &[0], is_trimmed: false };
+    pub const KITTEN: Self = Self { reading: Reading::KittenTts, end_tokens: &[10, 0], is_trimmed: true };
+    pub const KOKORO: Self = Self { reading: Reading::Kokoro, end_tokens: &[0], is_trimmed: false };
 
     /// Files without a record are KittenTTS'.
     fn load(weights: &Weights) -> Result<Self> {

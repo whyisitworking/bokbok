@@ -1,4 +1,5 @@
 //! Words and their parts, as the lexicon and the G2P see them.
+use super::phonology::Emphasis;
 use crate::fe::spacy::joined_text;
 use crate::fe::unicode;
 
@@ -95,6 +96,8 @@ pub struct Part<'a> {
     pub alias: Option<&'static str>,
     /// The currency of an amount.
     pub currency: Option<Currency>,
+    /// The stress that a hint in the text asks for.
+    pub stress: Option<Emphasis>,
     /// Whether the phonemes are set off from those of the part before.
     pub space_before_phonemes: bool,
 }
@@ -109,6 +112,7 @@ impl<'a> Part<'a> {
             is_head: true,
             alias: None,
             currency: None,
+            stress: None,
             space_before_phonemes: false,
         }
     }
@@ -122,6 +126,8 @@ impl<'a> Part<'a> {
         let mut merged = Part::new(written(parts), heaviest.tag, last.space_after);
         merged.is_head = first.is_head;
         merged.currency = parts.iter().filter_map(|part| part.currency).max();
+        let mut stresses = parts.iter().filter_map(|part| part.stress);
+        merged.stress = stresses.next().filter(|&stress| stresses.all(|other| other == stress));
         Some(merged)
     }
 

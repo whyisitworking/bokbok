@@ -11,6 +11,8 @@ mod testing;
 
 /// The texts with their expected output, picked by `tools/make_frontend_fixture.py`.
 const GOLDENS: &str = include_str!("data/frontend.txt");
+/// The same for Kokoro, and some hints.
+const KOKORO_GOLDENS: &str = include_str!("data/frontend_kokoro.txt");
 
 fn data_file() -> Option<PathBuf> {
     Some(models_with(&["en_frontend.ktf"])?.join("en_frontend.ktf"))
@@ -27,9 +29,9 @@ struct Golden<'a> {
     tokens: Vec<Vec<i32>>,
 }
 
-fn goldens() -> Vec<Golden<'static>> {
+fn goldens(file: &str) -> Vec<Golden<'_>> {
     let mut goldens: Vec<Golden> = Vec::new();
-    for line in GOLDENS.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+    for line in file.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
         let (field, value) = line.split_once(": ").unwrap();
         if field == "text" {
             goldens.push(Golden { text: value, ..Golden::default() });
@@ -48,20 +50,41 @@ fn goldens() -> Vec<Golden<'static>> {
 #[test]
 fn output_is_the_same_as_in_python() {
     let Some(mut frontend) = frontend() else { return };
-    let goldens = goldens();
-    assert!(goldens.len() > 300);
-    for golden in goldens {
-        let result = frontend.run(golden.text.as_bytes()).unwrap();
-        assert_eq!(result.chunks, golden.chunks, "phonemes of {:?}", golden.text);
-        assert_eq!(result.tokens, golden.tokens, "tokens of {:?}", golden.text);
+    for file in [GOLDENS, KOKORO_GOLDENS] {
+        let goldens = goldens(file);
+        assert!(goldens.len() > 300);
+        for golden in goldens {
+            let result = frontend.run(golden.text.as_bytes()).unwrap();
+            assert_eq!(result.chunks, golden.chunks, "phonemes of {:?}", golden.text);
+            assert_eq!(result.tokens, golden.tokens, "tokens of {:?}", golden.text);
+        }
+        frontend.read_like_kokoro();
     }
+}
+
+#[test]
+fn hints_belong_to_their_words() {
+    let Some(mut frontend) = frontend() else { return };
+    frontend.read_like_kokoro();
+    let text = "Say [New York](/nu jɔɹk/) now.\n\nFor $5.";
+    let result = frontend.run(text.as_bytes()).unwrap();
+    assert_eq!(result.text, "Say New York now.\nFor $5.");
+    assert_eq!(result.chunks.len(), 2);
+    let words: Vec<&str> = result.words.iter().flatten().map(|word| &text[word.source.clone()]).collect();
+    assert_eq!(words, ["Say", "[New York](/nu jɔɹk/)", "now.", "For", "$5."]);
 }
 
 /// In a debug build this also checks that every phoneme belongs to a word.
 #[test]
 fn words_are_in_order_whatever_separates_them() {
     let Some(mut frontend) = frontend() else { return };
-    let goldens = goldens();
+    for file in [GOLDENS, KOKORO_GOLDENS] {
+        words_are_in_order(&mut frontend, &goldens(file));
+        frontend.read_like_kokoro();
+    }
+}
+
+fn words_are_in_order(frontend: &mut Frontend, goldens: &[Golden]) {
     for (i, few) in goldens.chunks(3).enumerate() {
         let texts: Vec<&str> = few.iter().map(|golden| golden.text).collect();
         let text = texts.join(["\n", "\t", " \n", "\n\n"][i % 4]);

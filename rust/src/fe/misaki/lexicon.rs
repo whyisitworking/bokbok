@@ -149,10 +149,11 @@ impl Lexicon {
         } else {
             Some(Emphasis::AtLeastSecondary)
         };
-        match self.word(&word, part.tag, emphasis, context) {
-            Some(phonemes) => Some(self.append_currency(phonemes, part.currency)),
-            None => self.number(&word, part.currency, part.is_head),
-        }
+        let phonemes = match self.word(&word, part.tag, emphasis, context) {
+            Some(phonemes) => self.append_currency(phonemes, part.currency),
+            None => self.number(&word, part.currency, part.is_head)?,
+        };
+        Some(part.stress.map_or_else(|| phonemes.clone(), |stress| stress.apply(&phonemes)))
     }
 
     fn append_currency(&self, phonemes: String, currency: Option<Currency>) -> String {

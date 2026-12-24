@@ -77,9 +77,9 @@ Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on 
 the network with one type per module of the PyTorch original, `kernels` holds the arithmetic, and `Synthesizer`
 runs it all.
 
-- **Same results as the original.** The front end must match KittenTTS' Python code exactly, and the network
-  must match PyTorch closely enough that no sound changes length. Where the order of operations decides that,
-  the code follows PyTorch's and says so.
+- **Same results as the original.** The front end must match KittenTTS' Python code exactly, and for Kokoro that
+  of its own package, but with KittenTTS' way to say unknown words. The network must match PyTorch closely enough
+  that no sound changes length. Where the order of operations decides that, the code follows PyTorch's and says so.
 - **Little `unsafe`, in known places:** the convolution kernels, the tensor allocator, the thread pool, the
   vector types, CPU pinning, the memory-mapped files, the Vulkan and Metal calls and the C API. The network and the
   front end are safe code.
