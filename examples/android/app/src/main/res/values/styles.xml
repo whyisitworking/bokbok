@@ -1,4 +1,4 @@
 <resources>
     <style name="Theme.BokbokDemo" parent="@android:style/Theme.Material.NoActionBar" />
-    <color name="icon_background">#F1ECE3</color>
+    <color name="icon_background">#C44A1C</color>
 </resources>
