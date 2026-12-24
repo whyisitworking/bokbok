@@ -284,6 +284,21 @@ class EngineTest {
         }
     }
 
+    @Test fun voiceWithANumberThatIsNone() = test {
+        val folder = File(context.cacheDir, "voice").apply { deleteRecursively(); mkdirs() }
+        try {
+            for (name in models.list()!!) File(models, name).copyTo(File(folder, name))
+            RandomAccessFile(File(folder, "pico_en.ktv"), "rw").use {
+                it.seek(it.length() - Float.SIZE_BYTES)
+                it.writeInt(-1) // not a number, in either order of the bytes
+            }
+            val error = assertThrows<KittenException.ModelDamaged> { open(KittenModelFiles(File(folder, "pico"))) }
+            assertTrue(error.message!!, ": pico_en.ktv: " in error.message!!)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     /** The files may be good: whoever takes this for damage deletes them, and downloads them again. */
     @Test fun systemErrorsAreNotDamage() = test {
         val folder = File(context.cacheDir, "unreadable").apply { deleteRecursively(); mkdirs() }
