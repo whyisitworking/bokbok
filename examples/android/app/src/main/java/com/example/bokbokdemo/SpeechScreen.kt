@@ -1,5 +1,11 @@
 package com.example.bokbokdemo
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,10 +82,12 @@ fun SpeechScreen(model: SpeechModel) {
             }
             ModelList(model)
             SpeechText(model)
-            if (model.timings.isNotEmpty()) Timings(model.timings)
             model.gpuProblem?.let { ErrorText(it, Modifier.padding(horizontal = 16.dp)) }
             model.error?.let { ErrorText(it, Modifier.padding(horizontal = 16.dp)) }
-            Options(model)
+            Column {
+                SlidingTimings(model.timings)
+                Options(model)
+            }
         }
     }
     if (showsLicences) Licences { showsLicences = false }
@@ -228,6 +236,20 @@ private fun SpeakButtons(model: SpeechModel) {
             modifier = button.weight(1f),
             contentPadding = PaddingValues(16.dp),
         ) { Text(if (model.isSpeaking) "Stop" else "Speak", style = style) }
+    }
+}
+
+/** Pushes what is below it down smoothly, and stays while it fades out. */
+@Composable
+private fun SlidingTimings(timings: Map<Accelerator, SpeechResult>) {
+    var latest by remember { mutableStateOf(timings.toMap()) }
+    if (timings.isNotEmpty()) latest = timings.toMap()
+    AnimatedVisibility(
+        timings.isNotEmpty(),
+        enter = expandVertically(tween(400)) + fadeIn(tween(400, delayMillis = 100)),
+        exit = shrinkVertically(tween(300)) + fadeOut(tween(200)),
+    ) {
+        Box(Modifier.padding(bottom = 18.dp)) { Timings(latest) }
     }
 }
 

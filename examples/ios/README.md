@@ -1,9 +1,10 @@
 # iOS demo
 
 A small SwiftUI app in black and white, laid out like the [Android demo](../android/README.md). Choose one of the four
-models in the list, type a text, pick a voice and a speed, and press Speak, the button that stays at the bottom. The word
-that is heard is highlighted in the text. Afterwards a large figure shows how many times faster than real time the
-library was. You can pause the speech, and a call or unplugged headphones pause it too.
+models in the list, where its row shows the progress of the download. Then type a text, pick a voice and a speed, and
+press Speak, the button that stays at the bottom. The word that is heard is highlighted in the text. Afterwards a card
+slides in, with a large figure for how many times faster than real time the library was. You can pause the speech, and a
+call or unplugged headphones pause it too.
 
 There is no switch for fast mode, because it makes no difference on Apple devices.
 

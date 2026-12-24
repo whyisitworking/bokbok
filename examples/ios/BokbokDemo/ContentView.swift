@@ -12,8 +12,7 @@ struct ContentView: View {
                 Section { header }
                 ModelSection(model: model)
                 Section("Text") { text }
-                // Nothing was said if it was stopped before the first sound.
-                if let result = model.result, result.audio > .zero {
+                if let result = model.result {
                     Section { Timing(result: result) }
                 }
                 if let error = model.error {
@@ -115,11 +114,11 @@ struct ContentView: View {
 
 private extension View {
     @ViewBuilder func compactSections() -> some View {
-        if #available(iOS 17, *) { listSectionSpacing(18) } else { self }
+        if #available(iOS 17, *) { listSectionSpacing(18).contentMargins(.top, 0, for: .scrollContent) } else { self }
     }
 }
 
-/// The models there are, and how far the chosen one is.
+/// The models there are. The chosen one shows in its own row how far it is.
 private struct ModelSection: View {
     @ObservedObject var model: SpeechModel
 
@@ -131,69 +130,73 @@ private struct ModelSection: View {
     ]
 
     var body: some View {
-        Section {
+        Section("Model") {
             ForEach(models, id: \.model) { row($0.model, $0.name, voices: $0.voices) }
-            progress
-        } header: {
-            Text("Model")
+            if case .noModel = model.state {
+                Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
     private func row(_ choice: BokbokModel, _ name: String, voices: Int) -> some View {
-        Button { model.choose(choice) } label: {
+        let isChosen = choice == model.model
+        let state = isChosen ? model.state : nil
+        return VStack(spacing: 8) {
             HStack {
-                VStack(alignment: .leading) {
-                    Text(name).fontWeight(choice == model.model ? .semibold : .regular)
-                    Text("\(voices) voices, \(megabytes(choice.downloadSize))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                // After an error, this tries again.
+                Button { model.choose(choice) } label: {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(name).fontWeight(isChosen ? .semibold : .regular)
+                            caption(state, size: megabytes(choice.downloadSize), voices: voices)
+                        }
+                        Spacer()
+                        mark(state, isDownloaded: model.downloaded.contains(choice))
+                    }
+                    .contentShape(Rectangle())
                 }
-                Spacer()
-                if choice == model.model {
-                    Image(systemName: "checkmark").fontWeight(.semibold)
-                } else if !model.downloaded.contains(choice) {
-                    Text("Download").font(.subheadline.weight(.medium))
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+                .disabled(!model.canChoose && !isChosen) // the chosen one stays bright
+                if case .downloading = state {
+                    // What has arrived is kept.
+                    Button("Cancel") { model.cancelDownload() }
+                        .buttonStyle(.borderless)
+                        .font(.subheadline.weight(.medium))
                 }
             }
-            .contentShape(Rectangle())
+            if case .downloading(let progress) = state { ProgressView(value: progress?.fraction ?? 0) }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(choice == model.model ? .isSelected : [])
-        .disabled(!model.canChoose)
     }
 
-    @ViewBuilder private var progress: some View {
-        switch model.state {
-        case .noModel:
-            Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case .ready:
-            EmptyView()
+    @ViewBuilder private func caption(_ state: SpeechModel.State?, size: String, voices: Int) -> some View {
+        switch state {
         case .downloading(let progress):
-            ProgressView(value: progress?.fraction ?? 0) {
-                Text("Downloading. Keep the app open.")
-            } currentValueLabel: {
-                Text("\(megabytes(progress?.received ?? 0)) of \(size)").monospacedDigit()
-            }
-            // What has arrived is kept.
-            Button("Cancel", role: .cancel) { model.cancelDownload() }
+            detail("\(megabytes(progress?.received ?? 0)) of \(size)").monospacedDigit()
         case .opening:
-            ProgressView("Opening the voices").frame(maxWidth: .infinity)
-        case .failed(let message):
-            ErrorLabel(message)
-            again("Retry", systemImage: "arrow.clockwise")
-        case .damaged(let message):
-            ErrorLabel(message)
-            again("Download again (\(size))", systemImage: "arrow.down.circle")
+            detail("Opening the voices")
+        case .failed(let message), .damaged(let message):
+            Text(message).font(.caption).foregroundStyle(.red)
+        case .noModel, .ready, nil:
+            detail("\(voices) voices, \(size)")
         }
     }
 
-    private var size: String { megabytes(model.model?.downloadSize ?? 0) }
+    private func detail(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary) }
 
-    @ViewBuilder private func again(_ title: String, systemImage: String) -> some View {
-        if let choice = model.model { Button(title, systemImage: systemImage) { model.choose(choice) } }
+    @ViewBuilder private func mark(_ state: SpeechModel.State?, isDownloaded: Bool) -> some View {
+        switch state {
+        case .ready: Image(systemName: "checkmark").fontWeight(.semibold)
+        case .opening: ProgressView()
+        case .downloading: EmptyView()
+        case .failed: action("Retry")
+        case .noModel, .damaged, nil: if !isDownloaded { action("Download") }
+        }
     }
+
+    private func action(_ title: String) -> some View { Text(title).font(.subheadline.weight(.medium)) }
 
     private func megabytes(_ bytes: Int64) -> String {
         "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"

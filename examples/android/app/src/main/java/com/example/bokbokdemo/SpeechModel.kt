@@ -233,7 +233,6 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         if (!canSpeak || isSpeaking) return
         isSpeaking = true
         error = null
-        timings -= accelerator
         reportGpuFailure(tts)
         val request = request
         val inUse = tts.accelerator // the CPU if there is no GPU

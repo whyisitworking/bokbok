@@ -1,12 +1,12 @@
 # Android demo
 
 A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the four
-models in the list, type a text, pick a voice and a speed, and press Speak, the button that stays at the bottom. The word
-that is heard is highlighted in the text. You can pause the speech, and a call, another app that takes the sound, or
-unplugged headphones pause it too.
+models in the list, where its row shows the progress of the download. Then type a text, pick a voice and a speed, and
+press Speak, the button that stays at the bottom. The word that is heard is highlighted in the text. You can pause the
+speech, and a call, another app that takes the sound, or unplugged headphones pause it too.
 
-"Runs on" switches between the CPU and the GPU. Afterwards a large figure for each shows how many times faster than real
-time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
+"Runs on" switches between the CPU and the GPU. Afterwards a card slides in for each, with a large figure for how many
+times faster than real time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
 
@@ -51,14 +51,14 @@ this repository.
 
 Fast mode and the GPU are chosen when the model is opened, so changing one closes the engine and opens another. The library
 reaches the GPU through Vulkan. If that cannot be used, the CPU speaks and the app says why. If it fails in the middle of a
-text, the CPU takes over and no timing is shown.
+text, the CPU takes over and no new timing is shown.
 
 ## Status
 
-An earlier look of this app ran on a OnePlus 13 (Snapdragon 8 Elite) with Android 17, and in emulators with Android 8 and 15, on
-2026-12-23. The figures are from the release build on the phone: nano on two threads, 4.17 s of speech, medians of four
-runs each, CPU and GPU taking turns. The battery was full and the phone at 30 °C. The first speech after opening the
-model is not counted.
+An earlier look of this app ran on a OnePlus 13 (Snapdragon 8 Elite) with Android 17, and in emulators with Android 8
+and 15, on 2026-12-23. The figures are from the release build on the phone: nano on two threads, 4.17 s of speech,
+medians of four runs each, CPU and GPU taking turns. The battery was full and the phone at 30 °C. The first speech after
+opening the model is not counted.
 
 | Mode | | CPU | GPU |
 |---|---|---|---|

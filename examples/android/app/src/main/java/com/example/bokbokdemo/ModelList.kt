@@ -1,13 +1,15 @@
 package com.example.bokbokdemo
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,7 +33,7 @@ private val choices = listOf(
     Choice(BokbokModel.KOKORO, "Kokoro", 28),
 )
 
-/** The models there are, and how far the chosen one is. */
+/** The models there are. The chosen one shows in its own row how far it is. */
 @Composable
 fun ModelList(model: SpeechModel) {
     Section("Model") {
@@ -41,67 +43,77 @@ fun ModelList(model: SpeechModel) {
                 ModelRow(model, choice)
             }
         }
-        if (model.state != State.Ready) {
+        if (model.state == State.NoModel) {
             RowDivider()
-            Progress(model)
+            Caption(
+                "Choosing a model downloads it once, from Hugging Face. After that, it works offline.",
+                Modifier.padding(16.dp),
+            )
         }
-    }
-}
-
-@Composable
-private fun ColumnScope.Progress(model: SpeechModel) {
-    val size = megabytes(model.model?.downloadSize ?: 0)
-    fun again() { model.model?.let(model::choose) }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        when (val state = model.state) {
-            State.NoModel -> Caption("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
-            State.Downloading -> {
-                val progress = model.progress
-                LinearProgressIndicator(progress = { progress?.fraction ?: 0f }, modifier = Modifier.fillMaxWidth())
-                Caption("${megabytes(progress?.received ?: 0)} of $size. Keep the app open.")
-            }
-            State.Opening -> {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Caption("Opening the voices")
-            }
-            is State.Failed -> ErrorText(state.message)
-            is State.Damaged -> ErrorText(state.message)
-            State.Ready -> Unit
-        }
-    }
-    val button = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
-    when (model.state) {
-        State.Downloading -> TextButton(model::cancelDownload, button) { Text("Cancel") } // what has arrived is kept
-        is State.Failed -> TextButton(::again, button) { Text("Retry") }
-        is State.Damaged -> TextButton(::again, button) { Text("Download again ($size)") }
-        else -> Unit
     }
 }
 
 @Composable
 private fun ModelRow(model: SpeechModel, choice: Choice) {
-    val isSelected = choice.model == model.model
-    Row(
+    val isChosen = choice.model == model.model
+    val state = if (isChosen) model.state else null
+    val size = megabytes(choice.model.downloadSize)
+    val progress = model.progress
+    Column(
         Modifier.fillMaxWidth().selectable(
-            isSelected,
+            isChosen,
             enabled = model.canChooseModel,
             role = Role.RadioButton,
-            onClick = { model.choose(choice.model) },
+            onClick = { model.choose(choice.model) }, // after an error, this tries again
         ).padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(choice.name, fontWeight = if (isSelected) FontWeight.SemiBold else null)
-            Caption("${choice.voices} voices, ${megabytes(choice.model.downloadSize)}")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(choice.name, fontWeight = if (isChosen) FontWeight.SemiBold else null)
+                when (state) {
+                    State.Downloading -> Caption("${megabytes(progress?.received ?: 0)} of $size")
+                    State.Opening -> Caption("Opening the voices")
+                    is State.Failed -> ErrorText(state.message)
+                    is State.Damaged -> ErrorText(state.message)
+                    else -> Caption("${choice.voices} voices, $size")
+                }
+            }
+            val primary = MaterialTheme.colorScheme.primary
+            when {
+                // The row says already that it is selected.
+                state == State.Ready ->
+                    Text("✓", Modifier.clearAndSetSemantics {}, primary, style = MaterialTheme.typography.titleLarge)
+                state == State.Opening -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                // What has arrived is kept.
+                state == State.Downloading -> TextButton(
+                    model::cancelDownload,
+                    Modifier.height(40.dp),
+                    contentPadding = PaddingValues(start = 16.dp),
+                ) { Text("Cancel") }
+                state is State.Failed -> Label("Retry")
+                choice.model !in model.downloaded -> Label("Download")
+            }
         }
-        val primary = MaterialTheme.colorScheme.primary
-        if (isSelected) {
-            // The row says already that it is selected.
-            Text("✓", Modifier.clearAndSetSemantics {}, primary, style = MaterialTheme.typography.titleLarge)
-        } else if (choice.model !in model.downloaded) {
-            Text("Download", color = primary, style = MaterialTheme.typography.labelLarge)
+        if (state == State.Downloading) {
+            LinearProgressIndicator(
+                progress = { progress?.fraction ?: 0f },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
         }
     }
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(
+        text,
+        Modifier.padding(start = 16.dp),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.labelLarge,
+    )
 }
 
 private fun megabytes(bytes: Long) = "%.0f MB".format(bytes / 1e6)

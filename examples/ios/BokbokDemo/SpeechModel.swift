@@ -120,12 +120,13 @@ final class SpeechModel: ObservableObject {
         guard let tts, canSpeak, !isSpeaking else { return }
         isSpeaking = true
         error = nil
-        result = nil
         Task { [text] in
             do {
-                result = try await tts.speak(text, voice: voice, speed: speed) { word in
+                let result = try await tts.speak(text, voice: voice, speed: speed) { word in
                     Task { @MainActor in self.show(word, of: text) }
                 }
+                // Nothing was said if it was stopped before the first sound.
+                if result.audio > .zero { withAnimation(.easeInOut(duration: 0.4)) { self.result = result } }
             } catch BokbokError.replaced {
                 // A newer text. Nothing to explain.
             } catch {
