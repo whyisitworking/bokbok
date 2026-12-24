@@ -483,23 +483,22 @@ mod tests {
 
     #[test]
     fn little_memory_is_lost_between_tensors() {
-        let tokens: Vec<i32> = (0..60).map(|i| if i % 6 == 0 { 16 } else { 43 + i * 7 % 26 }).collect();
+        let tokens: Vec<i32> = (0..240).map(|i| if i % 6 == 0 { 16 } else { 43 + i * 7 % 26 }).collect();
         for name in ["nano.ktw", "pico.ktw", "mini.ktw", "kokoro.ktw"] {
             let Some(folder) = models_with(&[name]) else { return };
             let model = Arc::new(Model::load(folder.join(name)).unwrap());
-            for precision in [Precision::Exact, Precision::Fastest] {
-                // Different lengths: whether gaps can be filled depends on them.
-                for speed in [0.5, 0.8, 1.3] {
-                    let mut synthesizer = Synthesizer::new(model.clone(), 2).unwrap();
-                    synthesizer.set_precision(precision);
-                    let chunk = Chunk { tokens: &tokens, style: &[0.1; STYLE_LEN] };
+            for half_vocoder in [false, true].into_iter().filter(|half| !half || cpu::has_fp16()) {
+                // Whether gaps can be filled depends on the length.
+                for (tokens, speed) in [(&tokens[..60], 1.3), (&tokens[..60], 0.6), (&tokens[..], 0.4)] {
+                    let mut synthesizer = Synthesizer::new(model.clone(), 4).unwrap();
+                    // Set directly, because Accelerate is preferred to half precision on a Mac.
+                    synthesizer.runtime.half_vocoder = half_vocoder;
+                    let chunk = Chunk { tokens, style: &[0.1; STYLE_LEN] };
                     let seconds = synthesizer.synthesize(chunk, speed).unwrap().samples.len() / 24_000;
                     let (needed, used) = (synthesizer.peak_bytes(), synthesizer.runtime.scratch.touched_bytes());
-                    eprintln!("{name} {precision:?}, {seconds} s: {used} for {needed} bytes");
-                    assert!(
-                        used <= needed + needed / 10,
-                        "{name} {precision:?}, {seconds} s: {used} for {needed} bytes"
-                    );
+                    let case = format!("{name}, {seconds} s, half precision {half_vocoder}: {used} for {needed} bytes");
+                    eprintln!("{case}");
+                    assert!(used <= needed + needed / 10, "{case}");
                 }
             }
         }

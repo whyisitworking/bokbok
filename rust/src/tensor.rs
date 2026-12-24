@@ -31,8 +31,9 @@ impl Element for f32 {}
 impl Element for u16 {}
 impl Element for i8 {}
 
-/// Lines per slab, 256 MB: one slab then does for all but extremely long texts.
-const SLAB: usize = (256 << 20) / LINE;
+/// Lines per slab, 512 MB: enough for the longest piece of [`KittenTts`](crate::KittenTts) with any model. Two slabs
+/// cost more than one, because a tensor cannot reach from one into the next.
+const SLAB: usize = (512 << 20) / LINE;
 
 /// Memory lent to one tensor: whole cache lines of a [`Slab`].
 struct Block {
@@ -179,6 +180,13 @@ impl Scratch {
         heap.live_bytes -= block.bytes();
         let slab = heap.slabs.iter_mut().find(|slab| slab.owns(&block)).expect("the block came from this heap");
         slab.give_back(block);
+    }
+
+    /// Whether `a` comes before `b` in the order in which gaps are filled.
+    fn is_before(&self, a: &Block, b: &Block) -> bool {
+        let heap = self.heap();
+        let place = |block: &Block| (heap.slabs.iter().position(|slab| slab.owns(block)), block.ptr);
+        place(a) < place(b)
     }
 
     /// Returns all unused memory to the system.
@@ -365,10 +373,11 @@ impl<T: Element> Tensor<T> {
         }
     }
 
-    /// Moves to the lowest gap in memory that is large enough, unless that is higher up.
+    /// Moves to the first gap in memory that is large enough, unless that comes later.
     pub fn moved_down(self) -> Self {
         let mut moved = Self::new(&self.scratch, self.channels, self.len);
-        if moved.base() > self.base() {
+        let is_lower = moved.block.as_ref().zip(self.block.as_ref()).is_some_and(|(a, b)| self.scratch.is_before(a, b));
+        if !is_lower {
             return self;
         }
         moved.copy_rows(0, &self);
@@ -597,6 +606,23 @@ mod tests {
         let tensor = tensor.moved_down();
         assert_eq!(tensor.base(), bottom);
         assert!(tensor.rows().enumerate().all(|(c, row)| row.iter().all(|&v| v == c as f32)));
+    }
+
+    #[test]
+    fn a_tensor_moves_to_the_first_slab_wherever_that_is() {
+        let scratch = Scratch::new();
+        let filler = Tensor::<f32>::new(&scratch, 1, (SLAB - 1000) * LINE / 4);
+        let mut tensor = Tensor::<f32>::from_rows(&scratch, 3, 50_000, |c, row| row.fill(c as f32));
+        drop(filler);
+        // One of the two moves goes to a higher address.
+        for _ in 0..2 {
+            let is_in = |slab: usize, tensor: &Tensor| scratch.heap().slabs[slab].owns(tensor.block.as_ref().unwrap());
+            assert!(is_in(1, &tensor));
+            tensor = tensor.moved_down();
+            assert!(is_in(0, &tensor));
+            assert!(tensor.rows().enumerate().all(|(c, row)| row.iter().all(|&v| v == c as f32)));
+            scratch.heap().slabs.reverse();
+        }
     }
 
     #[test]
