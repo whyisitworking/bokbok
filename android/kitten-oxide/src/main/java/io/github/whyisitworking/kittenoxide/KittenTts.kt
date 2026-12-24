@@ -74,7 +74,7 @@ public enum class InterruptionBehavior {
 
     /**
      * The same as [KittenTts.pause]. The app sees it in [KittenTts.state], and nothing resumes by itself. Only if the
-     * sound output fails twice in a row, [KittenTts.speak] throws [KittenException.AudioOutput].
+     * sound output fails again before half a second was played, [KittenTts.speak] throws [KittenException.AudioOutput].
      */
     PAUSE,
 }
