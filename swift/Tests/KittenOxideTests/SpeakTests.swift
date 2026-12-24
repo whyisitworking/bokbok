@@ -531,6 +531,7 @@ extension AllTests { @Suite struct SpeakTests {
         let clicks = playing.clicks()
         let second = 24_000
         var reached: [Int: Double] = [:]
+        var looks: [(heard: Int, time: Double)] = []
         func look() async -> (heard: Int, time: Double)? {
             let asked = AVAudioTime.seconds(forHostTime: mach_absolute_time())
             let heard = await playing.player.heard() ?? -1
@@ -541,6 +542,7 @@ extension AllTests { @Suite struct SpeakTests {
         func follow(to samples: Int) async throws {
             try await wait {
                 guard let (heard, now) = await look() else { return false }
+                if heard > 0 { looks.append((heard, now)) }
                 // Not when it is there exactly, which it also is while it waits for the piece.
                 for piece in [0, second / 2, second, second * 3 / 2] where heard > piece && reached[piece] == nil {
                     // This look may be a little late too, which is not the clock's fault. A jump would be.
@@ -552,18 +554,14 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(await playing.player.heard() == nil)
         await playing.enqueue(0.5, click: true)
         await playing.enqueue(0.5, click: true)
-        try await follow(to: second * 3 / 4)
-        // It moves evenly. The looks above would not notice short steps.
-        var error: Double?
-        try await wait {
-            guard let first = await look() else { return false }
-            try? await Task.sleep(for: .milliseconds(20))
-            guard let last = await look() else { return false }
-            error = Double(last.heard - first.heard) / Double(second) - (last.time - first.time)
-            return true
-        }
-        #expect(abs(try #require(error)) < 0.01)
         try await follow(to: second - 2400)
+        // It moves evenly. The times above would not show short steps.
+        let steps = looks.indices.compactMap { first in
+            looks[first...].first { $0.time > looks[first].time + 0.02 }.map { next in
+                Double(next.heard - looks[first].heard) / Double(second) - (next.time - looks[first].time)
+            }
+        }
+        #expect(!steps.isEmpty && steps.allSatisfy { abs($0) < 0.01 }, "\(steps)")
         try await Task.sleep(for: .milliseconds(333))
         #expect(await playing.player.heard() == second)
         await playing.enqueue(0.5, click: true)
