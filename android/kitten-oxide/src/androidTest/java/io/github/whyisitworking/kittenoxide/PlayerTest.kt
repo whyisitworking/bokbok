@@ -145,7 +145,7 @@ class PlayerTest {
                 }
                 assertTrue("$last of $length", last >= length * 0.95)
             }
-            assertNull(AudioFocus.current)
+            until { AudioFocus.current == null } // right after the track, although `speak` has not returned
         } finally {
             busy.countDown()
         }
