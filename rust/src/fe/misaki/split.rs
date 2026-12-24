@@ -106,9 +106,12 @@ fn follow_hints<'a>(tokens: Vec<Part<'a>>, hints: &[(Range<usize>, Hint)]) -> Ve
         let start = end;
         end += token.text.chars().count();
         // Spaces can be tokens too, and belong to a hint only between its words.
-        let own = || hints.iter().enumerate().filter(|(_, (range, _))| range.start < end && start < range.end);
-        let hint = own().filter(|(_, (_, hint))| matches!(hint, Hint::Phonemes(_))).last().or_else(|| own().last());
-        let hint = hint.map(|(i, _)| i);
+        // Of several, the last one counts, and phonemes before stress.
+        let is_own = |(range, _): &(Range<usize>, Hint)| range.start < end && start < range.end;
+        let hint = hints
+            .iter()
+            .rposition(|hint| is_own(hint) && matches!(hint.1, Hint::Phonemes(_)))
+            .or_else(|| hints.iter().rposition(is_own));
         end += usize::from(token.space_after);
         match hint.map(|hint| &hints[hint].1) {
             Some(Hint::Stress(stress)) => token.stress = Some(*stress),
