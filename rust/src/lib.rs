@@ -13,9 +13,9 @@
 //! # Ok::<(), kitten_oxide::Error>(())
 //! ```
 //!
-//! [`KittenTts`] is all most apps need. The parts it is made of are public too, for phonemes of your own, blended
-//! voices or pinned threads: a [`Frontend`](fe::Frontend) turns text into tokens, [`Voices`] has a style for them, a
-//! [`Synthesizer`] speaks them, and [`audio::postprocess`] makes the result fit to play.
+//! [`KittenTts`] is all most apps need. The parts it is made of are public too, for blended voices or pinned
+//! threads: a [`Frontend`](fe::Frontend) turns text into tokens, [`Voices`] has a style for them, a [`Synthesizer`]
+//! speaks them, and [`audio::postprocess`] makes the result fit to play.
 //!
 //! Other languages use the C API in `kitten_tts.h`, implemented by the `capi` module.
 //!
