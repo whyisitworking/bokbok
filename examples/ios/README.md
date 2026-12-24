@@ -4,7 +4,7 @@ A small SwiftUI app: choose one of the four models, type a text, pick a voice an
 pause it, and a call or unplugged headphones pause it too. It shows each word as it is heard, and how long the library
 took to compute the speech.
 
-<img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The demo on an iPhone 14 Pro: 3.58 seconds of speech made in 82 ms">
+<img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
 
 ## Run it
 
@@ -46,6 +46,5 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 The package that this demo uses ran on an iPhone 14 Pro on 2026-12-24, in a test app, with all four models. Pause and
 Resume worked, speech went on with the screen locked, and a call paused it. A download that was cancelled went on
-where it had stopped. Not tried: headphones that disconnect, and music from another app. The picture is from an earlier
-version, when the library was still called kitten-oxide.
+where it had stopped. Not tried: headphones that disconnect, and music from another app.
 [How fast it was](../../docs/results.md#iphone)

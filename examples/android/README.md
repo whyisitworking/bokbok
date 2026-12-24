@@ -4,7 +4,7 @@ A small Jetpack Compose app: choose one of the four models, type a text, pick a 
 on the CPU and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
 is heard, and you can pause and resume it. A call, another app that takes the sound, or unplugged headphones pause it too.
 
-<img src="../../docs/images/oneplus-13.jpg" width="260" alt="The demo on a OnePlus 13: 4.18 seconds of speech made in 518 ms on the CPU and 200 ms through Vulkan">
+<img src="../../docs/images/oneplus-13.jpg" width="260" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
 
 ## Run it
 
@@ -67,7 +67,6 @@ Memory is the highest of three readings (total PSS) while speaking a long text. 
 measured after the CPU in the same process, so part of its figure may be left over from before.
 
 An earlier version took 513 ms on the CPU and 237 ms through Vulkan in standard mode on the same day. The two were not
-measured under the same conditions, so the difference is not a measure of the library's progress. The picture shows that
-earlier version.
+measured under the same conditions, so the difference is not a measure of the library's progress.
 
 The phone sets its own clock speed, so expect other numbers on another day. No other phone has been tried.

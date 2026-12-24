@@ -23,6 +23,10 @@ For Swift, Kotlin, Rust and C.
 
 </div>
 
+https://github.com/user-attachments/assets/1f6f3213-b68e-46d6-aa35-44c0dd20f425
+
+<p align="center"><i>All four models, spoken by Bokbok. Turn the sound on.</i></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
   <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
@@ -170,6 +174,15 @@ try await tts.speak("Nobody else sounds like this.", voice: "eleanor:70+otis:30"
 ```kotlin
 tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
 ```
+
+<p align="center">
+  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
+  &nbsp;&nbsp;
+  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
+</p>
+
+<p align="center"><i>The demo apps for <a href="examples/ios/README.md">iOS</a> and
+<a href="examples/android/README.md">Android</a>.</i></p>
 
 **Read a whole book.** Text can be any length, and the first piece plays while the next ones are computed. The
 [app guide](docs/apps.md#long-texts) shows what an app needs to go on in the background.
