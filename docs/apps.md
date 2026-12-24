@@ -123,7 +123,8 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
   [a worker of WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
   can call it and keep the process alive.
 - **If opening or speaking throws `modelDamaged`** (Kotlin: `ModelDamaged`), close the engine, call `deleteDownload` and
-  offer the download again. Otherwise `download` finds the same files and returns them. After any other error, keep the files.
+  offer the download again. Otherwise `download` finds the same files and returns them. If the damaged file is the one that
+  all models share, the others need a short download too. After any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
