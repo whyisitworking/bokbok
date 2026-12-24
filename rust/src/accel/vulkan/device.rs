@@ -7,6 +7,8 @@ use crate::error::{Error, Result};
 use ash::vk;
 use std::ffi::CStr;
 use std::ops::Range;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -52,6 +54,9 @@ pub struct Gpu {
     abandoned: AtomicBool,
     /// When to give up on the submission.
     deadline: Mutex<Instant>,
+    /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
+    #[cfg(test)]
+    pub lost_steps: AtomicUsize,
 }
 
 /// Where a buffer is best kept.
@@ -209,6 +214,8 @@ impl Gpu {
                 failed: AtomicBool::new(false),
                 abandoned: AtomicBool::new(false),
                 deadline: Mutex::new(Instant::now()),
+                #[cfg(test)]
+                lost_steps: AtomicUsize::new(0),
                 device,
                 instance: instance.clone(),
             };
@@ -390,6 +397,8 @@ impl Gpu {
     pub fn submit(&self, steps: &[Dispatch], patience: Duration) -> Result<()> {
         self.wait()?;
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
+        #[cfg(test)]
+        let steps = &steps[..steps.len().saturating_sub(self.lost_steps.swap(0, Ordering::Relaxed))];
         let (device, commands) = (&self.device, self.buffer);
         // SAFETY: the GPU is idle after the wait, so the pools and the fence can be reset. The handles belong to
         // objects that are alive now, and that wait for the GPU before they free anything. Bindings match the
@@ -586,6 +595,12 @@ impl Buffer {
         let start = if len == 0 { std::ptr::dangling_mut() } else { self.host.cast() };
         // SAFETY: as in `singles`, and exclusive like the borrow of `self`.
         unsafe { std::slice::from_raw_parts_mut(start, len) }
+    }
+
+    /// Makes the first `len` single-precision numbers invalid. The next submission must write all of them that are read
+    /// afterwards. A driver can cancel work and yet report it as finished: what is still invalid then gives it away.
+    pub fn invalidate(&mut self, len: usize) {
+        self.singles_mut().iter_mut().take(len).for_each(|x| *x = f32::NAN);
     }
 
     /// The contents as half-precision numbers, to write.

@@ -9,6 +9,8 @@
 //! An utterance is one submission of about 170 steps, or 210 for the big models. It cannot be cut up along time,
 //! because the normalisations look at all of it.
 mod device;
+#[cfg(test)]
+mod lost_work;
 mod text;
 
 use super::common::{
@@ -257,6 +259,7 @@ impl Backend for VulkanBackend {
         }
         write(rt, &inputs.coarse, &mut work.coarse, 0);
         write(rt, &inputs.excitation, &mut work.excitation, 0);
+        work.spectrum.invalidate(4 * self.spectrum.outputs * stride(steps));
 
         let mut recorder = Recorder { core: self, work: &work, steps: Vec::new() };
         let frames = inputs.decoder.front.len();
@@ -283,6 +286,7 @@ impl Backend for VulkanBackend {
         let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, steps);
         read(rt, &mut work.spectrum, &mut spectrum);
         self.work.take_if(|work| work.steps > KEEP_STEPS);
+        // Also if the GPU did not get to the end, see `Buffer::invalidate`.
         check!(spectrum.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
         Ok(spectrum)
     }

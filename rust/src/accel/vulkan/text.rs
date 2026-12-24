@@ -158,6 +158,7 @@ impl TextModel {
             None => Work::new(&self.gpu, self.size, stride)?,
         };
         write(rt, x, stride, &mut work.input);
+        work.output.invalidate(4 * self.size.hidden * stride);
         self.gpu.submit(&self.steps(&work, x.len(), stride), text_patience(x.len()))?;
         self.work = Some(work);
         self.pending = Some(Pending::Started(x.len()));
@@ -188,6 +189,7 @@ impl TextModel {
             let group = from[4 * (c / 4 * stride)..].as_chunks::<4>().0;
             row.iter_mut().zip(group).for_each(|(x, group)| *x = group[c % 4]);
         });
+        // Also if the GPU did not get to the end, see `Buffer::invalidate`.
         check!(hidden.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
         Ok(hidden)
     }

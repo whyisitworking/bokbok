@@ -1,0 +1,288 @@
+//! What happens when the GPU does not do all that it says it has done. A driver can cancel work, for example because it
+//! takes too long, and report it as finished.
+use super::*;
+use crate::accel::tests::{model, share_gpu};
+use crate::accel::{made_up_inputs, open_text};
+use crate::model::{Model, STYLE_LEN};
+use crate::{Accelerator, Audio, Chunk, Precision, Synthesizer};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const STYLE: [f32; STYLE_LEN / 2] = [0.1; STYLE_LEN / 2];
+/// Steps lost at the end of a submission: the last one only, many, or all.
+const LOST: [usize; 3] = [1, 40, usize::MAX];
+
+fn open(model: &Model) -> Option<VulkanBackend> {
+    let backend = VulkanBackend::new(model.vocoder_core());
+    assert!(backend.is_ok() || std::env::var_os("BB_REQUIRE_GPU").is_none());
+    backend.inspect_err(|error| eprintln!("skipped: {error}")).ok()
+}
+
+/// Has the next submission leave out this many of its last steps, and yet succeed.
+fn lose(backend: &VulkanBackend, steps: usize) {
+    backend.gpu.lost_steps.store(steps, Ordering::Relaxed);
+}
+
+fn same(a: &Tensor, b: &Tensor) -> bool {
+    a.len() == b.len() && a.rows().eq(b.rows())
+}
+
+#[test]
+fn a_sound_that_was_not_finished_is_an_error() {
+    let _shared = share_gpu();
+    for name in ["nano.ktw", "mini.ktw"] {
+        let Some(model) = model(name) else { return };
+        let core = model.vocoder_core();
+        let Some(mut backend) = open(&model) else { return };
+        let rt = &mut Runtime::new(2).unwrap();
+        let mut run = |backend: &mut VulkanBackend, frames, seed| {
+            let inputs = made_up_inputs(rt, core, frames, seed);
+            backend.start(rt, core, &inputs, &STYLE)?;
+            backend.finish(rt)
+        };
+        let expected = run(&mut backend, 40, 1).unwrap();
+        // In new memory, and in what a text of the same length, a longer or a shorter one has left behind.
+        for before in [None, Some(40), Some(90), Some(7)] {
+            for lost in LOST {
+                backend.trim();
+                if let Some(frames) = before {
+                    run(&mut backend, frames, 2).unwrap();
+                }
+                lose(&backend, lost);
+                let error = run(&mut backend, 40, 1).err().map(|error| error.to_string());
+                let label = format!("{name}, {lost} steps lost after {before:?}");
+                assert!(error.is_some_and(|error| error.contains("not finite")), "{label}");
+                assert!(same(&run(&mut backend, 40, 1).unwrap(), &expected), "{label}: right again");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_text_that_was_not_finished_is_an_error() {
+    let _shared = share_gpu();
+    for name in ["nano.ktw", "mini.ktw"] {
+        let Some(model) = model(name) else { return };
+        let bert = model.text_model();
+        let Some(mut backend) = open(&model) else { return };
+        backend.set_text(Some(bert)).unwrap();
+        let rt = &mut Runtime::new(2).unwrap();
+        let mut run = |backend: &mut VulkanBackend, count: usize, first: usize| {
+            let tokens: Vec<_> = (0..count).map(|i| (first + 7 * i) % bert.config.vocabulary).collect();
+            let x = bert.embed(rt, &tokens);
+            backend.start_text(rt, bert, &x)?;
+            backend.finish_text(rt)
+        };
+        let expected = run(&mut backend, 110, 1).unwrap();
+        for before in [None, Some(110), Some(203), Some(9)] {
+            for lost in LOST {
+                backend.trim();
+                if let Some(count) = before {
+                    run(&mut backend, count, 2).unwrap();
+                }
+                lose(&backend, lost);
+                let error = run(&mut backend, 110, 1).err().map(|error| error.to_string());
+                let label = format!("{name}, {lost} steps lost after {before:?}");
+                assert!(error.is_some_and(|error| error.contains("not finite")), "{label}");
+                assert!(same(&run(&mut backend, 110, 1).unwrap(), &expected), "{label}: right again");
+            }
+        }
+    }
+}
+
+/// A GPU that loses the end of one sound or text, counted from 0 without the self-tests.
+struct Forgetful {
+    gpu: VulkanBackend,
+    sound: Option<usize>,
+    text: Option<usize>,
+    /// Whether it takes on sounds at all.
+    takes_sounds: bool,
+    sounds: Arc<AtomicUsize>,
+    texts: Arc<AtomicUsize>,
+}
+
+impl Forgetful {
+    fn new(model: &Model) -> Option<Self> {
+        let (sounds, texts) = (Arc::default(), Arc::default());
+        Some(Self { gpu: open(model)?, sound: None, text: None, takes_sounds: true, sounds, texts })
+    }
+}
+
+impl Backend for Forgetful {
+    fn fits(&self, inputs: &CoreInputs) -> bool {
+        self.takes_sounds && self.gpu.fits(inputs)
+    }
+
+    fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
+        if self.sound == Some(self.sounds.fetch_add(1, Ordering::Relaxed)) {
+            lose(&self.gpu, 1);
+        }
+        self.gpu.start(rt, core, inputs, style)
+    }
+
+    fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+        self.gpu.finish(rt)
+    }
+
+    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+        self.gpu.set_text(bert)
+    }
+
+    fn takes_text(&self, tokens: usize) -> bool {
+        self.gpu.takes_text(tokens)
+    }
+
+    fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+        // The self-test is shorter than any text that comes here otherwise.
+        if x.len() >= text::MIN_TOKENS && self.text == Some(self.texts.fetch_add(1, Ordering::Relaxed)) {
+            lose(&self.gpu, 1);
+        }
+        self.gpu.start_text(rt, bert, x)
+    }
+
+    fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+        self.gpu.finish_text(rt)
+    }
+
+    fn working_bytes(&self) -> usize {
+        self.gpu.working_bytes()
+    }
+
+    fn trim(&mut self) {
+        self.gpu.trim();
+    }
+}
+
+/// Ways to speak several chunks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    OneByOne,
+    Batch,
+    /// As a stream does.
+    Ahead,
+}
+
+const WAYS: [Way; 3] = [Way::OneByOne, Way::Batch, Way::Ahead];
+const VOICE: [f32; STYLE_LEN] = [0.05; STYLE_LEN];
+
+fn speak(synthesizer: &mut Synthesizer, texts: &[Vec<i32>], way: Way) -> Vec<Audio> {
+    let chunks: Vec<_> = texts.iter().map(|tokens| Chunk { tokens, style: &VOICE }).collect();
+    synthesizer.set_seed(3);
+    let mut spoken = Vec::new();
+    match way {
+        Way::OneByOne => spoken.extend(chunks.iter().map(|&chunk| synthesizer.synthesize(chunk, 1.0).unwrap())),
+        Way::Batch => {
+            let keep = |_, audio| {
+                spoken.push(audio);
+                true
+            };
+            assert_eq!(synthesizer.synthesize_batch(&chunks, 1.0, keep).unwrap(), chunks.len());
+        }
+        Way::Ahead => {
+            let mut ready = None;
+            for (i, &chunk) in chunks.iter().enumerate() {
+                let next = chunks.get(i + 1).copied();
+                let (audio, next) = synthesizer.synthesize_ahead(chunk, ready.take(), next, 1.0).unwrap();
+                ready = next.transpose().unwrap();
+                spoken.push(audio);
+            }
+        }
+    }
+    spoken
+}
+
+/// Long enough for the GPU, of different lengths, and two of the same.
+fn texts() -> Vec<Vec<i32>> {
+    let text = |repeats| [0].into_iter().chain([50, 83, 54, 156, 31, 16, 65].repeat(repeats)).chain([10, 0]).collect();
+    vec![text(16), text(20), text(20), text(15)]
+}
+
+#[test]
+fn the_cpu_speaks_what_the_gpu_did_not_finish() {
+    let _shared = share_gpu();
+    let Some(model) = model("pico.ktw") else { return };
+    let texts = texts();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
+    let on_cpu = speak(&mut synthesizer, &texts, Way::OneByOne);
+    let Some(backend) = Forgetful::new(&model) else { return };
+    synthesizer.set_backend(Box::new(backend));
+    let on_gpu = speak(&mut synthesizer, &texts, Way::OneByOne);
+    assert!(on_gpu.iter().zip(&on_cpu).all(|(a, b)| a != b), "one can tell who spoke");
+    for way in WAYS {
+        for at in 0..texts.len() {
+            let backend = Forgetful { sound: Some(at), ..Forgetful::new(&model).unwrap() };
+            let sounds = Arc::clone(&backend.sounds);
+            synthesizer.set_backend(Box::new(backend));
+            let spoken = speak(&mut synthesizer, &texts, way);
+            assert!(spoken[..at] == on_gpu[..at], "{way:?}: before sound {at}");
+            assert!(spoken[at..] == on_cpu[at..], "{way:?}: from sound {at} on");
+            assert_eq!(synthesizer.accelerator(), Accelerator::Cpu, "{way:?}, {at}");
+            assert_eq!(sounds.load(Ordering::Relaxed), at + 1, "{way:?}, {at}: not tried again");
+        }
+    }
+}
+
+#[test]
+fn the_cpu_reads_what_the_gpu_did_not_finish() {
+    let _shared = share_gpu();
+    let Some(model) = model("pico.ktw") else { return };
+    let texts = texts();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
+    synthesizer.set_precision(Precision::Fastest);
+    let on_cpu = speak(&mut synthesizer, &texts, Way::OneByOne);
+    let Some(backend) = Forgetful::new(&model) else { return };
+    synthesizer.set_backend(Box::new(backend));
+    let on_gpu = speak(&mut synthesizer, &texts, Way::OneByOne);
+    // Read by the GPU and spoken by the CPU.
+    synthesizer.set_backend(Box::new(Forgetful { takes_sounds: false, ..Forgetful::new(&model).unwrap() }));
+    let mixed = speak(&mut synthesizer, &texts, Way::OneByOne);
+    for way in WAYS {
+        for at in 0..texts.len() {
+            let backend = Forgetful { text: Some(at), ..Forgetful::new(&model).unwrap() };
+            let read = Arc::clone(&backend.texts);
+            synthesizer.set_backend(Box::new(backend));
+            let spoken = speak(&mut synthesizer, &texts, way);
+            assert!(spoken[at..] == on_cpu[at..], "{way:?}: from text {at} on");
+            for i in 0..at {
+                // The GPU may have been at work on the sound before when it was dropped for the text.
+                let interrupted = i + 1 == at && spoken[i] == mixed[i];
+                assert!(spoken[i] == on_gpu[i] || interrupted, "{way:?}: {i}, before text {at}");
+            }
+            assert_eq!(synthesizer.accelerator(), Accelerator::Cpu, "{way:?}, {at}");
+            assert_eq!(read.load(Ordering::Relaxed), at + 1, "{way:?}, {at}: not tried again");
+        }
+    }
+}
+
+/// Not the GPU's fault, but it looks the same. The CPU tries once, and what it makes counts.
+#[test]
+fn a_voice_that_gives_no_valid_sound_is_tried_once_on_each() {
+    let _shared = share_gpu();
+    let Some(model) = model("pico.ktw") else { return };
+    let mut style = VOICE;
+    style[..STYLE_LEN / 2].fill(f32::NAN);
+    let texts = texts();
+    let chunks: Vec<_> = texts.iter().map(|tokens| Chunk { tokens, style: &style }).collect();
+    let Some(backend) = Forgetful::new(&model) else { return };
+    let sounds = Arc::clone(&backend.sounds);
+    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+    synthesizer.set_backend(Box::new(backend));
+    let invalid = |_, audio: Audio| {
+        assert!(!audio.samples.is_empty() && !audio.samples.iter().any(|x| x.is_finite()));
+        true
+    };
+    assert_eq!(synthesizer.synthesize_batch(&chunks, 1.0, invalid).unwrap(), chunks.len());
+    assert_eq!((sounds.load(Ordering::Relaxed), synthesizer.accelerator()), (1, Accelerator::Cpu));
+}
+
+#[test]
+fn a_gpu_that_loses_work_from_the_start_is_not_used() {
+    let _shared = share_gpu();
+    let Some(model) = model("pico.ktw") else { return };
+    let Some(mut backend) = open(&model) else { return };
+    lose(&backend, 1);
+    assert!(crate::accel::self_test(&mut backend, model.vocoder_core()).is_err());
+    crate::accel::self_test(&mut backend, model.vocoder_core()).unwrap();
+    lose(&backend, 1);
+    assert!(open_text(&mut backend, model.text_model()).is_err());
+    open_text(&mut backend, model.text_model()).unwrap();
+}
