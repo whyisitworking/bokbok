@@ -549,6 +549,17 @@ class ModelStoreTest {
         assertEquals(listOf("pico.ktw", "pico_en.ktv"), names("r1"))
     }
 
+    /** The storage may be faulty there. A new file gets another place. */
+    @Test fun sharedFileCannotBeRead() = test {
+        val (store, server) = store() to serve()
+        listOf(NANO, PICO).forEach { store.download(it, server.url) }
+        assertTrue(File(root, "r1/en_frontend.ktf").setReadable(false))
+        store.deleteDownload(NANO)
+        assertEquals(listOf("pico.ktw", "pico_en.ktv"), names("r1"))
+        store.download(PICO, server.url)
+        assertWhole(pico)
+    }
+
     /** Pico has found the file before, by its size, and is busy with another one. */
     @Test fun damagedSharedFileGoesDuringADownload() = test {
         val (store, server) = store() to serve()

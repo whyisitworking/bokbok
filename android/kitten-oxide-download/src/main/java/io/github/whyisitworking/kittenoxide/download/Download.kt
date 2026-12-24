@@ -51,8 +51,8 @@ public fun KittenModel.isDownloaded(context: Context): Boolean = store(context).
  * Several calls at once share one download. It uses the source of the first, and ends when all of them have been
  * cancelled. If it fails, it fails for all of them. Apps with several processes must download in one of them only.
  *
- * If opening the model then throws [KittenException.ModelMissing], call this again: [deleteDownload] for another model
- * may have deleted a shared file in between, because it was damaged.
+ * If opening the model then throws [KittenException.ModelMissing], call this again: [deleteDownload], also for another
+ * model, may have deleted a file in between.
  *
  * @param source The folder with the files: by default one on Hugging Face, at a fixed revision. Name your own server
  * here to host them yourself, by https, or by http if the app allows that. The files must be the same. The server may
@@ -73,8 +73,8 @@ public suspend fun KittenModel.download(
  * A download of this model that is under way ends with [CancellationException]. An engine that has the model open can
  * go on speaking.
  *
- * @throws KittenException.Storage If a file cannot be deleted or checked. The shared file comes first: if that one is
- * damaged and cannot be deleted, nothing else is.
+ * @throws KittenException.Storage If a file cannot be deleted. The shared file comes first: if that one is damaged and
+ * cannot be deleted, nothing else is.
  */
 public suspend fun KittenModel.deleteDownload(context: Context): Unit =
     withContext(Dispatchers.IO) { store(context) }.deleteDownload(this)
