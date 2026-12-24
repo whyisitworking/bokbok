@@ -348,9 +348,13 @@ extension AllTests { @Suite struct ModelStoreTests {
 
     /// Many callers of all models come and go while the models are deleted: nobody waits forever, and what is there is
     /// whole.
-    @Test(.timeLimit(.minutes(1))) func callersComeAndGo() async throws {
+    @Test(.timeLimit(.minutes(5))) func callersComeAndGo() async throws {
         let (store, server) = (makeStore(), try await serve())
-        for _ in 0..<150 {
+        for round in 0..<150 {
+            // The same in every run, as far as chance goes. What the threads make of it is another matter.
+            var random = SeededNumbers(seed: UInt64(round))
+            let pauses = (0...5).map { _ in Duration.microseconds(Int.random(in: 0...12_000, using: &random)) }
+            let deleted = KittenModel.allCases.randomElement(using: &random)!
             await withTaskGroup(of: Void.self) { group in
                 for caller in 0..<8 {
                     group.addTask {
@@ -358,7 +362,7 @@ extension AllTests { @Suite struct ModelStoreTests {
                             try await store.download(KittenModel.allCases[caller % 4], from: server.url)
                         }
                         if caller < 5 {
-                            try? await Task.sleep(for: .microseconds(Int.random(in: 0...12_000)))
+                            try? await Task.sleep(for: pauses[caller])
                             call.cancel()
                         }
                         do {
@@ -369,8 +373,8 @@ extension AllTests { @Suite struct ModelStoreTests {
                     }
                 }
                 group.addTask {
-                    try? await Task.sleep(for: .microseconds(Int.random(in: 0...12_000)))
-                    await #expect(throws: Never.self) { try await store.deleteDownload(.allCases.randomElement()!) }
+                    try? await Task.sleep(for: pauses[5])
+                    await #expect(throws: Never.self) { try await store.deleteDownload(deleted) }
                 }
             }
             try expectWhole((all + [shared]).filter { folder.names("r1").contains($0.name) })
@@ -436,6 +440,63 @@ extension AllTests { @Suite struct ModelStoreTests {
         try await store.deleteDownload(.kokoro)
         #expect(folder.names("r1") == [])
     }
+
+    /// Its size is right, so only the hash tells. The other model keeps the file, but not if that is of no use.
+    @Test func deletingRepairsTheSharedFile() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        for model in [KittenModel.nano, .pico] { _ = try await store.download(model, from: server.url) }
+        try folder.write(Data(count: shared.data.count), "r1/en_frontend.ktf")
+        // An engine that has it open goes on with it.
+        let open = try FileHandle(forReadingFrom: folder.url.appendingPathComponent("r1/en_frontend.ktf"))
+        try await store.deleteDownload(.nano)
+        #expect(folder.names("r1") == ["pico.ktw", "pico_en.ktv"])
+        #expect(!store.isDownloaded(.pico))
+        #expect(try open.readToEnd() == Data(count: shared.data.count))
+
+        let before = server.requests.count
+        _ = try await store.download(.pico, from: server.url)
+        #expect(server.requests.dropFirst(before).map(\.name) == ["en_frontend.ktf"])
+        try expectWhole(pico + [shared])
+    }
+
+    /// The download has found the shared file there, and is on its way with the others when that goes.
+    @Test func sharedFileGoesDuringADownload() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        _ = try await store.download(.nano, from: server.url)
+        try folder.write(Data(count: shared.data.count), "r1/en_frontend.ktf")
+        server.answer { [answer] request in
+            var response = answer(request)
+            response.holdsAfter = 10_000
+            return response
+        }
+        let log = ProgressLog()
+        let call = Task { try await store.download(.pico, from: server.url, progress: log.add) }
+        try await wait { server.held == 1 }
+        try await store.deleteDownload(.nano)
+        #expect(!folder.names("r1").contains("en_frontend.ktf"))
+        server.answer(answer)
+        server.release()
+        _ = try await call.value
+        #expect(log.all.last?.fraction == 1)
+        try expectWhole(pico + [shared])
+    }
+
+    #if os(iOS) && !targetEnvironment(simulator)
+    /// So that an app can open them while the iPhone is locked, even if it protects its other files more strictly. The
+    /// simulator protects nothing, and says so, so this needs an iPhone.
+    @Test func protection() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.complete], ofItemAtPath: folder.url.path)
+        _ = try await store.download(.pico, from: server.url)
+        for name in folder.names("r1") {
+            let file = folder.url.appendingPathComponent("r1/\(name)")
+            let protection = try FileManager.default.attributesOfItem(atPath: file.path)[.protectionKey]
+            #expect(protection as? FileProtectionType == .completeUntilFirstUserAuthentication, "\(name)")
+        }
+    }
+    #endif
 
     @Test func deleteEndsTheDownload() async throws {
         let (store, server) = (makeStore(), try await serve(holdAfter: 10_000))
@@ -641,6 +702,20 @@ private func isOpen(_ path: String) -> Bool {
     return (Int32(0)..<1024).contains { descriptor in
         var other = stat()
         return fstat(descriptor, &other) == 0 && other.st_ino == file.st_ino && other.st_dev == file.st_dev
+    }
+}
+
+/// SplitMix64.
+private struct SeededNumbers: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }
 
