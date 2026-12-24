@@ -19,6 +19,7 @@ public class SpeechPiece internal constructor(public val samples: FloatArray, pu
  * of them in most measurements.
  *
  * @property text The word as it is spoken, with its punctuation: "$5" makes the words "five" and "dollars".
+ * Kokoro reports it as one word, "$5".
  * @property source Where it is in the text that was given, so that `text.substring(source)` is what was written. That
  * may include silent characters next to it, such as a dash or an emoji. Words that were written as one, like those of
  * "$5", all have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".

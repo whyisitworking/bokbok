@@ -26,12 +26,12 @@ extension AllTests { @Suite struct VoiceTests {
     @Test func mixes() throws {
         let voices = ["Eleanor", "otis"]
         for (mix, sent) in [
-            ("eleanor", "Eleanor"), ("OTIS+eleanor", "otis+Eleanor"), (" otis + otis ", "otis+otis"),
+            ("eleanor", "Eleanor"), ("OTIS+eleanor", "otis+Eleanor"), (" otis +\notis ", "otis+otis"),
             ("otis:70+eleanor:30", "otis:70.0+Eleanor:30.0"), ("otis: .5 + eleanor :1000", "otis:0.5+Eleanor:1000.0"),
         ] {
             #expect(try checkedVoice(mix, among: voices) == sent)
         }
-        for (mix, blamed) in [("otis+nobody", "nobody"), ("nobody:1+otis:1", "nobody"), ("otis+", ""), ("", "")] {
+        for (mix, blamed) in [("otis+nobody", "nobody"), ("nobody:0+otis:1", "nobody"), ("otis+", ""), ("", "")] {
             #expect(throws: KittenError.unknownVoice(blamed)) { try checkedVoice(mix, among: voices) }
         }
         let shares = ["", "0", "-1", "1001", "1e2", "nan", "0x10", "7f", "1:2", "1,5"]

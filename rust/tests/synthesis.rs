@@ -3,7 +3,7 @@
 //!
 //! The tests need the converted model files, see `testing.rs`.
 use kitten_oxide::error::Result;
-use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, Voices, SAMPLES_PER_FRAME};
+use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, Voice, Voices, SAMPLES_PER_FRAME};
 use std::sync::{Arc, LazyLock};
 use testing::models_with;
 
@@ -17,13 +17,14 @@ const SHORT: [i32; 9] = [0, 50, 83, 54, 156, 31, 4, 10, 0];
 
 struct Files {
     model: Arc<Model>,
-    voices: Voices,
+    voice: Voice,
 }
 
 static FILES: LazyLock<Option<Files>> = LazyLock::new(|| {
     let models = models_with(&["pico.ktw", "pico_en.ktv"])?;
     let model = Arc::new(Model::load(models.join("pico.ktw")).unwrap());
-    Some(Files { model, voices: Voices::load(models.join("pico_en.ktv")).unwrap() })
+    let voices = Voices::load(models.join("pico_en.ktv")).unwrap();
+    Some(Files { model, voice: voices.voice("eleanor").unwrap() })
 });
 
 impl Files {
@@ -32,8 +33,7 @@ impl Files {
     }
 
     fn chunk<'a>(&'a self, tokens: &'a [i32]) -> Chunk<'a> {
-        let voice = self.voices.names().next().unwrap();
-        Chunk { tokens, style: self.voices.style(voice, tokens.len()).unwrap() }
+        Chunk { tokens, style: self.voice.style(tokens.len()) }
     }
 }
 

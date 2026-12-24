@@ -20,11 +20,11 @@ fn story() -> String {
 
 /// What KittenTTS' Python does, from the parts: pieces, each after a pause, trimmed and faded.
 fn from_parts(models: &std::path::Path, text: &str, voice: &str, speed: f32) -> Vec<Vec<f32>> {
-    let voices = Voices::load(models.join("pico_en.ktv")).unwrap();
+    let voice = Voices::load(models.join("pico_en.ktv")).unwrap().voice(voice).unwrap();
     let mut synthesizer = Synthesizer::new(Arc::new(Model::load(models.join("pico.ktw")).unwrap()), 2).unwrap();
     let result = Frontend::load(models.join("en_frontend.ktf")).unwrap().run(text.as_bytes()).unwrap();
     let speak = |(i, tokens): (usize, &Vec<i32>)| {
-        let style = voices.style(voice, tokens.len()).unwrap();
+        let style = voice.style(tokens.len());
         let mut spoken = synthesizer.synthesize(Chunk { tokens, style }, speed).unwrap();
         let playable = audio::postprocess(&mut spoken.samples, &spoken.durations, i == 0);
         let mut samples = vec![0.0; if i == 0 { 0 } else { 3600 }];

@@ -348,9 +348,10 @@ internal fun checkedVoice(voice: String, voices: List<String>): String {
     find(voice)?.let { return it }
     if (':' !in voice) return voice.split('+').joinToString("+") { known(it.trim()) }
     return voice.split('+').joinToString("+") { part ->
+        val name = known(part.substringBefore(':').trim())
         val text = part.substringAfter(':', "").trim()
         val share = text.takeIf { it.all { c -> c in "0123456789." } }?.toDoubleOrNull()
         if (share == null || share !in 0.001..1000.0) throw KittenException.UnknownVoice(voice)
-        "${known(part.substringBefore(':').trim())}:$share"
+        "$name:$share"
     }
 }

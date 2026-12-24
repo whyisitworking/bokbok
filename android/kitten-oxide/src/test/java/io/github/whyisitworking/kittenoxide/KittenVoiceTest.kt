@@ -45,7 +45,7 @@ class KittenVoiceTest {
     @Test fun mixes() {
         val voices = listOf("Eleanor", "otis")
         for ((mix, sent) in listOf(
-            "eleanor" to "Eleanor", "OTIS+eleanor" to "otis+Eleanor", " otis + otis " to "otis+otis",
+            "eleanor" to "Eleanor", "OTIS+eleanor" to "otis+Eleanor", " otis +\notis " to "otis+otis",
             "otis:70+eleanor:30" to "otis:70.0+Eleanor:30.0", "otis: .5 + eleanor :1000" to "otis:0.5+Eleanor:1000.0",
         )) {
             assertEquals(sent, checkedVoice(mix, voices))
@@ -53,7 +53,7 @@ class KittenVoiceTest {
         fun blamed(mix: String) =
             assertThrows(KittenException.UnknownVoice::class.java) { checkedVoice(mix, voices) }.voice
         for ((mix, blamed) in listOf(
-            "otis+nobody" to "nobody", "nobody:1+otis:1" to "nobody", "otis+" to "", "" to "",
+            "otis+nobody" to "nobody", "nobody:0+otis:1" to "nobody", "otis+" to "", "" to "",
         )) {
             assertEquals(blamed, blamed(mix))
         }

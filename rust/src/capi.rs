@@ -951,6 +951,26 @@ mod tests {
     }
 
     #[test]
+    fn mixes_voices() {
+        let Some(models) = models_with(&["pico_en.ktv"]) else { return };
+        let path = CString::new(models.join("pico_en.ktv").to_str().unwrap()).unwrap();
+        // SAFETY: the voices are alive, and `out` has room for a style.
+        unsafe {
+            let voices = kt_voices_load(path.as_ptr());
+            let style = |name: &CStr| {
+                let mut out = [0.0; STYLE_LEN];
+                (kt_voices_style(voices, name.as_ptr(), 9, out.as_mut_ptr()) == 0).then_some(out)
+            };
+            let (otis, eleanor) = (style(c"otis").unwrap(), style(c"eleanor").unwrap());
+            let mean: [f32; STYLE_LEN] = std::array::from_fn(|i| (otis[i] + eleanor[i]) / 2.0);
+            assert_eq!(style(c"Otis+Eleanor"), Some(mean));
+            assert_eq!(style(c"otis+nobody"), None);
+            assert_eq!(kt_last_error_kind(), 4);
+            kt_voices_free(voices);
+        }
+    }
+
+    #[test]
     fn a_callback_can_read_audio_but_not_reenter() {
         unsafe extern "C" fn on_audio(ctx: *mut c_void, _chunk: c_int) -> c_int {
             let ctx = ctx.cast::<KtCtx>();
@@ -969,7 +989,8 @@ mod tests {
         let model = Model::load(models.join("pico.ktw")).unwrap();
         let voices = Voices::load(models.join("pico_en.ktv")).unwrap();
         let tokens = [0, 50, 83, 54, 156, 31, 4, 10, 0];
-        let style = voices.style(voices.names().next().unwrap(), tokens.len()).unwrap();
+        let voice = voices.voice(voices.names().next().unwrap()).unwrap();
+        let style = voice.style(tokens.len());
         let model = into_handle(KtModel(Arc::new(model)));
         // SAFETY: all handles are alive and all arrays have the lengths given.
         unsafe {

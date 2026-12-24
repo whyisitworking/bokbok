@@ -283,9 +283,11 @@ extension AllTests { @Suite struct EngineTests {
         }
         #expect(samples.count > KittenTTS.sampleRate)
         #expect(samples.contains { abs($0) > 0.05 })
-        let sources = ["It", "cost", "$5,", "$5,", "and", "the", "cafe\u{301}", "was", "full."]
+        // Kokoro's own way to read text reports "$5," as one word.
+        let price = model == .kokoro ? ["$5,"] : ["five", "dollars"]
+        let sources = ["It", "cost"] + price.map { _ in "$5," } + ["and", "the", "cafe\u{301}", "was", "full."]
         #expect(words.map { Array(text[$0.source].utf8) } == sources.map { Array($0.utf8) })
-        #expect(words.dropFirst(2).prefix(2).map(\.text) == ["five", "dollars"])
+        #expect(words.dropFirst(2).prefix(price.count).map(\.text) == price)
         #expect(words.allSatisfy { $0.start < $0.end && $0.end <= .samples(samples.count) })
         #expect(zip(words, words.dropFirst()).allSatisfy { $0.start < $1.start })
     }

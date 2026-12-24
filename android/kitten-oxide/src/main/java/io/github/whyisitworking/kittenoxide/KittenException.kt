@@ -28,7 +28,10 @@ public abstract class KittenException internal constructor(message: String, caus
 
     /** The model has no voice of the name [voice], or this is not how to write a mix of voices. */
     public class UnknownVoice internal constructor(public val voice: String) :
-        KittenException("There is no voice “$voice”.")
+        KittenException(
+            if (voice.none { it in ":+" }) "There is no voice “$voice”."
+            else "“$voice” should look like “a+b”, or like “a:70+b:30” with numbers from 0.001 to 1000.",
+        )
 
     /** The [speed] is not in 0.7 to 4. */
     public class SpeedOutOfRange internal constructor(public val speed: Float) :

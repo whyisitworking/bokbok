@@ -85,31 +85,28 @@ impl Voices {
         self.0.iter().map(|voice| voice.name.as_str())
     }
 
-    /// The style of a voice for a chunk of `tokens` tokens. Upper and lower case in `name` are the same.
-    /// [`Voices::voice`] also takes a mix.
-    pub fn style(&self, name: &str, tokens: usize) -> Result<&[f32; STYLE_LEN]> {
-        Ok(self.named(name)?.style(tokens))
-    }
-
-    /// A voice by its name, or a mix of voices: `"otis+eleanor"` for equal parts, `"otis:70+eleanor:30"` for others.
+    /// A voice by its name, or a mix of voices: `"otis+eleanor"` for equal parts, `"otis:70+eleanor:30"` for others. Upper
+    /// and lower case are the same.
     ///
     /// Either every voice of a mix has a proportion or none has. They are decimal numbers from 0.001 to 1000, and only
     /// their ratio counts. A mix of equal parts is what Kokoro's Python package makes of `"af_heart,am_adam"`.
     pub fn voice(&self, name: &str) -> Result<Voice> {
-        if let Ok(voice) = self.named(name) {
-            return Ok(voice.clone());
+        if let Ok(i) = self.index(name) {
+            return Ok(self.0[i].clone());
         }
-        let unknown = || Error::UnknownVoice(name.to_owned());
+        let wrong = || Error::UnknownVoice(name.to_owned());
         let has_shares = name.contains(':');
-        let part = |part: &str| {
-            let (name, share) = if has_shares { part.split_once(':').ok_or_else(unknown)? } else { (part, "1") };
-            let share = share.trim();
+        // By voice, so that a long mix takes no longer.
+        let mut shares = vec![0.0; self.0.len()];
+        for part in name.split('+') {
+            let (voice, share) = part.split_once(':').unwrap_or((part, if has_shares { "" } else { "1" }));
+            let (voice, share) = (self.index(voice.trim())?, share.trim());
             let is_decimal = share.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-            let share = share.parse().ok().filter(|share| is_decimal && (0.001..=1000.0).contains(share));
-            Ok((self.named(name.trim())?, share.ok_or_else(unknown)?))
-        };
-        let parts: Vec<(&Voice, f64)> = name.split('+').map(part).collect::<Result<_>>()?;
-        let total: f64 = parts.iter().map(|(_, share)| share).sum();
+            let share = share.parse::<f64>().ok().filter(|share| is_decimal && (0.001..=1000.0).contains(share));
+            shares[voice] += share.ok_or_else(wrong)?;
+        }
+        let total: f64 = shares.iter().sum();
+        let parts: Vec<_> = self.0.iter().zip(shares).filter(|&(_, share)| share > 0.0).collect();
         let rows = parts.iter().map(|(voice, _)| voice.styles.len()).min().unwrap_or_default();
         let mixed = |row: usize, i: usize| {
             parts.iter().map(|(voice, share)| share * f64::from(voice.styles[row][i])).sum::<f64>() / total
@@ -118,9 +115,9 @@ impl Voices {
         Ok(Voice { name: name.to_owned(), styles })
     }
 
-    fn named(&self, name: &str) -> Result<&Voice> {
-        let voice = self.0.iter().find(|voice| voice.name.eq_ignore_ascii_case(name));
-        voice.ok_or_else(|| Error::UnknownVoice(name.to_owned()))
+    fn index(&self, name: &str) -> Result<usize> {
+        let index = self.0.iter().position(|voice| voice.name.eq_ignore_ascii_case(name));
+        index.ok_or_else(|| Error::UnknownVoice(name.to_owned()))
     }
 }
 
@@ -145,11 +142,11 @@ mod tests {
     fn picks_the_style_by_length() {
         let voices = Voices::parse(&file(2, 64)).unwrap();
         assert_eq!(voices.names().collect::<Vec<_>>(), ["anna"]);
-        assert_eq!(voices.style("anna", 1).unwrap()[0], 0.0);
-        assert_eq!(voices.style("anna", 2).unwrap()[0], 256.0);
-        assert_eq!(voices.style("anna", 500).unwrap()[0], 256.0);
-        assert_eq!(voices.style("Anna", 1).unwrap()[0], 0.0);
-        assert!(matches!(voices.style("bob", 1), Err(Error::UnknownVoice(name)) if name == "bob"));
+        assert_eq!(voices.voice("anna").unwrap().style(1)[0], 0.0);
+        assert_eq!(voices.voice("anna").unwrap().style(2)[0], 256.0);
+        assert_eq!(voices.voice("anna").unwrap().style(500)[0], 256.0);
+        assert_eq!(voices.voice("Anna").unwrap().style(1)[0], 0.0);
+        assert!(matches!(voices.voice("bob"), Err(Error::UnknownVoice(name)) if name == "bob"));
     }
 
     #[test]
@@ -195,12 +192,13 @@ mod tests {
     #[test]
     fn mixes_voices_in_equal_or_given_parts() {
         let voices = two();
-        let style = |mix, tokens| voices.voice(mix).unwrap().style(tokens)[STYLE_LEN - 1];
+        let style = |mix: &str, tokens| voices.voice(mix).unwrap().style(tokens)[STYLE_LEN - 1];
         for mix in ["anna+bob", "Bob + ANNA", "anna:1+bob:1", "anna:50+bob:50.0", "anna:.5 + bob: 0.5"] {
             assert_eq!([style(mix, 1), style(mix, 2), style(mix, 9)], [3.0, 0.0, 0.0], "{mix}");
         }
         assert_eq!(style("anna:75+bob:25", 1), 2.0);
         assert_eq!(style("anna+anna+bob+bob", 1), 3.0);
+        assert_eq!(style(&["bob+anna"; 50_000].join("+"), 1), 3.0);
         assert_eq!([style("anna", 1), style("anna:7", 1), style("anna+anna", 1)], [1.0; 3]);
     }
 
@@ -210,7 +208,7 @@ mod tests {
             Err(Error::UnknownVoice(name)) => name,
             other => panic!("{mix}: {other:?}"),
         };
-        for mix in ["anna+carl", "carl:1+anna:1", "carl"] {
+        for mix in ["anna+carl", "carl:0+anna:1", "carl"] {
             assert_eq!(wrong(mix), "carl");
         }
         assert_eq!([wrong(""), wrong("anna+"), wrong("+")], [""; 3]);

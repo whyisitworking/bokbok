@@ -3,7 +3,7 @@
 //! Whether or not there is a GPU, asking for one must never break anything, so most of this runs everywhere. Set
 //! `KT_REQUIRE_GPU` to make a missing one an error. For the models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
-use kitten_oxide::{Accelerator, Audio, Chunk, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
+use kitten_oxide::{Accelerator, Audio, Chunk, KittenTts, Model, Precision, Synthesizer, Utterance, Voice, Voices};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use testing::models_with;
@@ -158,7 +158,7 @@ fn clones_use_the_gpu_too_and_all_can_speak_at_once() {
 
 struct Parts {
     model: Arc<Model>,
-    voices: Voices,
+    voice: Voice,
     tokens: Vec<Vec<i32>>,
 }
 
@@ -166,16 +166,16 @@ impl Parts {
     fn load() -> Option<Self> {
         let models = models()?;
         let text = long_text();
+        let voices = Voices::load(models.join("nano_en.ktv")).unwrap();
         Some(Self {
             model: Arc::new(Model::load(models.join("nano.ktw")).unwrap()),
-            voices: Voices::load(models.join("nano_en.ktv")).unwrap(),
+            voice: voices.voice("eleanor").unwrap(),
             tokens: Frontend::load(models.join("en_frontend.ktf")).unwrap().run(text.as_bytes()).unwrap().tokens,
         })
     }
 
     fn chunks(&self) -> Vec<Chunk<'_>> {
-        let voice = self.voices.names().next().unwrap();
-        let chunk = |tokens| Chunk { tokens, style: self.voices.style(voice, <[i32]>::len(tokens)).unwrap() };
+        let chunk = |tokens| Chunk { tokens, style: self.voice.style(<[i32]>::len(tokens)) };
         self.tokens.iter().map(|tokens| chunk(tokens)).collect()
     }
 }
@@ -276,7 +276,7 @@ fn the_fastest_precision_keeps_the_timing_to_a_frame() {
     for name in ["pico", "nano"] {
         let model = Arc::new(Model::load(models.join(name).with_extension("ktw")).unwrap());
         let voices = Voices::load(models.join(format!("{name}_en.ktv"))).unwrap();
-        let voice = voices.names().next().unwrap();
+        let voice = voices.voice("eleanor").unwrap();
         let mut exact = Synthesizer::new(Arc::clone(&model), 4).unwrap();
         let mut fastest = Synthesizer::new(model, 4).unwrap();
         fastest.set_precision(Precision::Fastest);
@@ -284,7 +284,7 @@ fn the_fastest_precision_keeps_the_timing_to_a_frame() {
         let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
         for text in TEXTS.iter().copied().chain([&*long_text()]) {
             for tokens in frontend.run(text.as_bytes()).unwrap().tokens {
-                let chunk = Chunk { tokens: &tokens, style: voices.style(voice, tokens.len()).unwrap() };
+                let chunk = Chunk { tokens: &tokens, style: voice.style(tokens.len()) };
                 let expected = exact.synthesize(chunk, 1.0).unwrap().durations;
                 let found = fastest.synthesize(chunk, 1.0).unwrap().durations;
                 assert_eq!(expected.len(), found.len());

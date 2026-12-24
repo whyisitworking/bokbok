@@ -2,7 +2,7 @@
 
 The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it. It reads the same nano and
 pico files and gives the same results, but lacks the newer parts of the C API: the `kt_tts_*` functions, the
-accelerators, `kt_frontend_set_model` and `kt_last_error_kind`. New work goes into the Rust library, and both are
+accelerators, `kt_frontend_set_model`, `kt_last_error_kind` and mixes of voices. New work goes into the Rust library, and both are
 checked against the original Python models. This directory stays because the C header, model converters, measurements
 and comparison tests here serve both. The [project README](../README.md) introduces the models.
 

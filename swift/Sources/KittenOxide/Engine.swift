@@ -298,11 +298,12 @@ func checkedVoice(_ voice: String, among voices: [String]) throws -> String {
     let hasShares = voice.contains(":")
     return try voice.split(separator: "+", omittingEmptySubsequences: false).map { part in
         let sides = part.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard hasShares else { return try known(sides[0]) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let name = try known(sides[0])
+        guard hasShares else { return name }
         guard sides.count == 2, sides[1].allSatisfy("0123456789.".contains), let share = Double(sides[1]),
             (0.001...1000).contains(share)
         else { throw KittenError.unknownVoice(voice) }
-        return try "\(known(sides[0])):\(share)"
+        return "\(name):\(share)"
     }.joined(separator: "+")
 }

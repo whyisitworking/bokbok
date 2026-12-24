@@ -401,10 +401,10 @@ for word in tts.synthesize(text)?.words() {
 }
 ```
 
-"$5" is spoken as two words, "five" and "dollars", and both point to it. So highlight `source` to follow the text as
-it was written, and show `text` to caption what is said. Signs that make no sound, like a dash or an emoji after a word, can
-be part of its `source`. Where a stretch of several numbers or symbols is spelled out, all
-of its words point to the whole stretch.
+"$5" is spoken as two words, "five" and "dollars", and both point to it. Kokoro reports it as one word, "$5". So highlight
+`source` to follow the text as it was written, and show `text` to caption what is said. Signs that make no sound, like a
+dash or an emoji after a word, can be part of its `source`. Where a stretch of several numbers or symbols is spelled out,
+all of its words point to the whole stretch.
 
 In C, call `kt_tts_words` after `kt_tts_next`.
 

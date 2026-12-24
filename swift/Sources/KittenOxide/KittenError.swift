@@ -38,6 +38,8 @@ public enum KittenError: LocalizedError, Equatable {
         switch self {
         case .modelMissing(let file): "The model file \(file) is missing."
         case .modelDamaged(let message): "The model is damaged: \(message)"
+        case .unknownVoice(let mix) where mix.contains { ":+".contains($0) }:
+            "“\(mix)” should look like “a+b”, or like “a:70+b:30” with numbers from 0.001 to 1000."
         case .unknownVoice(let name): "There is no voice “\(name)”."
         case .speedOutOfRange(let speed): "The speed \(speed) is not between 0.7 and 4."
         case .interrupted: "The speech was interrupted."

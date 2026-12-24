@@ -71,7 +71,7 @@ impl fmt::Display for Error {
             Self::File { path, source } => write!(f, "{}: {source}", path.display()),
             Self::InvalidFile { path, reason } => write!(f, "{}: {reason}", path.display()),
             Self::UnknownVoice(mix) if mix.contains([':', '+']) => {
-                write!(f, "wrong mix of voices {mix:?}: it should look like \"a+b\" or \"a:70+b:30\"")
+                write!(f, "{mix:?} should look like \"a+b\", or like \"a:70+b:30\" with numbers from 0.001 to 1000")
             }
             Self::UnknownVoice(name) => write!(f, "no voice {name:?}"),
             Self::InvalidSpeed(speed) => write!(f, "speed {speed} is out of range"),
