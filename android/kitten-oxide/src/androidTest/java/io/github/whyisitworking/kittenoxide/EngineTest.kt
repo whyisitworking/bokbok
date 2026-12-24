@@ -35,8 +35,8 @@ class EngineTest {
     /** At least 4 pieces. */
     private val text = "One more sentence about the kitten and the moon. ".repeat(40)
 
-    /** For answers that must not wait for the piece that is being computed. That takes 0.3 to 0.5 s in the emulator. */
-    private val answerLimit = 200.milliseconds
+    /** For answers that must not wait for the piece that is being computed. Kokoro's takes seconds. */
+    private val answerLimit = 1.seconds
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val opened = mutableListOf<KittenTts>()
@@ -86,7 +86,7 @@ class EngineTest {
     }
 
     @Test fun newestWinsWhileComputing() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val first = computing(tts)
         val second = async(Dispatchers.Default) { tts.stream("Hello there.").toList() }
         val waited = measureTime { assertThrows<KittenException.Replaced> { first.await() } }
@@ -107,7 +107,7 @@ class EngineTest {
     }
 
     @Test fun cancelEndsWithCancellation() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val speech = computing(tts)
         val waited = measureTime {
             speech.cancel()
@@ -119,14 +119,14 @@ class EngineTest {
     }
 
     @Test fun closeReturnsAtOnce() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val speech = computing(tts)
         val waited = measureTime { tts.close() }
         assertTrue("$waited", waited < answerLimit)
         assertThrows<KittenException.Closed> { speech.await() }
         assertThrows<KittenException.Closed> { tts.stream("Hello there.").toList() }
         tts.close()
-        assertEquals(4, tts.voices.size)
+        assertEquals(28, tts.voices.size)
         assertEquals(Accelerator.CPU, tts.accelerator)
     }
 
@@ -138,7 +138,7 @@ class EngineTest {
             opening.cancel()
             opening.join()
         }
-        assertTrue("$waited", waited < answerLimit)
+        assertTrue("$waited", waited < 200.milliseconds)
         assertTrue(open().stream("Hello there.").toList().isNotEmpty())
     }
 
@@ -389,10 +389,10 @@ class EngineTest {
     ): KittenTts = KittenTts.open(context, files, precision = precision, accelerator = accelerator)
         .also { synchronized(opened) { opened += it } }
 
-    /** A coroutine that reads [text], has its first piece and is computing the second. */
+    /** A coroutine that reads a text, has its short first piece and is computing the long second one. */
     private suspend fun CoroutineScope.computing(tts: KittenTts): Deferred<Unit> {
         val started = CompletableDeferred<Unit>()
-        val speech = async(Dispatchers.Default) { tts.stream(text).collect { started.complete(Unit) } }
+        val speech = async(Dispatchers.Default) { tts.stream("Hello there.\n\n$text").collect { started.complete(Unit) } }
         started.await()
         delay(20.milliseconds)
         return speech

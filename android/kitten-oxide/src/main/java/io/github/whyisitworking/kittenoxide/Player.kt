@@ -279,6 +279,7 @@ internal class Player(
             release()
         }
         track = null
+        pieces.clear() // they are large, and somebody may keep the player
         if (listening) context.unregisterReceiver(unplugged)
         focus?.release(this)
         val left = synchronized(lock) {

@@ -100,7 +100,7 @@ val copyTestModel by tasks.registering {
 
 // With several devices, ANDROID_SERIAL has to name one, for Gradle as for adb.
 val adb = androidComponents.sdkComponents.adb.get().asFile.path
-val largeModels = "/data/local/tmp/kitten-oxide-models" // as in LargeModelsTest
+val largeModels = "/data/local/tmp/kitten-oxide-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
     description = "Puts mini and Kokoro onto the device. Inside the tests, they would take up their 670 MB several times."

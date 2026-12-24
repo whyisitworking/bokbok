@@ -33,6 +33,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
+import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import kotlin.time.Duration
@@ -101,7 +102,9 @@ class PlayerTest {
         val late = words.zip(times) { word, time -> (time - times[0]) - (word.start - words[0].start) }
         Log.i("KittenTest", "words after the track: $lags, later than the first: $late")
         assertEquals(spoken.split(" "), words.map { spoken.substring(it.source) })
+        // A busy machine may hold up a single word, but not most of them.
         assertTrue("$lags", lags.all { it >= Duration.ZERO && it < 1.seconds })
+        assertTrue("$lags", lags.sorted()[lags.size / 2] < 300.milliseconds)
         // The Android 8 emulator plays 8% too slowly.
         for ((word, delay) in words zip late) {
             assertTrue("$late", delay > (-1).seconds && delay < word.start * 0.1 + 1.seconds)
@@ -427,6 +430,26 @@ class PlayerTest {
         never.waitUntilHeard(5)
         never.finish()
         assertNull(never.track)
+    }
+
+    /** Whoever keeps a speech must not keep its sound: a piece can have 2 MB. */
+    @Test fun keepsNoSamplesAfterStop() = test {
+        val playing = playing()
+        val piece = enqueueUnseen(playing.player)
+        playing.player.stop()
+        playing.player.finish()
+        until {
+            Runtime.getRuntime().gc()
+            piece.get() == null
+        }
+        assertNull(playing.player.track)
+    }
+
+    /** In a function of its own, so that the test has no reference left. The track takes half a second of it. */
+    private suspend fun enqueueUnseen(player: Player): WeakReference<FloatArray> {
+        val piece = FloatArray(20 * KittenTts.SAMPLE_RATE)
+        player.enqueue(piece)
+        return WeakReference(piece)
     }
 
     /**
