@@ -41,7 +41,7 @@ impl std::fmt::Debug for Voices {
 }
 
 impl Voices {
-    /// Reads a file written by `engine/tools/convert_weights.py`.
+    /// Reads a file written by `reference/convert_weights.py`.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
         let bytes = std::fs::read(path).map_err(|source| Error::File { path: path.to_owned(), source })?;

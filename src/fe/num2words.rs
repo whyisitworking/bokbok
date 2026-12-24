@@ -1,7 +1,7 @@
 //! English number names, matching what the reference front end got from num2words 0.5.14 (`lang="en"`).
 //!
 //! Written from scratch and checked against that package's output as a black box
-//! (`engine/tests/fe/test_num2words.py`); no num2words code was used.
+//! (`reference/tests/check_num2words.py`); no num2words code was used.
 //!
 //! Every function takes an optional sign and ASCII digits, and returns `None` exactly where the Python call
 //! raises (numbers from 10^306 on, negative ordinals, ...) or where the input is not such a number.

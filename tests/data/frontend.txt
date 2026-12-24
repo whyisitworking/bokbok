@@ -1,5 +1,5 @@
 # Texts with their phonemes and token ids, as KittenTTS' Python front end makes them.
-# Written by rust/tools/make_frontend_fixture.py. Do not edit.
+# Written by reference/make_fixture.py. Do not edit.
 # A text of more than 350 phonemes has several chunks, each with its own "phonemes" and "tokens" line.
 
 text: Hello world.

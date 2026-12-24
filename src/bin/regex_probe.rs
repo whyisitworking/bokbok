@@ -1,4 +1,4 @@
-//! Reads a file of requests and prints one result line for each; `engine/tests/fe/test_regex.py` produces
+//! Reads a file of requests and prints one result line for each; `reference/tests/check_regex.py` produces
 //! the same lines with Python and compares.
 //!
 //! Strings are hex-encoded UTF-8 (`-` = empty). Requests:

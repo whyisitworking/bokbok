@@ -9,7 +9,7 @@ target/
 /models/
 
 # What the comparison with the original models downloads and writes. reference/README.md says how.
-/reference/originals/
+/reference/sources/
 /reference/weights/*
 !/reference/weights/revisions.json
 /reference/goldens/**/*.npz

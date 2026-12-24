@@ -1,4 +1,4 @@
-//! String tables of the front end's data file (`.ktf`, written by `engine/tools/convert_frontend.py`),
+//! String tables of the front end's data file (`.ktf`, written by `reference/convert_frontend.py`),
 //! read in place from the mapping.
 //!
 //! A "STB1" blob is `"STB1"`, the entry count `n`, `n + 1` key offsets, `n + 1` value offsets (all `u32`

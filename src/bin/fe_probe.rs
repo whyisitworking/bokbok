@@ -1,5 +1,5 @@
 //! `fe_probe <en_frontend.ktf> [--stages | --kokoro]`: reads NUL-separated texts on stdin and prints one JSON object
-//! per line. With `--stages` it holds every stage that `engine/tests/fe/test_frontend.py` compares with the
+//! per line. With `--stages` it holds every stage that `reference/tests/check_frontend.py` compares with the
 //! Python reference. With `--kokoro` it reads like Kokoro's own package. Timings go to stderr.
 use bokbok::error::Result;
 use bokbok::fe::probe::unicode::{decode_utf8, trim_start};

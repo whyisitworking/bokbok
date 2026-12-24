@@ -1,5 +1,5 @@
 //! What must hold for any model and text. Closeness to the PyTorch original is checked by
-//! `engine/tests/test_engine.py`, which needs its reference outputs.
+//! `reference/tests/test_library.py`, which needs its reference outputs.
 //!
 //! The tests need the converted model files, see `testing.rs`.
 use bokbok::error::Result;

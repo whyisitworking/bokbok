@@ -37,8 +37,8 @@ pub(crate) use frontend::{Piece, MAX_CHARS};
 pub use misaki::{FallbackWord, Source};
 pub use words::ChunkWord;
 
-/// The parts of the pipeline, for the probe binaries that compare them with Python (`engine/tests/test_fe.py`). Not
-/// part of the API.
+/// The parts of the pipeline, for the probe binaries that compare them with Python
+/// (`reference/tests/test_frontend.py`). Not part of the API.
 #[doc(hidden)]
 pub mod probe {
     pub use super::misaki::G2p;

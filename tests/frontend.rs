@@ -1,5 +1,5 @@
-//! The front end on a few hundred of the texts that `engine/tests/test_fe.py` checks stage by stage, and on inputs and
-//! data files it must refuse.
+//! The front end on a few hundred of the texts that `reference/tests/test_frontend.py` checks stage by stage, and on
+//! inputs and data files it must refuse.
 //!
 //! The tests need the converted `en_frontend.ktf`, see `testing.rs`.
 use bokbok::fe::{Frontend, Source};

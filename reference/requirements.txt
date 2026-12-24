@@ -1,0 +1,16 @@
+# For Python 3.11. The goldens were made with exactly these versions.
+torch==2.16.0
+transformers==5.27.1
+safetensors==0.8.0
+misaki==0.9.4
+spacy==3.8.21
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+num2words==0.5.14
+kitten-text-processing==0.1.0
+huggingface-hub==2.8.0
+numpy==2.4.6
+scipy==1.17.1
+soundfile==0.14.0
+onnx==1.24.0
+onnxruntime==1.32.0
+pytest==9.2.0

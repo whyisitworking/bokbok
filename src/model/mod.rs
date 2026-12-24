@@ -229,7 +229,7 @@ pub(crate) struct Prosody {
 }
 
 impl Model {
-    /// Opens a `.ktw` file written by `engine/tools/convert_weights.py`.
+    /// Opens a `.ktw` file written by `reference/convert_weights.py`.
     ///
     /// The file is mapped, not read, so it must not change while the model exists; see [`crate::weights`].
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {

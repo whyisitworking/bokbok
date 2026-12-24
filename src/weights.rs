@@ -1,6 +1,6 @@
 //! Data files: the model's weights (`.ktw`) and the front end's tables (`.ktf`).
 //!
-//! Both are KTW1 containers of named records, written by `engine/tools/convert_weights.py` and
+//! Both are KTW1 containers of named records, written by `reference/convert_weights.py` and
 //! `convert_frontend.py`. They are mapped into memory rather than read: opening one takes well under a
 //! millisecond, and the system can drop and reload pages as it sees fit.
 //!

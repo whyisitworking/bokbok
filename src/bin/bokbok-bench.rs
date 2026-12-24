@@ -1,6 +1,6 @@
 //! Times synthesis of the inputs in a `.ktin` file, and can save the audio for grading.
 //!
-//! Such files hold tokens, styles and noise of known results; `engine/tools/run_engine.py` makes them, and turns
+//! Such files hold tokens, styles and noise of known results; `reference/library.py` makes them, and turns
 //! the `.ktout` files written here into something to grade.
 //!
 //! ```text

@@ -1,5 +1,5 @@
 //! Reads NUL-separated UTF-8 strings on stdin and writes, for each, the NUL-separated results of lower,
-//! upper, capitalize, nfkc, nfkd and nfd, and a line of flags. Run by `engine/tests/fe/test_unicode.py`.
+//! upper, capitalize, nfkc, nfkd and nfd, and a line of flags. Run by `reference/tests/check_unicode.py`.
 use bokbok::fe::probe::unicode::{self, all};
 use std::io::Write;
 

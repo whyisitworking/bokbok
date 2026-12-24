@@ -1,5 +1,5 @@
 # Texts with their phonemes and token ids, as Kokoro's Python package makes them with KittenTTS' fallback.
-# Written by rust/tools/make_frontend_fixture.py. Do not edit.
+# Written by reference/make_fixture.py. Do not edit.
 
 text: [Kokoro](/kˈOkəɹO/) is a model.
 phonemes: kˈOkəɹO ɪz ɐ mˈɑdᵊl.
