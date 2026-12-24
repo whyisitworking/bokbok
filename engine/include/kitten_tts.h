@@ -75,7 +75,8 @@ KT_API int kt_tts_get_accelerator(const kt_tts* t);
 KT_API int kt_tts_voice_count(const kt_tts* t);
 KT_API const char* kt_tts_voice_name(const kt_tts* t, int i);
 /* Begins a text (UTF-8, any length), replacing the current one. voice: a name, or NULL for the default. speed:
- * 0.5 to 4, 1 is normal. Returns 0, or -1, for example if there is no such voice; then the current text goes on. */
+ * 0.7 to 4, 1 is normal; below that, the voices no longer pronounce clearly. Returns 0, or -1, for example if there is
+ * no such voice; then the current text goes on. */
 KT_API int kt_tts_start(kt_tts* t, const char* utf8_text, const char* voice, float speed);
 /* Speaks the next piece: 24 kHz mono in [-1, 1], to be played right after the one before. Usually up to 20 s,
  * and never more than 31 s.

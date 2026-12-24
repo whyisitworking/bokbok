@@ -27,8 +27,8 @@ const PIECE_FRAMES: usize = 1_200;
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
 const PAUSE: usize = SAMPLE_RATE * 15 / 100;
 
-/// The speeds an [`Utterance`] may have.
-pub const SPEEDS: RangeInclusive<f32> = 0.5..=4.0;
+/// The speeds an [`Utterance`] may have. Below this, the voices no longer pronounce clearly.
+pub const SPEEDS: RangeInclusive<f32> = 0.7..=4.0;
 
 /// A text-to-speech engine: a model, its voices and the English front end.
 ///

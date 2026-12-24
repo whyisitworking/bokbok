@@ -119,14 +119,18 @@ fn words_are_heard_when_they_say() {
 
 #[test]
 fn words_of_a_stream_are_those_of_the_whole_in_order() {
-    // Long enough for several pieces, beyond the front end's limit, and with pieces that must be split at low speed.
+    // Long enough for several pieces, beyond the front end's limit, and with pieces that must be split: danny is slow.
     let text =
         "The kitten… looked at the moon, and the moon… looked back. Dr. Smith paid $5 for it in 1999. ".repeat(9);
     for (model, padding) in models().into_iter().zip([10_000, 0, 0, 0]) {
         let text = format!("{text}\n\n{}{text}", " ".repeat(padding));
         let mut tts = KittenTts::builder().threads(4).open(&model).unwrap();
         let mut words: Vec<Word> = Vec::new();
-        for speech in tts.stream(Utterance::new(&text).speed(if padding > 0 { 0.5 } else { 4.0 })).unwrap() {
+        let utterance = match tts.voices().names().find(|&name| name == "danny") {
+            Some(danny) => Utterance::new(&text).voice(danny).speed(0.7),
+            None => Utterance::new(&text).speed(4.0),
+        };
+        for speech in tts.stream(utterance).unwrap() {
             let speech = speech.unwrap();
             let (start, end) = (speech.start(), speech.start() + speech.duration());
             assert!(speech.words().iter().all(|word| start <= word.start() && word.end() <= end), "{model:?}");
