@@ -31,8 +31,9 @@ impl Element for f32 {}
 impl Element for u16 {}
 impl Element for i8 {}
 
-/// Lines per slab, 256 MB: one slab then does for all but extremely long texts.
-const SLAB: usize = (256 << 20) / LINE;
+/// Lines per slab, 512 MB: enough for the longest piece of [`KittenTts`](crate::KittenTts) with any model. Two slabs
+/// cost more than one, because a tensor cannot reach from one into the next.
+const SLAB: usize = (512 << 20) / LINE;
 
 /// Memory lent to one tensor: whole cache lines of a [`Slab`].
 struct Block {
@@ -164,7 +165,8 @@ impl Scratch {
         let block = heap.slabs.iter_mut().find_map(|slab| slab.take(lines)).unwrap_or_else(|| {
             // A system that limits address space may refuse the full size. A panic rather than an abort: the C
             // API reports it, and the app lives on.
-            let mut slab = Slab::new(lines.max(SLAB)).or_else(|| Slab::new(lines)).expect("out of memory");
+            let slab = [SLAB, SLAB / 2, 0].into_iter().find_map(|size| Slab::new(lines.max(size)));
+            let mut slab = slab.expect("out of memory");
             let block = slab.take(lines).expect("a new slab has room");
             heap.slabs.push(slab);
             block
@@ -179,6 +181,13 @@ impl Scratch {
         heap.live_bytes -= block.bytes();
         let slab = heap.slabs.iter_mut().find(|slab| slab.owns(&block)).expect("the block came from this heap");
         slab.give_back(block);
+    }
+
+    /// Whether `a` comes before `b` in the order in which gaps are filled.
+    fn is_before(&self, a: &Block, b: &Block) -> bool {
+        let heap = self.heap();
+        let place = |block: &Block| (heap.slabs.iter().position(|slab| slab.owns(block)), block.ptr);
+        place(a) < place(b)
     }
 
     /// Returns all unused memory to the system.
@@ -198,6 +207,12 @@ impl Scratch {
     /// The most memory in use at once since [`Scratch::reset_peak`]. Gaps between tensors come on top.
     pub fn peak_bytes(&self) -> usize {
         self.heap().peak_bytes
+    }
+
+    /// What the slabs cost: [`Scratch::peak_bytes`] and the gaps.
+    #[cfg(test)]
+    pub fn touched_bytes(&self) -> usize {
+        self.heap().slabs.iter().map(|slab| slab.touched * LINE).sum()
     }
 
     /// Restarts peak tracking from what is in use now.
@@ -357,6 +372,17 @@ impl<T: Element> Tensor<T> {
         for (c, row) in source.rows().enumerate() {
             self.row_mut(first + c).copy_from_slice(row);
         }
+    }
+
+    /// Moves to the first gap in memory that is large enough, unless that comes later.
+    pub fn moved_down(self) -> Self {
+        let mut moved = Self::new(&self.scratch, self.channels, self.len);
+        let is_lower = moved.block.as_ref().zip(self.block.as_ref()).is_some_and(|(a, b)| self.scratch.is_before(a, b));
+        if !is_lower {
+            return self;
+        }
+        moved.copy_rows(0, &self);
+        moved
     }
 
     /// A view that parallel tasks can share to write disjoint parts of the tensor.
@@ -523,11 +549,10 @@ mod tests {
     #[test]
     fn a_much_shorter_text_frees_the_memory_of_a_long_one() {
         let scratch = Scratch::new();
-        let touched = || scratch.heap().slabs.iter().map(|slab| slab.touched).sum::<usize>() * LINE;
         for (len, kept) in [(100_000, true), (60_000, true), (40_000, false)] {
             drop(Tensor::<f32>::new(&scratch, 8, len));
             scratch.end_round();
-            assert_eq!(touched() >= 8 * 100_000 * 4, kept, "after {len} steps");
+            assert_eq!(scratch.touched_bytes() >= 8 * 100_000 * 4, kept, "after {len} steps");
         }
     }
 
@@ -568,6 +593,37 @@ mod tests {
         let first = tensor(1000);
         assert_eq!(address(&first), low_address);
         assert!(address(&tensor(4500)) > high_address, "no gap is large enough");
+    }
+
+    #[test]
+    fn a_tensor_moves_down_but_never_up() {
+        let scratch = Scratch::new();
+        let below = Tensor::<f32>::new(&scratch, 3, 1000);
+        let tensor = Tensor::<f32>::from_rows(&scratch, 3, 900, |c, row| row.fill(c as f32));
+        let (bottom, start) = (below.base(), tensor.base());
+        let tensor = tensor.moved_down();
+        assert_eq!(tensor.base(), start, "the only gap is above");
+        drop(below);
+        let tensor = tensor.moved_down();
+        assert_eq!(tensor.base(), bottom);
+        assert!(tensor.rows().enumerate().all(|(c, row)| row.iter().all(|&v| v == c as f32)));
+    }
+
+    #[test]
+    fn a_tensor_moves_to_the_first_slab_wherever_that_is() {
+        let scratch = Scratch::new();
+        let filler = Tensor::<f32>::new(&scratch, 1, (SLAB - 1000) * LINE / 4);
+        let mut tensor = Tensor::<f32>::from_rows(&scratch, 3, 50_000, |c, row| row.fill(c as f32));
+        drop(filler);
+        // One of the two moves goes to a higher address.
+        for _ in 0..2 {
+            let is_in = |slab: usize, tensor: &Tensor| scratch.heap().slabs[slab].owns(tensor.block.as_ref().unwrap());
+            assert!(is_in(1, &tensor));
+            tensor = tensor.moved_down();
+            assert!(is_in(0, &tensor));
+            assert!(tensor.rows().enumerate().all(|(c, row)| row.iter().all(|&v| v == c as f32)));
+            scratch.heap().slabs.reverse();
+        }
     }
 
     #[test]

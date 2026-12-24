@@ -209,8 +209,11 @@ impl Stage {
         self.excitation_block.run(rt, &mut steering, style);
         rt.stage_done(self.names.excitation_block);
 
-        let mut x = self.upsample.run(rt, x, &steering, mirror);
+        let x = self.upsample.run(rt, x, &steering, mirror);
         drop(steering);
+        // What was below in memory is free now, but may be just too small for the blocks' tensors to fill. They are the
+        // largest of all, so make room by moving down.
+        let mut x = x.moved_down();
         rt.stage_done(self.names.upsample);
 
         let mut sum: Option<Tensor> = None;

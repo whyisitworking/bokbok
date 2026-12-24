@@ -474,3 +474,33 @@ fn predict(model: &Model, runtime: &mut Runtime, chunk: &Chunk, speed: f32) -> R
     runtime.scratch.end_round();
     prosody
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::STYLE_LEN;
+    use crate::testing::models_with;
+
+    #[test]
+    fn little_memory_is_lost_between_tensors() {
+        let tokens: Vec<i32> = (0..240).map(|i| if i % 6 == 0 { 16 } else { 43 + i * 7 % 26 }).collect();
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw", "kokoro.ktw"] {
+            let Some(folder) = models_with(&[name]) else { continue };
+            let model = Arc::new(Model::load(folder.join(name)).unwrap());
+            for half_vocoder in [false, true].into_iter().filter(|half| !half || cpu::has_fp16()) {
+                // Whether gaps can be filled depends on the length.
+                for (tokens, speed) in [(&tokens[..60], 1.3), (&tokens[..60], 0.6), (&tokens[..], 0.4)] {
+                    let mut synthesizer = Synthesizer::new(model.clone(), 4).unwrap();
+                    // Set directly, because Accelerate is preferred to half precision on a Mac.
+                    synthesizer.runtime.half_vocoder = half_vocoder;
+                    let chunk = Chunk { tokens, style: &[0.1; STYLE_LEN] };
+                    let seconds = synthesizer.synthesize(chunk, speed).unwrap().samples.len() / 24_000;
+                    let (needed, used) = (synthesizer.peak_bytes(), synthesizer.runtime.scratch.touched_bytes());
+                    let case = format!("{name}, {seconds} s, half precision {half_vocoder}: {used} for {needed} bytes");
+                    eprintln!("{case}");
+                    assert!(used <= needed + needed / 10, "{case}");
+                }
+            }
+        }
+    }
+}

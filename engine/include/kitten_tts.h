@@ -68,7 +68,7 @@ KT_API int kt_tts_set_precision(kt_tts* t, int mode);
  * current text goes on. Preparing the GPU takes a few tenths of a second, so do it early. */
 KT_API int kt_tts_set_accelerator(kt_tts* t, int accelerator);
 /* The one in use, or -1. Turns into KT_ACCELERATOR_CPU if the GPU fails on the way; the speech goes on. A
- * GPU that hangs, or is kept busy by others, is given up after 1 s and a tenth of the piece's duration at most;
+ * GPU that hangs, or is kept busy by others, is given up after about 10 s and a tenth of the piece's duration;
  * then the CPU does the piece. To try the GPU again, set it again. */
 KT_API int kt_tts_get_accelerator(const kt_tts* t);
 /* The voices. The first is the default. The name is NULL if i is out of range. */
