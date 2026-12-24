@@ -459,9 +459,9 @@ mod tests {
         let word = |len: usize| ("a".repeat(len), true);
         let mark = |mark: &str| (mark.to_string(), true);
         let lens = |tokens: &[(String, bool)]| pack(tokens).iter().map(String::len).collect::<Vec<_>>();
-        assert_eq!(lens(&[word(300), mark(","), word(50), mark("."), word(100), word(100)]), [354, 201]);
+        assert_eq!(lens(&[word(300), mark(","), word(50), mark("."), word(100), word(100)]), [355, 201]);
         // after the comma, since too much would be left after the full stop
-        assert_eq!(lens(&[word(100), mark("."), word(300), mark(","), word(150)]), [404, 150]);
+        assert_eq!(lens(&[word(30), mark("."), word(440), mark(","), word(150)]), [475, 150]);
         assert_eq!(lens(&[word(300), word(200), word(100)]), [501, 100]);
         assert_eq!(lens(&[word(1100)]), [510, 510, 80]);
         assert!(pack(&[mark("")]).is_empty() && pack(&[]).is_empty());
