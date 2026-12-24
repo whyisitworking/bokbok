@@ -403,8 +403,6 @@ Kokoro alone, fetch `nano` too.
 
 ## Limits
 
-- It reads numbers, dates, money, units and common abbreviations as words, but not every one: "100m sprint" stays "100 em".
-  It also corrects readings that KittenTTS' Python code gets wrong, such as "$3.5 million" and "1939-1945".
 - It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
 - It runs on 64-bit Arm only.
 - A few things are read wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as

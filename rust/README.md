@@ -77,8 +77,7 @@ Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on 
 the network with one type per module of the PyTorch original, `kernels` holds the arithmetic, and `Synthesizer`
 runs it all.
 
-- **Same results as the original.** Without the corrections in `corrections.rs`, the front end
-  must match KittenTTS' Python code exactly, and the network
+- **Same results as the original.** The front end must match KittenTTS' Python code exactly, and the network
   must match PyTorch closely enough that no sound changes length. Where the order of operations decides that,
   the code follows PyTorch's and says so.
 - **Little `unsafe`, in known places:** the convolution kernels, the tensor allocator, the thread pool, the

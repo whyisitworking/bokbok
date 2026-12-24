@@ -7,13 +7,12 @@
 //!
 //! Derived from KittenTTS tts_norm.py (Copyright KittenML, Apache-2.0). Changed: ported to Rust.
 //! See THIRD_PARTY_NOTICES.md.
-use super::corrections;
 use super::num2words;
 use super::regex::{Captures, Regex, Template};
 use super::unicode;
 use crate::error::Result;
 
-pub(super) const MONTHS: [&str; 12] = [
+const MONTHS: [&str; 12] = [
     "January",
     "February",
     "March",
@@ -183,11 +182,11 @@ fn replace_chars(text: &mut Vec<char>, replacement: impl Fn(char) -> Option<&'st
 // ---- numbers --------------------------------------------------------------------------------------
 
 /// A non-negative integer of any length: ASCII digits without leading zeros.
-pub(super) struct Integer(String);
+struct Integer(String);
 
 impl Integer {
     /// `int(digits)` for decimal digits of any script; anything else is `None`.
-    pub(super) fn parse(digits: &[char]) -> Option<Self> {
+    fn parse(digits: &[char]) -> Option<Self> {
         let digit = |&c| {
             let value = unicode::digit_value(c).filter(|_| unicode::is_decimal(c))?;
             char::from_digit(value, 10)
@@ -201,27 +200,27 @@ impl Integer {
     }
 
     /// The number in a group of a match.
-    pub(super) fn of_group(captures: &Captures, group: usize) -> Option<Self> {
+    fn of_group(captures: &Captures, group: usize) -> Option<Self> {
         Self::parse(captures.get(group)?)
     }
 
     /// The value, or the largest `u64` if it is greater.
-    pub(super) fn value(&self) -> u64 {
+    fn value(&self) -> u64 {
         self.0.parse().unwrap_or(u64::MAX)
     }
 
     /// "twelve"; numbers too large to name stay digits.
-    pub(super) fn cardinal(&self) -> String {
+    fn cardinal(&self) -> String {
         num2words::cardinal(&self.0).unwrap_or_else(|| self.0.clone())
     }
 
     /// "twelfth"
-    pub(super) fn ordinal(&self) -> Option<String> {
+    fn ordinal(&self) -> Option<String> {
         num2words::ordinal(&self.0)
     }
 
     /// "nineteen eighty-four", if the number looks like a year; else its cardinal.
-    pub(super) fn year(&self) -> String {
+    fn year(&self) -> String {
         let year = (1100..=2099).contains(&self.value()).then(|| num2words::year(&self.0)).flatten();
         year.unwrap_or_else(|| self.cardinal())
     }
@@ -233,18 +232,18 @@ impl From<u64> for Integer {
     }
 }
 
-pub(super) fn cardinal(value: u64) -> String {
+fn cardinal(value: u64) -> String {
     Integer::from(value).cardinal()
 }
 
 /// The names of single digits, with spaces between them.
-pub(super) fn digit_names(digits: &[char]) -> Option<String> {
+fn digit_names(digits: &[char]) -> Option<String> {
     let name = |digit| Some(Integer::parse(std::slice::from_ref(digit))?.cardinal());
     Some(digits.iter().map(name).collect::<Option<Vec<_>>>()?.join(" "))
 }
 
 /// Reads a number with commas and possibly a point: "one thousand point five".
-pub(super) fn decimal(number: &[char]) -> Option<String> {
+fn decimal(number: &[char]) -> Option<String> {
     let number: Vec<char> = number.iter().copied().filter(|&c| c != ',').collect();
     if !number.iter().any(|&c| unicode::is_digit(c)) {
         return Some(number.into_iter().collect());
@@ -515,7 +514,7 @@ fn break_long_runs(text: &[char]) -> Vec<char> {
 }
 
 /// One step of the normalization.
-pub(super) enum Rule {
+enum Rule {
     Replace(Regex, Template),
     Expand(Regex, Expansion),
     /// Names the symbols of [`symbol_words`]
@@ -524,24 +523,24 @@ pub(super) enum Rule {
 }
 
 impl Rule {
-    pub(super) fn replace(pattern: &str, template: &str) -> Result<Self> {
+    fn replace(pattern: &str, template: &str) -> Result<Self> {
         Self::replace_with(Regex::new(pattern)?, template)
     }
 
-    pub(super) fn replace_ignoring_case(pattern: &str, template: &str) -> Result<Self> {
+    fn replace_ignoring_case(pattern: &str, template: &str) -> Result<Self> {
         Self::replace_with(Regex::ignoring_case(pattern)?, template)
     }
 
-    pub(super) fn replace_with(regex: Regex, template: &str) -> Result<Self> {
+    fn replace_with(regex: Regex, template: &str) -> Result<Self> {
         let template = Template::new(&regex, template)?;
         Ok(Rule::Replace(regex, template))
     }
 
-    pub(super) fn expand(pattern: &str, expansion: Expansion) -> Result<Self> {
+    fn expand(pattern: &str, expansion: Expansion) -> Result<Self> {
         Ok(Rule::Expand(Regex::new(pattern)?, expansion))
     }
 
-    pub(super) fn expand_ignoring_case(pattern: &str, expansion: Expansion) -> Result<Self> {
+    fn expand_ignoring_case(pattern: &str, expansion: Expansion) -> Result<Self> {
         Ok(Rule::Expand(Regex::ignoring_case(pattern)?, expansion))
     }
 
@@ -565,23 +564,12 @@ impl Rule {
 
 /// The text normalizer.
 pub struct TtsNorm {
-    /// Corrections that must see the text before its compatibility characters are expanded
-    first: Vec<Rule>,
     rules: Vec<Rule>,
 }
 
 impl TtsNorm {
-    /// The rules of the original together with our [`corrections`].
+    /// Compiles the rules.
     pub fn new() -> Result<Self> {
-        Self::with_corrections(corrections::before_compatibility_forms()?, corrections::rules()?)
-    }
-
-    /// Only the rules of the original, with its mistakes.
-    pub fn original() -> Result<Self> {
-        Self::with_corrections(Vec::new(), Vec::new())
-    }
-
-    fn with_corrections(first: Vec<Rule>, corrections: Vec<Rule>) -> Result<Self> {
         let written_date_pattern = format!(r"\b({})\s+(\d{{1,2}}),?\s+(\d{{4}})\b", MONTHS.join("|"));
         let mut units = UNITS.map(|unit| unit.0);
         units.sort_by_key(|unit| std::cmp::Reverse(unit.len()));
@@ -596,9 +584,6 @@ impl TtsNorm {
             // Now that links are gone, which can be long, and compatibility characters are expanded, which makes
             // text longer.
             Rule::BreakLongRuns,
-        ];
-        rules.extend(corrections);
-        rules.extend([
             Rule::replace_ignoring_case(r"\be\.\s?g\.", "for example,")?,
             Rule::replace_ignoring_case(r"\bi\.\s?e\.", "that is,")?,
             Rule::replace_ignoring_case(r"\betc\.", "etcetera")?,
@@ -625,7 +610,7 @@ impl TtsNorm {
             Rule::replace(r"\bBlvd\.", "Boulevard")?,
             Rule::replace(r"\bNo\.\s*(?=\d)", "number ")?,
             Rule::replace(r"\bNos\.\s*(?=\d)", "numbers ")?,
-        ]);
+        ];
         for (abbreviation, name) in DAYS_AND_MONTHS {
             rules.push(Rule::replace(&format!(r"\b{abbreviation}\."), name)?);
         }
@@ -648,18 +633,13 @@ impl TtsNorm {
             // Again, since the rules for punctuation take spaces away.
             Rule::BreakLongRuns,
         ]);
-        Ok(TtsNorm { first, rules })
+        Ok(TtsNorm { rules })
     }
 
     /// Expands `text`.
     pub fn normalize(&self, text: &[char]) -> Vec<char> {
-        let mut text = text.to_vec();
-        if !text.iter().all(char::is_ascii) {
-            for rule in &self.first {
-                rule.apply(&mut text);
-            }
-            text = unicode::nfkc(text.iter().copied());
-        }
+        let is_ascii = text.iter().all(char::is_ascii);
+        let mut text = if is_ascii { text.to_vec() } else { unicode::nfkc(text.iter().copied()) };
         replace_chars(&mut text, plain_punctuation);
         for rule in &self.rules {
             rule.apply(&mut text);
