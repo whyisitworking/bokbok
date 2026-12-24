@@ -821,6 +821,37 @@ mod tests {
     }
 
     #[test]
+    fn a_model_without_a_valid_sound_is_a_damaged_file() {
+        let Some(models) = models_with(&PICO) else { return };
+        let folder = std::env::temp_dir().join(format!("kitten-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for name in PICO {
+            let mut file = std::fs::read(models.join(name)).unwrap();
+            if name == "pico.ktw" {
+                let half = file.len() / 2;
+                file[half..].fill(0); // the header is good, so it opens
+            }
+            std::fs::write(folder.join(name), file).unwrap();
+        }
+        let model = c_string(folder.join("pico").to_str().unwrap());
+        let (mut samples, mut count) = (ptr::null(), 0);
+        // SAFETY: the engine is alive until it is freed.
+        let (status, kind, error) = unsafe {
+            let tts = kt_tts_open(model.as_ptr(), 2);
+            assert!(!tts.is_null(), "{}", last_error());
+            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 1.0), 0);
+            let status = kt_tts_next(tts, &mut samples, &mut count);
+            let (kind, error) = (kt_last_error_kind(), last_error());
+            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0, "the error has ended the text");
+            kt_tts_free(tts);
+            (status, kind, error)
+        };
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!((status, kind), (-1, 3));
+        assert!(error.ends_with("pico.ktw: the model made no valid sound"), "{error}");
+    }
+
+    #[test]
     fn speaks_a_text_through_the_simple_api() {
         let Some(models) = models_with(&PICO) else { return };
         let model = models.join("pico").to_str().unwrap().to_owned();

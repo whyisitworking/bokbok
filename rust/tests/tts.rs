@@ -1,6 +1,6 @@
 //! The simple API against the parts it is made of. Needs the converted models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
-use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
+use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Speech, Synthesizer, Utterance, Voices};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,7 +123,7 @@ fn nothing_to_say_is_silence() {
     }
 }
 
-/// Pauses take far longer to speak than letters, so these run into the model's limit of 75 s a piece.
+/// Pauses take far longer to speak than letters, so these run into the limit of 30 s a piece.
 #[test]
 fn text_full_of_pauses_is_spoken_to_the_end() {
     let Some(models) = models() else { return };
@@ -145,7 +145,7 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
             let mut pieces = 0;
             for speech in tts.stream(utterance).unwrap() {
                 let speech = speech.unwrap();
-                assert!(speech.duration() <= Duration::from_millis(75_150));
+                assert!(speech.duration() <= Duration::from_millis(30_150));
                 assert!(speech.samples().iter().all(|x| (-1.0..=1.0).contains(x)), "{model:?} {voice} {speed}");
                 pieces += 1;
             }
@@ -153,6 +153,63 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
             splits += pieces - frontend.run(text.as_bytes()).unwrap().tokens.len();
         }
         assert!(splits > 0 || voice != "danny", "nothing was too long: the test needs slower text");
+    }
+}
+
+/// Memory grows with a piece, and mini and Kokoro need a lot of it.
+#[test]
+fn slow_speech_comes_in_more_pieces_cut_after_sentences() {
+    let Some(models) = models() else { return };
+    let sentence = "The keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand. ";
+    let text = sentence.repeat(8);
+    for model in ["pico", "nano", "mini", "kokoro"] {
+        let mut tts = KittenTts::builder().threads(4).open(models.join(model)).unwrap();
+        let mut speak =
+            |speed| -> Vec<_> { tts.stream(Utterance::new(&text).speed(speed)).unwrap().map(Result::unwrap).collect() };
+        let (normal, slow) = (speak(1.0), speak(0.5));
+        assert!(slow.len() > normal.len(), "{model}: {} pieces", slow.len());
+        let mut end = Duration::ZERO;
+        for speech in &slow {
+            assert!(speech.duration() <= Duration::from_millis(30_150), "{model}: {speech:?}");
+            assert_eq!(speech.words().last().unwrap().text(), "hand.", "{model}");
+            for word in speech.words() {
+                assert!(end <= word.start() && word.start() < word.end(), "{model}: {word:?}");
+                end = word.end();
+            }
+        }
+        let words = |pieces: &[Speech]| -> Vec<_> {
+            pieces.iter().flat_map(Speech::words).map(|word| (word.text().to_owned(), word.source())).collect()
+        };
+        assert_eq!(words(&normal), words(&slow), "{model}");
+    }
+}
+
+/// Without a sentence to end, the cut is within one: Kokoro's long silence is shortened there, and the times follow.
+#[test]
+fn slow_speech_cut_within_a_sentence_goes_on_soon() {
+    let Some(models) = models() else { return };
+    let text = "the keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand and ".repeat(8);
+    for model in ["nano", "kokoro"] {
+        // Six threads also work out the prosody ahead, which then turns out too long.
+        let [few, many] = [2, 6].map(|threads| -> Vec<Speech> {
+            let mut tts = KittenTts::builder().threads(threads).open(models.join(model)).unwrap();
+            let pieces = tts.stream(Utterance::new(&text).speed(0.5)).unwrap();
+            pieces.map(Result::unwrap).collect()
+        });
+        assert!(few == many, "{model}");
+        let words: Vec<_> = few.iter().flat_map(Speech::words).collect();
+        let spoken: Vec<_> = words.iter().map(|word| word.text()).collect();
+        assert_eq!(spoken, text.split_whitespace().collect::<Vec<_>>(), "{model}");
+        // The front end cuts too, at 350 phonemes, and leaves the silence as it is.
+        let silence = |samples: &mut dyn Iterator<Item = &f32>| samples.take_while(|x| x.abs() <= 0.003).count();
+        let joins = few
+            .windows(2)
+            .map(|pair| silence(&mut pair[0].samples().iter().rev()) + silence(&mut pair[1].samples().iter()));
+        let short = joins.filter(|&samples| samples <= 24_000 * 31 / 100).count();
+        let mut tts = KittenTts::builder().open(models.join(model)).unwrap();
+        let chunks = tts.stream(&text[..]).unwrap().count();
+        assert!(few.len() > chunks, "{model}: {} pieces", few.len());
+        assert!(model != "kokoro" || short == few.len() - chunks, "{short} short pauses, {} pieces", few.len());
     }
 }
 
@@ -177,6 +234,11 @@ fn a_damaged_model_is_an_error_and_not_silence() {
     let tts = KittenTts::builder().open_files(&damaged, models.join("pico_en.ktv"), models.join("en_frontend.ktf"));
     let result = tts.and_then(|mut tts| tts.synthesize("Hello there."));
     std::fs::remove_file(&damaged).unwrap();
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("no valid sound"), "{error}");
+    match result {
+        Err(Error::InvalidFile { path, reason, .. }) => {
+            assert_eq!(path, damaged);
+            assert!(reason.contains("no valid sound"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

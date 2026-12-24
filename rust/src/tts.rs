@@ -1,7 +1,6 @@
 //! The simple way in: [`KittenTts`] turns text into speech, whole or piece by piece.
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
-use crate::check;
 use crate::error::{Error, Result};
 use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
 use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
@@ -11,7 +10,7 @@ use crate::weights::Weights;
 use std::collections::VecDeque;
 use std::iter::FusedIterator;
 use std::ops::{Range, RangeInclusive};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +18,11 @@ use std::time::Duration;
 /// soon as a short one, and that whoever stops it is not kept waiting; enough that nearly every section can end with a
 /// sentence.
 const SECTION: usize = 3_000;
+
+/// The longest piece, in frames: 30 s. Memory grows with a piece, and slow speech or many pauses make long ones out of
+/// little text. At normal speed, the front end's chunks stay below this, but for some of Kokoro's slowest voice, the whispering
+/// af_nicole. An accelerator keeps its memory up to here.
+const PIECE_FRAMES: usize = 1_200;
 
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
 const PAUSE: usize = SAMPLE_RATE * 15 / 100;
@@ -50,6 +54,8 @@ pub struct KittenTts {
     /// What `frontend` was made from, to make another.
     language: Arc<Weights>,
     model: Arc<Model>,
+    /// The file of `model`, to blame it.
+    weights: PathBuf,
     options: Builder,
 }
 
@@ -102,8 +108,7 @@ impl KittenTts {
         Ok(whole)
     }
 
-    /// Speaks a text piece by piece. A piece usually lasts up to 20 seconds, longer at low speed or with many
-    /// pauses, but never more than 76.
+    /// Speaks a text piece by piece. A piece usually lasts up to 20 seconds, and never more than 31.
     ///
     /// Every step of the iterator computes, so run it on a thread of its own and queue what it returns: played one
     /// after another, the pieces sound exactly like the whole. To stop early, drop it.
@@ -118,7 +123,8 @@ impl KittenTts {
     /// and working memory are its own.
     pub fn try_clone(&self) -> Result<Self> {
         let frontend = Frontend::from_weights(&self.language)?;
-        self.options.assemble(Arc::clone(&self.model), self.voices.clone(), Arc::clone(&self.language), frontend)
+        let (model, language) = (Arc::clone(&self.model), Arc::clone(&self.language));
+        self.options.assemble(model, self.weights.clone(), self.voices.clone(), language, frontend)
     }
 
     /// The C API's way to change the accelerator after opening.
@@ -219,12 +225,14 @@ impl Builder {
         if voices.names().len() == 0 {
             return Err(Error::new("the file has no voices").in_file(path));
         }
-        self.assemble(Arc::new(Model::load(model)?), voices, language, frontend)
+        let weights = model.as_ref().to_owned();
+        self.assemble(Arc::new(Model::load(&weights)?), weights, voices, language, frontend)
     }
 
     fn assemble(
         &self,
         model: Arc<Model>,
+        weights: PathBuf,
         voices: Voices,
         language: Arc<Weights>,
         mut frontend: Frontend,
@@ -233,9 +241,10 @@ impl Builder {
         let mut synthesizer = Synthesizer::new(Arc::clone(&model), self.threads)?;
         synthesizer.set_precision(self.precision);
         synthesizer.set_seed(self.seed);
+        synthesizer.set_max_frames(PIECE_FRAMES);
         // Slower speech beats none.
         let _ = synthesizer.set_accelerator(self.accelerator);
-        Ok(KittenTts { synthesizer, voices, frontend, language, model, options: self.clone() })
+        Ok(KittenTts { synthesizer, voices, frontend, language, model, weights, options: self.clone() })
     }
 }
 
@@ -479,11 +488,13 @@ impl Reading {
             self.read += section.len();
             let result = tts.frontend.run(section.as_bytes())?;
             let pieces = result.tokens.into_iter().zip(result.words);
-            self.pieces.extend(pieces.map(|(tokens, words)| (Piece { tokens, words }, base)));
+            self.pieces.extend(pieces.map(|(tokens, words)| (Piece { tokens, words, is_cut: [false; 2] }, base)));
         }
-        let Some((mut audio, words, base)) = self.synthesize(tts)? else { return Ok(None) };
+        let Some((mut audio, Piece { words, is_cut, .. }, base)) = self.synthesize(tts)? else { return Ok(None) };
         // In nano's longest pauses, a few are not finite. They become silence.
-        check!(audio.samples.iter().any(|x| x.is_finite()), "the model made no valid sound: its file may be damaged");
+        if !audio.samples.iter().any(|x| x.is_finite()) {
+            return Err(Error::new("the model made no valid sound").in_file(&tts.weights));
+        }
 
         let start = self.spoken;
         let (samples, offset) = if tts.model.framing().is_trimmed {
@@ -494,17 +505,20 @@ impl Reading {
             samples.extend_from_slice(&audio.samples[playable.clone()]);
             (samples, (start + pause) as i64 - playable.start as i64)
         } else {
+            let playable = audio::shorten_silence(&audio.samples, is_cut);
+            audio.samples.truncate(playable.end);
+            audio.samples.drain(..playable.start);
             audio::make_playable(&mut audio.samples);
-            (audio.samples, start as i64)
+            (audio.samples, start as i64 - playable.start as i64)
         };
         self.spoken += samples.len();
         let words = timed(words, &audio.durations, base, offset, start..self.spoken);
         Ok(Some(Speech { samples, start, words }))
     }
 
-    /// The network's audio for the next piece, which is split if it turns out too long to speak at once. That takes
-    /// a slow voice and many pauses.
-    fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<(Audio, Vec<ChunkWord>, usize)>> {
+    /// The network's audio for the next piece, which is split if it turns out too long to speak at once: at low
+    /// speed, or with many pauses.
+    fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<(Audio, Piece, usize)>> {
         while let Some((piece, base)) = self.pieces.pop_front() {
             let voices = &tts.voices;
             let chunk = |tokens| -> Result<_> { Ok(Chunk { tokens, style: voices.style(&self.voice, tokens.len())? }) };
@@ -518,7 +532,7 @@ impl Reading {
             match result {
                 Ok((audio, ready)) => {
                     self.ready = ready;
-                    return Ok(Some((audio, piece.words, base)));
+                    return Ok(Some((audio, piece, base)));
                 }
                 Err(Error::TooLong) => {
                     let halves = tts.frontend.split(&piece).ok_or(Error::TooLong)?;
@@ -531,21 +545,29 @@ impl Reading {
     }
 }
 
-/// As much of a text as to prepare at once, cut where a reader would pause: preferably after a paragraph,
-/// else after a sentence, a line or a word. A word, such as a
-/// long link, stays whole if the front end takes it at all: half a link is spelled out.
+/// As much of a text as to prepare at once, cut where a reader would pause: preferably after a paragraph, else after a
+/// sentence, a line, a clause or a word. Numbers and abbreviations stay with their neighbours as long as there is
+/// another place, since "5 km" is read differently in two parts. A word, such as a long link, stays whole if the front
+/// end takes it at all: half a link is spelled out.
 fn first_section(text: &str) -> &str {
     let Some((limit, _)) = text.char_indices().nth(SECTION) else { return text };
     let section = &text[..limit];
     let after = |line_break: &str| section.rfind(line_break).map(|at| at + line_break.len());
-    let after_word = |is_end: fn(&str) -> bool| {
-        section.rmatch_indices(char::is_whitespace).find(|&(at, _)| is_end(&section[..at])).map(|(at, s)| at + s.len())
+    let spaces = || section.rmatch_indices(char::is_whitespace).map(|(at, space)| at + space.len());
+    // Judges a place by the text before and after the space, or all of the spaces.
+    let after_word = |is_end: fn(&str, &str) -> bool| {
+        let mut words = spaces().filter(|&at| !text[at..].starts_with(char::is_whitespace));
+        words.find(|&at| is_end(section[..at].trim_end(), &text[at..]))
     };
     let end = after("\n\n")
         .max(after("\r\n\r\n"))
         .or_else(|| after_word(ends_sentence))
         .or_else(|| after("\n"))
-        .or_else(|| after_word(|_| true));
+        .or_else(|| {
+            after_word(|before, after| before.ends_with([',', ';', ':']) && after.starts_with(char::is_alphabetic))
+        })
+        .or_else(|| after_word(|before, after| ends_plainly(before) && after.starts_with(char::is_lowercase)))
+        .or_else(|| spaces().next());
     let after_long_word = || {
         let limit = text.char_indices().nth(MAX_CHARS).map_or(text.len(), |(limit, _)| limit);
         text[..limit].find(char::is_whitespace).unwrap_or(limit)
@@ -553,12 +575,23 @@ fn first_section(text: &str) -> &str {
     &text[..end.unwrap_or_else(after_long_word)]
 }
 
-/// Whether a text surely ends with a sentence. After a short word, a full stop may belong to an abbreviation.
-fn ends_sentence(text: &str) -> bool {
-    match text.strip_suffix('.') {
-        Some(before) => before.chars().rev().take(5).filter(|c| c.is_alphabetic()).count() == 5,
-        None => text.ends_with(['!', '?', '…']),
+/// Whether a text surely ends with a sentence, given what follows. After a short word, a full stop may belong to an
+/// abbreviation. After a closing quote, the sentence may go on: “Why?” Mary asked.
+fn ends_sentence(text: &str, next: &str) -> bool {
+    let inner = text.trim_end_matches(['"', '”', '\'', '’', ')', ']']);
+    let is_quoted = inner.len() < text.len();
+    if is_quoted && (next.starts_with(char::is_lowercase) || !inner.ends_with('.')) {
+        return false;
     }
+    match inner.strip_suffix('.') {
+        Some(before) => before.chars().rev().take(5).filter(|c| c.is_alphabetic()).count() == 5,
+        None => inner.ends_with(['!', '?', '…']),
+    }
+}
+
+/// Whether the last word of a text has nothing but lower-case letters.
+fn ends_plainly(text: &str) -> bool {
+    text.rsplit(char::is_whitespace).next().is_some_and(|word| !word.is_empty() && word.chars().all(char::is_lowercase))
 }
 
 #[cfg(test)]
@@ -598,6 +631,15 @@ mod tests {
             (format!("{words}\r\n\r\n{words}\r\n{words}"), words.len() + 4),
             (format!("{words}ended. Dr. X\n{words}"), words.len() + 7),
             (words.repeat(2), 3_000),
+            (format!("{}“It ended.” Then {words}", "word ".repeat(300)), 1_516),
+            (format!("{}“Ended?” he asked, {words}", "word ".repeat(300)), 1_523),
+            (format!("{}It ended. “Stop!” Mary said, {words}", "word ".repeat(300)), 1_510),
+            (format!("{words}one, two {}", "555 123 ".repeat(400)), words.len() + 5),
+            (format!("{words}one,  two {}", "555  123 ".repeat(400)), words.len() + 6),
+            (format!("{words}one  two {}", "555  123 ".repeat(400)), words.len() + 5),
+            (format!("{words}one, 2 {}", "555 123 ".repeat(400)), words.len()),
+            (format!("{words}and St. Louis {}", "5 km ".repeat(400)), words.len()),
+            ("555 ".repeat(1_000), 3_000),
             ("x".repeat(3_001) + " and more", 3_001),
             ("x".repeat(10_001), 10_000),
             ("é".repeat(10_001), 20_000),
