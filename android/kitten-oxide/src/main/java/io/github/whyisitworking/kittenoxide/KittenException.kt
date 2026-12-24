@@ -34,7 +34,10 @@ public abstract class KittenException internal constructor(message: String, caus
     public class SpeedOutOfRange internal constructor(public val speed: Float) :
         KittenException("The speed $speed is not between 0.7 and 4.")
 
-    /** The system stopped the sound, for example for a call, or because the headphones were unplugged. */
+    /**
+     * The system stopped the sound, for example for a call, or because the headphones were unplugged. Not with
+     * [InterruptionBehavior.PAUSE].
+     */
     public class Interrupted internal constructor() : KittenException("The speech was interrupted.")
 
     /** A newer call of [KittenTts.speak], [KittenTts.save] or [KittenTts.stream] took over. */

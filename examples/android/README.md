@@ -2,7 +2,7 @@
 
 A small Jetpack Compose app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. Run it
 on the CPU and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
-is heard.
+is heard, and you can pause and resume it. A call, another app that takes the sound, or unplugged headphones pause it too.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The demo on a OnePlus 13: 4.18 seconds of speech made in 518 ms on the CPU and 200 ms through Vulkan">
 
@@ -39,7 +39,7 @@ this repository.
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens a model, speaks and stops |
+| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens a model, speaks, pauses and stops |
 | [`ModelList.kt`](app/src/main/java/com/example/kittendemo/ModelList.kt) | The list of models, and the download |
 | [`SpeechScreen.kt`](app/src/main/java/com/example/kittendemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 

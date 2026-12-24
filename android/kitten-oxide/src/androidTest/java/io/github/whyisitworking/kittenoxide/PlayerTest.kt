@@ -16,11 +16,13 @@ import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -36,6 +38,9 @@ import org.junit.Test
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -243,7 +248,15 @@ class PlayerTest {
     @Test fun canLeaveTheFocusToTheApp() = test {
         val changes = CopyOnWriteArrayList<Int>()
         requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, changes)
-        open(Player(context, managesAudioFocus = false, volume = QUIET)).speak(sentence)
+        val watched = Watched(context)
+        val player = Player(watched, managesAudioFocus = false, volume = QUIET)
+        val tts = open(player)
+        val speech = speaking(tts, player, sentence)
+        assertTrue(watched.receivers.isEmpty()) // unplugged headphones are the app's business too
+        tts.pause()
+        assertTrue(tts.resume())
+        assertTrue(watched.receivers.isEmpty())
+        speech.await()
         delay(200.milliseconds)
         assertTrue("$changes", changes.isEmpty())
     }
@@ -283,30 +296,223 @@ class PlayerTest {
         until { Thread.getAllStackTraces().keys.none { it.name.startsWith("kitten-oxide") } }
     }
 
+    // Pausing
+
+    /** For longer than any sound may stand still. */
+    @Test fun pausesAndGoesOn() = test {
+        val changes = CopyOnWriteArrayList<Int>()
+        requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT, changes)
+        val player = quietPlayer()
+        val tts = open(player)
+        val spoken = "Hello there. This is the kitten, and it has five things to say: one, two, three, four and five."
+        val words = CopyOnWriteArrayList<String>()
+        val clock = TimeSource.Monotonic.markNow()
+        val speech = async(Dispatchers.Default) { tts.speak(spoken) { words += spoken.substring(it.source) } }
+        until { words.size == 5 }
+
+        val took = measureTime {
+            tts.pause()
+            until { player.track == null }
+        }
+        assertTrue("$took", took < 200.milliseconds)
+        until { AudioFocus.current == null }
+        until { changes.size == 2 } // the other app is loud again
+        delay(100.milliseconds)
+        val before = words.toList()
+        delay(8.seconds)
+        assertEquals(before, words)
+        assertEquals(SpeechState.PAUSED, tts.state.value)
+        assertTrue(speech.isActive)
+
+        assertTrue(tts.resume())
+        assertEquals(SpeechState.SPEAKING, tts.state.value)
+        assertNotNull(AudioFocus.current)
+        val result = speech.await()
+        val took2 = clock.elapsedNow()
+        assertEquals(spoken.split(" "), words)
+        assertTrue("$took2", took2 > result.audio + 8.seconds)
+        assertTrue("$took2 for ${result.audio}", took2 < result.audio * 1.1 + 8.seconds + 3.seconds)
+        assertNull(AudioFocus.current)
+    }
+
+    @Test fun pauseBeforeTheFirstPiece() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val speech = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { tts.speak(sentence) }
+        tts.pause()
+        delay(3.seconds) // by now, it has been computed
+        assertNull(player.track)
+        assertNull(AudioFocus.current)
+        assertTrue(speech.isActive)
+        assertTrue(tts.resume())
+        val (result, took) = measureTimedValue { speech.await() }
+        assertTrue("$took for ${result.audio}", took > result.audio - 100.milliseconds)
+    }
+
+    /** At any place, also in the silence after the last word: nothing is lost, and little is heard twice. */
+    @Test fun manyPauses() = test {
+        val playing = playing()
+        playing.enqueue(2.seconds)
+        val finishing = async(Dispatchers.Default) { playing.player.finish() }
+        var heard = Duration.ZERO
+        var pauses = 0
+        while (!finishing.isCompleted) {
+            assertTrue(playing.resume())
+            val from = TimeSource.Monotonic.markNow()
+            delay(300.milliseconds)
+            playing.player.pause()
+            heard += from.elapsedNow()
+            pauses++
+            delay(20.milliseconds)
+            assertNull(playing.player.track)
+            assertTrue("$pauses pauses", pauses < 60)
+        }
+        Log.i("KittenTest", "2 s with $pauses pauses took $heard")
+        assertTrue("$heard", heard > 1.9.seconds)
+        assertFalse(playing.interrupted)
+    }
+
+    /** The first sample that is heard after a pause. */
+    @Test fun goesOnWhereItStopped() = test {
+        val playing = playing()
+        playing.enqueue(5.seconds)
+        until { playing.player.track!!.playbackHeadPosition > KittenTts.SAMPLE_RATE }
+        val head = playing.player.track!!.playbackHeadPosition
+        playing.player.pause()
+        until { playing.player.track == null }
+        // All before a fifth of a second is known to have been heard, and nothing after the sound that was played.
+        assertTrue(playing.resume())
+        withTimeout(400.milliseconds) { playing.player.waitUntilHeard(head - KittenTts.SAMPLE_RATE / 5L - 1) }
+        val later = async(Dispatchers.Default) { playing.player.waitUntilHeard(head + KittenTts.SAMPLE_RATE / 2L) }
+        delay(200.milliseconds)
+        assertTrue(later.isActive)
+        later.await()
+        playing.player.stop()
+    }
+
+    @Test fun unpluggedHeadphonesPause() = test {
+        val watched = Watched(context)
+        val player = Player(watched, managesAudioFocus = true, volume = QUIET).also { players += it }
+        val tts = open(player, InterruptionBehavior.PAUSE)
+        val speech = speaking(tts, player, sentence)
+        watched.unplug()
+        until { tts.state.value == SpeechState.PAUSED && player.track == null }
+        assertTrue(watched.receivers.isEmpty()) // while paused, it does not matter
+        assertTrue(tts.resume())
+        assertEquals(1, watched.receivers.size)
+        assertTrue(speech.await().audio > 1.seconds)
+        assertTrue(watched.receivers.isEmpty())
+    }
+
+    @Test fun lostFocusPauses() = test {
+        val player = quietPlayer()
+        val tts = open(player, InterruptionBehavior.PAUSE)
+        val speech = speaking(tts, player, sentence)
+        val changes = CopyOnWriteArrayList<Int>()
+        requestFocus(AudioManager.AUDIOFOCUS_GAIN, changes)
+        until { tts.state.value == SpeechState.PAUSED && player.track == null }
+        assertNull(AudioFocus.current)
+        // Again, while it is paused: nobody is told, and nothing changes.
+        requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        delay(500.milliseconds)
+        assertEquals(SpeechState.PAUSED, tts.state.value)
+        assertTrue(speech.isActive)
+        assertTrue(tts.resume())
+        assertTrue(speech.await().audio > 1.seconds)
+    }
+
+    @Test fun lostFocusWhilePausedDoesNotStop() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val speech = speaking(tts, player, sentence)
+        tts.pause()
+        until { AudioFocus.current == null }
+        requestFocus(AudioManager.AUDIOFOCUS_GAIN)
+        delay(500.milliseconds)
+        assertTrue(speech.isActive)
+        assertTrue(tts.resume())
+        assertTrue(speech.await().audio > 1.seconds)
+    }
+
+    /** As with a dead output, which a new track repairs. */
+    @Test fun soundThatStopsPauses() = test {
+        val player = quietPlayer()
+        val tts = open(player, InterruptionBehavior.PAUSE)
+        val speech = speaking(tts, player, sentence)
+        player.track!!.pause()
+        until { tts.state.value == SpeechState.PAUSED }
+        assertTrue(tts.resume())
+        assertTrue(speech.await().audio > 1.seconds)
+    }
+
+    @Test fun pausedSpeechEndsAtOnce() = test {
+        for (end in listOf<(KittenTts, Deferred<SpeechResult>) -> Unit>(
+            { tts, _ -> tts.stop() }, { _, speech -> speech.cancel() }, { tts, _ -> tts.close() },
+        )) {
+            val player = quietPlayer()
+            val tts = open(player)
+            val speech = speaking(tts, player, text)
+            tts.pause()
+            delay(100.milliseconds)
+            val took = measureTime {
+                end(tts, speech)
+                speech.join()
+            }
+            assertTrue("$took", took < 200.milliseconds)
+            assertFalse(tts.resume())
+            assertNull(player.track)
+            assertNull(AudioFocus.current)
+        }
+    }
+
+    /** The volume of a new track, and that of the focus. */
+    @Test fun lowersTheVolumeAfterAPauseToo() = test {
+        val player = quietPlayer()
+        val tts = open(player)
+        val speech = speaking(tts, player, text)
+        tts.pause()
+        assertTrue(tts.resume())
+        assertEquals(QUIET, player.trackVolume)
+        requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        until { player.trackVolume == QUIET * 0.2f }
+        assertTrue(speech.isActive)
+        speech.cancel()
+    }
+
+    @Test fun randomPauses() = test {
+        for (seed in 0..<12) {
+            val random = Random(seed)
+            val player = quietPlayer()
+            val tts = open(player)
+            val words = CopyOnWriteArrayList<IntRange>()
+            val speech = async(Dispatchers.Default) { tts.speak(sentence, speed = 4f) { words += it.source } }
+            withTimeout(60.seconds) {
+                repeat(25) {
+                    delay(random.nextInt(60).milliseconds)
+                    if (random.nextBoolean()) tts.pause() else launch(Dispatchers.Default) { tts.resume() }
+                }
+                while (!speech.isCompleted) {
+                    tts.resume()
+                    delay(10.milliseconds)
+                }
+            }
+            speech.await()
+            assertEquals(Regex("\\S+").findAll(sentence).map { it.range }.toList(), words)
+            assertNull(player.track)
+            tts.close()
+        }
+    }
+
     // Other trouble
 
     /** Only the system can send the real message. */
     @Test fun unpluggedHeadphonesInterrupt() = test {
-        val receivers = CopyOnWriteArrayList<BroadcastReceiver>()
-        val watched = object : ContextWrapper(context) {
-            override fun registerReceiver(
-                receiver: BroadcastReceiver?, filter: IntentFilter, permission: String?, scheduler: Handler?,
-            ): Intent? {
-                assertTrue(filter.hasAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-                receivers += receiver!!
-                return super.registerReceiver(receiver, filter, permission, scheduler)
-            }
-
-            override fun unregisterReceiver(receiver: BroadcastReceiver?) {
-                receivers -= receiver!!
-                super.unregisterReceiver(receiver)
-            }
-        }
+        val watched = Watched(context)
         val player = Player(watched, managesAudioFocus = true, volume = QUIET)
         val speech = speaking(open(player), player, text)
-        receivers.single().onReceive(context, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        watched.unplug()
         withTimeout(10.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
-        assertTrue(receivers.isEmpty())
+        assertTrue(watched.receivers.isEmpty())
     }
 
     /** As with a dead output: the track stands still, and nobody says so. */
@@ -459,6 +665,7 @@ class PlayerTest {
     @Test fun nothingWaitsForWorkThatIsLost() = test {
         for (call in listOf<suspend Player.() -> Unit>(
             { enqueue(FloatArray(10)) }, { waitUntilHeard(5) }, { finish() },
+            { suspendCoroutine { call -> resume { call.resume(Unit) } } },
         )) {
             var losesWork = false
             val player = Player(context, managesAudioFocus = true, volume = QUIET) { looper ->
@@ -483,8 +690,9 @@ class PlayerTest {
 
     private fun quietPlayer() = Player(context, managesAudioFocus = true, volume = QUIET).also { players += it }
 
-    private suspend fun open(player: Player): KittenTts =
-        KittenTts(KittenTts.open(context, pico()).also { opened += it }.engine) { player }
+    private suspend fun open(
+        player: Player, interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+    ): KittenTts = KittenTts(KittenTts.open(context, pico()).also { opened += it }.engine, interruptions) { player }
 
     /** A speech that can be heard. */
     private suspend fun CoroutineScope.speaking(tts: KittenTts, player: Player, text: String): Deferred<SpeechResult> {
@@ -507,6 +715,26 @@ class PlayerTest {
         while (!condition()) delay(2.milliseconds)
     }
 
+    /** Knows who wants to be told of unplugged headphones. */
+    private class Watched(context: Context) : ContextWrapper(context) {
+        val receivers = CopyOnWriteArrayList<BroadcastReceiver>()
+
+        fun unplug() = receivers.single().onReceive(this, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+
+        override fun registerReceiver(
+            receiver: BroadcastReceiver?, filter: IntentFilter, permission: String?, scheduler: Handler?,
+        ): Intent? {
+            assertTrue(filter.hasAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            receivers += receiver!!
+            return super.registerReceiver(receiver, filter, permission, scheduler)
+        }
+
+        override fun unregisterReceiver(receiver: BroadcastReceiver?) {
+            receivers -= receiver!!
+            super.unregisterReceiver(receiver)
+        }
+    }
+
     /** A player that has started, without a speech. */
     private class Playing(val player: Player) {
         @Volatile var interrupted = false
@@ -515,6 +743,8 @@ class PlayerTest {
 
         suspend fun enqueue(length: Duration) =
             player.enqueue(FloatArray((length / 1.seconds * KittenTts.SAMPLE_RATE).toInt()))
+
+        suspend fun resume(): Boolean = suspendCoroutine { call -> player.resume { call.resumeWith(it) } }
     }
 
     private suspend fun playing() = Playing(quietPlayer()).also {

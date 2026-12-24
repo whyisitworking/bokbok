@@ -49,8 +49,8 @@ internal class Engine(
     @Volatile var accelerator = model.accelerator
         private set
 
-    /** One text to speak. */
-    class Request {
+    /** One text to speak. Aloud, if there is a [speech]. */
+    class Request(val speech: Speech?) {
         /** Whether [endCurrent] ended it. Under the engine's lock. */
         var stopped = false
     }
@@ -68,18 +68,19 @@ internal class Engine(
     /** The call that waits for the thread. It always belongs to the newest request, which is not over. */
     private var waiting: CancellableContinuation<Piece?>? = null
 
-    /** Tells the owner of the newest request that something else ended it, even if it has been read to the end. */
-    private var onEnd: ((Result<Unit>) -> Unit)? = null
+    /** The speech of the newest request, until something ends that. Reading the request to its end does not. */
+    private var unended: Speech? = null
+
+    /** The speech of the newest request, if that is spoken aloud. It may have ended. */
+    val speech get() = synchronized(lock) { newest?.speech }
 
     /**
      * Begins a text. Ends the request before, unless the voice or the speed is wrong.
      *
-     * [onEnd] is called at most once, when something else ends the request: successfully by [endCurrent], otherwise by
+     * [Speech.end] is called at most once if something else ends the request: successfully by [endCurrent], otherwise by
      * a newer request or by [close]. The caller then has to call [end], if this did not throw.
      */
-    suspend fun begin(
-        text: String, voice: String?, speed: Float, onEnd: ((Result<Unit>) -> Unit)? = null,
-    ): Request {
+    suspend fun begin(text: String, voice: String?, speed: Float, speech: Speech? = null): Request {
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw KittenException.Closed()
         if (speed !in 0.7f..4f) throw KittenException.SpeedOutOfRange(speed)
@@ -88,16 +89,17 @@ internal class Engine(
             voices.firstOrNull { name -> name.equals(it, ignoreCase = true) } ?: throw KittenException.UnknownVoice(it)
         }
 
-        val request = Request()
+        val request = Request(speech)
         val old = synchronized(lock) {
             if (closed) throw KittenException.Closed()
             takeOwner().also {
                 newest = request
                 over = false
-                this.onEnd = onEnd
+                unended = speech
             }
         }
         old.tell(Result.failure(KittenException.Replaced()))
+        speech?.onChange()
         try {
             onThread(request) {
                 model.start(text, known, speed)
@@ -123,8 +125,8 @@ internal class Engine(
     }
 
     /**
-     * Ends a request, if it is still the newest: [next] then returns null, also a call that is waiting. `onEnd` is not
-     * called any more.
+     * Ends a request, if it is still the newest: [next] then returns null, also a call that is waiting. [Speech.end]
+     * is not called any more.
      */
     fun end(request: Request) {
         val owner = synchronized(lock) {
@@ -170,17 +172,17 @@ internal class Engine(
         old.tell(Result.failure(KittenException.Closed()))
     }
 
-    private class Owner(val waiting: CancellableContinuation<Piece?>?, val onEnd: ((Result<Unit>) -> Unit)?) {
+    private class Owner(val waiting: CancellableContinuation<Piece?>?, val speech: Speech?) {
         fun tell(ending: Result<Unit>) {
-            onEnd?.invoke(ending) // first, since it silences the sound
+            speech?.end(ending) // first, since it silences the sound
             waiting?.resumeWith(ending.map { null })
         }
     }
 
     /** Under the lock. What it returns is for use without it. */
-    private fun takeOwner() = Owner(waiting, onEnd).also {
+    private fun takeOwner() = Owner(waiting, unended).also {
         waiting = null
-        onEnd = null
+        unended = null
     }
 
     /**

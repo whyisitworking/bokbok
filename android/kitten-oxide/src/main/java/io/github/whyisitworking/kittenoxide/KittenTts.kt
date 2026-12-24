@@ -1,6 +1,7 @@
 package io.github.whyisitworking.kittenoxide
 
 import android.content.Context
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -9,11 +10,16 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -43,6 +49,30 @@ public enum class Accelerator {
     GPU,
 }
 
+/** What becomes of a text spoken with [KittenTts.speak]. Minor versions may add some, so a `when` needs an `else`. */
+public enum class SpeechState {
+    /** Nothing is spoken aloud. [KittenTts.stream] and [KittenTts.save] do not count. */
+    IDLE,
+
+    /** Also while the first piece is still being computed. */
+    SPEAKING,
+
+    /** By [KittenTts.pause], or by the system with [InterruptionBehavior.PAUSE]. [KittenTts.resume] goes on. */
+    PAUSED,
+}
+
+/**
+ * What an incoming call, another app that takes the sound, unplugged headphones or a sound output that stops working do
+ * to [KittenTts.speak]. Minor versions may add some, so a `when` needs an `else`.
+ */
+public enum class InterruptionBehavior {
+    /** End the speech: [KittenTts.speak] throws [KittenException.Interrupted]. */
+    STOP,
+
+    /** The same as [KittenTts.pause]. The app sees it in [KittenTts.state], and nothing resumes by itself. */
+    PAUSE,
+}
+
 /**
  * Turns English text into speech, on the device.
  *
@@ -56,7 +86,8 @@ public enum class Accelerator {
  * called from any thread, also from the main one.
  */
 public class KittenTts internal constructor(
-    internal val engine: Engine, private val makeOutput: () -> AudioOutput,
+    internal val engine: Engine, private val interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+    private val makeOutput: () -> AudioOutput,
 ) : AutoCloseable {
     /** The names of the voices. The first is the default. */
     public val voices: List<String> get() = engine.voices
@@ -70,28 +101,50 @@ public class KittenTts internal constructor(
     /** Why the GPU could not be used when opening, or null if it could or was not asked for. */
     public val acceleratorProblem: String? get() = engine.acceleratorProblem
 
+    private val latestState = MutableStateFlow(SpeechState.IDLE)
+
     /**
-     * Speaks a text of any length aloud, and returns when the last of it has been heard, or after [stop].
+     * What [speak] is doing, for example for a button that pauses and resumes. The system can pause a speech too, with
+     * [InterruptionBehavior.PAUSE].
+     */
+    public val state: StateFlow<SpeechState> = latestState.asStateFlow()
+
+    /**
+     * Not under a lock, since setting it may run the app's code. Whoever was overtaken by another thread and has just
+     * set an old state sees that here, and sets the new one.
+     */
+    private fun updateState() {
+        do {
+            val state = engine.speech?.state ?: SpeechState.IDLE
+            latestState.value = state
+        } while (state != (engine.speech?.state ?: SpeechState.IDLE))
+    }
+
+    /**
+     * Speaks a text of any length aloud, and returns when the last of it has been heard, or after [stop]. While it is
+     * paused, it waits.
      *
      * Cancelling silences it at once. So does an incoming call, another app that takes the sound, or unplugged
-     * headphones, which throws [KittenException.Interrupted]; the speech does not resume by itself. In the background
-     * it goes on only if the app has a foreground service for media playback.
+     * headphones, which throws [KittenException.Interrupted], or pauses with [InterruptionBehavior.PAUSE]; the speech
+     * does not resume by itself. In the background it goes on only if the app has a foreground service for media
+     * playback.
      *
      * When it returns or throws, it has given the audio focus back.
      *
      * Throws [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
-     * [KittenException.Interrupted], also when the system refuses the audio focus, for example during a call;
-     * [KittenException.Replaced] when a newer text takes over; [KittenException.AudioOutput] when the sound cannot be
-     * played; [KittenException.Closed] after [close]; [KittenException.ModelDamaged] when the model makes no valid
-     * sound; [KittenException.Engine] when the engine fails otherwise, for example for lack of memory.
+     * [KittenException.Interrupted], also when the system refuses the audio focus, for example during a call, but not
+     * with [InterruptionBehavior.PAUSE]; [KittenException.Replaced] when a newer text takes over;
+     * [KittenException.AudioOutput] when the sound cannot be played; [KittenException.Closed] after [close];
+     * [KittenException.ModelDamaged] when the model makes no valid sound; [KittenException.Engine] when the engine
+     * fails otherwise, for example for lack of memory.
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      * @param onWord Is called when a word begins to be heard, by the clock of the sound output: for each word once, in
-     * order, and for all of them before this returns. None comes after the speech has ended in another way, such as
-     * [stop]; only a call that is just beginning or running on another thread then still finishes, and this waits for
-     * it. A word too long for one piece comes once for each of its parts.
+     * order, and for all of them before this returns. None comes during a pause, or after the speech has ended in
+     * another way, such as [stop]; only a call that is just beginning or running on another thread then still finishes,
+     * and this waits for it. A word too long for one piece comes once for each of its parts.
      *
      * It runs where the calling coroutine does: with `viewModelScope` or `lifecycleScope` on the main thread, so it can
      * change what is on the screen. For a caller without a thread of its own, as on `Dispatchers.Unconfined`, that is a
@@ -103,7 +156,7 @@ public class KittenTts internal constructor(
         text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
     ): SpeechResult = coroutineScope {
         val called = TimeSource.Monotonic.markNow()
-        val speech = Speech(makeOutput())
+        val speech = Speech(makeOutput(), interruptions, ::updateState)
         // Runs within the call that cancels, even if the thread of this coroutine is busy. Undispatched, so that it has
         // begun, and will end the speech, whatever happens next.
         val cancelling = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
@@ -113,7 +166,7 @@ public class KittenTts internal constructor(
                 speech.end(Result.failure(CancellationException("The speech was cancelled.")))
             }
         }
-        val request = engine.begin(text, voice, speed, speech::end)
+        val request = engine.begin(text, voice, speed, speech)
         val words = onWord?.let { Words(speech, it) { engine.end(request) } }
         val reporting = words?.let { launch { it.report() } }
         var samples = 0L
@@ -158,6 +211,31 @@ public class KittenTts internal constructor(
             accelerator ?: Accelerator.CPU,
         )
     }
+
+    /**
+     * Silences [speak] at once, which then waits. Has no effect if nothing is spoken aloud, or if it is paused already.
+     * [stream] and [save] go on.
+     *
+     * Before the first sound, while the model computes, it holds too: nothing is heard until [resume]. A newer text is
+     * not paused.
+     *
+     * A pause can last as long as the app runs. It gives the audio focus back, so that the music of other apps returns
+     * to normal. A call of `onWord` that is just beginning or running on another thread can still finish.
+     */
+    public fun pause() {
+        engine.speech?.pause()
+    }
+
+    /**
+     * Goes on where the voice stopped. Up to a fifth of a second may be heard again. Requests the audio focus again.
+     *
+     * If the output cannot be used any more, [speak] throws [KittenException.AudioOutput].
+     *
+     * @return Whether it speaks again. False if nothing was paused, or if something has paused or ended it meanwhile.
+     * Also if the system refuses the audio focus now, for example during a call, or in the background without a
+     * foreground service: then it stays paused, and the app can try again.
+     */
+    public suspend fun resume(): Boolean = engine.speech?.resume() ?: false
 
     /**
      * Writes a text of any length to a WAV file, 24 kHz mono with 16 bits, and returns when the file is complete. Plays
@@ -225,9 +303,9 @@ public class KittenTts internal constructor(
     }
 
     /**
-     * Ends the current speech and silences it at once: [speak] returns, an open [stream] ends without an error, and
-     * [save] throws `CancellationException`, since there is no file then. A call of `onWord` that is just beginning or
-     * running on another thread can still finish.
+     * Ends the current speech, also a paused one, and silences it at once: [speak] returns, an open [stream] ends
+     * without an error, and [save] throws `CancellationException`, since there is no file then. A call of `onWord` that
+     * is just beginning or running on another thread can still finish.
      */
     public fun stop() {
         engine.endCurrent()
@@ -295,6 +373,9 @@ public class KittenTts internal constructor(
          * If it cannot be used, the CPU is, and [acceleratorProblem] says why.
          * @param managesAudioFocus Whether [speak] requests the audio focus, which lowers the sound of other apps, and
          * gives it back at the end. Turn it off if the app does this itself, for example because it also plays music.
+         * Then the app also has to pause when headphones are unplugged, of which Android tells it with
+         * `AudioManager.ACTION_AUDIO_BECOMING_NOISY`: the library goes on through the loudspeaker.
+         * @param interruptions What calls, other apps and unplugged headphones do to [speak].
          */
         public suspend fun open(
             context: Context,
@@ -303,15 +384,17 @@ public class KittenTts internal constructor(
             precision: Precision = Precision.EXACT,
             accelerator: Accelerator = Accelerator.CPU,
             managesAudioFocus: Boolean = true,
+            interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
         ): KittenTts {
             val app = context.applicationContext // so that no activity is kept
-            return KittenTts(Engine.open(files, threads, precision, accelerator)) { Player(app, managesAudioFocus) }
+            val engine = Engine.open(files, threads, precision, accelerator)
+            return KittenTts(engine, interruptions) { Player(app, managesAudioFocus) }
         }
     }
 }
 
 /**
- * What [KittenTts.speak] or [KittenTts.save] did.
+ * What [KittenTts.speak] or [KittenTts.save] did. Pauses do not count.
  *
  * @property audio The length of the speech. After [KittenTts.stop], of the part that was ready to be played.
  * @property computing How long it took to compute.
@@ -325,25 +408,43 @@ public data class SpeechResult internal constructor(
     val audio: Duration, val computing: Duration, val firstAudio: Duration, val accelerator: Accelerator,
 )
 
-/** A running `speak`: its output, and how it ended. The first ending counts, and stops the output. */
-private class Speech(val output: AudioOutput) {
+/**
+ * A running `speak`: its output, whether it is paused, and how it ended. The first ending counts, and stops the output.
+ *
+ * [onChange] is called after [state] may have changed, never under a lock.
+ */
+internal class Speech(
+    val output: AudioOutput, private val interruptions: InterruptionBehavior, val onChange: () -> Unit,
+) {
+    // These change under the lock. The output is paused and resumed under it too, so that it gets the same order.
     private var ending: Result<Unit>? = null
+    private val paused = MutableStateFlow(false)
+
+    /** How often it has been paused. So a [resume] finds out that a newer pause has overtaken it. */
+    private var pauses = 0
+
     private var started = false
+    @Volatile private var onFailure: () -> Unit = {}
 
     val hasEnded get() = synchronized(this) { ending != null }
+    val isPaused get() = paused.value
 
-    /** [onInterruption] is called when the system stops the sound, after the speech has ended. */
-    suspend fun start(onInterruption: () -> Unit) {
+    val state
+        get() = synchronized(this) {
+            if (ending != null) SpeechState.IDLE else if (isPaused) SpeechState.PAUSED else SpeechState.SPEAKING
+        }
+
+    /** [onFailure] is called when the output has ended the speech. */
+    suspend fun start(onFailure: () -> Unit) {
+        this.onFailure = onFailure
         started = true
         try {
-            output.start {
-                end(Result.failure(KittenException.Interrupted()))
-                onInterruption()
-            }
+            output.start(::interrupted)
         } catch (e: KittenException) {
-            throw e
+            if (e !is KittenException.Interrupted || interruptions != InterruptionBehavior.PAUSE) throw e
+            pause()
         } catch (e: Exception) {
-            throw KittenException.AudioOutput(e.message ?: e.toString(), e)
+            throw outputError(e)
         }
     }
 
@@ -351,13 +452,75 @@ private class Speech(val output: AudioOutput) {
         if (started) output.finish()
     }
 
+    fun pause() {
+        if (hold()) onChange()
+    }
+
+    /** Returns whether it is paused now. */
+    private fun hold(): Boolean = synchronized(this) {
+        if (ending != null) return false
+        pauses++
+        paused.value = true
+        output.pause()
+        true
+    }
+
+    suspend fun resume(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        synchronized(this) {
+            if (!isPaused) return false
+            val before = pauses
+            output.resume { result -> resumed(result, before, answer) }
+        }
+        // Comes back from a thread of its own, as in `Words.report`.
+        return withContext(Dispatchers.Default) { answer.await() }
+    }
+
+    /** On the output's thread, or at once. */
+    private fun resumed(result: Result<Boolean>, pausesBefore: Int, answer: CompletableDeferred<Boolean>) {
+        result.onFailure {
+            end(Result.failure(outputError(it)))
+            onFailure()
+        }
+        val goesOn = synchronized(this) {
+            val isPlaying = result.getOrDefault(false)
+            (isPlaying && ending == null && pauses == pausesBefore).also { if (it) paused.value = false }
+        }
+        elsewhere {
+            onChange()
+            answer.complete(goesOn)
+        }
+    }
+
+    /** Returns when it goes on, or has ended. */
+    suspend fun waitWhilePaused() {
+        paused.first { !it }
+    }
+
+    /** On the output's thread. */
+    private fun interrupted() {
+        if (interruptions == InterruptionBehavior.PAUSE) {
+            if (hold()) elsewhere(onChange)
+        } else {
+            end(Result.failure(KittenException.Interrupted()))
+            onFailure()
+        }
+    }
+
+    /** Not on the output's thread: whoever watches the state may do so there, and then wait for the output. */
+    private fun elsewhere(work: () -> Unit) = Dispatchers.Default.dispatch(EmptyCoroutineContext, Runnable(work))
+
+    private fun outputError(e: Throwable) = KittenException.AudioOutput(e.message ?: e.toString(), e)
+
     /** Returns the ending that counts. */
     fun end(new: Result<Unit>): Result<Unit> {
         synchronized(this) {
             ending?.let { return it }
             ending = new
+            paused.value = false
         }
         output.stop()
+        onChange()
         return new
     }
 }
@@ -385,6 +548,8 @@ private class Words(
             // Comes back from a thread of its own: a dispatcher that has none would go on where the output resumes
             // this, and that thread has to keep the sound going.
             withContext(Dispatchers.Default) { speech.output.waitUntilHeard(word.firstSample) }
+            // Also if it was paused on the way back from there.
+            while (speech.isPaused) withContext(Dispatchers.Default) { speech.waitWhilePaused() }
             if (speech.hasEnded) return
             try {
                 onWord(word)

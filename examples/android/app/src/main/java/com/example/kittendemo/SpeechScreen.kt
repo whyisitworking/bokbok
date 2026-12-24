@@ -21,6 +21,7 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -133,14 +134,22 @@ private fun Speech(model: SpeechModel) {
             ) { Text(accelerator.label) }
         }
     }
-    Button(
-        onClick = {
-            keyboard?.hide() // not by clearing the focus: Android 8 would give it back, and open the keyboard
-            if (model.isSpeaking) model.stop() else model.speak()
-        },
-        enabled = model.isSpeaking || model.canSpeak,
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(if (model.isSpeaking) "Stop" else "Speak") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = {
+                keyboard?.hide() // not by clearing the focus: Android 8 would give it back, and open the keyboard
+                if (model.isSpeaking) model.stop() else model.speak()
+            },
+            enabled = model.isSpeaking || model.canSpeak,
+            modifier = Modifier.weight(1f),
+        ) { Text(if (model.isSpeaking) "Stop" else "Speak") }
+        if (model.isSpeaking) {
+            OutlinedButton(
+                onClick = { if (model.isPaused) model.resume() else model.pause() },
+                modifier = Modifier.weight(1f),
+            ) { Text(if (model.isPaused) "Resume" else "Pause") }
+        }
+    }
     model.spoken?.let { (text, word) -> Highlighted(text, word.source) }
     model.gpuProblem?.let { ErrorText(it) }
     model.error?.let { ErrorText(it) }
