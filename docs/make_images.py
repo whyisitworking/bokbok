@@ -24,8 +24,8 @@ BARS = (  # name, then runtime, mode, device and whether pieces overlap. These r
 )
 
 THEMES = {  # orange, ink, quiet text, the other runtime's bars
-    "light": ("#e8622a", "#22262b", "#59636e", "#c4bcb6"),
-    "dark": ("#f47b43", "#f1ece3", "#9198a1", "#4f4a48"),
+    "light": ("#b8431a", "#1f2328", "#59636e", "#c4bcb6"),
+    "dark": ("#ec7544", "#f0f6fc", "#9198a1", "#4f4a48"),
 }
 SANS = "system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
 
@@ -54,26 +54,20 @@ def loudness(clip, bars):
 
 
 def myna(theme):
-    """A myna, a bird known for imitating speech, with a spoken sentence coming out of its beak."""
-    orange, body, _, _ = THEMES[theme]
-    wing, page = {"light": ("#3b4149", "#ffffff"), "dark": ("#cfc7ba", "#0d1117")}[theme]
-    fills = (  # beak, body, wing
-        (orange, "M178 56C198 53 213 60 223 72C208 73 196 76 184 81ZM184 85C197 87 207 93 212 104C200 104 190 101 182 97Z"),
-        (body, "M106 84C104 56 124 38 148 38C172 38 189 56 188 80C187 100 191 112 187 134C181 170 150 190 116 190"
-               "C104 190 96 191 88 195L36 221C31 223 28 219 31 215L66 166C84 142 107 120 106 84Z"),
-        (wing, "M116 112C148 116 164 140 154 162C134 178 106 170 74 184C92 162 104 140 116 112Z"),
-    )
-    legs = f'<path d="M120 182V216M144 178V216" stroke="{orange}" stroke-width="7"/>'
-    bird = legs + "".join(f'<path d="{d}" fill="{fill}"/>' for fill, d in fills)
-    bird += (f'<path d="M100 171C116 165 132 168 146 164" fill="none" stroke="{page}" stroke-width="7"/>'
-             f'<path d="M162 84C152 95 133 94 121 80" fill="none" stroke="{orange}" stroke-width="10"/>'
-             f'<circle cx="161" cy="65" r="7" fill="{page}"/>')
-    bars, x, pitch, middle = 84, 272, 990 / 84, 112
-    heights = [max(3, level * 84) for level in loudness("nano-eleanor", bars)[1]]
-    wave = "".join(f"M{x + i * pitch:.1f} {middle - h:.1f}V{middle + h:.1f}" for i, h in enumerate(heights))
-    body = (f'<g stroke-linecap="round"><g transform="translate(16 24)">{bird}</g>'
-            f'<path d="{wave}" stroke="{orange}" stroke-width="6"/></g>')
-    svg(f"myna-{theme}", 1280, 264, "A talking myna, with a sound wave coming out of its beak", body)
+    """One line: from the corner of the beak around a myna, a bird known for imitating speech, and out as a sentence."""
+    orange, ink, _, _ = THEMES[theme]
+    middle, pitch = 90, 8.6
+    beats = " ".join(f"{348 + i * pitch:.1f} {middle + (-1) ** i * level * 66:.1f}"
+                     for i, level in enumerate(loudness("nano-eleanor", 104)[1]))
+    line = ("M258 90L326 70C308 54 284 48 260 50C248 32 230 23 208 23C174 24 152 52 150 86C148 116 130 140 106 164"
+            "L42 228C36 236 42 245 52 240L114 210C140 226 172 228 198 218C238 202 260 168 262 122L310 112L258 90"
+            f"L340 {middle}L{beats}L1260 {middle}")
+    style = (".eye{transform-box:fill-box;transform-origin:center;animation:blink 5.3s infinite}"
+             "@keyframes blink{0%,95%,100%{transform:scaleY(1)}97.5%{transform:scaleY(.08)}}"
+             "@media(prefers-reduced-motion:reduce){.eye{animation:none}}")
+    body = (f'<path d="{line}" fill="none" stroke="{orange}" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>'
+            f'<ellipse class="eye" cx="212" cy="74" rx="9" ry="13" fill="{ink}"/>')
+    svg(f"myna-{theme}", 1280, 264, "A talking myna, with a sound wave coming out of its beak", body, style)
 
 
 def means():
