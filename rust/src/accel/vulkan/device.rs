@@ -3,8 +3,9 @@
 //! One list of dispatches runs at a time. [`Gpu::submit`] starts it, and everything here that touches or frees what
 //! the GPU may be using first waits for it to end. That is what makes the rest simple, and safe.
 //!
-//! Drivers cancel what takes too long, and may still report it as finished. So the list goes to the GPU in short parts,
-//! each of which leaves a sign at its end.
+//! On an Adreno 830, long work came back as finished with nothing written. We assume that the driver had cancelled it,
+//! because it took too long. So the list goes to the GPU in short parts, each of which leaves a sign at its end. A step
+//! that is skipped inside a part which still gets to its end would go unnoticed.
 use crate::check;
 use crate::error::{Error, Result};
 use ash::vk;
@@ -32,8 +33,9 @@ const MAX_BINDINGS: u32 = 6 * MAX_DISPATCHES;
 
 /// Most parts of one [`Gpu::submit`].
 const MAX_PARTS: usize = 64;
-/// How much of [`Dispatch::work`] a part may have, unless a single dispatch has more. An Adreno 830 needs about 0.1 s for
-/// this, or 0.25 s when it is hot. A sound of 2 s is one part with the larger models, and one of 31 s is 16.
+/// About how much of [`Dispatch::work`] a part may have: a single dispatch can have a little more. By estimate, an
+/// Adreno 830 needs 0.1 s for this, or 0.25 s when it is hot. A sound of 2 s is one part with the larger models, and
+/// one of 31 s is 16.
 const PART: u64 = 4_000_000_000;
 
 impl From<vk::Result> for Error {
@@ -213,15 +215,19 @@ impl Gpu {
                 [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
             let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
             let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
+            let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
             let mut extensions = vec![ash::khr::shader_float16_int8::NAME.as_ptr()];
             if cfg!(target_vendor = "apple") {
                 extensions.push(ash::khr::portability_subset::NAME.as_ptr());
             }
-            let info = vk::DeviceCreateInfo::default()
+            let mut info = vk::DeviceCreateInfo::default()
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&extensions)
                 .push_next(&mut storage)
                 .push_next(&mut halves);
+            if cfg!(target_vendor = "apple") {
+                info = info.push_next(&mut portability);
+            }
             let device = instance.create_device(physical, &info, None)?;
 
             let mut gpu = Self {
@@ -604,6 +610,8 @@ impl Candidate {
         let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut subgroups);
         let mut storage = vk::PhysicalDevice16BitStorageFeatures::default();
         let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default();
+        // Incomplete implementations, as on Macs, may lack events.
+        let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
         // SAFETY: by this function's contract; the version and extension are checked before what depends on them.
         let (family, limits) = unsafe {
             let base = instance.get_physical_device_properties(device);
@@ -619,6 +627,9 @@ impl Candidate {
             }
             instance.get_physical_device_properties2(device, &mut properties);
             let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut storage).push_next(&mut halves);
+            if cfg!(target_vendor = "apple") {
+                features = features.push_next(&mut portability);
+            }
             instance.get_physical_device_features2(device, &mut features);
             let families = instance.get_physical_device_queue_family_properties(device);
             let family = families.iter().position(|family| family.queue_flags.contains(vk::QueueFlags::COMPUTE))?;
@@ -626,14 +637,15 @@ impl Candidate {
         };
         let usable = storage.storage_buffer16_bit_access == vk::TRUE
             && halves.shader_float16 == vk::TRUE
+            && (portability.events == vk::TRUE || !cfg!(target_vendor = "apple"))
             && subgroups.supported_stages.contains(vk::ShaderStageFlags::COMPUTE)
             && subgroups.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC);
         usable.then_some(Self { device, family, limits })
     }
 }
 
-/// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with their
-/// name in its own: `Goldfish GFXStream (llvmpipe (LLVM 21.1.8, 128 bits))`.
+/// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with
+/// their name in its own: `Goldfish GFXStream (llvmpipe (LLVM 21.1.8, 128 bits))`.
 fn names_a_software_renderer(device: &CStr) -> bool {
     let name = device.to_string_lossy().to_lowercase();
     ["llvmpipe", "lavapipe", "swiftshader"].iter().any(|renderer| name.contains(renderer))
@@ -663,7 +675,7 @@ impl Buffer {
     }
 
     /// Makes the first `len` single-precision numbers invalid. The next submission must write all of them that are read
-    /// afterwards. A driver can cancel work and yet report it as finished: what is still invalid then gives it away.
+    /// afterwards. If it comes back as finished without having done so, what is still invalid gives it away.
     pub fn invalidate(&mut self, len: usize) {
         self.singles_mut().iter_mut().take(len).for_each(|x| *x = f32::NAN);
     }

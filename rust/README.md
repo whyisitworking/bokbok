@@ -103,10 +103,11 @@ anything, unless `BB_REQUIRE_MODELS=1` is set, which asks for all four models.
 
 With `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
 MoltenVK. Two variables help: `BB_REQUIRE_GPU=1` makes a missing GPU or model an error, and
-`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked, with
-`VK_LAYER_VALIDATE_SYNC=1` also for missing barriers, which no other test notices on a Mac. For a phone, build the
-tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with
-`adb`.
+`VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every Vulkan call checked. With `VK_LAYER_VALIDATE_SYNC=1` and
+`VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, and only with both, it also finds a missing barrier, which the tests
+alone can miss on a Mac. What it finds does not fail a test, but is printed with `-- --nocapture`. For a phone, build
+the tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them
+with `adb`.
 
 With `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the Metal calls checked.
 `MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write

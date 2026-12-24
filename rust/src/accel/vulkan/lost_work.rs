@@ -1,5 +1,5 @@
-//! What happens when the GPU does not do all that it says it has done. A driver can cancel work, for example because it
-//! takes too long, and report it as finished.
+//! What happens when the GPU does not do all that it says it has done. On an Adreno 830, long work came back as
+//! finished with nothing written; we assume that the driver had cancelled it.
 use super::*;
 use crate::accel::tests::{alone_on_gpu, model, share_gpu};
 use crate::accel::{made_up_inputs, open_text};
@@ -104,35 +104,38 @@ fn parts_change_nothing_unless_one_is_lost() {
         backend.set_text(Some(bert)).unwrap();
         let rt = &mut Runtime::new(2).unwrap();
         let tokens: Vec<_> = (0..200).map(|i| (1 + 7 * i) % bert.config.vocabulary).collect();
-        let mut run = |backend: &mut VulkanBackend, limit, lost| {
-            let set = |backend: &VulkanBackend| {
-                backend.gpu.part.store(limit, Ordering::Relaxed);
-                backend.gpu.lost_part.store(lost, Ordering::Relaxed);
-            };
-            set(backend);
+        // `lost` are the parts to lose of the sound and of the text, counted from 1.
+        let mut run = |backend: &mut VulkanBackend, limit, lost: [usize; 2]| {
+            backend.gpu.part.store(limit, Ordering::Relaxed);
+            backend.gpu.lost_part.store(lost[0], Ordering::Relaxed);
             let inputs = made_up_inputs(rt, core, 130, 1);
             backend.start(rt, core, &inputs, &STYLE)?;
             let sound = backend.finish(rt)?;
             let x = bert.embed(rt, &tokens);
+            backend.gpu.lost_part.store(lost[1], Ordering::Relaxed);
             backend.start_text(rt, bert, &x)?;
             Ok::<_, Error>((sound, backend.finish_text(rt)?))
         };
-        let whole = run(&mut backend, u64::MAX, 0).unwrap();
+        let whole = run(&mut backend, u64::MAX, [0, 0]).unwrap();
         for limit in [1, 300_000_000, 4_000_000_000] {
-            let cut = run(&mut backend, limit, 0).unwrap();
+            let cut = run(&mut backend, limit, [0, 0]).unwrap();
             assert!(same(&whole.0, &cut.0) && same(&whole.1, &cut.1), "{name}, parts of {limit}");
         }
-        for lost in [1, 5, 12] {
+        for lost in [[1, 0], [5, 0], [12, 0], [0, 1], [0, 5], [0, 12]] {
             let mut backend = open(&model).unwrap();
+            backend.set_text(Some(bert)).unwrap();
+            // Leaves the signs of a run that was complete.
+            run(&mut backend, 1, [0, 0]).unwrap();
             let error = run(&mut backend, 1, lost).err().map(|error| error.to_string());
-            assert!(error.is_some_and(|error| error.contains("did not finish")), "{name}, part {lost}");
-            assert!(run(&mut backend, 1, 0).is_err(), "not used again");
+            assert!(error.is_some_and(|error| error.contains("did not finish")), "{name}, parts {lost:?}");
+            let error = run(&mut backend, 1, [0, 0]).err().map(|error| error.to_string());
+            assert!(error.is_some_and(|error| error.contains("stopped working")), "{name}: used again");
         }
     }
 }
 
-/// For a hot phone: the longest text as one part and in short ones, in turn, as often as `BB_REPEAT` says. Prints how long
-/// each took, and whether it got to the end. Only the short parts have to.
+/// For a hot phone: the longest text as one part and in short ones, in turn, as often as `BB_REPEAT` says. Prints how
+/// long each took, and whether it got to the end. Only the short parts have to.
 #[test]
 fn short_parts_get_to_the_end() {
     let _alone = alone_on_gpu();

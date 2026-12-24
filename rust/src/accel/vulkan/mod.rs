@@ -1,13 +1,13 @@
 //! The vocoder core on a GPU, through Vulkan 1.1 with half-precision arithmetic.
 //!
 //! The big convolutions take their inputs and weights in half precision, sum over the taps in half precision, and
-//! over the channels in single precision, as does everything between them. The shaders are in `shaders`, with their memory layout in
-//! `common.glsl`; `shaders/build.sh` compiles them.
+//! over the channels in single precision, as does everything between them. The shaders are in `shaders`, with their
+//! memory layout in `common.glsl`; `shaders/build.sh` compiles them.
 //!
 //! The text model has its own shaders, in the same folder, and its own file: [`text`].
 //!
-//! An utterance is one list of about 170 steps, or 210 for the big models, which goes to the GPU in one or more parts. It
-//! cannot be cut up along time, because the normalisations look at all of it.
+//! An utterance is one list of about 170 steps, or 210 for the big models, which goes to the GPU in one or more parts.
+//! It cannot be cut up along time, because the normalisations look at all of it.
 mod device;
 #[cfg(test)]
 mod lost_work;
