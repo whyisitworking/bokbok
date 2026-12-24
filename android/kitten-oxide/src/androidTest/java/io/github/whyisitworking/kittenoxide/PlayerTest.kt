@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
@@ -38,6 +39,7 @@ import org.junit.Test
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlin.random.Random
@@ -349,6 +351,124 @@ class PlayerTest {
         assertTrue("$took for ${result.audio}", took > result.audio - 100.milliseconds)
     }
 
+    /** As when a call begins while the first piece is computed. */
+    @Test fun refusedResumeBeforeTheFirstPiece() = test {
+        val player = quietPlayer()
+        val model = HeldModel()
+        val tts = open(player, model)
+        val speech = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { tts.speak(sentence) }
+        tts.pause()
+        refusingFocus {
+            assertFalse(tts.resume())
+            assertEquals(SpeechState.PAUSED, tts.state.value)
+            model.release()
+            delay(500.milliseconds)
+            assertTrue(speech.isActive)
+            assertNull(player.track)
+            assertFalse(tts.resume())
+        }
+        assertTrue(tts.resume())
+        assertEquals(1.seconds, speech.await().audio)
+        assertNull(AudioFocus.current)
+    }
+
+    @Test fun resumeBeforeTheFirstPieceKeepsTheFocus() = test {
+        val watched = Watched(context)
+        val player = Player(watched, managesAudioFocus = true, volume = QUIET).also { players += it }
+        val model = HeldModel()
+        val tts = open(player, model)
+        val speech = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { tts.speak(sentence) }
+        repeat(2) {
+            tts.pause()
+            until { AudioFocus.current == null && watched.receivers.isEmpty() }
+            assertTrue(tts.resume())
+            assertNotNull(AudioFocus.current)
+            assertEquals(1, watched.receivers.size)
+            assertNull(player.track)
+        }
+        val focus = AudioFocus.current
+        model.release()
+        until { player.track != null }
+        assertTrue(focus === AudioFocus.current)
+        assertEquals(1, watched.receivers.size)
+        assertEquals(1.seconds, speech.await().audio)
+        assertNull(AudioFocus.current)
+        assertTrue(watched.receivers.isEmpty())
+    }
+
+    @Test fun givesTheFocusBackIfThereIsNoFirstPiece() = test {
+        for (end in listOf<(KittenTts, Deferred<SpeechResult>, HeldModel) -> Unit>(
+            { tts, _, _ -> tts.stop() }, { _, speech, _ -> speech.cancel() }, { tts, _, _ -> tts.close() },
+            { _, _, model -> model.fail() },
+        )) {
+            for (holdsStart in listOf(true, false)) {
+                val model = HeldModel(holdsStart)
+                val tts = open(quietPlayer(), model)
+                val speech = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { tts.speak(sentence) }
+                tts.pause()
+                assertTrue(tts.resume())
+                assertNotNull(AudioFocus.current)
+                end(tts, speech, model)
+                speech.join()
+                assertNull(AudioFocus.current) // already
+                model.release()
+            }
+        }
+        until { Thread.getAllStackTraces().keys.none { it.name == "kitten-oxide-player" } }
+    }
+
+    @Test fun interruptionBeforeTheFirstPiece() = test {
+        for (interrupt in listOf<(Watched) -> Unit>(
+            { requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) }, { it.unplug() },
+        )) {
+            for (behaviour in InterruptionBehavior.entries) {
+                val watched = Watched(context)
+                val player = Player(watched, managesAudioFocus = true, volume = QUIET).also { players += it }
+                val model = HeldModel()
+                val tts = open(player, model, behaviour)
+                val speech = async(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { tts.speak(sentence) }
+                tts.pause()
+                assertTrue(tts.resume())
+                interrupt(watched)
+                if (behaviour == InterruptionBehavior.STOP) {
+                    // At once, although the model still computes.
+                    withTimeout(5.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+                    model.release()
+                } else {
+                    until { tts.state.value == SpeechState.PAUSED }
+                    model.release()
+                    delay(300.milliseconds)
+                    assertNull(player.track)
+                    assertTrue(tts.resume())
+                    assertEquals(1.seconds, speech.await().audio)
+                }
+                assertNull(AudioFocus.current)
+            }
+        }
+    }
+
+    /** Between the birth of the thread and the first work on it. A second track would play for ever. */
+    @Test fun pauseAndResumeInTheMiddleOfTheStart() = test {
+        val watched = Watched(context)
+        lateinit var player: Player
+        var isFirst = true
+        player = Player(watched, managesAudioFocus = true, volume = QUIET) { looper ->
+            object : Handler(looper) {
+                override fun sendMessageAtTime(message: Message, time: Long): Boolean {
+                    if (isFirst) {
+                        isFirst = false
+                        player.pause()
+                        player.resume { }
+                    }
+                    return super.sendMessageAtTime(message, time)
+                }
+            }
+        }.also { players += it }
+        assertEquals(1.seconds, open(player, HeldModel().also { it.release() }).speak(sentence).audio)
+        assertEquals(1, watched.registrations)
+        assertTrue(watched.receivers.isEmpty())
+    }
+
     /** At any place, also in the silence after the last word: nothing is lost, and little is heard twice. */
     @Test fun manyPauses() = test {
         val playing = playing()
@@ -443,6 +563,24 @@ class PlayerTest {
         until { tts.state.value == SpeechState.PAUSED }
         assertTrue(tts.resume())
         assertTrue(speech.await().audio > 1.seconds)
+    }
+
+    /** Nothing repairs an output of which the new track fails too. But one that has played in between has worked. */
+    @Test fun soundThatStopsAgain() = test {
+        val player = quietPlayer()
+        val tts = open(player, InterruptionBehavior.PAUSE)
+        val speech = speaking(tts, player, text)
+        repeat(2) {
+            until { player.track!!.playbackHeadPosition > KittenTts.SAMPLE_RATE }
+            player.track!!.pause()
+            until { tts.state.value == SpeechState.PAUSED }
+            assertTrue(tts.resume())
+        }
+        player.track!!.pause()
+        withTimeout(20.seconds) { assertThrows<KittenException.AudioOutput> { speech.await() } }
+        assertEquals(SpeechState.IDLE, tts.state.value)
+        assertNull(player.track)
+        assertNull(AudioFocus.current)
     }
 
     @Test fun pausedSpeechEndsAtOnce() = test {
@@ -631,7 +769,7 @@ class PlayerTest {
 
         val never = quietPlayer()
         never.stop()
-        never.start { }
+        never.start()
         never.enqueue(FloatArray(10))
         never.waitUntilHeard(5)
         never.finish()
@@ -674,7 +812,7 @@ class PlayerTest {
                         losesWork || super.sendMessageAtTime(message, time)
                 }
             }.also { players += it }
-            player.start { }
+            player.start()
             losesWork = true
             // Not in the scope of the test, which would wait for ever too.
             val waiting = CoroutineScope(Dispatchers.Default).async { player.call() }
@@ -693,6 +831,59 @@ class PlayerTest {
     private suspend fun open(
         player: Player, interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
     ): KittenTts = KittenTts(KittenTts.open(context, pico()).also { opened += it }.engine, interruptions) { player }
+
+    private fun open(
+        player: Player, model: SpeechModel, interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+    ): KittenTts {
+        val engine = Engine(model, listOf("one"), null, Executors.newSingleThreadExecutor())
+        return KittenTts(engine, interruptions) { player }.also { opened += it }
+    }
+
+    /** What the system does during a call, and to an app that cannot be seen. */
+    private suspend fun refusingFocus(body: suspend () -> Unit) {
+        fun set(mode: String) = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("cmd appops set ${context.packageName} TAKE_AUDIO_FOCUS $mode")
+            .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { output -> output.readBytes() } }
+        set("ignore")
+        try {
+            body()
+        } finally {
+            set("allow")
+        }
+    }
+
+    /** One second of silence, which it computes until [release]. */
+    private class HeldModel(private val holdsStart: Boolean = false) : SpeechModel {
+        private val released = CountDownLatch(1)
+        @Volatile private var fails = false
+        private var isRead = false
+        override val accelerator get() = Accelerator.CPU
+
+        fun release() = released.countDown()
+
+        fun fail() {
+            fails = true
+            release()
+        }
+
+        private fun compute() {
+            released.await()
+            if (fails) throw KittenException.Engine("a test")
+        }
+
+        override fun start(text: String, voice: String?, speed: Float) {
+            if (holdsStart) compute()
+        }
+
+        override fun next(): SpeechPiece? {
+            if (isRead) return null
+            compute()
+            isRead = true
+            return SpeechPiece(FloatArray(KittenTts.SAMPLE_RATE), emptyList())
+        }
+
+        override fun free() = Unit
+    }
 
     /** A speech that can be heard. */
     private suspend fun CoroutineScope.speaking(tts: KittenTts, player: Player, text: String): Deferred<SpeechResult> {
@@ -718,6 +909,7 @@ class PlayerTest {
     /** Knows who wants to be told of unplugged headphones. */
     private class Watched(context: Context) : ContextWrapper(context) {
         val receivers = CopyOnWriteArrayList<BroadcastReceiver>()
+        @Volatile var registrations = 0
 
         fun unplug() = receivers.single().onReceive(this, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
 
@@ -726,6 +918,7 @@ class PlayerTest {
         ): Intent? {
             assertTrue(filter.hasAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
             receivers += receiver!!
+            registrations++
             return super.registerReceiver(receiver, filter, permission, scheduler)
         }
 
@@ -748,10 +941,11 @@ class PlayerTest {
     }
 
     private suspend fun playing() = Playing(quietPlayer()).also {
-        it.player.start {
+        it.player.onInterruption = { _ ->
             it.interrupted = true
             it.player.stop()
         }
+        it.player.start()
     }
 
     private companion object {

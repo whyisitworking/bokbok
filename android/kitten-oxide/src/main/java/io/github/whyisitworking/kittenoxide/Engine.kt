@@ -137,6 +137,11 @@ internal class Engine(
         owner.waiting?.resume(null)
     }
 
+    /** Ends the request of a speech in the same way. */
+    fun end(speech: Speech) {
+        synchronized(lock) { newest?.takeIf { it.speech === speech } }?.let { end(it) }
+    }
+
     /**
      * Ends a request after [next] has returned null. Throws if that was not the end of the text, or if something else
      * has ended the request since then: a `CancellationException` after [endCurrent].

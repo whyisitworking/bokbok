@@ -593,7 +593,7 @@ internal class FakeOutput(
     /** Every start, pause and answer to a resume. */
     val log = CopyOnWriteArrayList<String>()
     private var pieces = 0
-    private lateinit var onInterruption: () -> Unit
+    @Volatile override var onInterruption: (Exception?) -> Unit = {}
     private val released = CompletableDeferred<Unit>()
 
     /** Whether it holds a caller of [enqueue]. */
@@ -601,11 +601,10 @@ internal class FakeOutput(
     val finishing = CompletableDeferred<Unit>()
     val audio get() = (samples.toDouble() / KittenTts.SAMPLE_RATE).seconds
 
-    override suspend fun start(onInterruption: () -> Unit) {
+    override suspend fun start() {
         startError?.let { throw it }
         check(!started)
         log += if (paused) "start paused" else "start"
-        this.onInterruption = onInterruption
         started = true
     }
 
@@ -656,7 +655,7 @@ internal class FakeOutput(
         releaseAll()
     }
 
-    fun interrupt() = onInterruption()
+    fun interrupt(error: Exception? = null) = onInterruption(error)
 
     fun releaseAll() { released.complete(Unit) }
 }

@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -159,6 +160,18 @@ class PauseTest {
         }
     }
 
+    @Test fun outputThatFailsAgain() {
+        for (behaviour in InterruptionBehavior.entries) test(behaviour) {
+            val output = FakeOutput(holdsFinish = true)
+            val speech = paused(output)
+            assertTrue(tts.resume())
+            output.interrupt(IllegalStateException("no speaker"))
+            val error = assertThrows<KittenException.AudioOutput> { speech.await() }
+            assertTrue(error.message!!, "no speaker" in error.message!!)
+            assertEquals(SpeechState.IDLE, tts.state.value)
+        }
+    }
+
     // Endings
 
     @Test fun endingsOfAPausedSpeech() {
@@ -254,6 +267,29 @@ class PauseTest {
         assertEquals(100.milliseconds * PIECES, speech.await().audio)
     }
 
+    /** The focus may be there already, and be lost again. */
+    @Test fun interruptionBeforeTheFirstPiece() {
+        for (behaviour in InterruptionBehavior.entries) test(behaviour) {
+            val output = prepare(FakeOutput())
+            model.holdAt(0)
+            val speech = async { tts.speak(TEXT) }
+            model.held.await()
+            tts.pause()
+            assertTrue(tts.resume())
+            output.interrupt()
+            if (behaviour == InterruptionBehavior.PAUSE) {
+                tts.state.first { it == SpeechState.PAUSED }
+                assertTrue(tts.resume())
+                model.release()
+                speech.await()
+            } else { // at once, although the model still computes
+                withTimeout(5.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+                assertFalse(output.started)
+            }
+            assertEquals(SpeechState.IDLE, tts.state.value)
+        }
+    }
+
     /** Whoever watches the state could wait for the output there, which would wait for ever. */
     @Test fun stateDoesNotChangeOnTheOutputsThread() = test(InterruptionBehavior.PAUSE) {
         val output = prepare(FakeOutput(holdsFinish = true))
@@ -275,6 +311,52 @@ class PauseTest {
         output.releaseAll()
         speech.await()
         watching.cancel()
+    }
+
+    /** Nor when the output ends the speech, by an interruption or because it cannot go on. */
+    @Test fun endDoesNotComeOnTheOutputsThread() {
+        for (cannotGoOn in listOf(false, true)) test {
+            val output = FakeOutput(holdsFinish = true)
+            val speech = paused(output)
+            val threads = CopyOnWriteArrayList<String>()
+            watchers += launch(Dispatchers.Unconfined) {
+                tts.state.collect { if (it == SpeechState.IDLE) threads += Thread.currentThread().name }
+            }
+            if (cannotGoOn) {
+                output.resumeError = IllegalStateException("no speaker")
+                assertFalse(tts.resume())
+                assertThrows<KittenException.AudioOutput> { speech.await() }
+            } else {
+                assertTrue(tts.resume())
+                OUTPUT_THREAD.executor.execute { output.interrupt() }
+                assertThrows<KittenException.Interrupted> { speech.await() }
+            }
+            assertEquals(SpeechState.IDLE, tts.state.value) // already
+            while (threads.isEmpty()) delay(1.milliseconds)
+            assertEquals(1, threads.size)
+            assertFalse("$threads", threads[0].startsWith("output"))
+        }
+    }
+
+    /** The end and a pause on two threads: nobody sees the pause after the end. */
+    @Test fun nothingComesAfterTheEnd() = test {
+        repeat(2000) { i ->
+            val output = prepare(FakeOutput(holdsFinish = true))
+            val states = CopyOnWriteArrayList<SpeechState>()
+            val speech = async { runCatching { tts.speak(SENTENCE) } }
+            output.finishing.await()
+            val watching = launch(Dispatchers.Unconfined) { tts.state.collect { states += it } }
+            val pausing = launch { tts.pause() }
+            waitFor(100.nanoseconds * (i % 100))
+            output.interrupt()
+            speech.await()
+            pausing.join()
+            assertEquals(SpeechState.IDLE, tts.state.value)
+            // The watcher may be told a little later.
+            withTimeout(5.seconds) { while (states.last() != SpeechState.IDLE) delay(1.milliseconds) }
+            watching.cancel()
+            assertEquals("$states", 1, states.count { it == SpeechState.IDLE })
+        }
     }
 
     // Words

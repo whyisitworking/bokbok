@@ -31,11 +31,17 @@ import kotlin.time.Duration.Companion.seconds
  */
 internal interface AudioOutput {
     /**
+     * Is called on the output's thread when the sound cannot go on, and has to call [pause] or [stop]. Gets null if
+     * [resume] may help, or else what makes the sound impossible. To be set before anything is called.
+     */
+    var onInterruption: (Exception?) -> Unit
+
+    /**
      * Throws [KittenException.Interrupted] if another app keeps the sound for itself. It can then be paused and resumed.
      *
-     * [onInterruption] has to call [pause] or [stop]. After a [pause] before this, it does not begin to play yet.
+     * After a [pause] before this, it does not begin to play yet.
      */
-    suspend fun start(onInterruption: () -> Unit)
+    suspend fun start()
 
     /** Returns once fewer than 2 pieces are waiting, or after [stop]. */
     suspend fun enqueue(samples: FloatArray)
@@ -58,6 +64,8 @@ internal interface AudioOutput {
     /**
      * Goes on where the sound stopped, or a little before. Calls [answer] once: with false if the system refuses the
      * sound now, or with what makes it impossible. True if it was not paused, or has ended.
+     *
+     * Before [start], it only takes the audio focus, and keeps it for that.
      */
     fun resume(answer: (Result<Boolean>) -> Unit)
 
@@ -76,11 +84,13 @@ internal class Player(
     private val context: Context, private val managesAudioFocus: Boolean, private val volume: Float = 1f,
     private val makeHandler: (Looper) -> Handler = ::Handler,
 ) : AudioOutput {
+    @Volatile override var onInterruption: (Exception?) -> Unit = {}
+
     /** Guards what follows. */
     private val lock = Any()
     private var stopped = false
 
-    /** Null before [start] and after [release]. */
+    /** Null before the first work, and after [release]. */
     private var handler: Handler? = null
 
     /** Whether [pause] was called after the latest [resume]. */
@@ -92,8 +102,10 @@ internal class Player(
     // On the thread only.
 
     private var released = false
+    private var started = false
+
+    /** Then there is no track, and no audio focus. */
     private var paused = false
-    private var onInterruption: (() -> Unit)? = null
     private var focus: AudioFocus? = null
     private var listening = false
     private var waitingForRoom: Continuation<Unit>? = null
@@ -131,6 +143,9 @@ internal class Player(
     private var still = 0
     private var stuck = 0
 
+    /** Whether a track has failed, and none has really played since then. */
+    private var hasFailed = false
+
     // Of this track.
     private var ending = EndOfSound(INTERVAL)
     private var heard = HeardSound()
@@ -148,23 +163,14 @@ internal class Player(
         }
     }
 
-    override suspend fun start(onInterruption: () -> Unit) {
-        synchronized(lock) {
-            if (stopped) return
-            val thread = HandlerThread("kitten-oxide-player", Process.THREAD_PRIORITY_AUDIO)
-            thread.start()
-            handler = makeHandler(thread.looper)
+    override suspend fun start() = onThread { call ->
+        started = true
+        try {
+            if (!paused && !open()) throw KittenException.Interrupted()
+        } catch (e: Exception) {
+            return@onThread call.resumeWithException(e)
         }
-        onThread { call ->
-            this.onInterruption = onInterruption
-            paused = synchronized(lock) { holds }
-            try {
-                if (!paused && !open()) throw KittenException.Interrupted()
-            } catch (e: Exception) {
-                return@onThread call.resumeWithException(e)
-            }
-            call.resume(Unit)
-        }
+        call.resume(Unit)
     }
 
     override suspend fun enqueue(samples: FloatArray) = onThread { call ->
@@ -185,7 +191,7 @@ internal class Player(
     override fun pause() {
         synchronized(lock) {
             holds = true
-            handler?.post(::halt)
+            handler()?.post(::halt)
         }
     }
 
@@ -202,18 +208,29 @@ internal class Player(
         handler?.postAtFrontOfQueue(::release)
     }
 
+    /**
+     * Under the lock. Null once this has ended. Whatever needs the thread first begins it, and gives it work before
+     * anything else can.
+     */
+    private fun handler(): Handler? {
+        if (stopped || handler != null) return handler
+        val thread = HandlerThread("kitten-oxide-player", Process.THREAD_PRIORITY_AUDIO)
+        thread.start()
+        return makeHandler(thread.looper).also { handler = it }
+    }
+
     /** Runs [work] on the thread. It has to resume the call or keep it; [release] resumes those that are kept. */
     private suspend fun onThread(work: (Continuation<Unit>) -> Unit) = suspendCoroutine { call ->
         post(orElse = { call.resume(Unit) }) { work(call) }
     }
 
     /**
-     * Runs [work] on the thread, or [orElse] if that has never started or has ended. [release] does so for what is
-     * still in the queue: Android 17 can accept work and never run it, if the looper quits just then.
+     * Runs [work] on the thread, or [orElse] if that has ended. [release] does so for what is still in the queue:
+     * Android 17 can accept work and never run it, if the looper quits just then.
      */
     private fun post(orElse: () -> Unit, work: () -> Unit) {
         val isQueued = synchronized(lock) {
-            val isPosted = handler?.post { if (synchronized(lock) { queued.remove(orElse) }) work() } == true
+            val isPosted = handler()?.post { if (synchronized(lock) { queued.remove(orElse) }) work() } == true
             isPosted.also { if (it) queued += orElse }
         }
         if (!isQueued) orElse()
@@ -221,14 +238,19 @@ internal class Player(
 
     // On the thread.
 
+    /** Returns false if another app keeps the sound for itself. Has no effect if this has the focus already. */
+    private fun takeFocus(): Boolean {
+        if (!managesAudioFocus || focus != null) return true
+        focus = AudioFocus.acquire(context, this) ?: return false
+        // Only the system can send this one, so the receiver needs no export flag.
+        context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), null, handler)
+        listening = true
+        return true
+    }
+
     /** Begins at [played]. Returns false if another app keeps the sound for itself. */
     private fun open(): Boolean {
-        if (managesAudioFocus) {
-            focus = AudioFocus.acquire(context, this) ?: return false
-            // Only the system can send this one, so the receiver needs no export flag.
-            context.registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), null, handler)
-            listening = true
-        }
+        if (!takeFocus()) return false
         paused = false
         isCutOff = false
         begun = played
@@ -259,7 +281,7 @@ internal class Player(
         return true
     }
 
-    /** Gives back all that [open] took. */
+    /** Gives back all that [open] or [takeFocus] took. */
     private fun close() {
         track?.run {
             pause()
@@ -288,10 +310,11 @@ internal class Player(
         close()
     }
 
-    /** Returns whether it plays again. */
+    /** Returns whether it plays again, or will do so from [start] on. */
     private fun goOn(): Boolean {
         if (released || !paused) return true
-        if (synchronized(lock) { holds } || !open()) return false
+        if (synchronized(lock) { holds } || !(if (started) open() else takeFocus())) return false
+        paused = false
         if (waitingForSample != null) look(isFirst = true)
         return true
     }
@@ -299,12 +322,13 @@ internal class Player(
     /** Gives the track what it can take, and does so again and again. */
     private fun feed() {
         val track = track ?: return
-        val full = fill(track) ?: return interrupt()
+        val full = fill(track) ?: return fail()
 
         val before = position
         position = track.playbackHeadPosition
         val moved = position - before // also right when the count has started again
         if (moved > 0) played += moved
+        if (played - begun >= BEGINNING) hasFailed = false
         while (ends.isNotEmpty() && ends.first() <= played) ends.removeFirst()
         // Not as soon as they are played, since a pause may go back.
         while (pieces.isNotEmpty() && piecesStart + pieces.first().size <= played - HeardSound.LONGEST_LAG) {
@@ -316,7 +340,7 @@ internal class Player(
         // still, because it waits for more.
         still = if (moved == 0) still + 1 else 0
         stuck = if (full && moved == 0) stuck + 1 else 0
-        if (INTERVAL * stuck > if (played - begun < BEGINNING) PATIENCE_AT_FIRST else PATIENCE) return interrupt()
+        if (INTERVAL * stuck > if (played - begun < BEGINNING) PATIENCE_AT_FIRST else PATIENCE) return fail()
         val waitsForMore = !full && INTERVAL * still > PAUSE // even with two pieces, if they are very short
         if (hasRoom() || waitsForMore) waitingForRoom.also { waitingForRoom = null }?.resume(Unit)
         handler!!.postDelayed(feeding, INTERVAL.inWholeMilliseconds)
@@ -368,8 +392,15 @@ internal class Player(
     /** The first piece is playing. */
     private fun hasRoom() = ends.size <= 2
 
-    private fun interrupt() {
-        if (!released && !paused) onInterruption?.invoke()
+    private fun interrupt(error: Exception? = null) {
+        if (!released && !paused) onInterruption(error)
+    }
+
+    /** The track does not work. A new one may, but not if this was the new one already. */
+    private fun fail() {
+        val error = if (hasFailed) IllegalStateException("The output stopped working again.") else null
+        hasFailed = true
+        interrupt(error)
     }
 
     private fun adjustVolume() {
@@ -383,6 +414,7 @@ internal class Player(
         close()
         pieces.clear() // they are large, and somebody may keep the player
         val left = synchronized(lock) {
+            stopped = true
             handler!!.looper.quitSafely()
             handler = null
             queued.toList().also { queued.clear() }

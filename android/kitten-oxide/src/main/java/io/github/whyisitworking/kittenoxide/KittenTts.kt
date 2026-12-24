@@ -63,13 +63,19 @@ public enum class SpeechState {
 
 /**
  * What an incoming call, another app that takes the sound, unplugged headphones or a sound output that stops working do
- * to [KittenTts.speak]. Minor versions may add some, so a `when` needs an `else`.
+ * to [KittenTts.speak]. If the app manages the audio focus itself, as [KittenTts.open] lets it, only the last of these
+ * does anything.
+ *
+ * Minor versions may add some, so a `when` needs an `else`.
  */
 public enum class InterruptionBehavior {
     /** End the speech: [KittenTts.speak] throws [KittenException.Interrupted]. */
     STOP,
 
-    /** The same as [KittenTts.pause]. The app sees it in [KittenTts.state], and nothing resumes by itself. */
+    /**
+     * The same as [KittenTts.pause]. The app sees it in [KittenTts.state], and nothing resumes by itself. Only if the
+     * sound output fails twice in a row, [KittenTts.speak] throws [KittenException.AudioOutput].
+     */
     PAUSE,
 }
 
@@ -111,12 +117,13 @@ public class KittenTts internal constructor(
 
     /**
      * Not under a lock, since setting it may run the app's code. Whoever was overtaken by another thread and has just
-     * set an old state sees that here, and sets the new one.
+     * set an old state sees that here, and sets the new one. If the other one was faster, the old state is not set.
      */
     private fun updateState() {
         do {
+            val before = latestState.value
             val state = engine.speech?.state ?: SpeechState.IDLE
-            latestState.value = state
+            latestState.compareAndSet(before, state)
         } while (state != (engine.speech?.state ?: SpeechState.IDLE))
     }
 
@@ -126,8 +133,8 @@ public class KittenTts internal constructor(
      *
      * Cancelling silences it at once. So does an incoming call, another app that takes the sound, or unplugged
      * headphones, which throws [KittenException.Interrupted], or pauses with [InterruptionBehavior.PAUSE]; the speech
-     * does not resume by itself. In the background it goes on only if the app has a foreground service for media
-     * playback.
+     * does not resume by itself. If the app manages the audio focus itself (see [open]), they do nothing. In the
+     * background it goes on only if the app has a foreground service for media playback.
      *
      * When it returns or throws, it has given the audio focus back.
      *
@@ -156,7 +163,7 @@ public class KittenTts internal constructor(
         text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
     ): SpeechResult = coroutineScope {
         val called = TimeSource.Monotonic.markNow()
-        val speech = Speech(makeOutput(), interruptions, ::updateState)
+        val speech = Speech(makeOutput(), interruptions, ::updateState, engine::end)
         // Runs within the call that cancels, even if the thread of this coroutine is busy. Undispatched, so that it has
         // begun, and will end the speech, whatever happens next.
         val cancelling = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
@@ -164,9 +171,16 @@ public class KittenTts internal constructor(
                 awaitCancellation()
             } finally {
                 speech.end(Result.failure(CancellationException("The speech was cancelled.")))
+                updateState() // if the output has ended the speech, that may still be on its way
             }
         }
-        val request = engine.begin(text, voice, speed, speech)
+        val request = try {
+            engine.begin(text, voice, speed, speech)
+        } catch (e: Throwable) {
+            speech.end(Result.failure(e))
+            withContext(NonCancellable + Dispatchers.Default) { speech.finish() } // `resume` may have the focus
+            throw e
+        }
         val words = onWord?.let { Words(speech, it) { engine.end(request) } }
         val reporting = words?.let { launch { it.report() } }
         var samples = 0L
@@ -180,7 +194,7 @@ public class KittenTts internal constructor(
                     while (true) {
                         val piece = engine.next(request) ?: break
                         if (firstAudio == null) {
-                            speech.start { engine.end(request) }
+                            speech.start()
                             firstAudio = called.elapsedNow()
                         }
                         samples += piece.speech.samples.size
@@ -227,7 +241,8 @@ public class KittenTts internal constructor(
     }
 
     /**
-     * Goes on where the voice stopped. Up to a fifth of a second may be heard again. Requests the audio focus again.
+     * Goes on where the voice stopped. Up to a fifth of a second may be heard again, or up to two seconds after
+     * headphones were unplugged. Requests the audio focus again, also before the first sound.
      *
      * If the output cannot be used any more, [speak] throws [KittenException.AudioOutput].
      *
@@ -375,7 +390,8 @@ public class KittenTts internal constructor(
          * gives it back at the end. Turn it off if the app does this itself, for example because it also plays music.
          * Then the app also has to pause when headphones are unplugged, of which Android tells it with
          * `AudioManager.ACTION_AUDIO_BECOMING_NOISY`: the library goes on through the loudspeaker.
-         * @param interruptions What calls, other apps and unplugged headphones do to [speak].
+         * @param interruptions What calls, other apps and unplugged headphones do to [speak]. Without
+         * [managesAudioFocus], these do nothing, and it only counts for a sound output that stops working.
          */
         public suspend fun open(
             context: Context,
@@ -411,10 +427,12 @@ public data class SpeechResult internal constructor(
 /**
  * A running `speak`: its output, whether it is paused, and how it ended. The first ending counts, and stops the output.
  *
- * [onChange] is called after [state] may have changed, never under a lock.
+ * [onChange] is called after [state] may have changed, never under a lock, nor on the output's thread. [onFailure] is
+ * called when the output has ended the speech.
  */
 internal class Speech(
     val output: AudioOutput, private val interruptions: InterruptionBehavior, val onChange: () -> Unit,
+    private val onFailure: (Speech) -> Unit,
 ) {
     // These change under the lock. The output is paused and resumed under it too, so that it gets the same order.
     private var ending: Result<Unit>? = null
@@ -424,7 +442,10 @@ internal class Speech(
     private var pauses = 0
 
     private var started = false
-    @Volatile private var onFailure: () -> Unit = {}
+
+    init {
+        output.onInterruption = ::interrupted // also before `start`, since `resume` can take the focus by then
+    }
 
     val hasEnded get() = synchronized(this) { ending != null }
     val isPaused get() = paused.value
@@ -434,12 +455,10 @@ internal class Speech(
             if (ending != null) SpeechState.IDLE else if (isPaused) SpeechState.PAUSED else SpeechState.SPEAKING
         }
 
-    /** [onFailure] is called when the output has ended the speech. */
-    suspend fun start(onFailure: () -> Unit) {
-        this.onFailure = onFailure
+    suspend fun start() {
         started = true
         try {
-            output.start(::interrupted)
+            output.start()
         } catch (e: KittenException) {
             if (e !is KittenException.Interrupted || interruptions != InterruptionBehavior.PAUSE) throw e
             pause()
@@ -448,8 +467,10 @@ internal class Speech(
         }
     }
 
+    /** Returns when all has been heard, or the speech has ended. By then the audio focus is free again. */
     suspend fun finish() {
-        if (started) output.finish()
+        if (!started) output.stop() // nothing comes any more
+        output.finish()
     }
 
     fun pause() {
@@ -478,10 +499,7 @@ internal class Speech(
 
     /** On the output's thread, or at once. */
     private fun resumed(result: Result<Boolean>, pausesBefore: Int, answer: CompletableDeferred<Boolean>) {
-        result.onFailure {
-            end(Result.failure(outputError(it)))
-            onFailure()
-        }
+        result.onFailure { fail(outputError(it)) }
         val goesOn = synchronized(this) {
             val isPlaying = result.getOrDefault(false)
             (isPlaying && ending == null && pauses == pausesBefore).also { if (it) paused.value = false }
@@ -498,13 +516,20 @@ internal class Speech(
     }
 
     /** On the output's thread. */
-    private fun interrupted() {
-        if (interruptions == InterruptionBehavior.PAUSE) {
+    private fun interrupted(error: Exception?) {
+        if (error != null) {
+            fail(outputError(error))
+        } else if (interruptions == InterruptionBehavior.PAUSE) {
             if (hold()) elsewhere(onChange)
         } else {
-            end(Result.failure(KittenException.Interrupted()))
-            onFailure()
+            fail(KittenException.Interrupted())
         }
+    }
+
+    /** On the output's thread, or at once. */
+    private fun fail(error: KittenException) {
+        if (setEnding(Result.failure(error)) == null) elsewhere(onChange)
+        onFailure(this)
     }
 
     /** Not on the output's thread: whoever watches the state may do so there, and then wait for the output. */
@@ -514,14 +539,20 @@ internal class Speech(
 
     /** Returns the ending that counts. */
     fun end(new: Result<Unit>): Result<Unit> {
+        setEnding(new)?.let { return it }
+        onChange()
+        return new
+    }
+
+    /** Returns the earlier ending, if there is one. Otherwise the output stops. */
+    private fun setEnding(new: Result<Unit>): Result<Unit>? {
         synchronized(this) {
             ending?.let { return it }
             ending = new
             paused.value = false
         }
         output.stop()
-        onChange()
-        return new
+        return null
     }
 }
 
