@@ -1,26 +1,8 @@
-# Publishes a release that scripts/release.sh has prepared. Its last lines say what comes before and after.
-#
-# Actions > Release > Run workflow, on main, with the version. It builds, checks and signs everything, tries the secrets,
-# and keeps the Android packages, not signed, as an artifact. A dry run stops there. Otherwise it
-#   1. uploads the Android packages to Maven Central, and waits until they are accepted. They stay hidden until somebody
-#      publishes them at https://central.sonatype.com/publishing/deployments
-#   2. publishes the draft release with the Swift library, which makes the tag.
-#
-# If it fails:
-#   "Android packages", after its upload began   drop the upload at the page above, then "Re-run failed jobs"
-#   only "GitHub release"                        drop nothing: the tag needs the packages that are there. "Re-run failed
-#                                                jobs"
-#   anything else                                nothing was uploaded. Correct the cause and re-run, or start a new run
+# Publishes a release that scripts/release.sh has prepared. docs/releasing.md says how to use it, which secrets it needs and
+# what to do if it fails.
 #
 # Change nothing in .github/workflows on main from the start of a run until the release is out: GitHub would then refuse
 # to let the run's token make the tag.
-#
-# Not tested here: whatever needs a device (the androidTest folders and tests/customer/android), and the Swift package,
-# which scripts/release.sh tests on the Mac that makes its library.
-#
-# Secrets of the repository:
-#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD   the user token of the Central Portal
-#   SIGNING_KEY, SIGNING_KEY_PASSWORD                gpg --armor --export-secret-keys <key>, and its passphrase
 name: Release
 
 on:

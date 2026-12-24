@@ -4,7 +4,6 @@ Five rounds of three repetitions; the 12 test texts, about 70 s of speech.
 "--batch" compares the texts one by one with overlapped ones. "mem" gives the peaks of the whole process.
 
 Thu Dec 24 05:05:10 IST 2026
- 5:05  up 12 days, 13:36, 1 user, load averages: 2.64 3.37 6.05
 Now drawing from 'AC Power'
 Note: No thermal warning level has been recorded
 Note: No performance warning level has been recorded
@@ -1811,6 +1810,5 @@ total: 0.0041 x real time over 68.0 s of audio
 total: 0.0029 x real time over 68.0 s of audio
            145096704  maximum resident set size
            219792176  peak memory footprint
- 5:18  up 12 days, 13:49, 1 user, load averages: 1.63 1.97 3.54
 Thu Dec 24 05:18:01 IST 2026
 DONE

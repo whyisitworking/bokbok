@@ -12,10 +12,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.whyisitworking.bokbok.Accelerator
-import io.github.whyisitworking.bokbok.InterruptionBehavior
 import io.github.whyisitworking.bokbok.BokbokException
 import io.github.whyisitworking.bokbok.BokbokModel
 import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.InterruptionBehavior
 import io.github.whyisitworking.bokbok.Precision
 import io.github.whyisitworking.bokbok.SpeechResult
 import io.github.whyisitworking.bokbok.SpeechState
@@ -198,7 +198,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 )
                 this@SpeechModel.tts = tts
                 tts.stream("Hello there.").collect() // silent: the first speech after opening is slower than the rest
-                gpuProblem = tts.acceleratorProblem?.let { "Vulkan is not available, so the CPU speaks: $it" }
+                gpuProblem = tts.acceleratorProblem?.let { "The GPU is not available, so the CPU speaks: $it" }
                 val voices = tts.voices
                 if (request.voice !in voices) request = request.copy(voice = voices.first())
                 state = State.Ready
@@ -304,7 +304,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
     private fun reportGpuFailure(tts: BokbokTts) {
         if (accelerator == Accelerator.GPU && tts.accelerator == Accelerator.CPU && gpuProblem == null) {
-            gpuProblem = "Vulkan failed on the way, and the CPU took over."
+            gpuProblem = "The GPU failed on the way, and the CPU took over."
+            timings -= Accelerator.GPU
         }
     }
 

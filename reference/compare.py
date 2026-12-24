@@ -10,7 +10,7 @@ Synthesis:
   outputs stored in the goldens instead, which is how the `reduced` tier floor is calibrated.
 
 Front end:
-    python compare.py frontend --golden goldens/frontend_v1.jsonl --candidate out/frontend_v1.jsonl
+    python compare.py frontend --golden goldens/frontend.jsonl --candidate out/frontend.jsonl
 
   Same JSONL schema; `normalised`, `chunks` and `tokens` must match exactly.
 

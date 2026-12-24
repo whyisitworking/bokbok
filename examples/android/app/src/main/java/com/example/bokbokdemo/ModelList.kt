@@ -24,13 +24,13 @@ import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.bokbok.BokbokModel
 import io.github.whyisitworking.bokbok.download.downloadSize
 
-private class Choice(val model: BokbokModel, val name: String, val voices: Int)
+private class Choice(val model: BokbokModel, val name: String)
 
 private val choices = listOf(
-    Choice(BokbokModel.PICO, "KittenTTS pico", 4),
-    Choice(BokbokModel.NANO, "KittenTTS nano", 10),
-    Choice(BokbokModel.MINI, "KittenTTS mini", 11),
-    Choice(BokbokModel.KOKORO, "Kokoro", 28),
+    Choice(BokbokModel.PICO, "KittenTTS pico"),
+    Choice(BokbokModel.NANO, "KittenTTS nano"),
+    Choice(BokbokModel.MINI, "KittenTTS mini"),
+    Choice(BokbokModel.KOKORO, "Kokoro"),
 )
 
 /** The models there are. The chosen one shows in its own row how far it is. */
@@ -75,7 +75,7 @@ private fun ModelRow(model: SpeechModel, choice: Choice) {
                     State.Opening -> Caption("Opening the voices")
                     is State.Failed -> ErrorText(state.message)
                     is State.Damaged -> ErrorText(state.message)
-                    else -> Caption("${choice.voices} voices, $size")
+                    else -> Caption("${choice.model.voices.size} voices, $size")
                 }
             }
             val primary = MaterialTheme.colorScheme.primary

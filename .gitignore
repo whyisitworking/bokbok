@@ -22,7 +22,5 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# Tools and OS
-.omc/
-.claude/settings.local.json
+# macOS
 .DS_Store

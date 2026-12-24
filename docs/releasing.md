@@ -1,12 +1,12 @@
 # Releasing
 
-For the owner. The Rust library, the Swift package and the two Android packages share one version and one Git tag. The Swift
-library is built on your Mac, the Android packages on GitHub.
+For the owner. The Rust library, the Swift package and the two Android packages share one version and one Git tag. The
+Swift library is built on your Mac, the Android packages on GitHub.
 
 ## Once
 
-Set four secrets in this repository, under Settings > Secrets and variables > Actions. Never write them into a file. Also switch on
-private vulnerability reporting under Settings > Advanced Security, which `SECURITY.md` sends people to.
+Set four secrets in this repository, under Settings > Secrets and variables > Actions. Never write them into a file.
+Also switch on private vulnerability reporting under Settings > Advanced Security, which `SECURITY.md` sends people to.
 
 | Secret | Contents |
 |---|---|
@@ -16,14 +16,14 @@ private vulnerability reporting under Settings > Advanced Security, which `SECUR
 
 ## Each release
 
-The Mac needs macOS 26 or later and a GPU with Metal 4, which the tests of the GPU ask for. It needs Xcode with an iPhone
-simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
+The Mac needs macOS 26 or later and a GPU with Metal 4, which the tests of the GPU ask for. It needs Xcode with an
+iPhone simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
 that `THIRD_PARTY_NOTICES.md` names, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` and `aarch64-apple-darwin`.
 
 These steps are for 0.1.0. For another version, first change it in `Cargo.toml` (and run Cargo, which updates
-`Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to another
-revision, also correct the link to it in [the app guide](apps.md#downloading).
+`Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to
+another revision, also correct the link to it in [the app guide](apps.md#downloading).
 
 1. **Build and test,** with all changes committed and all nine model files in `models`, where
    `scripts/fetch-models.sh` puts them:
@@ -34,8 +34,9 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
    checksum, so from here on keep the one in `dist`.
-2. **Test on Android and try the files as a customer would.** All but the second line need a running emulator, the oldest
-   and the newest Android in turn for the first. If a phone is connected too, `ANDROID_SERIAL` keeps the tests off it:
+2. **Test on Android and try the files as a customer would.** All but the second line need a running emulator, the
+   oldest and the newest Android in turn for the first. If a phone is connected too, `ANDROID_SERIAL` keeps the tests
+   off it:
 
    ```bash
    (cd android && ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest)
@@ -43,9 +44,9 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
    ANDROID_SERIAL=emulator-5554 tests/customer/android/run.sh
    ```
 
-3. **Commit `Package.swift`** and bring it to main. There, make sure that main has what step 1 tested, and go back to step 1
-   if it has not. The first command must pass, and the second, with the commit that step 1 ran on, may show only the lines
-   that the script wrote into `Package.swift`:
+3. **Commit `Package.swift`** and bring it to main. There, make sure that main has what step 1 tested, and go back to
+   step 1 if it has not. The first command must pass, and the second, with the commit that step 1 ran on, may show only
+   the lines that the script wrote into `Package.swift`:
 
    ```bash
    scripts/library-sources.sh --check
@@ -54,8 +55,8 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
 
    Then push. Until the release is out, push nothing else to main except a correction that the release needs.
 4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CBokbok.xcframework.zip` and
-   nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make sure
-   that it names the new commit.
+   nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make
+   sure that it names the new commit.
 5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish
    nothing" ticked. It builds, checks and signs everything and tries the secrets, but uploads nothing to Maven Central.
    Users get the Android packages that GitHub builds, not those from your Mac, so test them too: delete `dist/maven`,
@@ -64,12 +65,12 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
    then publishes the draft, which makes the tag. The Swift package is now public.
 7. **Compare the two runs.** The step "Build and check" ends with the SHA-256 of both packages. They should be those of
    the rehearsal, since the same commit in the same folder gives the same files. If they differ, GitHub's machines have
-   changed in between: test the artifact `maven` of this run as in step 5, and go on only if that passes. Otherwise drop the
-   deployment, and release the correction as the next version. The sums from
-   your Mac always differ, because one of the libraries depends on the folder it is built in.
+   changed in between: test the artifact `maven` of this run as in step 5, and go on only if that passes. Otherwise drop
+   the deployment, and release the correction as the next version. The sums from your Mac always differ, because one of
+   the libraries depends on the folder it is built in.
 8. **Publish the Android packages** at <https://central.sonatype.com/publishing/deployments>. This cannot be undone.
-9. **Try the real addresses.** The scripts of step 2 use local files, so make a new app for each platform with the lines from
-   the [app guide](apps.md). Maven Central can take a while to show new packages.
+9. **Try the real addresses.** The scripts of step 2 use local files, so make a new app for each platform with the lines
+   from the [app guide](apps.md). Maven Central can take a while to show new packages.
 
 ## If the workflow fails
 

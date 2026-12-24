@@ -18,8 +18,8 @@ For Swift, Kotlin, Rust and C.
 [![Models on Hugging Face](https://img.shields.io/badge/models-Hugging%20Face-c44a1c)](https://huggingface.co/gareeeb/bokbok)
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-c44a1c)](LICENSE)
 
-[Speed](#speed) · [Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust) · [Features](#what-you-can-do) · [Models](#models) ·
-[App guide](docs/apps.md)
+[Speed](#speed) · [Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust) · [Features](#what-you-can-do) · [Models](#models)
+· [App guide](docs/apps.md)
 
 </div>
 
@@ -53,6 +53,11 @@ A minute of speech takes:
 
 <p align="center"><i>Time to make 10 seconds of speech with nano on the OnePlus, with two threads.</i></p>
 
+<details>
+<summary><b>All four models on every device, Kokoro from 28.9 to 3.1 seconds, and how it was measured</b></summary>
+
+<br>
+
 | Times faster than real time | nano | pico | mini | Kokoro |
 |---|---|---|---|---|
 | Snapdragon 8 Elite, GPU, long texts in overlapping pieces | **74×** | **118×** | **19×** | **20×** |
@@ -61,11 +66,6 @@ A minute of speech takes:
 | Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
 | iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
 | Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
-
-<details>
-<summary><b>Kokoro from 28.9 to 3.1 seconds, and how all this was measured</b></summary>
-
-<br>
 
 A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 
@@ -95,12 +95,12 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - **Offline.** The words never have to leave the phone
 - **4 models, up to 28 voices,** and you can [mix your own](#what-you-can-do)
 - **15,111 of 15,111** test texts read [exactly like the original](#how-it-is-tested)
-- **42 hours of speech** in 40 minutes of endurance tests on a Mac, without a crash
+- **42 hours of speech** without a crash, in eight test runs of 5 minutes on a Mac
 
 <p align="center">
   <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
   &nbsp;&nbsp;
-  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
+  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
 </p>
 
 <p align="center"><i>The demo apps for <a href="examples/ios/README.md">iOS</a> and
@@ -155,7 +155,7 @@ This runs on the CPU. For the [GPU](docs/apps.md#gpu), open the engine with
 
 ### Rust
 
-In a clone of this repository next to your project, add `bokbok = { path = "../bokbok/rust" }` to your dependencies:
+In a clone of this repository next to your project, add `bokbok = { path = "../bokbok" }` to your dependencies:
 
 ```rust
 use bokbok::{BokbokTts, Utterance};
@@ -249,15 +249,15 @@ flowchart LR
 
 <br>
 
-The code for every step is in this repository: about 23,500 lines of Rust, tests included, and some shaders. The
-dictionaries and the networks' weights come with the model files.
+The code for every step is in this repository: Rust, and some shaders. The dictionaries and the networks' weights come
+with the model files.
 
 - **Pronunciation:** a port of the Python packages' English rules and dictionaries, so numbers, abbreviations and names
   come out as they do there.
 - **CPU:** hand-written Arm kernels for the convolutions and matrix products. On Apple devices, Accelerate's matrix unit
   does the heavy ones.
-- **GPU:** the decoder and the heavy part of the vocoder as Vulkan and Metal shaders, and in `fast` mode the text model of
-  longer pieces. While the GPU works on one piece, the CPU prepares the next.
+- **GPU:** the decoder and the heavy part of the vocoder as Vulkan and Metal shaders, and in `fast` mode the text model
+  of longer pieces. While the GPU works on one piece, the CPU prepares the next.
 - **If the GPU fails** or stops halfway, the library notices, and the CPU speaks that piece and the rest.
 
 There is no dependency for the CPU, and with the GPU only the bindings to Vulkan or Metal.
@@ -266,7 +266,7 @@ There is no dependency for the CPU, and with the GPU only the bindings to Vulkan
 
 ## How it is tested
 
-Against the original Python models: how 15,111 texts are read, and what the speech sounds like.
+Against the original Python models: how texts are read, and what the speech sounds like.
 
 <details>
 <summary>What was compared, and what was not</summary>
@@ -279,8 +279,8 @@ Against the original Python models: how 15,111 texts are read, and what the spee
 - **The same length for every sound** as in the original PyTorch models, in 12 test pieces per model. In standard mode
   on the CPU, all four models pass this [strictest comparison](docs/results.md#accuracy) on the iPhone, and nano, pico
   and Kokoro on the Android phone. `fast` mode passes a looser one.
-- **42 hours of speech in 40 minutes,** without a crash: [11,730 random texts](benchmarks/mac-m5_endurance_2026-12-24.txt)
-  on a Mac, with all four models, on the CPU and the GPU.
+- **42 hours of speech** without a crash, in eight runs of 5 minutes: [11,730 random
+  texts](benchmarks/mac-m5_endurance_2026-12-24.txt) on a Mac, with all four models, on the CPU and the GPU.
 
 </details>
 

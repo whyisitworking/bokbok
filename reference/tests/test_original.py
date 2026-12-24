@@ -107,7 +107,7 @@ def test_aligned_logmel_ignores_a_one_frame_shift():
 
 
 def test_frontend_goldens(ref):
-    rows = [json.loads(ln) for ln in (ROOT / "goldens" / "frontend_v1.jsonl").read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(ln) for ln in (ROOT / "goldens" / "frontend.jsonl").read_text(encoding="utf-8").splitlines()]
     for row in rows[:15]:
         chunks, g2p = ref.phonemize(row["text"])
         assert g2p.text == row["normalised"]

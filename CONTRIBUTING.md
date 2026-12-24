@@ -11,7 +11,7 @@ the same way, and say so in the issue.
 You need a computer with a 64-bit Arm processor. The tests need the model files:
 
 ```bash
-scripts/fetch-models.sh # 760 MB
+scripts/fetch-models.sh # 795 MB
 ```
 
 | Part | Tests |

@@ -148,8 +148,7 @@ def main():
     rng = random.Random(a.seed)
     out: list[str] = []
     out += [l for l in EDGE.splitlines() if l.strip()]
-    for p in (ROOT / "goldens/frontend_v1.jsonl",):
-        out += [json.loads(l)["text"] for l in open(p, encoding="utf-8")]
+    out += [json.loads(l)["text"] for l in open(ROOT / "goldens/frontend.jsonl", encoding="utf-8")]
     m = json.load(open(ROOT / "goldens/nano/manifest.json"))
     out += [c["text"] for c in m["cases"].values()] if isinstance(m.get("cases"), dict) else []
     import pydoc_data.topics as T

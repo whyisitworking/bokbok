@@ -4,12 +4,14 @@ There is a package for Swift and one for Kotlin. They speak a text aloud, save i
 and download the voice model if you ask them to. The speech is made on the device, in English only.
 
 [Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
-[Captions](#captions) · [Pronunciation](#pronunciation-hints) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
+[Captions](#captions) · [GPU](#gpu) · [Precision](#precision) · [C](#c) · [Convert the models
+yourself](#convert-the-models-yourself) · [Pronunciation](#pronunciation-hints) · [Limits](#limits) · [Related
+projects](#related-projects)
 
 ## Swift
 
-For iOS 16.4 or macOS 13.3 and later, on Arm, with Xcode 16 or later. In Xcode, choose File > Add Package Dependencies and
-enter `https://github.com/whyisitworking/bokbok`, with the rule Up to Next Minor Version. In a `Package.swift`, add
+For iOS 16.4 or macOS 13.3 and later, on Arm, with Xcode 16 or later. In Xcode, choose File > Add Package Dependencies
+and enter `https://github.com/whyisitworking/bokbok`, with the rule Up to Next Minor Version. In a `Package.swift`, add
 both lines:
 
 ```swift
@@ -76,7 +78,6 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Voice, or a [mix](#voices), and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
 | Names of the [voices](#voices) | `tts.voices` | `tts.voices` |
 | End it | `tts.stop()` | `tts.stop()` |
-| [Pause](#pause-and-resume) and go on | `tts.pause()`, `await tts.resume()` | `tts.pause()`, `tts.resume()` |
 | Each word as it is heard, for [captions](#captions) | `try await tts.speak("Hi.") { word in }` | `tts.speak("Hi.") { word -> }` |
 | Samples instead of sound, 24 kHz mono | `for try await piece in tts.stream("Hi.") { piece.samples }` | `tts.stream("Hi.").collect { piece -> piece.samples }` |
 | A WAV file instead of sound | `try await tts.save("Hi.", to: url)` | `tts.save("Hi.", file)` |
@@ -88,16 +89,16 @@ Keep the engine open as long as you need it. Every call can be made from the mai
   (Kotlin: `Replaced`). To queue texts, wait for each call.
 - `save` writes 24 kHz mono with 16 bits, 173 MB for an hour, and takes no more memory for a long text. The file appears
   only when it is complete, and replaces the one that was there. After an error, or if you cancel it, what was there
-  before is unchanged. After `stop` too, so `save` then throws the cancellation error of the language. If the file cannot
-  be written, it throws `storage` (Kotlin: `Storage`).
-- On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`), or
-  [pause it](#pause-and-resume) if you choose that. Other apps' music gets quieter while it speaks. If your app plays or
-  records sound itself, open the engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage
-  this yourself.
+  before is unchanged. After `stop` too, so `save` then throws the cancellation error of the language. If the file
+  cannot be written, it throws `storage` (Kotlin: `Storage`).
+- On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`), or [pause
+  it](#pause-and-resume) if you choose that. Other apps' music gets quieter while it speaks. If your app plays or
+  records sound itself, open the engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and
+  manage this yourself.
 - All errors are a `BokbokError` (Kotlin: `BokbokException`), apart from cancellation. Minor versions may add errors,
-  models, options, speech states, ways to treat interruptions, genders and accents: give a `switch` an
-  `@unknown default`, and a `when` an `else`. Only the Swift 6 language mode insists on it; in Swift 5 mode there is a
-  warning, and none from compilers before 6.2.3.
+  models, options, speech states, ways to treat interruptions, genders and accents: give a `switch` an `@unknown
+  default`, and a `when` an `else`. Only the Swift 6 language mode insists on it; in Swift 5 mode there is a warning,
+  and none from compilers before 6.2.3.
 
 ### Pause and resume
 
@@ -133,15 +134,15 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Together | 95 MB | 55 MB | 355 MB | 364 MB |
 
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
-[about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
+[about eight times the computing](results.md#android) of nano. On Android, open them with the [GPU](#gpu), which is
 not chosen by itself: the CPU could barely keep up there. On an iPhone 14 Pro, the CPU made both 7 to 9 times faster
 than real time. Older iPhones have not been measured.
 
 ### Voices
 
-`BokbokModel.nano.voices` (Kotlin: `BokbokModel.NANO.voices`) lists the voices of a model without a download, for example to
-let the user choose one. Each has a `name`, and a `gender` and an `accent` if the authors of the model state them. The
-first voice of each model is the default.
+`BokbokModel.nano.voices` (Kotlin: `BokbokModel.NANO.voices`) lists the voices of a model without a download, for
+example to let the user choose one. Each has a `name`, and a `gender` and an `accent` if the authors of the model state
+them. The first voice of each model is the default.
 
 | Model | Female | Male |
 |---|---|---|
@@ -164,8 +165,8 @@ and hexgrad for [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOI
 | `"af_heart:70+am_adam:30"` | 70 to 30. Each voice needs a number from 0.001 to 1000; only their ratio counts |
 
 More than two work too. Equal parts give what Kokoro's Python package makes of `af_heart,am_adam`. KittenTTS has no such
-option, but its voices mix in the same way. Listen to a mix before you use it: nobody has checked them all. A mistake in it
-throws the same error as an unknown voice.
+option, but its voices mix in the same way. Listen to a mix before you use it: nobody has checked them all. A mistake in
+it throws the same error as an unknown voice.
 
 ### Downloading
 
@@ -184,12 +185,13 @@ In Kotlin, import each of these from `io.github.whyisitworking.bokbok.download`.
 - **After an update of your app,** `isDownloaded` can be false. Ask again; only the files that have changed are fetched.
 - **After an error or a cancellation,** the next call goes on where the last one stopped.
 - **In the background,** a download stops while iOS suspends the app, and ends with the app's process on Android. There,
-  [a worker of WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
+  [a worker of
+  WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
   can call it and keep the process alive.
 - **If opening or speaking throws `modelDamaged`** (Kotlin: `ModelDamaged`), close the engine, call `deleteDownload` and
-  offer the download again. Otherwise `download` finds the same files and returns them. If the damaged file is the one that
-  all models share, the others need a short download too: opening them then throws `modelMissing` (`ModelMissing`). After
-  any other error, keep the files.
+  offer the download again. Otherwise `download` finds the same files and returns them. If the damaged file is the one
+  that all models share, the others need a short download too: opening them then throws `modelMissing` (`ModelMissing`).
+  After any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/bokbok), which
 sees the user's IP address. To avoid that, put the files of
@@ -207,7 +209,8 @@ val files = BokbokModel.NANO.download(context, "https://example.com/bokbok")
 ### A model inside the app
 
 The library then never uses the network, and the app is larger by the size of the model. Get the three files as in the
-[quick start](../README.md#quick-start); for another model, use `pico`, `mini` or `kokoro` in place of `nano` in its command.
+[quick start](../README.md#quick-start); for another model, use `pico`, `mini` or `kokoro` in place of `nano` in its
+command.
 
 **Swift:** add the files to the app's target, so that they are at the top of its resources.
 
@@ -226,23 +229,25 @@ val files = BokbokModel.NANO.fromAssets(context)
 
 ## Long texts
 
-An app that reads articles or books aloud should go on in the background, and stop when the user takes out the headphones.
+An app that reads articles or books aloud should go on in the background, and stop when the user takes out the
+headphones.
 
 ### In the background
 
-**iOS:** add the capability Background Modes and select "Audio, AirPlay, and Picture in Picture", as
-[Apple describes](https://developer.apple.com/documentation/avfoundation/configuring-your-app-for-media-playback). Without
-it, iOS suspends the app, and when it returns, `speak` goes on, throws `interrupted` or is paused, depending on the option
+**iOS:** add the capability Background Modes and select "Audio, AirPlay, and Picture in Picture", as [Apple
+describes](https://developer.apple.com/documentation/avfoundation/configuring-your-app-for-media-playback). Without it,
+iOS suspends the app, and when it returns, `speak` goes on, throws `interrupted` or is paused, depending on the option
 [above](#pause-and-resume).
 
-**Android:** run a [foreground service of the type `mediaPlayback`](https://developer.android.com/develop/background-work/services/fgs/service-types#media),
-and start it while the app is visible. Without one, an app that targets Android 15 or later
-[gets no audio focus](https://developer.android.com/about/versions/15/behavior-changes-15#audio-focus) in the background, so
-`speak` throws `Interrupted` or pauses. Android 17
-[silences such apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
+**Android:** run a [foreground service of the type
+`mediaPlayback`](https://developer.android.com/develop/background-work/services/fgs/service-types#media), and start it
+while the app is visible. Without one, an app that targets Android 15 or later [gets no audio
+focus](https://developer.android.com/about/versions/15/behavior-changes-15#audio-focus) in the background, so `speak`
+throws `Interrupted` or pauses. Android 17 [silences such
+apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
 
-On an iPhone 14 Pro, speech went on with the screen locked, in a test app. The foreground service on Android has not been
-tried with this library yet.
+On an iPhone 14 Pro, speech went on with the screen locked, in a test app. The foreground service on Android has not
+been tried with this library yet.
 
 ### Headphones taken out of the ears
 
@@ -312,12 +317,11 @@ actor Reader {
 }
 ```
 
-An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro when earphones were taken out.
-This one has been compiled, but not tried on an iPhone yet.
+This code has been compiled, but not tried on an iPhone yet.
 
-**Android** sends the buttons of headphones to
-[the last app that played sound and has an active `MediaSession`](https://developer.android.com/media/legacy/media-buttons).
-Some headphones press pause when they are taken out. Other apps' music still only gets quieter:
+**Android** sends the buttons of headphones to [the last app that played sound and has an active
+`MediaSession`](https://developer.android.com/media/legacy/media-buttons). Some headphones press pause when they are
+taken out. Other apps' music still only gets quieter:
 
 ```kotlin
 import android.content.Context
@@ -361,8 +365,8 @@ suspend fun BokbokTts.read(context: Context, text: String) = coroutineScope {
 }
 ```
 
-An earlier version, which stopped the speech instead of pausing it, worked on a OnePlus phone with one pair of Bluetooth
-earphones. If you open the engine with `managesAudioFocus = false`, also pause it on
+It has only been tried on a OnePlus phone, with one pair of Bluetooth earphones. If you open the engine with
+`managesAudioFocus = false`, also pause it on
 [`ACTION_AUDIO_BECOMING_NOISY`](https://developer.android.com/media/platform/output#becoming-noisy).
 
 An app that has a media session already, for example because it plays music, should use that one.
@@ -393,8 +397,8 @@ try {
 - **Do not block** in it. In Swift it runs on one of Swift's shared threads, in Kotlin where your coroutine runs.
 - **Checked by eye and ear** on one phone: in the Android demo, the words light up in time with the voice.
 
-Every word has the text as it is spoken, its place in the text you gave, and when it is heard, counted from the start of the
-whole text. The pieces from `stream` list their words too. In Rust:
+Every word has the text as it is spoken, its place in the text you gave, and when it is heard, counted from the start of
+the whole text. The pieces from `stream` list their words too. In Rust:
 
 ```rust
 let text = "It cost $5.";
@@ -403,10 +407,10 @@ for word in tts.synthesize(text)?.words() {
 }
 ```
 
-"$5" is spoken as two words, "five" and "dollars", and both point to it. Kokoro reports it as one word, "$5". So highlight
-`source` to follow the text as it was written, and show `text` to caption what is said. Signs that make no sound, like a
-dash or an emoji after a word, can be part of its `source`. Where a stretch of several numbers or symbols is spelled out,
-all of its words point to the whole stretch.
+"$5" is spoken as two words, "five" and "dollars", and both point to it. Kokoro reports it as one word, "$5". So
+highlight `source` to follow the text as it was written, and show `text` to caption what is said. Signs that make no
+sound, like a dash or an emoji after a word, can be part of its `source`. Where a stretch of several numbers or symbols
+is spelled out, all of its words point to the whole stretch.
 
 In C, call `bb_tts_words` after `bb_tts_next`.
 
@@ -426,21 +430,22 @@ import io.github.whyisitworking.bokbok.Precision
 val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)
 ```
 
-- **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
-  `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
+- **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the
+  work. `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
 - **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro took 1 s
   on a warm phone.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
-- **Try it on your phones.** On a Snapdragon 8 Elite, the only phone tested, it was [twice as fast](results.md#gpu) as the CPU
-  with nano, and 5 times with Kokoro. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
+- **Try it on your phones.** On a Snapdragon 8 Elite, the only phone tested, it was [twice as fast](results.md#gpu) as
+  the CPU with nano, and 5 times with Kokoro. Short texts gain little or nothing, it takes more memory, and battery use
+  has not been measured.
 - **Emulators** usually have no real GPU, so the CPU does the work there. Try the GPU on a phone.
 
-iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
-[built for the GPU](development.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
-with macOS 26. On an M5, the only Mac tested, nano is then [1.7 times as fast](results.md#mini-and-kokoro) and
-Kokoro 4.7 times. In `fast` mode, where the text model of pieces of any length runs on the GPU too, it is 2.9 and 5.7
-times. Preparing the GPU takes up to 0.5 s there the first time, and up to 0.13 s from then on. Treat it as experimental on
-an M1 to M4, where nobody has tried it yet.
+iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be [built for the
+GPU](development.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs with macOS 26.
+On an M5, the only Mac tested, nano is then [1.7 times as fast](results.md#mini-and-kokoro) and Kokoro 4.7 times. In
+`fast` mode, where the text model of pieces of any length runs on the GPU too, it is 2.9 and 5.7 times. Preparing the
+GPU takes up to 0.5 s there the first time, and up to 0.13 s from then on. Treat it as experimental on an M1 to M4,
+where nobody has tried it yet.
 
 ## Precision
 
@@ -497,8 +502,8 @@ cc say.c -Iinclude -Ltarget/release -lbokbok -o say
 
 ## Convert the models yourself
 
-The [files on Hugging Face](https://huggingface.co/gareeeb/bokbok) are KittenML's and hexgrad's, converted by these commands.
-Run them in the root of the repository to make your own. They need
+The [files on Hugging Face](https://huggingface.co/gareeeb/bokbok) are KittenML's and hexgrad's, converted by these
+commands. Run them in the root of the repository to make your own. They need
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 1.2 GB of disk space.
 
 ```bash
@@ -510,14 +515,14 @@ reference/.venv/bin/python reference/convert_weights.py nano
 reference/.venv/bin/python reference/convert_frontend.py
 ```
 
-For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so for
-Kokoro alone, fetch `nano` too.
+For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so
+for Kokoro alone, fetch `nano` too.
 
 ## Pronunciation hints
 
 Kokoro follows the hints of its own package, written like links. `[Kokoro](/kˈOkəɹO/)` gives the sounds of a word in
-[misaki's phonemes](https://github.com/hexgrad/misaki/blob/main/EN_PHONES.md), and `[or](-1)` or `[or](+2)` lowers or raises
-its stress. The other models do not know them: there, spell a name the way it sounds, if it is read wrongly.
+[misaki's phonemes](https://github.com/hexgrad/misaki/blob/main/EN_PHONES.md), and `[or](-1)` or `[or](+2)` lowers or
+raises its stress. The other models do not know them: there, spell a name the way it sounds, if it is read wrongly.
 
 ## Limits
 
@@ -525,18 +530,20 @@ its stress. The other models do not know them: there, spell a name the way it so
 - It runs on 64-bit Arm only.
 - Kokoro reads text like its own Python package, and the other models like KittenTTS, so the same text can be read
   differently. KittenTTS' models read "12/24/2026" as a date, Kokoro as three numbers.
-- Kokoro leaves out some negative numbers, as its own package does: "It is -5 degrees" loses the number. Write "minus 5".
-- Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak. There is no
-  list in which an app could correct words for good; Kokoro takes [hints](#pronunciation-hints) in the text.
+- Kokoro leaves out some negative numbers, as its own package does: "It is -5 degrees" loses the number. Write "minus
+  5".
+- Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak. There
+  is no list in which an app could correct words for good; Kokoro takes [hints](#pronunciation-hints) in the text.
 - pico, nano and mini read a few things wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million",
   and "½" is not read as "half". Write them out if you can.
-- Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ among
-  themselves, by up to 9 dB.
-- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.",
-  as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
-- The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
-- Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
-  On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
+- Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ
+  among themselves, by up to 9 dB.
+- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as
+  "No.", as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
+- The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these
+  models.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31. On the CPU, memory grows by about 4
+  MB for each second in a piece, or 12 MB with mini and Kokoro.
 
 ## Related projects
 
@@ -544,8 +551,8 @@ its stress. The other models do not know them: there, spell a name the way it so
 - [kittentts-rs](https://github.com/eugenehp/kittentts-rs) and
   [kitten_tts_rs](https://github.com/second-state/kitten_tts_rs): Rust, on ONNX Runtime. The first also covers phones
   and Windows, the second has an API server.
-- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): C++ on ONNX Runtime, with KittenTTS, Kokoro and many other models for
-  phones and computers.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx): C++ on ONNX Runtime, with KittenTTS, Kokoro and many other
+  models for phones and computers.
 - [SC Kokoro](https://github.com/speech-central/sc-voices-android): an Android voice that runs Kokoro on the GPU through
   OpenCL.
 - [quickwah](https://github.com/emerconn/quickwah): a Home Assistant voice assistant with its own pure-Rust engine for

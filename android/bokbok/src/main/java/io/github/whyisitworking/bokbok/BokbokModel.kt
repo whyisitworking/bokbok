@@ -43,10 +43,8 @@ public enum class BokbokModel(public val voices: List<BokbokVoice>) {
     /**
      * 355 MB to download, 11 voices. The large model of the same family.
      *
-     * With `fast` on the GPU of a Snapdragon 8 Elite, it was 6.7 to 7.2 times as fast as real time, for 12 pieces of
-     * text. The phone held its fast cores at 1.69 GHz of their 4.32, and two threads computed. That was before the GPU
-     * took over the decoder too, which made a short "Hello there." quicker, 0.12 s instead of 0.17. On the CPU of a
-     * phone it has not been measured; expect it to be as slow as [KOKORO].
+     * Use the GPU for it on a phone. On a Snapdragon 8 Elite, the CPU was only two to three times as fast as real time,
+     * and slower once the phone was warm.
      */
     MINI(
         female("eleanor", "martha", "serena", "iris", "grace", "edith", "diana")
@@ -57,11 +55,8 @@ public enum class BokbokModel(public val voices: List<BokbokVoice>) {
      * 364 MB to download, 28 voices. Kokoro, by hexgrad. Its eight British voices, `bf_…` and `bm_…`, read American
      * pronunciations.
      *
-     * With `fast` on the GPU of a Snapdragon 8 Elite, a text of 31 s was 13.7 times as fast as real time, and took
-     * 531 MB of memory at the peak. The phone held its fast cores at 1.69 GHz of their 4.32, and two threads computed.
-     *
-     * On the CPU, for other texts at the same clock speed, it was only 1.1 to 1.8 times as fast as real time, and once
-     * slower than that, so the speech can break off.
+     * Use the GPU for it on a phone. On a Snapdragon 8 Elite, the CPU was only two to three times as fast as real time.
+     * In a warm phone it could barely keep up, so the speech can break off.
      */
     KOKORO(
         female(

@@ -25,7 +25,7 @@ version=$(ls "$files/io/github/whyisitworking/bokbok" 2> /dev/null | grep -v '^m
     fail "there is nothing in $files. Run: scripts/release.sh <version>"
 models=${BB_MODELS:-$root/models}
 for file in pico.ktw pico_en.ktv en_frontend.ktf; do
-    [ -f "$models/$file" ] || fail "the app's assets need $models/$file. docs/apps.md says where to get it"
+    [ -f "$models/$file" ] || fail "the app's assets need $models/$file. Run scripts/fetch-models.sh"
 done
 
 app=com.example.customer

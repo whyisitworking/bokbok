@@ -43,7 +43,7 @@ and run scripts/make-licences.sh. Or build with Rust $noticed"
 # Without BB_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
 export BB_MODELS="$root/models" BB_REQUIRE_MODELS=1
 for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
-    [ -f "$BB_MODELS/$file" ] || fail "the tests need models/$file. docs/apps.md says where to get it"
+    [ -f "$BB_MODELS/$file" ] || fail "the tests need models/$file. Run scripts/fetch-models.sh"
 done
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
@@ -101,18 +101,8 @@ cat "$work/Package.swift" > Package.swift
 
 cat <<END
 
-Release $version is ready, and nothing is published. Next:
-1. Try it as a customer would: tests/customer/swift/run.sh, and tests/customer/android/run.sh with an emulator.
-2. Commit Package.swift and bring it to main. There, run: scripts/library-sources.sh --check
-   It fails if main has other sources than the ones this library was made from. Then push.
-3. On GitHub, draft a release on that commit, with the new tag $version and this very file attached. Save it as a draft:
-   $root/$zip
-   Its checksum, now in Package.swift, is
-   $checksum
-4. On GitHub, Actions > Release > Run workflow, on main, with $version: first as a dry run, then without. It builds,
-   signs and uploads the Android packages itself. Once Maven Central has accepted them, it publishes the draft. That
-   makes the tag, so there is never a tag without its file.
-5. Publish the Android packages at https://central.sonatype.com/publishing/deployments. This cannot be undone.
-Running this script again makes another file with another checksum. If you do, undo the change to Package.swift first,
-and attach the new file.
+Release $version is ready, and nothing is published: $root/$zip
+Its checksum, now in Package.swift, is $checksum
+Go on with step 2 of docs/releasing.md. Running this script again makes another file with another checksum: undo the
+change to Package.swift first.
 END

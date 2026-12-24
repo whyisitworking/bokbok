@@ -46,7 +46,9 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 | File | Contents |
 |---|---|
 | [`SpeechModel.swift`](BokbokDemo/SpeechModel.swift) | Downloads and opens a model, speaks, pauses and stops |
-| [`ContentView.swift`](BokbokDemo/ContentView.swift) | The screen with the list of models, and the licences that an app has to show |
+| [`ModelList.swift`](BokbokDemo/ModelList.swift) | The list of models, and the download |
+| [`VoicePicker.swift`](BokbokDemo/VoicePicker.swift) | The voices to choose from |
+| [`ContentView.swift`](BokbokDemo/ContentView.swift) | The screen, and the licences that an app has to show |
 
 ## Status
 

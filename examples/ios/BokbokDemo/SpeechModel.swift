@@ -19,14 +19,17 @@ final class SpeechModel: ObservableObject {
     /// The model that speaks, or that is on its way.
     @Published private(set) var model: BokbokModel?
     @Published private(set) var downloaded: Set<BokbokModel> = []
-    @Published var text = "Hello there. This is Bokbok, speaking from an iPhone."
-    @Published var voice = ""
-    @Published var speed: Float = 1
+    @Published var text = "Hello there. This is Bokbok, speaking from an iPhone." {
+        didSet { if text != oldValue { dropResult() } }
+    }
+    @Published var voice = "" { didSet { if voice != oldValue { dropResult() } } }
+    @Published var speed: Float = 1 { didSet { if speed != oldValue { dropResult() } } }
     @Published private(set) var isSpeaking = false
     /// By the user, or by the system for a call or because of unplugged headphones.
     @Published private(set) var isPaused = false
     /// The text that is being spoken, and the word that is heard.
     @Published private(set) var spoken: (text: String, word: SpokenWord)?
+    /// The latest, for the current model, text, voice and speed.
     @Published private(set) var result: SpeechResult?
     @Published private(set) var error: String?
 
@@ -98,6 +101,10 @@ final class SpeechModel: ObservableObject {
 
     func cancelDownload() { setup?.cancel() }
 
+    private func dropResult() {
+        if result != nil { withAnimation(.lively) { result = nil } }
+    }
+
     private func findDownloaded() { downloaded = Set(BokbokModel.allCases.filter { $0.isDownloaded() }) }
 
     /// Some damage shows when the model is opened, and some only when it speaks.
@@ -120,13 +127,14 @@ final class SpeechModel: ObservableObject {
         guard let tts, canSpeak, !isSpeaking else { return }
         isSpeaking = true
         error = nil
-        Task { [text] in
+        Task { [text, voice, speed] in
             do {
                 let result = try await tts.speak(text, voice: voice, speed: speed) { word in
                     Task { @MainActor in self.show(word, of: text) }
                 }
                 // Nothing was said if it was stopped before the first sound.
-                if result.audio > .zero { withAnimation(.lively) { self.result = result } }
+                let isCurrent = text == self.text && voice == self.voice && speed == self.speed
+                if result.audio > .zero, isCurrent { withAnimation(.lively) { self.result = result } }
             } catch BokbokError.replaced {
                 // A newer text. Nothing to explain.
             } catch {

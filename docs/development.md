@@ -25,11 +25,11 @@ How to build the Rust library for a device, how it is made, and how to test it. 
 cargo build --release
 ```
 
-This makes a shared library for Android and C (`libbokbok.so` or `.dylib`), a static one for iOS (`libbokbok.a`), and the
-[tools](#tools), all in `target/release`.
+This makes a shared library for Android and C (`libbokbok.so` or `.dylib`), a static one for iOS (`libbokbok.a`), and
+the [tools](#tools), all in `target/release`.
 
-**Android.** Add the target with `rustup target add aarch64-linux-android` and point Cargo at the linker in the NDK (tested
-with r29 on a Mac):
+**Android.** Add the target with `rustup target add aarch64-linux-android` and point Cargo at the linker in the NDK
+(tested with r29 on a Mac):
 
 ```bash
 NDK=~/Library/Android/sdk/ndk/29.0.14206865
@@ -37,8 +37,8 @@ CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$NDK/toolchains/llvm/prebuilt/darwin-x
   cargo build --release --target aarch64-linux-android
 ```
 
-The library is 12.0 MB with its debug information and 1.35 MB once stripped, which the NDK's `llvm-strip` does. It exports
-only the `bb_*` functions, and its segments are aligned for 16 KB pages.
+The library is 12.0 MB with its debug information and 1.35 MB once stripped, which the NDK's `llvm-strip` does. It
+exports only the `bb_*` functions, and its segments are aligned for 16 KB pages.
 
 **iOS.** The library needs version 16.4 or later, for Accelerate's current matrix interface. Add the targets with
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`, and link `libbokbok.a` into the app:
@@ -51,7 +51,8 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 
 ### With the GPU
 
-Turn it on with `BokbokTts::builder().accelerator(Accelerator::Gpu)` or `bb_tts_set_accelerator`, in a library built for it:
+Turn it on with `BokbokTts::builder().accelerator(Accelerator::Gpu)` or `bb_tts_set_accelerator`, in a library built for
+it:
 
 | | Vulkan, for Android | Metal, for Macs |
 |---|---|---|
@@ -62,16 +63,16 @@ Turn it on with `BokbokTts::builder().accelerator(Accelerator::Gpu)` or `bb_tts_
 | Preparing the GPU | About 0.25 s, up to 0.5 s with the text model | Up to 0.5 s the first time, then 0.03 to 0.13 s |
 | Tested on | One phone, with an Adreno 830 | One Mac, with an M5 |
 
-- **What runs there:** the decoder and the vocoder's convolutions. With the precision `Fastest` also ALBERT, the text model:
-  through Vulkan for texts from 100 tokens, and through Metal for all.
-- **If the GPU cannot do it,** the CPU does: if something above is missing, if a short self-test at the start gives wrong
-  results, or if the GPU fails in the middle of a text. If it hangs, the CPU waits for about 10 s and a tenth of the piece's
-  duration first. `BokbokTts::accelerator` tells which is in use.
+- **What runs there:** the decoder and the vocoder's convolutions. With the precision `Fastest` also ALBERT, the text
+  model: through Vulkan for texts from 100 tokens, and through Metal for all.
+- **If the GPU cannot do it,** the CPU does: if something above is missing, if a short self-test at the start gives
+  wrong results, or if the GPU fails in the middle of a text. If it hangs, the CPU waits for about 10 s and a tenth of
+  the piece's duration first. `BokbokTts::accelerator` tells which is in use.
 - **Vulkan** is loaded at run time, so an app with it also starts on phones without. After changing a shader in
   `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
-- **Metal** needs no build tools: macOS compiles the `.metal` files in `src/accel/metal` when the engine opens. The feature
-  changes nothing on other systems, iOS included. A program that links `libbokbok.a` needs `-framework Metal -framework
-  Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on a Mac.
+- **Metal** needs no build tools: macOS compiles the `.metal` files in `src/accel/metal` when the engine opens. The
+  feature changes nothing on other systems, iOS included. A program that links `libbokbok.a` needs `-framework Metal
+  -framework Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on a Mac.
 
 ## Tools
 
@@ -82,8 +83,8 @@ Turn it on with `BokbokTts::builder().accelerator(Accelerator::Gpu)` or `bb_tts_
 
 [`reference/library.py`](../reference/README.md#on-a-phone) writes the `.ktin` files, from the reference outputs.
 
-Phones slow down as they warm up, so compare builds there by CPU cycles (`simpleperf stat`) or in alternating runs. With more
-threads than fast cores, count time instead: cycles then include threads waiting for each other.
+Phones slow down as they warm up, so compare builds there by CPU cycles (`simpleperf stat`) or in alternating runs. With
+more threads than fast cores, count time instead: cycles then include threads waiting for each other.
 
 ## Structure
 
@@ -98,66 +99,66 @@ threads than fast cores, count time instead: cycles then include threads waiting
 | `Synthesizer`, `BokbokTts` | Run it all: threads, precision, several pieces at once |
 | `capi` | The C API, which the Swift and Kotlin packages use |
 
-`unsafe` is confined to the convolution kernels, the tensor allocator, the thread pool, the vector types, CPU pinning, the
-memory-mapped files, the Vulkan and Metal calls and the C API. The network and the front end are safe code.
+`unsafe` is confined to the convolution kernels, the tensor allocator, the thread pool, the vector types, CPU pinning,
+the memory-mapped files, the Vulkan and Metal calls and the C API. The network and the front end are safe code.
 
 ## Design
 
 ### Same results as the original
 
-- **The front end must match exactly:** KittenTTS' Python code, and for Kokoro that of its own package, but with KittenTTS'
-  way to say unknown words. Oddities are copied, not corrected.
-- **The network must match PyTorch** closely enough that no sound changes length. Where the order of operations decides that,
-  the code follows PyTorch's and says so. For example, the phase of the harmonics accumulates in double precision, as it does
-  in PyTorch, and `sin` is exact there because phases reach about 1e5.
-- **Rewrites keep the mathematics:** transposed and strided convolutions run as plain ones over all phases of the input, the
-  weight normalisation is applied during conversion, and ALBERT's query, key and value share one projection, as do the two
-  directions of each LSTM.
+- **The front end must match exactly:** KittenTTS' Python code, and for Kokoro that of its own package, but with
+  KittenTTS' way to say unknown words. Oddities are copied, not corrected.
+- **The network must match PyTorch** closely enough that no sound changes length. Where the order of operations decides
+  that, the code follows PyTorch's and says so. For example, the phase of the harmonics accumulates in double precision,
+  as it does in PyTorch, and `sin` is exact there because phases reach about 1e5.
+- **Rewrites keep the mathematics:** transposed and strided convolutions run as plain ones over all phases of the input,
+  the weight normalisation is applied during conversion, and ALBERT's query, key and value share one projection, as do
+  the two directions of each LSTM.
 - **The number of threads never changes the output,** and neither does overlapping pieces.
-- **`num2words` is under the LGPL,** so `src/fe/num2words.rs` was written from that package's output alone. Keep it that way:
-  do not look at its code.
+- **`num2words` is under the LGPL,** so `src/fe/num2words.rs` was written from that package's output alone. Keep it that
+  way: do not look at its code.
 
 ### CPU
 
-- **One kind of kernel does nearly everything.** A linear layer is a convolution with one tap. The output is computed in tiles
-  of 8 channels by 12 time steps, whose sums stay in registers. The converter stores the weights in the order in which the
-  kernel reads them.
-- **Rows have zeros on both sides,** so a convolution can read past the ends. They are an odd number of cache lines apart:
-  otherwise all rows of a layer fall into the same few sets of the first-level cache.
-- **One library for every 64-bit phone.** The first use times two variants of the kernel and keeps the faster one, since Apple's
-  and Qualcomm's cores prefer different instructions. Half-precision and int8 kernels are chosen at run time. Their
-  instructions are written as inline assembly, because Rust's intrinsics for them are not stable yet.
-- **Apple devices** compute the convolutions and the attention with Accelerate, which reaches the matrix unit. Every precision
-  runs as single precision there, which is both faster and exact.
-- **Half precision** covers the convolutions of the vocoder's residual blocks and the upsampling. Partial sums go into single
-  precision after 16 terms. The last convolution stays in single precision, because an exponential follows it. Everything
-  that decides the length of a sound comes before, so no length changes. ALBERT in half precision was tried, and was no
-  faster.
-- **Int8** is for ALBERT. Weights have a scale per output channel, inputs one per token and 64 channels. With one per token, a
-  few outlier channels leave no precision for the others.
-- **Several pieces:** with 6 threads or more, or with the GPU, the next piece's text model runs while the current one's vocoder
-  does. With 2 to 4 threads on the CPU alone that was slower.
+- **One kind of kernel does nearly everything.** A linear layer is a convolution with one tap. The output is computed in
+  tiles of 8 channels by 12 time steps, whose sums stay in registers. The converter stores the weights in the order in
+  which the kernel reads them.
+- **Rows have zeros on both sides,** so a convolution can read past the ends. They are an odd number of cache lines
+  apart: otherwise all rows of a layer fall into the same few sets of the first-level cache.
+- **One library for every 64-bit phone.** The first use times two variants of the kernel and keeps the faster one, since
+  Apple's and Qualcomm's cores prefer different instructions. Half-precision and int8 kernels are chosen at run time.
+  Their instructions are written as inline assembly, because Rust's intrinsics for them are not stable yet.
+- **Apple devices** compute the convolutions and the attention with Accelerate, which reaches the matrix unit. Every
+  precision runs as single precision there, which is both faster and exact.
+- **Half precision** covers the convolutions of the vocoder's residual blocks and the upsampling. Partial sums go into
+  single precision after 16 terms. The last convolution stays in single precision, because an exponential follows it.
+  Everything that decides the length of a sound comes before, so no length changes. ALBERT in half precision was tried,
+  and was no faster.
+- **Int8** is for ALBERT. Weights have a scale per output channel, inputs one per token and 64 channels. With one per
+  token, a few outlier channels leave no precision for the others.
+- **Several pieces:** with 6 threads or more, or with the GPU, the next piece's text model runs while the current one's
+  vocoder does. With 2 to 4 threads on the CPU alone that was slower.
 
 ### GPU
 
 - **What stays on the CPU:** the LSTMs, the excitation signal, which needs double precision, and the Fourier transforms.
-- **Vulkan:** the main convolution reads inputs and weights in half precision, sums over the taps in half and over the channels
-  in single precision, and computes four time steps per invocation, 64 apart, so that neighbouring invocations read the same
-  cache lines. Weights in uniform buffers, eight steps, unrolling, and two or three output groups at once were no better or
-  worse. OpenCL was no faster than Vulkan.
-- **Why ALBERT needs 100 tokens there:** the GPU goes to sleep between single texts and needs 10 to 15 ms to wake up. In batches
-  shorter texts would gain too, but only the length decides, so that a text always sounds the same.
-- **Metal:** each convolution is a sum of small matrix products, one per tap, from Apple's Metal Performance Primitives, which
-  run on the M5's neural accelerators. Macs without those may gain less or nothing. MLX was tried for the vocoder: it took
-  2.6 times as long for nano and 3.8 times for pico.
+- **Vulkan:** the main convolution reads inputs and weights in half precision, sums over the taps in half and over the
+  channels in single precision, and computes four time steps per invocation, 64 apart, so that neighbouring invocations
+  read the same cache lines. Weights in uniform buffers, eight steps, unrolling, and two or three output groups at once
+  were no better or worse. OpenCL was no faster than Vulkan.
+- **Why ALBERT needs 100 tokens there:** the GPU goes to sleep between single texts and needs 10 to 15 ms to wake up. In
+  batches shorter texts would gain too, but only the length decides, so that a text always sounds the same.
+- **Metal:** each convolution is a sum of small matrix products, one per tap, from Apple's Metal Performance Primitives,
+  which run on the M5's neural accelerators. Macs without those may gain less or nothing. MLX was tried for the vocoder:
+  it took 2.6 times as long for nano and 3.8 times for pico.
 
 ### Limits on purpose
 
 - **10,000 characters per call.** More is an error.
-- **A space after every 80 characters** of a run without any, links and e-mail addresses apart. misaki's search over such a
-  word takes about the cube of its length, in Python too.
-- **3,000 frames, 75 s of speech, per piece.** Memory grows with the length of a piece, since the vocoder's normalisation needs
-  the statistics of all of it. The front end makes pieces of up to 350 phonemes.
+- **A space after every 80 characters** of a run without any, links and e-mail addresses apart. misaki's search over
+  such a word takes about the cube of its length, in Python too.
+- **3,000 frames, 75 s of speech, per piece.** Memory grows with the length of a piece, since the vocoder's
+  normalisation needs the statistics of all of it. The front end makes pieces of up to 350 phonemes.
 
 ## Test
 
@@ -183,17 +184,18 @@ The C API reads a few more, listed in [`src/capi.rs`](../src/capi.rs).
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)
 
-**Vulkan:** with `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader and
-MoltenVK. `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every call checked. With `VK_LAYER_VALIDATE_SYNC=1` and
-`VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, and only with both, it also finds a missing barrier, which the tests alone can
-miss on a Mac. What it finds does not fail a test, but is printed with `-- --nocapture`. For a phone, build the tests with
-`cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them with `adb`.
+**Vulkan:** with `--features vulkan`, the tests also compare the GPU with the CPU. On a Mac this needs the Vulkan loader
+and MoltenVK. `VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation` has every call checked. With `VK_LAYER_VALIDATE_SYNC=1`
+and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, and only with both, it also finds a missing barrier, which the tests
+alone can miss on a Mac. What it finds does not fail a test, but is printed with `-- --nocapture`. For a phone, build
+the tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them
+with `adb`.
 
 **Metal:** with `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the calls checked.
-`MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write out of
-bounds, but the tests still pass then, so read the output. It does not see the matrix products of the convolutions and the
-text model. The two tests called `nothing_reaches_past_a_buffer_or_races` work out their bounds instead. If you change a
-kernel, change its test too.
+`MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write
+out of bounds, but the tests still pass then, so read the output. It does not see the matrix products of the
+convolutions and the text model. The two tests called `nothing_reaches_past_a_buffer_or_races` work out their bounds
+instead. If you change a kernel, change its test too.
 
 **iOS simulator:** boot one first, then:
 

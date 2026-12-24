@@ -95,23 +95,26 @@ def make_family(family: str, cases: list[dict]) -> None:
 
 
 def make_frontend(lines: list[str]) -> None:
-    """One file per phonemizer version (v1: pico, nano; v2: mini)."""
-    for version, family in (("v1", "nano"), ("v2", "mini")):
+    """mini has a newer phonemizer than pico and nano. Both must read these texts alike, so there is one file."""
+    results = []
+    for family in ("nano", "mini"):
         ref = Reference.__new__(Reference)          # front end only: skip loading the network
         ref.family, ref.dir = family, WEIGHTS / family
         ref.config = json.loads((ref.dir / "config.json").read_text())
         ref.vocab = json.loads((ref.dir / ref.config.get("vocab", "vocab.json")).read_text())
         ref._frontend = None
-        assert ref.config.get("phonemizer", "v1") == version, (family, version)
-        with open(GOLDENS / f"frontend_{version}.jsonl", "w", encoding="utf-8") as f:
-            for text in lines:
-                chunks, g2p = ref.phonemize(text)
-                f.write(json.dumps({"text": text, "normalised": g2p.text, "chunks": chunks,
-                                    "tokens": [ref.tokens(c) for c in chunks],
-                                    "fallback": [list(x) for x in g2p.fallback],
-                                    "skipped": g2p.skipped, "dropped": g2p.dropped},
-                                   ensure_ascii=False) + "\n")
-        print(f"  frontend_{version}.jsonl: {len(lines)} lines")
+        rows = []
+        for text in lines:
+            chunks, g2p = ref.phonemize(text)
+            rows.append({"text": text, "normalised": g2p.text, "chunks": chunks,
+                         "tokens": [ref.tokens(c) for c in chunks],
+                         "fallback": [list(x) for x in g2p.fallback],
+                         "skipped": g2p.skipped, "dropped": g2p.dropped})
+        results.append(rows)
+    assert results[0] == results[1]
+    with open(GOLDENS / "frontend.jsonl", "w", encoding="utf-8") as f:
+        f.writelines(json.dumps(row, ensure_ascii=False) + "\n" for row in results[0])
+    print(f"  frontend.jsonl: {len(lines)} lines")
 
 
 def main() -> None:

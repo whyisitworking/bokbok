@@ -92,7 +92,7 @@ val copyTestModel by tasks.registering {
     doLast {
         val missing = models.filterNot { it.exists() }
         if (missing.isNotEmpty()) {
-            throw GradleException("Missing: $missing. Download the models as the quick start in README.md shows.")
+            throw GradleException("Missing: $missing. Run scripts/fetch-models.sh.")
         }
         models.forEach { it.copyTo(output.get().file(it.name).asFile, overwrite = true) }
     }
