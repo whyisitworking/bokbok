@@ -222,19 +222,39 @@ actor Reader {
 }
 ```
 
-**Android** sends the buttons of headphones to the app's
-[media session](https://developer.android.com/media/media3/session/control-playback). The Media3 library needs a `Player`
-for one, which this library does not have. The platform's own
-[`MediaSession`](https://developer.android.com/reference/android/media/session/MediaSession) does not:
+**Android** sends the buttons of headphones to
+[the last app that played sound and has an active `MediaSession`](https://developer.android.com/media/legacy/media-buttons).
+Some headphones press pause when they are taken out. This stopped the speech on a OnePlus phone with one pair of Bluetooth
+earphones; the code is a shorter version of what the demo app does. Other apps' music still only gets quieter:
 
-- Give it a callback that calls `tts.stop()` in `onPause`.
-- While you speak, make it active and set a
-  [`PlaybackState`](https://developer.android.com/reference/android/media/session/PlaybackState) of `STATE_PLAYING` with
-  the actions `ACTION_PAUSE` and `ACTION_PLAY_PAUSE`. Without the actions,
-  [`onPause` is not called](https://developer.android.com/reference/android/media/session/MediaSession.Callback).
-- Release it when you are done.
+```kotlin
+import android.content.Context
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import io.github.whyisitworking.kittenoxide.KittenTts
 
-This is untried, and Google's guide does not say whether taking headphones out counts as a button.
+/** Call this on the main thread. */
+suspend fun KittenTts.read(context: Context, text: String) {
+    val session = MediaSession(context, "Reader")
+    session.setCallback(object : MediaSession.Callback() {
+        override fun onPause() = stop()
+        override fun onStop() = stop()
+    })
+    // Without the actions, onPause is not called.
+    val actions = PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+    session.setPlaybackState(
+        PlaybackState.Builder().setActions(actions).setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
+    )
+    session.isActive = true
+    try {
+        speak(text)
+    } finally {
+        session.release()
+    }
+}
+```
+
+An app that has a media session already, for example because it plays music, should use that one.
 
 ## Captions
 
@@ -260,7 +280,7 @@ try {
 ```
 
 - **Do not block** in it. In Swift it runs on one of Swift's shared threads, in Kotlin where your coroutine runs.
-- **Not checked yet:** how well it fits what you hear from a phone's speaker or Bluetooth headphones.
+- **Checked by eye and ear** on one phone: in the Android demo, the words light up in time with the voice.
 
 Every word has the text as it is spoken, its place in the text you gave, and when it is heard, counted from the start of the
 whole text. The pieces from `stream` list their words too. In Rust:
