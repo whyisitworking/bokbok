@@ -381,7 +381,8 @@ internal class ModelStore(
     private suspend fun deleteDamaged(shared: List<ModelFile>) = try {
         for (file in shared.filter(::isPresent)) {
             // Not under the lock, since it takes a while. Nobody else deletes or replaces a file that is present.
-            if (sha256(final(file)) != file.sha256) synchronized(lock) { delete(final(file)) }
+            val hash = try { sha256(final(file)) } catch (_: IOException) { null } // unreadable is damaged, too
+            if (hash != file.sha256) synchronized(lock) { delete(final(file)) }
         }
     } catch (e: IOException) {
         throw KittenException.Storage(e.toString(), e)
