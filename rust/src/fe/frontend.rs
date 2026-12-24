@@ -103,6 +103,13 @@ impl Frontend {
         })
     }
 
+    /// Reads like the Python original from now on, with its mistakes: for comparing the two. Not part of the API.
+    #[doc(hidden)]
+    pub fn read_like_the_original(&mut self) -> Result<()> {
+        self.norm = TtsNorm::original()?;
+        Ok(())
+    }
+
     /// Makes tokens for this model from now on. A new front end makes them for KittenTTS; Kokoro's end differently.
     pub fn set_model(&mut self, model: &Model) {
         self.symbols.framing = model.framing();

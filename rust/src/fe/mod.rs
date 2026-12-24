@@ -1,9 +1,10 @@
 //! English text front end: text -> phonemes -> model token ids, on device and without Python.
 //!
-//! The pipeline is a port of KittenTTS's Python front end and of the third-party pieces it uses, and it
-//! produces the same output at every stage:
+//! The pipeline is a port of KittenTTS's Python front end and of the third-party pieces it uses. Apart from the
+//! readings that `corrections` puts right, it produces the same output at every stage:
 //!
-//! 1. `tts_norm` expands numbers, dates, abbreviations and symbols to their spoken form;
+//! 1. `tts_norm` expands numbers, dates, abbreviations and symbols to their spoken form, after `corrections` has
+//!    rewritten what the original would misread;
 //! 2. `spacy` tokenizes the result and tags parts of speech;
 //! 3. `misaki` turns tokens into phonemes: lexicon first, then CMUdict, then the small `bart` model;
 //! 4. `frontend` folds the phonemes to the model's symbols and splits them into chunks of token ids.
@@ -16,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod bart;
+mod corrections;
 pub(crate) mod data;
 pub(crate) mod frontend;
 mod linalg;

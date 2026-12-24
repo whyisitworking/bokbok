@@ -48,6 +48,7 @@ fn goldens() -> Vec<Golden<'static>> {
 #[test]
 fn output_is_the_same_as_in_python() {
     let Some(mut frontend) = frontend() else { return };
+    frontend.read_like_the_original().unwrap();
     let goldens = goldens();
     assert!(goldens.len() > 300);
     for golden in goldens {

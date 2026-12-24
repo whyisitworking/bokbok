@@ -141,7 +141,7 @@ The library is compared with KittenTTS' own Python and PyTorch code. Results of 
 
 | | Android phone | iPhone | Mac |
 |---|---|---|---|
-| Text processing, every step identical | 15,111 of 15,111 texts | not run | 15,111 of 15,111 texts |
+| Text processing without our corrections, every step identical | 15,111 of 15,111 texts | not run | 15,111 of 15,111 texts |
 | Audio, `exact` tier, nano | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
 | Audio, `exact` tier, pico | 12 of 12 chunks | 12 of 12 chunks | 12 of 12 chunks |
 | Audio in `fast` mode, `reduced` tier, nano and pico | 12 of 12 chunks each | runs as standard mode | runs as standard mode |

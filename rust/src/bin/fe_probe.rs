@@ -1,6 +1,6 @@
-//! `fe_probe <en_frontend.ktf> [--stages]`: reads NUL-separated texts on stdin and prints one JSON object
-//! per line. With `--stages` it holds every stage that `engine/tests/fe/test_frontend.py` compares with the
-//! Python reference. Timings go to stderr.
+//! `fe_probe <en_frontend.ktf> [--stages] [--corrected]`: reads NUL-separated texts on stdin and prints one JSON
+//! object per line. With `--stages` it holds every stage that `engine/tests/fe/test_frontend.py` compares with the
+//! Python reference. It reads like that reference, or like the library with `--corrected`. Timings go to stderr.
 use kitten_oxide::error::Result;
 use kitten_oxide::fe::probe::unicode::{decode_utf8, trim_start};
 use kitten_oxide::fe::probe::{G2p, Tagger, Tokenizer, TtsNorm};
@@ -41,10 +41,10 @@ struct Stages {
 }
 
 impl Stages {
-    fn load(path: &str) -> Result<Self> {
+    fn load(path: &str, is_corrected: bool) -> Result<Self> {
         let weights = Weights::open(path)?;
         Ok(Stages {
-            norm: TtsNorm::new()?,
+            norm: if is_corrected { TtsNorm::new()? } else { TtsNorm::original()? },
             tokenizer: Tokenizer::load(&weights)?,
             tagger: Tagger::load(&weights)?,
             g2p: G2p::load(&weights)?,
@@ -93,14 +93,16 @@ fn milliseconds(duration: Duration) -> f64 {
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let path = args.first().ok_or("usage: fe_probe file.ktf [--stages] < texts")?;
+    let path = args.first().ok_or("usage: fe_probe file.ktf [--stages] [--corrected] < texts")?;
     let start = Instant::now();
     let mut frontend = Frontend::load(path)?;
     eprintln!("load {:.1} ms", milliseconds(start.elapsed()));
-    let mut stages = match args.get(1).map(String::as_str) {
-        Some("--stages") => Some(Stages::load(path)?),
-        _ => None,
-    };
+    let has = |option: &str| args[1..].iter().any(|arg| arg == option);
+    let is_corrected = has("--corrected");
+    if !is_corrected {
+        frontend.read_like_the_original()?;
+    }
+    let mut stages = if has("--stages") { Some(Stages::load(path, is_corrected)?) } else { None };
     let mut out = String::new();
     let mut total = Duration::ZERO;
     for text in probe_support::read_nul_separated()? {
