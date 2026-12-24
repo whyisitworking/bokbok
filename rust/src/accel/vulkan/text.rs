@@ -1,7 +1,7 @@
 //! The layers of the text model, a [`Bert`], on the GPU.
 //!
 //! In half precision, except for the sums, the attention's scores and what goes into the normalisations. A text is
-//! one submission with nine steps per layer. The memory layout is in `shaders/text.glsl`.
+//! one list with nine steps per layer. The memory layout is in `shaders/text.glsl`.
 use super::device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, MAX_DISPATCHES};
 use super::{interleaved, Packed, WORKGROUP};
 use crate::accel::common::text_patience;
@@ -220,12 +220,14 @@ impl TextModel {
                 ..Push::default()
             },
             workgroups: [invocations.div_ceil(WORKGROUP) as u32, 1, 1],
+            products: 0,
         };
         let linear = |kernel, layer: &'a Linear, from, to, residual: Option<&'a Buffer>| {
             let bias = Storage(&self.singles, layer.bias.clone());
             let mut bindings = vec![AllTexels(from), Binding::Texels(&layer.weights), bias, AllStorage(to)];
             bindings.extend(residual.map(AllTexels));
-            step(kernel, bindings, layer.outputs, layer.inputs, stride / LINEAR_TOKENS * layer.outputs)
+            let step = step(kernel, bindings, layer.outputs, layer.inputs, stride / LINEAR_TOKENS * layer.outputs);
+            Dispatch { products: layer.inputs, ..step }
         };
         let normalize = |kernel, norm: &'a Norm, to| {
             let affine = [&norm.gain, &norm.offset].map(|part| Storage(&self.singles, part.clone()));

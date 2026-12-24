@@ -2,14 +2,17 @@
 //!
 //! One list of dispatches runs at a time. [`Gpu::submit`] starts it, and everything here that touches or frees what
 //! the GPU may be using first waits for it to end. That is what makes the rest simple, and safe.
+//!
+//! Drivers cancel what takes too long, and may still report it as finished. So the list goes to the GPU in short parts,
+//! each of which leaves a sign at its end.
 use crate::check;
 use crate::error::{Error, Result};
 use ash::vk;
 use std::ffi::CStr;
 use std::ops::Range;
 #[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,6 +30,12 @@ pub const ALIGNMENT: usize = 256;
 pub const MAX_DISPATCHES: u32 = 256;
 const MAX_BINDINGS: u32 = 6 * MAX_DISPATCHES;
 
+/// Most parts of one [`Gpu::submit`].
+const MAX_PARTS: usize = 64;
+/// How much of [`Dispatch::work`] a part may have, unless a single dispatch has more. An Adreno 830 needs about 0.1 s for
+/// this, or 0.25 s when it is hot. A sound of 2 s is one part with the larger models, and one of 31 s is 16.
+const PART: u64 = 4_000_000_000;
+
 impl From<vk::Result> for Error {
     fn from(result: vk::Result) -> Self {
         Self::new(format!("Vulkan: {result}"))
@@ -41,7 +50,13 @@ pub struct Gpu {
     memory: vk::PhysicalDeviceMemoryProperties,
     queue: vk::Queue,
     commands: vk::CommandPool,
-    buffer: vk::CommandBuffer,
+    /// One for each part of a submission.
+    buffers: Vec<vk::CommandBuffer>,
+    /// The GPU sets one at the end of each part.
+    ends: Vec<vk::Event>,
+    /// How many parts the last submission has.
+    parts: AtomicUsize,
+    /// Signalled after the last part.
     fence: vk::Fence,
     descriptors: vk::DescriptorPool,
     max_texels: usize,
@@ -57,6 +72,12 @@ pub struct Gpu {
     /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
     #[cfg(test)]
     pub lost_steps: AtomicUsize,
+    /// The part of the next submission to leave out, counted from 1, although those after it run.
+    #[cfg(test)]
+    pub lost_part: AtomicUsize,
+    /// In place of [`PART`].
+    #[cfg(test)]
+    pub part: AtomicU64,
 }
 
 /// Where a buffer is best kept.
@@ -142,6 +163,8 @@ pub struct Dispatch<'a> {
     pub bindings: Vec<Binding<'a>>,
     pub push: Push,
     pub workgroups: [u32; 3],
+    /// How many products of 4x4 matrices each element of the output takes. Zero for what mostly moves memory.
+    pub products: usize,
 }
 
 /// A physical device that can do what the shaders need.
@@ -204,7 +227,9 @@ impl Gpu {
             let mut gpu = Self {
                 queue: device.get_device_queue(family, 0),
                 commands: vk::CommandPool::null(),
-                buffer: vk::CommandBuffer::null(),
+                buffers: Vec::new(),
+                ends: Vec::new(),
+                parts: AtomicUsize::new(0),
                 fence: vk::Fence::null(),
                 descriptors: vk::DescriptorPool::null(),
                 memory: instance.get_physical_device_memory_properties(physical),
@@ -216,6 +241,10 @@ impl Gpu {
                 deadline: Mutex::new(Instant::now()),
                 #[cfg(test)]
                 lost_steps: AtomicUsize::new(0),
+                #[cfg(test)]
+                lost_part: AtomicUsize::new(0),
+                #[cfg(test)]
+                part: AtomicU64::new(PART),
                 device,
                 instance: instance.clone(),
             };
@@ -239,8 +268,11 @@ impl Gpu {
         // SAFETY: valid structures, and each handle belongs to `self` from when it exists.
         unsafe {
             self.commands = self.device.create_command_pool(&commands, None)?;
-            let info = vk::CommandBufferAllocateInfo::default().command_pool(self.commands).command_buffer_count(1);
-            self.buffer = self.device.allocate_command_buffers(&info)?[0];
+            let info = vk::CommandBufferAllocateInfo::default().command_pool(self.commands);
+            self.buffers = self.device.allocate_command_buffers(&info.command_buffer_count(MAX_PARTS as u32))?;
+            for _ in 0..MAX_PARTS {
+                self.ends.push(self.device.create_event(&vk::EventCreateInfo::default(), None)?);
+            }
             self.fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
             self.descriptors = self.device.create_descriptor_pool(&pool, None)?;
         }
@@ -254,6 +286,7 @@ impl Gpu {
         unsafe {
             self.device.destroy_descriptor_pool(self.descriptors, None);
             self.device.destroy_fence(self.fence, None);
+            self.ends.iter().for_each(|&end| self.device.destroy_event(end, None));
             self.device.destroy_command_pool(self.commands, None);
             self.device.destroy_device(None);
         }
@@ -399,14 +432,49 @@ impl Gpu {
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
         #[cfg(test)]
         let steps = &steps[..steps.len().saturating_sub(self.lost_steps.swap(0, Ordering::Relaxed))];
-        let (device, commands) = (&self.device, self.buffer);
-        // SAFETY: the GPU is idle after the wait, so the pools and the fence can be reset. The handles belong to
-        // objects that are alive now, and that wait for the GPU before they free anything. Bindings match the
+        #[cfg(not(test))]
+        let limit = PART;
+        #[cfg(test)]
+        let (limit, lost) = (self.part.load(Ordering::Relaxed), self.lost_part.swap(0, Ordering::Relaxed));
+        let parts = parts(steps, limit);
+        let device = &self.device;
+        // SAFETY: the GPU is idle after the wait, so the pools, the events and the fence can be reset. The handles
+        // belong to objects that are alive now, and that wait for the GPU before they free anything. Bindings match the
         // kernels' layouts, as `bind` checks.
         unsafe {
             device.reset_descriptor_pool(self.descriptors, vk::DescriptorPoolResetFlags::empty())?;
             // Also ends a recording that an error cut short.
             device.reset_command_pool(self.commands, vk::CommandPoolResetFlags::empty())?;
+            for ((&steps, &commands), &end) in parts.iter().zip(&self.buffers).zip(&self.ends) {
+                device.reset_event(end)?;
+                self.record(steps, commands, end)?;
+            }
+            device.reset_fences(&[self.fence])?;
+            self.parts.store(parts.len(), Ordering::Relaxed);
+            for (i, commands) in self.buffers[..parts.len()].chunks(1).enumerate() {
+                #[cfg(test)]
+                let commands = if i + 1 == lost { &[] } else { commands };
+                let fence = if i + 1 == parts.len() { self.fence } else { vk::Fence::null() };
+                let submitted =
+                    device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(commands)], fence);
+                self.failed.store(submitted.is_err(), Ordering::Relaxed);
+                // The parts before may still run, and nothing will tell when they end.
+                let is_lost = submitted == Err(vk::Result::ERROR_DEVICE_LOST);
+                self.busy.store(!is_lost && (submitted.is_ok() || i > 0), Ordering::Relaxed);
+                submitted?;
+            }
+        }
+        *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + patience;
+        Ok(())
+    }
+
+    /// # Safety
+    /// As for [`Gpu::bind`]. The GPU must not be using `commands` and `end`, which must be this device's.
+    unsafe fn record(&self, steps: &[Dispatch], commands: vk::CommandBuffer, end: vk::Event) -> Result<()> {
+        let device = &self.device;
+        // SAFETY: by this function's contract, and valid structures. What a barrier says holds for the parts that are
+        // submitted after this one, too.
+        unsafe {
             device.begin_command_buffer(
                 commands,
                 &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT),
@@ -433,16 +501,9 @@ impl Gpu {
                     &[],
                 );
             }
+            device.cmd_set_event(commands, end, vk::PipelineStageFlags::COMPUTE_SHADER);
             device.end_command_buffer(commands)?;
-            device.reset_fences(&[self.fence])?;
-            let buffers = [commands];
-            let submitted =
-                device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&buffers)], self.fence);
-            self.failed.store(submitted.is_err(), Ordering::Relaxed);
-            submitted?;
         }
-        self.busy.store(true, Ordering::Relaxed);
-        *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + patience;
         Ok(())
     }
 
@@ -456,8 +517,12 @@ impl Gpu {
             let result = unsafe { self.device.wait_for_fences(&[self.fence], true, patience.as_nanos() as u64) };
             // A lost device does nothing any more. Anything else that went wrong says nothing about the work.
             self.busy.store(!matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)), Ordering::Relaxed);
-            self.failed.store(result.is_err(), Ordering::Relaxed);
+            // SAFETY: the events are this object's own.
+            let ended = |&end: &vk::Event| unsafe { self.device.get_event_status(end) } == Ok(true);
+            let complete = result.is_ok() && self.ends[..self.parts.load(Ordering::Relaxed)].iter().all(ended);
+            self.failed.store(!complete, Ordering::Relaxed);
             result?;
+            check!(complete, "the GPU did not finish its work");
         }
         Ok(())
     }
@@ -666,6 +731,33 @@ impl Binding<'_> {
     }
 }
 
+impl Dispatch<'_> {
+    /// Roughly in proportion to the time it takes.
+    fn work(&self) -> u64 {
+        /// What an element costs besides, for the memory that it moves.
+        const ELEMENT: u64 = 8;
+        self.push.len as u64 * self.push.outputs as u64 * (self.products as u64 + ELEMENT)
+    }
+}
+
+/// Cuts a list into parts of at most `limit` where possible, and at most [`MAX_PARTS`].
+fn parts<'a, 'b>(steps: &'a [Dispatch<'b>], limit: u64) -> Vec<&'a [Dispatch<'b>]> {
+    let total: u64 = steps.iter().map(Dispatch::work).sum();
+    // Two neighbours together have more than the limit, so that this leaves room for all.
+    let limit = limit.max(total.div_ceil(MAX_PARTS as u64 / 2 - 1));
+    let (mut parts, mut start, mut work) = (Vec::new(), 0, 0);
+    for (i, step) in steps.iter().enumerate() {
+        if i > start && work + step.work() > limit {
+            parts.push(&steps[start..i]);
+            (start, work) = (i, 0);
+        }
+        work += step.work();
+    }
+    // Also if there is nothing to do.
+    parts.push(&steps[start..]);
+    parts
+}
+
 impl Push {
     fn bytes(&self) -> &[u8] {
         // SAFETY: thirteen fields of four bytes, so no padding.
@@ -704,7 +796,7 @@ mod tests {
     fn step<'a>(kernel: &'a Kernel, bindings: Vec<Binding<'a>>) -> Dispatch<'a> {
         // Two time steps of one group of channels.
         let push = Push { len: 2, stride: 66, outputs: 1, slope: 0.5, ..Push::default() };
-        Dispatch { kernel, bindings, push, workgroups: [2, 1, 1] }
+        Dispatch { kernel, bindings, push, workgroups: [2, 1, 1], products: 0 }
     }
 
     #[test]
@@ -759,6 +851,29 @@ mod tests {
         // Zeros in the halo, the leaky average inside.
         let values = out.singles();
         assert_eq!((values[32 * 4 - 1], values[32 * 4], values[34 * 4 - 1], values[34 * 4]), (0.0, -1.5, -1.5, 0.0));
+    }
+
+    #[test]
+    fn long_lists_are_cut_into_short_parts() {
+        let _shared = crate::accel::tests::share_gpu();
+        let Some(gpu) = gpu() else { return };
+        let kernel = average(&gpu);
+        let cut = |works: &[i32], limit| -> Vec<usize> {
+            // An element of the output is worth 8.
+            let push = |&work: &i32| Push { len: work / 8, outputs: 1, ..Push::default() };
+            let steps: Vec<_> =
+                works.iter().map(|work| Dispatch { push: push(work), ..step(&kernel, vec![]) }).collect();
+            parts(&steps, limit).iter().map(|part| part.len()).collect()
+        };
+        assert_eq!(cut(&[], 100), [0]);
+        assert_eq!(cut(&[80], 100), [1]);
+        assert_eq!(cut(&[40, 40, 16, 8], 100), [3, 1]);
+        assert_eq!(cut(&[800, 8, 800, 800, 8, 8], 100), [1, 1, 1, 1, 2], "single steps stay whole");
+        assert_eq!(cut(&[80; 7], u64::MAX), [7]);
+        for works in [vec![80; 256], [800, 8].repeat(128), [8, 8, 8, 8000].repeat(64)] {
+            let parts = cut(&works, 1);
+            assert!((10..=MAX_PARTS).contains(&parts.len()) && parts.iter().sum::<usize>() == 256, "{parts:?}");
+        }
     }
 
     #[test]

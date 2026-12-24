@@ -1,7 +1,7 @@
 //! What happens when the GPU does not do all that it says it has done. A driver can cancel work, for example because it
 //! takes too long, and report it as finished.
 use super::*;
-use crate::accel::tests::{model, share_gpu};
+use crate::accel::tests::{alone_on_gpu, model, share_gpu};
 use crate::accel::{made_up_inputs, open_text};
 use crate::model::{Model, STYLE_LEN};
 use crate::{Accelerator, Audio, Chunk, Precision, Synthesizer};
@@ -20,6 +20,10 @@ fn open(model: &Model) -> Option<VulkanBackend> {
 /// Has the next submission leave out this many of its last steps, and yet succeed.
 fn lose(backend: &VulkanBackend, steps: usize) {
     backend.gpu.lost_steps.store(steps, Ordering::Relaxed);
+}
+
+fn copy(rt: &Runtime, x: &Tensor) -> Tensor {
+    Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)))
 }
 
 fn same(a: &Tensor, b: &Tensor) -> bool {
@@ -84,6 +88,80 @@ fn a_text_that_was_not_finished_is_an_error() {
                 let label = format!("{name}, {lost} steps lost after {before:?}");
                 assert!(error.is_some_and(|error| error.contains("not finite")), "{label}");
                 assert!(same(&run(&mut backend, 110, 1).unwrap(), &expected), "{label}: right again");
+            }
+        }
+    }
+}
+
+/// A list of steps can go to the GPU in more or fewer parts. None may be missing, even if those after it have run.
+#[test]
+fn parts_change_nothing_unless_one_is_lost() {
+    let _shared = share_gpu();
+    for name in ["pico.ktw", "nano.ktw", "mini.ktw", "kokoro.ktw"] {
+        let Some(model) = model(name) else { return };
+        let (core, bert) = (model.vocoder_core(), model.text_model());
+        let Some(mut backend) = open(&model) else { return };
+        backend.set_text(Some(bert)).unwrap();
+        let rt = &mut Runtime::new(2).unwrap();
+        let tokens: Vec<_> = (0..200).map(|i| (1 + 7 * i) % bert.config.vocabulary).collect();
+        let mut run = |backend: &mut VulkanBackend, limit, lost| {
+            let set = |backend: &VulkanBackend| {
+                backend.gpu.part.store(limit, Ordering::Relaxed);
+                backend.gpu.lost_part.store(lost, Ordering::Relaxed);
+            };
+            set(backend);
+            let inputs = made_up_inputs(rt, core, 130, 1);
+            backend.start(rt, core, &inputs, &STYLE)?;
+            let sound = backend.finish(rt)?;
+            let x = bert.embed(rt, &tokens);
+            backend.start_text(rt, bert, &x)?;
+            Ok::<_, Error>((sound, backend.finish_text(rt)?))
+        };
+        let whole = run(&mut backend, u64::MAX, 0).unwrap();
+        for limit in [1, 300_000_000, 4_000_000_000] {
+            let cut = run(&mut backend, limit, 0).unwrap();
+            assert!(same(&whole.0, &cut.0) && same(&whole.1, &cut.1), "{name}, parts of {limit}");
+        }
+        for lost in [1, 5, 12] {
+            let mut backend = open(&model).unwrap();
+            let error = run(&mut backend, 1, lost).err().map(|error| error.to_string());
+            assert!(error.is_some_and(|error| error.contains("did not finish")), "{name}, part {lost}");
+            assert!(run(&mut backend, 1, 0).is_err(), "not used again");
+        }
+    }
+}
+
+/// For a hot phone: the longest text as one part and in short ones, in turn, as often as `BB_REPEAT` says. Prints how long
+/// each took, and whether it got to the end. Only the short parts have to.
+#[test]
+fn short_parts_get_to_the_end() {
+    let _alone = alone_on_gpu();
+    let repeat = std::env::var("BB_REPEAT").ok().and_then(|repeat| repeat.parse().ok());
+    let Some(model) = model("kokoro.ktw") else { return };
+    let core = model.vocoder_core();
+    let Some(mut backend) = open(&model) else { return };
+    let usual = backend.gpu.part.load(Ordering::Relaxed);
+    let rt = &mut Runtime::new(2).unwrap();
+    let mut expected = None;
+    for i in 0..repeat.unwrap_or(1) {
+        // As many frames as `MAX_FRAMES`, and as in a piece of 32.5 s.
+        for frames in if repeat.is_some() { vec![3000, 1300] } else { vec![1300] } {
+            for limit in if repeat.is_some() { vec![usual, u64::MAX] } else { vec![usual] } {
+                let inputs = made_up_inputs(rt, core, frames, 5);
+                backend.gpu.part.store(limit, Ordering::Relaxed);
+                let start = std::time::Instant::now();
+                let result = backend.start(rt, core, &inputs, &STYLE).and_then(|()| backend.finish(rt));
+                let kind = if limit == usual { "short parts" } else { "one part" };
+                let outcome = result.as_ref().map_or_else(|error| error.to_string(), |_| "complete".into());
+                eprintln!("{i}: {frames} frames, {kind}: {:.2} s, {outcome}", start.elapsed().as_secs_f32());
+                match result {
+                    Ok(found) if frames == 1300 => {
+                        assert!(same(expected.get_or_insert_with(|| copy(rt, &found)), &found), "the same every time");
+                    }
+                    Ok(_) => {}
+                    Err(_) if limit != usual => backend = open(&model).unwrap(),
+                    Err(error) => panic!("{frames} frames: {error}"),
+                }
             }
         }
     }

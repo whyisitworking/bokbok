@@ -6,8 +6,8 @@
 //!
 //! The text model has its own shaders, in the same folder, and its own file: [`text`].
 //!
-//! An utterance is one submission of about 170 steps, or 210 for the big models. It cannot be cut up along time,
-//! because the normalisations look at all of it.
+//! An utterance is one list of about 170 steps, or 210 for the big models, which goes to the GPU in one or more parts. It
+//! cannot be cut up along time, because the normalisations look at all of it.
 mod device;
 #[cfg(test)]
 mod lost_work;
@@ -381,6 +381,7 @@ impl<'a> Recorder<'a> {
             bindings,
             push: Push { input_stride: stride(len) as i32, slope, ..shape(output_len, channels) },
             workgroups: workgroups(stride(output_len), channels),
+            products: 0,
         });
     }
 
@@ -398,6 +399,7 @@ impl<'a> Recorder<'a> {
             ],
             push: Push { dilation: 1, pad: (conv.taps / 2) as i32, flag: residual.into(), ..shape(len, outputs) },
             workgroups: [len.div_ceil(GROUP_STEPS) as u32, outputs as u32, 1],
+            products: self.core.kernels.products(conv.conv),
         });
     }
 
@@ -407,6 +409,7 @@ impl<'a> Recorder<'a> {
             bindings: vec![Binding::AllStorage(from), Binding::AllStorage(&self.work.moments)],
             push: shape(len, channels),
             workgroups: [len.div_ceil(GROUP_STEPS) as u32, channels as u32, 1],
+            products: 0,
         });
     }
 
@@ -421,6 +424,7 @@ impl<'a> Recorder<'a> {
             ],
             push: Push { groups: len.div_ceil(GROUP_STEPS) as i32, ..shape(len, channels) },
             workgroups: [channels.div_ceil(WORKGROUP) as u32, 1, 1],
+            products: 0,
         });
     }
 
@@ -459,6 +463,7 @@ impl<'a> Recorder<'a> {
             },
             // One more step of the input than there is: the second half of its last filter.
             workgroups: [(input_len + 1).div_ceil(GROUP_STEPS) as u32, stage.channels as u32, stage.rate as u32],
+            products: 2 * stage.inputs,
         });
         for copy in &work.streams[2..] {
             // The average of a signal with itself, and a leaky ReLU that does nothing.
@@ -500,6 +505,7 @@ impl<'a> Recorder<'a> {
                 ],
                 push,
                 workgroups: workgroups(stride(len), channels),
+                products: 0,
             });
             self.steps.push(Dispatch {
                 kernel: &kernels.big_convs[block.conv].1,
@@ -517,6 +523,7 @@ impl<'a> Recorder<'a> {
                     ..push
                 },
                 workgroups: [groups as u32, channels as u32, 1],
+                products: kernels.products(block.conv),
             });
         }
     }
@@ -541,6 +548,7 @@ impl<'a> Recorder<'a> {
             ],
             push: Push { slope, ..shape(len, channels) },
             workgroups: workgroups(stride(len), channels),
+            products: 0,
         });
     }
 
@@ -562,6 +570,7 @@ impl<'a> Recorder<'a> {
                 ..shape(len, conv.outputs)
             },
             workgroups: [len.div_ceil(GROUP_STEPS) as u32, conv.outputs as u32, 1],
+            products: conv.inputs * conv.taps,
         });
     }
 }
@@ -875,6 +884,11 @@ impl GpuConv {
 }
 
 impl Kernels {
+    /// Of a big convolution, see [`Dispatch::products`].
+    fn products(&self, big_conv: usize) -> usize {
+        self.big_convs[big_conv].0.iter().product()
+    }
+
     /// Where the convolution for this shape is.
     fn big_conv(&self, shape: ConvShape) -> Result<usize> {
         let found = self.big_convs.iter().position(|(other, _)| *other == shape);

@@ -21,6 +21,12 @@ pub(crate) fn share_gpu() -> RwLockReadGuard<'static, ()> {
     GPU.read().unwrap_or_else(PoisonError::into_inner)
 }
 
+#[cfg(feature = "vulkan")]
+#[cfg(not(all(feature = "metal", target_os = "macos")))]
+pub(crate) fn alone_on_gpu() -> std::sync::RwLockWriteGuard<'static, ()> {
+    GPU.write().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub(super) fn model(name: &str) -> Option<Arc<Model>> {
     Some(Arc::new(Model::load(models_with(&[name])?.join(name)).unwrap()))
 }
