@@ -13,9 +13,10 @@ Written in Rust, with a C API.
 
 </div>
 
-- **Fast:** nano speaks 45 times faster than real time on an iPhone's CPU. On an Android phone it reaches 66 times,
-  for long texts on the GPU in `fast` mode, and 17 times on the CPU in standard mode.
-- **Quick to answer:** once loaded, nano computes a short "Hello there." in 45 ms on the iPhone and 48 ms on the
+- **Fast:** nano speaks 47 times faster than real time on an iPhone's CPU, and Kokoro 9 times. On an
+  Android phone nano reaches 66 times, for long texts on the GPU in `fast` mode, and 17 times on the CPU in standard
+  mode.
+- **Quick to answer:** once loaded, nano computes a short "Hello there." in 40 ms on the iPhone and 48 ms on the
   Android phone, or 34 ms there in `fast` mode.
 - **Ahead of ONNX Runtime:** on the same Android phone with two threads, nano is 1.6 times as fast on the CPU with
   less than half the memory. In `fast` mode on the GPU it is 4 times as fast with about half.
@@ -34,9 +35,11 @@ It runs four models:
 | KittenTTS 2 mini | 11 | 355 MB | KittenML's largest of the three |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | 28 | 364 MB | The widest choice of voices |
 
-mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 13 times
-faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). Neither has been
-measured on an iPhone, where the CPU does all the work.
+mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 13
+times faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). The
+CPU of an iPhone 14 Pro is enough: Kokoro reached 9 times there, and mini 7.
+
+You can also [mix voices](docs/apps.md#voices) into new ones, like `"af_heart:70+am_adam:30"`.
 
 https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
@@ -131,7 +134,7 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 | Snapdragon 8 Elite, `fast` | 25× | 49× |
 | Snapdragon 8 Elite, `fast` on the GPU | 45× | 77× |
 | The same, for long texts in overlapping pieces | 66× | 107× |
-| iPhone 14 Pro, standard | 45× | 86× |
+| iPhone 14 Pro, standard | 47× | 88× |
 
 `fast` mode can shift the length of a sound by 25 ms. The [GPU mode](docs/apps.md#gpu) is optional and uses Vulkan, or
 Metal on Macs. These are the only two phones measured, and the time to turn text into sounds is not included.
