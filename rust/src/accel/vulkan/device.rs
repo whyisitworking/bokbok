@@ -538,6 +538,7 @@ impl Candidate {
             // A software renderer is slower than this crate's own CPU code.
             if base.api_version < vk::API_VERSION_1_1
                 || base.device_type == vk::PhysicalDeviceType::CPU
+                || base.device_name_as_c_str().is_ok_and(names_a_software_renderer)
                 || !has(ash::khr::shader_float16_int8::NAME)
             {
                 return None;
@@ -555,6 +556,13 @@ impl Candidate {
             && subgroups.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC);
         usable.then_some(Self { device, family, limits })
     }
+}
+
+/// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with their
+/// name in its own: `Goldfish GFXStream (llvmpipe (LLVM 21.1.8, 128 bits))`.
+fn names_a_software_renderer(device: &CStr) -> bool {
+    let name = device.to_string_lossy().to_lowercase();
+    ["llvmpipe", "lavapipe", "swiftshader"].iter().any(|renderer| name.contains(renderer))
 }
 
 impl Buffer {
@@ -658,6 +666,16 @@ mod tests {
         let gpu = Gpu::open();
         assert!(gpu.is_ok() || std::env::var_os("KT_REQUIRE_GPU").is_none());
         gpu.inspect_err(|error| eprintln!("skipped: {error}")).ok()
+    }
+
+    #[test]
+    fn knows_a_software_renderer_by_its_name() {
+        for name in [c"Goldfish GFXStream (llvmpipe (LLVM 21.1.8, 128 bits))", c"SwiftShader Device (LLVM 16.0.0)"] {
+            assert!(names_a_software_renderer(name), "{name:?}");
+        }
+        for name in [c"Adreno (TM) 830", c"Mali-G715", c"Goldfish GFXStream (Apple M5)", c""] {
+            assert!(!names_a_software_renderer(name), "{name:?}");
+        }
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);
