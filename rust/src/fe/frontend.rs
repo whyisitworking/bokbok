@@ -156,7 +156,7 @@ impl Frontend {
         let spaces = (1..phonemes.len().saturating_sub(1)).filter(|&i| is_any(phonemes[i], " "));
         let space = spaces.min_by_key(|&i| (rank(i), i.abs_diff(middle)));
         let (first, second) = phonemes.split_at(space.unwrap_or(middle));
-        // The new chunk begins with a sound, like any other.
+        // Like other chunks, the new one does not begin with the space.
         let second = &second[usize::from(space.is_some())..];
         let cut = phonemes.len() - second.len();
         let is_cut = space.is_none_or(|space| rank(space) > 0);

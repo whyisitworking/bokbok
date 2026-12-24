@@ -20,7 +20,8 @@ use std::time::Duration;
 const SECTION: usize = 3_000;
 
 /// The longest piece, in frames: 30 s. Memory grows with a piece, and slow speech or many pauses make long ones out of
-/// little text. At normal speed, the front end's chunks stay below this. An accelerator keeps its memory up to here.
+/// little text. At normal speed, the front end's chunks stay below this, but for some of Kokoro's slowest voice, the whispering
+/// af_nicole. An accelerator keeps its memory up to here.
 const PIECE_FRAMES: usize = 1_200;
 
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
@@ -552,10 +553,11 @@ fn first_section(text: &str) -> &str {
     let Some((limit, _)) = text.char_indices().nth(SECTION) else { return text };
     let section = &text[..limit];
     let after = |line_break: &str| section.rfind(line_break).map(|at| at + line_break.len());
-    // Judges a place by the text before and after the space.
+    let spaces = || section.rmatch_indices(char::is_whitespace).map(|(at, space)| at + space.len());
+    // Judges a place by the text before and after the space, or all of the spaces.
     let after_word = |is_end: fn(&str, &str) -> bool| {
-        let mut spaces = section.rmatch_indices(char::is_whitespace).map(|(at, space)| (at, at + space.len()));
-        spaces.find(|&(at, end)| is_end(&section[..at], &text[end..])).map(|(_, end)| end)
+        let mut words = spaces().filter(|&at| !text[at..].starts_with(char::is_whitespace));
+        words.find(|&at| is_end(section[..at].trim_end(), &text[at..]))
     };
     let end = after("\n\n")
         .max(after("\r\n\r\n"))
@@ -565,7 +567,7 @@ fn first_section(text: &str) -> &str {
             after_word(|before, after| before.ends_with([',', ';', ':']) && after.starts_with(char::is_alphabetic))
         })
         .or_else(|| after_word(|before, after| ends_plainly(before) && after.starts_with(char::is_lowercase)))
-        .or_else(|| after_word(|_, _| true));
+        .or_else(|| spaces().next());
     let after_long_word = || {
         let limit = text.char_indices().nth(MAX_CHARS).map_or(text.len(), |(limit, _)| limit);
         text[..limit].find(char::is_whitespace).unwrap_or(limit)
@@ -574,10 +576,11 @@ fn first_section(text: &str) -> &str {
 }
 
 /// Whether a text surely ends with a sentence, given what follows. After a short word, a full stop may belong to an
-/// abbreviation. After a closing quote, the sentence may go on: “Why?” he asked.
+/// abbreviation. After a closing quote, the sentence may go on: “Why?” Mary asked.
 fn ends_sentence(text: &str, next: &str) -> bool {
     let inner = text.trim_end_matches(['"', '”', '\'', '’', ')', ']']);
-    if inner.len() < text.len() && next.starts_with(char::is_lowercase) {
+    let is_quoted = inner.len() < text.len();
+    if is_quoted && (next.starts_with(char::is_lowercase) || !inner.ends_with('.')) {
         return false;
     }
     match inner.strip_suffix('.') {
@@ -630,7 +633,10 @@ mod tests {
             (words.repeat(2), 3_000),
             (format!("{}“It ended.” Then {words}", "word ".repeat(300)), 1_516),
             (format!("{}“Ended?” he asked, {words}", "word ".repeat(300)), 1_523),
+            (format!("{}It ended. “Stop!” Mary said, {words}", "word ".repeat(300)), 1_510),
             (format!("{words}one, two {}", "555 123 ".repeat(400)), words.len() + 5),
+            (format!("{words}one,  two {}", "555  123 ".repeat(400)), words.len() + 6),
+            (format!("{words}one  two {}", "555  123 ".repeat(400)), words.len() + 5),
             (format!("{words}one, 2 {}", "555 123 ".repeat(400)), words.len()),
             (format!("{words}and St. Louis {}", "5 km ".repeat(400)), words.len()),
             ("555 ".repeat(1_000), 3_000),

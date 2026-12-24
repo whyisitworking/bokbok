@@ -31,7 +31,7 @@ pub fn postprocess(samples: &mut [f32], durations: &[i32], keep_start: bool) -> 
 }
 
 /// The part of `samples` to play if only 0.15 s of the silence at the start, or at the end, is wanted. Kokoro is silent
-/// for up to 1.5 s around what it says: a good pause between sentences, but too long within one.
+/// for up to 2 s around what it says, at low speed: a good pause between sentences, but too long within one.
 pub(crate) fn shorten_silence(samples: &[f32], [at_start, at_end]: [bool; 2]) -> Range<usize> {
     const KEPT: usize = SAMPLE_RATE * 15 / 100;
     let is_heard = |x: &f32| x.abs() > 0.003; // -50 dB

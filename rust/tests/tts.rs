@@ -184,6 +184,35 @@ fn slow_speech_comes_in_more_pieces_cut_after_sentences() {
     }
 }
 
+/// Without a sentence to end, the cut is within one: Kokoro's long silence is shortened there, and the times follow.
+#[test]
+fn slow_speech_cut_within_a_sentence_goes_on_soon() {
+    let Some(models) = models() else { return };
+    let text = "the keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand and ".repeat(8);
+    for model in ["nano", "kokoro"] {
+        // Six threads also work out the prosody ahead, which then turns out too long.
+        let [few, many] = [2, 6].map(|threads| -> Vec<Speech> {
+            let mut tts = KittenTts::builder().threads(threads).open(models.join(model)).unwrap();
+            let pieces = tts.stream(Utterance::new(&text).speed(0.5)).unwrap();
+            pieces.map(Result::unwrap).collect()
+        });
+        assert!(few == many, "{model}");
+        let words: Vec<_> = few.iter().flat_map(Speech::words).collect();
+        let spoken: Vec<_> = words.iter().map(|word| word.text()).collect();
+        assert_eq!(spoken, text.split_whitespace().collect::<Vec<_>>(), "{model}");
+        // The front end cuts too, at 350 phonemes, and leaves the silence as it is.
+        let silence = |samples: &mut dyn Iterator<Item = &f32>| samples.take_while(|x| x.abs() <= 0.003).count();
+        let joins = few
+            .windows(2)
+            .map(|pair| silence(&mut pair[0].samples().iter().rev()) + silence(&mut pair[1].samples().iter()));
+        let short = joins.filter(|&samples| samples <= 24_000 * 31 / 100).count();
+        let mut tts = KittenTts::builder().open(models.join(model)).unwrap();
+        let chunks = tts.stream(&text[..]).unwrap().count();
+        assert!(few.len() > chunks, "{model}: {} pieces", few.len());
+        assert!(model != "kokoro" || short == few.len() - chunks, "{short} short pauses, {} pieces", few.len());
+    }
+}
+
 #[test]
 fn text_beyond_the_front_ends_limit_is_spoken_in_sections() {
     let Some(models) = models() else { return };
