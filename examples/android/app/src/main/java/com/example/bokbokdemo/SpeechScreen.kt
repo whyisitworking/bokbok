@@ -1,28 +1,28 @@
 package com.example.bokbokdemo
 
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -31,9 +31,6 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,185 +39,221 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.BokbokTts
 import io.github.whyisitworking.bokbok.SpeechResult
 import kotlin.math.roundToInt
-import kotlin.time.Duration
 import kotlin.time.DurationUnit
 
-@Composable
-fun BokbokTheme(content: @Composable () -> Unit) {
-    MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme(), content = content)
-}
+private val Accelerator.label get() = if (this == Accelerator.CPU) "CPU" else "GPU"
 
-private val Accelerator.label get() = if (this == Accelerator.CPU) "CPU" else "Vulkan"
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SpeechScreen(model: SpeechModel) {
     var showsLicences by rememberSaveable { mutableStateOf(false) }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Bokbok") },
-            actions = { TextButton(onClick = { showsLicences = true }) { Text("Licences") } },
-        )
-    }) { padding ->
+    Scaffold(Modifier.imePadding(), bottomBar = { SpeakButtons(model) }) { padding ->
         Column(
-            Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            Row(Modifier.padding(start = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Bokbok",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                TextButton(onClick = { showsLicences = true }) { Text("Licences") }
+            }
             ModelList(model)
-            Speech(model)
+            SpeechText(model)
+            if (model.timings.isNotEmpty()) Timings(model.timings)
+            model.gpuProblem?.let { ErrorText(it, Modifier.padding(horizontal = 16.dp)) }
+            model.error?.let { ErrorText(it, Modifier.padding(horizontal = 16.dp)) }
+            Options(model)
         }
     }
     if (showsLicences) Licences { showsLicences = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** The text to edit, and while it is spoken, the same text with the word that is heard. */
 @Composable
-private fun Speech(model: SpeechModel) {
-    val keyboard = LocalSoftwareKeyboardController.current
-    val request = model.request
-    OutlinedTextField(
-        value = request.text,
-        onValueChange = { model.request = request.copy(text = it) },
-        label = { Text("Something to say") },
-        modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
-        minLines = 3,
-        enabled = model.isReady,
+private fun SpeechText(model: SpeechModel) {
+    val colors = MaterialTheme.colorScheme
+    val style = MaterialTheme.typography.titleLarge.copy(
+        color = if (model.isReady) colors.onSurface else colors.outline,
+        fontWeight = FontWeight.Normal,
     )
-    VoicePicker(model.voices, request.voice, model.isReady) { model.request = request.copy(voice = it) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Speed")
-        Slider(
-            value = request.speed,
-            onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
-            valueRange = 0.7f..2f,
-            steps = 12,
-            enabled = model.isReady,
-            modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
-        )
-        Text("%.1f×".format(request.speed))
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Fast mode")
-            Text("Tiny differences in the sound", style = MaterialTheme.typography.bodySmall)
+    Section("Text") {
+        val spoken = model.spoken
+        if (spoken != null) {
+            val (text, word) = spoken
+            val heard = SpanStyle(colors.onPrimary, background = colors.primary)
+            val highlighted = buildAnnotatedString {
+                append(text)
+                addStyle(heard, word.source.first, word.source.last + 1)
+            }
+            Text(highlighted, Modifier.fillMaxWidth().heightIn(min = 104.dp).padding(16.dp), style = style)
+        } else {
+            BasicTextField(
+                value = model.request.text,
+                onValueChange = { model.request = model.request.copy(text = it) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp, max = 220.dp).padding(16.dp)
+                    .semantics { contentDescription = "Something to say" },
+                enabled = model.isReady,
+                textStyle = style,
+                cursorBrush = SolidColor(colors.primary),
+            )
         }
-        Switch(
-            checked = model.isFast,
-            onCheckedChange = model::chooseFast,
-            enabled = model.canChooseOptions,
-            modifier = Modifier.semantics { contentDescription = "Fast mode" },
-        )
     }
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        Accelerator.entries.forEachIndexed { index, accelerator ->
-            SegmentedButton(
-                selected = model.accelerator == accelerator,
-                onClick = { model.choose(accelerator) },
-                shape = SegmentedButtonDefaults.itemShape(index, Accelerator.entries.size),
+}
+
+@Composable
+private fun Options(model: SpeechModel) {
+    val request = model.request
+    Section {
+        VoiceRow(model.voices, request.voice, model.isReady) { model.request = request.copy(voice = it) }
+        RowDivider()
+        OptionRow("Speed") {
+            Slider(
+                value = request.speed,
+                onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
+                valueRange = 0.7f..2f,
+                enabled = model.isReady,
+                modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
+            )
+            Text("%.1f×".format(request.speed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        RowDivider()
+        OptionRow("Runs on") {
+            SingleChoiceSegmentedButtonRow(Modifier.padding(start = 48.dp).weight(1f)) {
+                Accelerator.entries.forEachIndexed { index, accelerator ->
+                    SegmentedButton(
+                        selected = model.accelerator == accelerator,
+                        onClick = { model.choose(accelerator) },
+                        shape = SegmentedButtonDefaults.itemShape(index, Accelerator.entries.size),
+                        enabled = model.canChooseOptions,
+                        icon = {},
+                    ) { Text(accelerator.label) }
+                }
+            }
+        }
+        RowDivider()
+        OptionRow("Fast mode", "Tiny differences in the sound") {
+            Switch(
+                checked = model.isFast,
+                onCheckedChange = model::chooseFast,
                 enabled = model.canChooseOptions,
-            ) { Text(accelerator.label) }
+                modifier = Modifier.semantics { contentDescription = "Fast mode" },
+            )
         }
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+}
+
+/** Without a [caption], the [content] gets the width that the title leaves. */
+@Composable
+private fun OptionRow(
+    title: String,
+    caption: String? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (caption == null) {
+            Text(title)
+        } else {
+            Column(Modifier.weight(1f)) {
+                Text(title)
+                Caption(caption)
+            }
+        }
+        content()
+    }
+}
+
+@Composable
+private fun VoiceRow(voices: List<String>, selected: String, isEnabled: Boolean, onSelect: (String) -> Unit) {
+    var isOpen by remember { mutableStateOf(false) }
+    // Kokoro's are codes, such as af_heart.
+    fun title(voice: String) = if ('_' in voice) voice else voice.replaceFirstChar { it.uppercase() }
+    OptionRow("Voice", modifier = Modifier.clickable(isEnabled) { isOpen = true }) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            Text("${title(selected)}  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DropdownMenu(isOpen, onDismissRequest = { isOpen = false }) {
+                for (voice in voices) {
+                    DropdownMenuItem(text = { Text(title(voice)) }, onClick = {
+                        onSelect(voice)
+                        isOpen = false
+                    })
+                }
+            }
+        }
+    }
+}
+
+/** Always in reach, below everything that scrolls. */
+@Composable
+private fun SpeakButtons(model: SpeechModel) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val button = Modifier.heightIn(min = 58.dp)
+    val style = MaterialTheme.typography.titleMedium
+    Row(
+        Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (model.isSpeaking) {
+            FilledTonalButton(
+                onClick = { if (model.isPaused) model.resume() else model.pause() },
+                modifier = button.weight(1f),
+            ) { Text(if (model.isPaused) "Resume" else "Pause", style = style) }
+        }
         Button(
             onClick = {
                 keyboard?.hide() // not by clearing the focus: Android 8 would give it back, and open the keyboard
                 if (model.isSpeaking) model.stop() else model.speak()
             },
             enabled = model.isSpeaking || model.canSpeak,
-            modifier = Modifier.weight(1f),
-        ) { Text(if (model.isSpeaking) "Stop" else "Speak") }
-        if (model.isSpeaking) {
-            OutlinedButton(
-                onClick = { if (model.isPaused) model.resume() else model.pause() },
-                modifier = Modifier.weight(1f),
-            ) { Text(if (model.isPaused) "Resume" else "Pause") }
-        }
+            modifier = button.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+        ) { Text(if (model.isSpeaking) "Stop" else "Speak", style = style) }
     }
-    model.spoken?.let { (text, word) -> Highlighted(text, word.source) }
-    model.gpuProblem?.let { ErrorText(it) }
-    model.error?.let { ErrorText(it) }
-    if (model.timings.isNotEmpty()) TimingTable(model.timings, model.model?.name.orEmpty().lowercase())
-}
-
-@Composable
-fun ErrorText(message: String) {
-    Text(message, color = MaterialTheme.colorScheme.error)
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VoicePicker(voices: List<String>, selected: String, isEnabled: Boolean, onSelect: (String) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    // Kokoro's are codes, such as af_heart.
-    fun title(voice: String) = if ('_' in voice) voice else voice.replaceFirstChar { it.uppercase() }
-    ExposedDropdownMenuBox(expanded, onExpandedChange = { expanded = it && isEnabled }) {
-        OutlinedTextField(
-            value = title(selected),
-            onValueChange = {},
-            readOnly = true,
-            enabled = isEnabled,
-            label = { Text("Voice") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, isEnabled).fillMaxWidth(),
-        )
-        ExposedDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            for (voice in voices) {
-                DropdownMenuItem(text = { Text(title(voice)) }, onClick = {
-                    onSelect(voice)
-                    expanded = false
-                })
-            }
-        }
-    }
-}
-
-/** The text with the word that is heard at the moment. */
-@Composable
-private fun Highlighted(text: String, word: IntRange) {
-    val style = SpanStyle(MaterialTheme.colorScheme.onPrimary, background = MaterialTheme.colorScheme.primary)
-    Text(buildAnnotatedString {
-        append(text)
-        addStyle(style, word.first, word.last + 1)
-    })
 }
 
 /** The accelerators side by side, for the same text and settings. */
 @Composable
-private fun TimingTable(timings: Map<Accelerator, SpeechResult>, model: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TimingRow("", Accelerator.entries.map { it.label })
-            fun row(value: (SpeechResult) -> String) = Accelerator.entries.map { timings[it]?.let(value) ?: "–" }
-            TimingRow("Speech", row { "%.2f s".format(it.audio.toDouble(DurationUnit.SECONDS)) })
-            TimingRow("Computing", row { it.computing.milliseconds() })
-            TimingRow("First audio after", row { it.firstAudio.milliseconds() })
-            TimingRow("Faster than real time", row { "%.1f×".format(it.audio / it.computing) })
-            Text("$model on two threads", style = MaterialTheme.typography.bodySmall)
+private fun Timings(timings: Map<Accelerator, SpeechResult>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        for (accelerator in Accelerator.entries) {
+            val result = timings[accelerator] ?: continue
+            Box(Modifier.weight(1f)) {
+                Section {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            "%.0f×".format(result.audio / result.computing),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Caption("faster than real time on the ${accelerator.label}")
+                        val speech = "%.1f s".format(result.audio.toDouble(DurationUnit.SECONDS))
+                        Caption("$speech of speech in %,d ms".format(result.computing.inWholeMilliseconds))
+                        Caption("First sound after %,d ms".format(result.firstAudio.inWholeMilliseconds))
+                    }
+                }
+            }
         }
-    }
-}
-
-private fun Duration.milliseconds() = "%,d ms".format(inWholeMilliseconds)
-
-@Composable
-private fun TimingRow(name: String, values: List<String>) {
-    Row {
-        Text(name, Modifier.weight(1.6f))
-        for (value in values) Text(value, Modifier.weight(1f), textAlign = TextAlign.End)
     }
 }
 
