@@ -4,8 +4,8 @@ import PackageDescription
 
 // The library of the latest release. scripts/release.sh fills in all three. A checksum of zeros means there is none yet.
 let libraryURL = "https://github.com/whyisitworking/bokbok/releases/download/0.1.0/CBokbok.xcframework.zip"
-let libraryChecksum = "abd2acdf531e904433985ad3937b88e79e3d4e99dde6ee05319e5b2acd302e8e"
-// Hash of its sources: e438f132eb33c4f66dba3ecdce8b03a731ee29183b01b476c9677331f1e72b12
+let libraryChecksum = "bfda769dc8f0a1399fe02c4f3fb2946ad7c6715d104aa5bdfa20eb9fa95d18ed"
+// Hash of its sources: f8d0babcfc02268e21181ad20854b0759354d59182b97e064ff28430bbb62770
 
 // In a clone, the library that scripts/build-xcframework.sh built comes first.
 let localLibrary = "swift/Artifacts/CBokbok.xcframework"
