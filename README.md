@@ -12,7 +12,7 @@ For Swift, Kotlin, Rust and C.
 
 [![Tests](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/whyisitworking/bokbok?color=c44a1c)](https://github.com/whyisitworking/bokbok/releases)
-[![Maven Central](https://img.shields.io/maven-central/v/io.github.whyisitworking/bokbok?label=Maven%20Central&color=c44a1c)](https://central.sonatype.com/artifact/io.github.whyisitworking/bokbok)
+[![Maven Central](https://img.shields.io/maven-metadata/v.svg?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fio%2Fgithub%2Fwhyisitworking%2Fbokbok%2Fmaven-metadata.xml&label=Maven%20Central&color=c44a1c)](https://central.sonatype.com/artifact/io.github.whyisitworking/bokbok)
 [![Swift Package Manager](https://img.shields.io/badge/SwiftPM-compatible-c44a1c)](#swift)
 [![iOS 16.4+, macOS 13.3+, Android 8+](https://img.shields.io/badge/platforms-iOS%20%7C%20macOS%20%7C%20Android-c44a1c)](#platforms)
 [![Models on Hugging Face](https://img.shields.io/badge/models-Hugging%20Face-c44a1c)](https://huggingface.co/gareeeb/bokbok)
