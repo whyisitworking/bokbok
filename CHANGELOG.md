@@ -3,7 +3,7 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
-## 0.1.0, not released yet
+## 0.1.0, 2026-12-25
 
 The first release.
 
