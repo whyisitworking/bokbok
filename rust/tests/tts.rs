@@ -1,6 +1,6 @@
 //! The simple API against the parts it is made of. Needs the converted models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
-use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Synthesizer, Utterance, Voices};
+use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Speech, Synthesizer, Utterance, Voices};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -123,7 +123,7 @@ fn nothing_to_say_is_silence() {
     }
 }
 
-/// Pauses take far longer to speak than letters, so these run into the model's limit of 75 s a piece.
+/// Pauses take far longer to speak than letters, so these run into the limit of 30 s a piece.
 #[test]
 fn text_full_of_pauses_is_spoken_to_the_end() {
     let Some(models) = models() else { return };
@@ -145,7 +145,7 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
             let mut pieces = 0;
             for speech in tts.stream(utterance).unwrap() {
                 let speech = speech.unwrap();
-                assert!(speech.duration() <= Duration::from_millis(75_150));
+                assert!(speech.duration() <= Duration::from_millis(30_150));
                 assert!(speech.samples().iter().all(|x| (-1.0..=1.0).contains(x)), "{model:?} {voice} {speed}");
                 pieces += 1;
             }
@@ -153,6 +153,34 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
             splits += pieces - frontend.run(text.as_bytes()).unwrap().tokens.len();
         }
         assert!(splits > 0 || voice != "danny", "nothing was too long: the test needs slower text");
+    }
+}
+
+/// Memory grows with a piece, and mini and Kokoro need a lot of it.
+#[test]
+fn slow_speech_comes_in_more_pieces_cut_after_sentences() {
+    let Some(models) = models() else { return };
+    let sentence = "The keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand. ";
+    let text = sentence.repeat(8);
+    for model in ["pico", "nano", "mini", "kokoro"] {
+        let mut tts = KittenTts::builder().threads(4).open(models.join(model)).unwrap();
+        let mut speak =
+            |speed| -> Vec<_> { tts.stream(Utterance::new(&text).speed(speed)).unwrap().map(Result::unwrap).collect() };
+        let (normal, slow) = (speak(1.0), speak(0.5));
+        assert!(slow.len() > normal.len(), "{model}: {} pieces", slow.len());
+        let mut end = Duration::ZERO;
+        for speech in &slow {
+            assert!(speech.duration() <= Duration::from_millis(30_150), "{model}: {speech:?}");
+            assert_eq!(speech.words().last().unwrap().text(), "hand.", "{model}");
+            for word in speech.words() {
+                assert!(end <= word.start() && word.start() < word.end(), "{model}: {word:?}");
+                end = word.end();
+            }
+        }
+        let words = |pieces: &[Speech]| -> Vec<_> {
+            pieces.iter().flat_map(Speech::words).map(|word| (word.text().to_owned(), word.source())).collect()
+        };
+        assert_eq!(words(&normal), words(&slow), "{model}");
     }
 }
 

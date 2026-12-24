@@ -4,7 +4,7 @@ use crate::check;
 use crate::cpu;
 use crate::error::{Error, Result};
 use crate::kernels;
-use crate::model::{Model, Noise, Observer, Prosody, Rendering, Runtime, STYLE_LEN};
+use crate::model::{Model, Noise, Observer, Prosody, Rendering, Runtime, MAX_FRAMES, STYLE_LEN};
 use std::panic::resume_unwind;
 use std::sync::Arc;
 
@@ -193,6 +193,13 @@ impl Synthesizer {
         } else {
             Accelerator::Cpu
         }
+    }
+
+    /// Refuses speech longer than this with [`Error::TooLong`], instead of longer than [`MAX_FRAMES`]. To be called
+    /// before anything is spoken.
+    pub(crate) fn set_max_frames(&mut self, frames: usize) {
+        debug_assert!(frames <= MAX_FRAMES && self.halves.is_none());
+        self.runtime.max_frames = frames;
     }
 
     /// Seeds the faint noise in the voice. The same seed gives the same audio; every synthesis moves it on.
@@ -446,6 +453,7 @@ impl Synthesizer {
         for runtime in halves.iter_mut() {
             runtime.int8_text = self.runtime.int8_text;
             runtime.half_vocoder = self.runtime.half_vocoder;
+            runtime.max_frames = self.runtime.max_frames;
         }
         if !self.cpus.is_empty() {
             // Each half gets its share of the CPUs, or all of them if there are too few to share.

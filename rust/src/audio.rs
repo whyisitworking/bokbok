@@ -30,6 +30,18 @@ pub fn postprocess(samples: &mut [f32], durations: &[i32], keep_start: bool) -> 
     range
 }
 
+/// The part of `samples` to play if only 0.15 s of the silence at the start, or at the end, is wanted. Kokoro is silent
+/// for up to 1.5 s around what it says: a good pause between sentences, but too long within one.
+pub(crate) fn shorten_silence(samples: &[f32], [at_start, at_end]: [bool; 2]) -> Range<usize> {
+    const KEPT: usize = SAMPLE_RATE * 15 / 100;
+    let is_heard = |x: &f32| x.abs() > 0.003; // -50 dB
+    let (Some(first), Some(last)) = (samples.iter().position(is_heard), samples.iter().rposition(is_heard)) else {
+        return 0..samples.len();
+    };
+    let start = if at_start { first.saturating_sub(KEPT) } else { 0 };
+    start..if at_end { samples.len().min(last + 1 + KEPT) } else { samples.len() }
+}
+
 /// Clips to [-1, 1] and fades both ends. NaN becomes silence.
 pub(crate) fn make_playable(speech: &mut [f32]) {
     speech.iter_mut().for_each(|x| *x = if x.is_nan() { 0.0 } else { x.clamp(-1.0, 1.0) });
@@ -97,5 +109,16 @@ mod tests {
         assert_eq!(postprocess(&mut [0.5; 600], &[1], false), 0..600);
         assert_eq!(postprocess(&mut [], &[1, 1], false), 0..0);
         assert_eq!(postprocess(&mut [0.5; 10], &[], false), 0..0);
+    }
+
+    #[test]
+    fn silence_is_shortened_only_where_wanted() {
+        let mut samples = vec![0.001; 30_000];
+        samples[10_000..20_000].fill(-0.5);
+        assert_eq!(shorten_silence(&samples, [false, false]), 0..30_000);
+        assert_eq!(shorten_silence(&samples, [true, false]), 6_400..30_000);
+        assert_eq!(shorten_silence(&samples, [false, true]), 0..23_600);
+        assert_eq!(shorten_silence(&samples[8_000..22_000], [true, true]), 0..14_000);
+        assert_eq!(shorten_silence(&[0.0; 5], [true, true]), 0..5);
     }
 }
