@@ -165,7 +165,8 @@ impl Scratch {
         let block = heap.slabs.iter_mut().find_map(|slab| slab.take(lines)).unwrap_or_else(|| {
             // A system that limits address space may refuse the full size. A panic rather than an abort: the C
             // API reports it, and the app lives on.
-            let mut slab = Slab::new(lines.max(SLAB)).or_else(|| Slab::new(lines)).expect("out of memory");
+            let slab = [SLAB, SLAB / 2, 0].into_iter().find_map(|size| Slab::new(lines.max(size)));
+            let mut slab = slab.expect("out of memory");
             let block = slab.take(lines).expect("a new slab has room");
             heap.slabs.push(slab);
             block

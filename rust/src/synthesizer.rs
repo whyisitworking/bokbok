@@ -485,7 +485,7 @@ mod tests {
     fn little_memory_is_lost_between_tensors() {
         let tokens: Vec<i32> = (0..240).map(|i| if i % 6 == 0 { 16 } else { 43 + i * 7 % 26 }).collect();
         for name in ["nano.ktw", "pico.ktw", "mini.ktw", "kokoro.ktw"] {
-            let Some(folder) = models_with(&[name]) else { return };
+            let Some(folder) = models_with(&[name]) else { continue };
             let model = Arc::new(Model::load(folder.join(name)).unwrap());
             for half_vocoder in [false, true].into_iter().filter(|half| !half || cpu::has_fp16()) {
                 // Whether gaps can be filled depends on the length.
