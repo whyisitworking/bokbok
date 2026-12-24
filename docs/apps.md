@@ -4,7 +4,7 @@ There is a package for Swift and one for Kotlin. They speak a text aloud, save i
 and download the voice model if you ask them to. The speech is made on the device, in English only.
 
 [Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
-[Captions](#captions) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
+[Captions](#captions) · [Pronunciation](#pronunciation-hints) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
 
 ## Swift
 
@@ -36,7 +36,8 @@ The [iOS demo](../examples/ios) is a complete app.
 
 ## Kotlin
 
-For Android 8 (API 26) and later, on 64-bit Arm. The packages are on Maven Central:
+For Android 8 (API 26) and later, on 64-bit Arm. It is made for Kotlin: most calls are suspending functions, which Java
+cannot call directly. The packages are on Maven Central:
 
 ```kotlin
 dependencies {
@@ -502,7 +503,7 @@ Kokoro alone, fetch `nano` too.
 
 Kokoro follows the hints of its own package, written like links. `[Kokoro](/kˈOkəɹO/)` gives the sounds of a word in
 [misaki's phonemes](https://github.com/hexgrad/misaki/blob/main/EN_PHONES.md), and `[or](-1)` or `[or](+2)` lowers or raises
-its stress. The other models do not know them.
+its stress. The other models do not know them: there, spell a name the way it sounds, if it is read wrongly.
 
 ## Limits
 
@@ -511,9 +512,13 @@ its stress. The other models do not know them.
 - Kokoro reads text like its own Python package, and the other models like KittenTTS, so the same text can be read
   differently. KittenTTS' models read "12/24/2026" as a date, Kokoro as three numbers.
 - Kokoro leaves out some negative numbers, as its own package does: "It is -5 degrees" loses the number. Write "minus 5".
-- Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak.
-- pico, nano and mini read a few things wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
-  "half". Write them out if you can.
+- Words that are in no dictionary are guessed in KittenTTS' way, also for Kokoro, whose own package uses espeak. There is no
+  list in which an app could correct words for good; Kokoro takes [hints](#pronunciation-hints) in the text.
+- pico, nano and mini read a few things wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million",
+  and "½" is not read as "half". Write them out if you can.
+- Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ among
+  themselves, by up to 9 dB.
+- At four times the speed, very short texts can lose a little of their first or last sound.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
