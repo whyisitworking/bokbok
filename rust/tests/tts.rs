@@ -177,6 +177,11 @@ fn a_damaged_model_is_an_error_and_not_silence() {
     let tts = KittenTts::builder().open_files(&damaged, models.join("pico_en.ktv"), models.join("en_frontend.ktf"));
     let result = tts.and_then(|mut tts| tts.synthesize("Hello there."));
     std::fs::remove_file(&damaged).unwrap();
-    let error = result.unwrap_err().to_string();
-    assert!(error.contains("no valid sound"), "{error}");
+    match result {
+        Err(Error::InvalidFile { path, reason, .. }) => {
+            assert_eq!(path, damaged);
+            assert!(reason.contains("no valid sound"), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
 }
