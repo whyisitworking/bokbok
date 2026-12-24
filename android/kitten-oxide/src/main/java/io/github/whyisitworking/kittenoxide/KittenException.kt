@@ -11,16 +11,19 @@ public abstract class KittenException internal constructor(message: String, caus
     public class UnsupportedDevice internal constructor() :
         KittenException("The speech engine needs a 64-bit Arm device.")
 
-    /** The model has no file of the name [file] in its folder. */
+    /**
+     * The model has no file of the name [file] in its folder. If the model was downloaded, download it again: another
+     * call of `deleteDownload` may have found just then that a file which models share is damaged.
+     */
     public class ModelMissing internal constructor(public val file: String) :
         KittenException("The model file $file is missing.")
 
     /**
-     * A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
-     * `deleteDownload`, and download it again.
+     * A file of the model is damaged. The message says which and why. Some damage shows only when the model speaks. If
+     * the model was downloaded, delete it with `deleteDownload`, and download it again.
      */
     public class ModelDamaged internal constructor(message: String) :
-        KittenException("The model cannot be opened: $message")
+        KittenException("The model is damaged: $message")
 
     /** The model has no voice of the name [voice]. */
     public class UnknownVoice internal constructor(public val voice: String) :

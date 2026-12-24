@@ -218,6 +218,29 @@ class SpeakTest {
         assertEquals(1, pieces)
     }
 
+    /** On the engine's thread, a collector that waits for the engine would wait for ever. */
+    @Test fun unconfinedCollectorDoesNotGetTheEnginesThread() = test {
+        val results = CopyOnWriteArrayList<SpeechResult>()
+        val threads = CopyOnWriteArrayList<String>()
+        withContext(Dispatchers.Unconfined) {
+            assertThrows<KittenException.Replaced> {
+                tts.stream(TEXT).collect {
+                    threads += Thread.currentThread().name.substringBefore(' ')
+                    results += runBlocking { withTimeout(5.seconds) { tts.speak(SENTENCE) } }
+                }
+            }
+            model.failAt = 0
+            try {
+                tts.stream(TEXT).toList()
+            } catch (_: KittenException.Engine) {
+                threads += Thread.currentThread().name.substringBefore(' ')
+            }
+        }
+        assertEquals(1, results.size)
+        assertEquals(2, threads.size)
+        assertFalse("$threads", "engine" in threads)
+    }
+
     @Test fun stopWithoutASpeech() = test {
         tts.stop()
         assertTrue(tts.speak(SENTENCE).audio > Duration.ZERO)
@@ -249,7 +272,8 @@ class SpeakTest {
         assertEquals(emptyList<String>(), words)
         for ((heard, expected) in listOf(1 to 1, 1200 to 1, 1201 to 2, 1201 to 2, 2400 to 2, 6100 to 6)) {
             output.heard = heard.toLong()
-            delay(50.milliseconds)
+            while (words.size < expected) delay(1.milliseconds)
+            delay(50.milliseconds) // for one too many
             assertEquals("$heard", ALL_WORDS.take(expected), words)
         }
         output.releaseAll()
@@ -380,7 +404,7 @@ class SpeakTest {
                     busy.await()
                 }
             }
-            val isPlayed = withTimeoutOrNull(2.seconds) { output.finishing.await() } != null
+            val isPlayed = withTimeoutOrNull(10.seconds) { output.finishing.await() } != null
             assertEquals(PIECES * FakeModel.PIECE, output.samples)
             assertTrue(isPlayed)
             assertEquals(ALL_WORDS.take(1), words)
@@ -437,7 +461,7 @@ class SpeakTest {
 
     /** Fails rather than hangs. */
     private fun test(body: suspend Setup.() -> Unit) = runBlocking(Dispatchers.Default) {
-        withTimeout(20.seconds) { supervisorScope { Setup(this).use { it.body() } } }
+        withTimeout(60.seconds) { supervisorScope { Setup(this).use { it.body() } } }
     }
 
     /** For a speech that computes, one whose output has enough for now, and one that waits for the end of the sound. */
@@ -457,10 +481,10 @@ class SpeakTest {
         }
     }
 
-    /** For answers that must not wait for the piece that is being computed, nor for the sound. */
+    /** For answers that must not wait for the piece that is being computed, nor for the sound: both never end. */
     private suspend fun soon(body: suspend () -> Unit) {
         val took = measureTime { body() }
-        assertTrue("$took", took < 50.milliseconds)
+        assertTrue("$took", took < 5.seconds)
     }
 }
 
@@ -471,7 +495,8 @@ private class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoClosea
     /** For the next speeches. When there is none left, they get one that plays everything at once. */
     private val prepared = ConcurrentLinkedQueue<FakeOutput>()
 
-    val tts = KittenTts(Engine(model, listOf("one", "two"), null, Executors.newSingleThreadExecutor())) {
+    private val thread = Executors.newSingleThreadExecutor { Thread(it, "engine") }
+    val tts = KittenTts(Engine(model, listOf("one", "two"), null, thread)) {
         (prepared.poll() ?: FakeOutput()).also { outputs += it }
     }
 

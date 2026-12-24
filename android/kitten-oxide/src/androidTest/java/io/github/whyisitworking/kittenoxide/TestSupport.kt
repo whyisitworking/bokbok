@@ -23,6 +23,10 @@ internal val models: File by lazy {
 
 internal fun pico() = KittenModelFiles(File(models, "pico"))
 
+/** mini or Kokoro. Gradle puts these onto the device and takes them off again. */
+internal fun large(model: KittenModel) =
+    KittenModelFiles(File("/data/local/tmp/kitten-oxide-models", model.name.lowercase()))
+
 /** Fails rather than hangs. */
 internal fun test(body: suspend CoroutineScope.() -> Unit) =
     runBlocking { withTimeout(2.minutes) { supervisorScope { body() } } }

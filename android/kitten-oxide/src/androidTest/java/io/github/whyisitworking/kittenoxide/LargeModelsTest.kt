@@ -7,10 +7,9 @@ import kotlinx.coroutines.flow.toList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import kotlin.math.abs
 
-/** mini and Kokoro from their real files, on the CPU. Gradle puts these onto the device and takes them off again. */
+/** mini and Kokoro from their real files, on the CPU. */
 class LargeModelsTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
 
@@ -19,8 +18,7 @@ class LargeModelsTest {
     @Test fun kokoro() = speaks(KittenModel.KOKORO, voices = 28)
 
     private fun speaks(model: KittenModel, voices: Int) = test {
-        val files = KittenModelFiles(File("/data/local/tmp/kitten-oxide-models", model.name.lowercase()))
-        KittenTts.open(context, files).use { tts ->
+        KittenTts.open(context, large(model)).use { tts ->
             Log.i("KittenTest", "$model: ${tts.voices}")
             assertEquals(voices, tts.voices.size)
             val piece = tts.stream("Hello there.").toList().single()

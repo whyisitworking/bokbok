@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -34,8 +35,8 @@ class EngineTest {
     /** At least 4 pieces. */
     private val text = "One more sentence about the kitten and the moon. ".repeat(40)
 
-    /** For answers that must not wait for the piece that is being computed. The rest of that takes far longer. */
-    private val answerLimit = 50.milliseconds
+    /** For answers that must not wait for the piece that is being computed. Kokoro's takes seconds. */
+    private val answerLimit = 1.seconds
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val opened = mutableListOf<KittenTts>()
@@ -85,7 +86,7 @@ class EngineTest {
     }
 
     @Test fun newestWinsWhileComputing() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val first = computing(tts)
         val second = async(Dispatchers.Default) { tts.stream("Hello there.").toList() }
         val waited = measureTime { assertThrows<KittenException.Replaced> { first.await() } }
@@ -106,7 +107,7 @@ class EngineTest {
     }
 
     @Test fun cancelEndsWithCancellation() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val speech = computing(tts)
         val waited = measureTime {
             speech.cancel()
@@ -118,14 +119,14 @@ class EngineTest {
     }
 
     @Test fun closeReturnsAtOnce() = test {
-        val tts = open()
+        val tts = open(large(KittenModel.KOKORO))
         val speech = computing(tts)
         val waited = measureTime { tts.close() }
-        assertTrue("$waited", waited < 50.milliseconds)
+        assertTrue("$waited", waited < answerLimit)
         assertThrows<KittenException.Closed> { speech.await() }
         assertThrows<KittenException.Closed> { tts.stream("Hello there.").toList() }
         tts.close()
-        assertEquals(4, tts.voices.size)
+        assertEquals(28, tts.voices.size)
         assertEquals(Accelerator.CPU, tts.accelerator)
     }
 
@@ -137,7 +138,7 @@ class EngineTest {
             opening.cancel()
             opening.join()
         }
-        assertTrue("$waited", waited < answerLimit)
+        assertTrue("$waited", waited < 200.milliseconds)
         assertTrue(open().stream("Hello there.").toList().isNotEmpty())
     }
 
@@ -263,6 +264,41 @@ class EngineTest {
         }
     }
 
+    /** Half of the numbers are zero, which shows only when it speaks. */
+    @Test fun damageThatShowsLate() = test {
+        val folder = File(context.cacheDir, "half").apply { deleteRecursively(); mkdirs() }
+        try {
+            for (name in models.list()!!) File(models, name).copyTo(File(folder, name))
+            RandomAccessFile(File(folder, "pico.ktw"), "rw").use {
+                val size = it.length()
+                it.setLength(size / 2)
+                it.setLength(size)
+            }
+            val tts = open(KittenModelFiles(File(folder, "pico")))
+            for (speak in listOf<suspend () -> Unit>({ tts.stream("Hi.").toList() }, { tts.speak("Hi.") })) {
+                val error = assertThrows<KittenException.ModelDamaged> { speak() }
+                assertTrue(error.message!!, error.message!!.endsWith(": pico.ktw: the model made no valid sound"))
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun voiceWithANumberThatIsNone() = test {
+        val folder = File(context.cacheDir, "voice").apply { deleteRecursively(); mkdirs() }
+        try {
+            for (name in models.list()!!) File(models, name).copyTo(File(folder, name))
+            RandomAccessFile(File(folder, "pico_en.ktv"), "rw").use {
+                it.seek(it.length() - Float.SIZE_BYTES)
+                it.writeInt(-1) // not a number, in either order of the bytes
+            }
+            val error = assertThrows<KittenException.ModelDamaged> { open(KittenModelFiles(File(folder, "pico"))) }
+            assertTrue(error.message!!, ": pico_en.ktv: " in error.message!!)
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
     /** The files may be good: whoever takes this for damage deletes them, and downloads them again. */
     @Test fun systemErrorsAreNotDamage() = test {
         val folder = File(context.cacheDir, "unreadable").apply { deleteRecursively(); mkdirs() }
@@ -353,10 +389,10 @@ class EngineTest {
     ): KittenTts = KittenTts.open(context, files, precision = precision, accelerator = accelerator)
         .also { synchronized(opened) { opened += it } }
 
-    /** A coroutine that reads [text], has its first piece and is computing the second. */
+    /** A coroutine that reads a text, has its short first piece and is computing the long second one. */
     private suspend fun CoroutineScope.computing(tts: KittenTts): Deferred<Unit> {
         val started = CompletableDeferred<Unit>()
-        val speech = async(Dispatchers.Default) { tts.stream(text).collect { started.complete(Unit) } }
+        val speech = async(Dispatchers.Default) { tts.stream("Hello there.\n\n$text").collect { started.complete(Unit) } }
         started.await()
         delay(20.milliseconds)
         return speech

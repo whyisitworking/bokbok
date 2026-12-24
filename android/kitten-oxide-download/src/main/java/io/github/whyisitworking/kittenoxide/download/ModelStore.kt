@@ -82,6 +82,9 @@ internal class ModelStore(
     /** By the name of the file. */
     private val transfers = mutableMapOf<String, Transfer>()
 
+    /** Held by [deleteDownload], so that a file stays the same while it is checked. */
+    private val deleting = Mutex()
+
     /** Held while a `.part` is open for writing. An abandoned transfer may need a moment to close it. */
     private val writing = files.values.flatten().associate { it.name to Mutex() }
 
@@ -110,24 +113,32 @@ internal class ModelStore(
         val call = Call(model, currentCoroutineContext().job)
         synchronized(lock) { calls += call }
         try {
-            bring(call, source, Meter(downloadSize(model), onProgress))
-            synchronized(lock) {
-                // From here on, `deleteDownload` finds a complete model and no call.
-                call.job.ensureActive()
-                calls -= call
-                try {
-                    // The shared files are at this revision now, also for the other models.
-                    removeOldRevisions(model, keepsShared = false)
-                } catch (_: IOException) {
-                    // It costs space only, and the next call tries again.
+            val meter = Meter(downloadSize(model), onProgress)
+            do {
+                bring(call, source, meter)
+                // Not if another call of `deleteDownload` has just found that a shared file is damaged.
+                val isComplete = synchronized(lock) {
+                    call.job.ensureActive()
+                    isDownloaded(model).also { if (it) complete(call) }
                 }
-            }
+            } while (!isComplete)
             KittenModelFiles(File(folder, model.name.lowercase()))
         } catch (e: IOException) {
             call.job.ensureActive()
             throw KittenException.Download(e.message ?: e.toString(), e)
         } finally {
             synchronized(lock) { calls -= call }
+        }
+    }
+
+    /** Under the lock. From here on, [deleteDownload] finds a complete model and no call. */
+    private fun complete(call: Call) {
+        calls -= call
+        try {
+            // The shared files are at this revision now, also for the other models.
+            removeOldRevisions(call.model, keepsShared = false)
+        } catch (_: IOException) {
+            // It costs space only, and the next call tries again.
         }
     }
 
@@ -349,14 +360,31 @@ internal class ModelStore(
 
     /** Ends the downloads of the model with [CancellationException]. */
     suspend fun deleteDownload(model: KittenModel): Unit = withContext(Dispatchers.IO) {
-        while (true) {
-            synchronized(lock) { calls.filter { it.model == model } }.forEach { it.job.cancel() }
-            val isDone = synchronized(lock) {
-                // Otherwise a new call has come in between.
-                calls.none { it.model == model && it.job.isActive }.also { if (it) deleteFiles(model) }
+        deleting.withLock {
+            // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
+            deleteDamaged(files.getValue(model).filter { it.name !in ownNames(model) })
+            while (true) {
+                synchronized(lock) { calls.filter { it.model == model } }.forEach { it.job.cancel() }
+                val isDone = synchronized(lock) {
+                    // Otherwise a new call has come in between.
+                    calls.none { it.model == model && it.job.isActive }.also { if (it) deleteFiles(model) }
+                }
+                if (isDone) break
             }
-            if (isDone) break
         }
+    }
+
+    /**
+     * Of the [shared] files, which may stay for other models. The app may delete this model because one of them is
+     * damaged, and [isPresent] would never notice. The others then need a download too.
+     */
+    private suspend fun deleteDamaged(shared: List<ModelFile>) = try {
+        for (file in shared.filter(::isPresent)) {
+            // Not under the lock, since it takes a while. Nobody else deletes or replaces a file that is present.
+            if (sha256(final(file)) != file.sha256) synchronized(lock) { delete(final(file)) }
+        }
+    } catch (e: IOException) {
+        throw KittenException.Storage(e.toString(), e)
     }
 
     private fun deleteFiles(model: KittenModel) = try {

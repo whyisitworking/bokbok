@@ -74,6 +74,18 @@ class AssetsTest {
         assertTrue(File(root, "9672350e/pico.ktw").exists())
     }
 
+    /** As the comment on `fromAssets` says, for an app that does not call it any more. */
+    @Test fun appDeletesTheCopies() = test {
+        PICO.fromAssets(context, "models")
+        File(root, "9672350e").mkdirs()
+        File(context.noBackupFilesDir, "kitten-oxide")
+            .listFiles { file -> file.name.startsWith("assets-") }
+            ?.forEach { it.deleteRecursively() }
+        assertEquals(listOf("9672350e", "assets.lock"), root.list()!!.sorted())
+        PICO.fromAssets(context, "models")
+        assertWhole()
+    }
+
     /** Otherwise a phone that is nearly full could never copy the new ones. */
     @Test fun deletesOldCopiesFirst() = test {
         val old = File(root, "assets-1/pico.ktw").apply { parentFile!!.mkdirs() }

@@ -70,9 +70,10 @@ public class KittenModelFiles(public val path: File) {
     }
 
     /**
-     * What a failed opening means. [kind] is the library's `KT_ERROR_*`: only a damaged file is worth another download.
+     * What it means when the library cannot open the model, or cannot speak with it. [kind] is its `KT_ERROR_*`: only a
+     * damaged file is worth another download.
      */
-    internal fun openingError(message: String, kind: Int): KittenException {
+    internal fun modelError(message: String, kind: Int): KittenException {
         // From the file's name on: the whole path would fill the screen of a phone.
         val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 } ?: 0
         val reason = message.substring(start)
@@ -86,6 +87,15 @@ public class KittenModelFiles(public val path: File) {
  *
  * The engine cannot open assets, so the first call after each installation or update of the app copies the files. The
  * model then takes up its space twice. Later calls return at once.
+ *
+ * The first call of a new version of the app also deletes the copies of the old one. If a later version gets its model
+ * in another way, for example as a download, and calls this no more, it has to delete them itself. They are in the
+ * folders whose names begin with `assets-`; other folders there are downloads:
+ * ```
+ * File(context.noBackupFilesDir, "kitten-oxide")
+ *     .listFiles { file -> file.name.startsWith("assets-") }
+ *     ?.forEach { it.deleteRecursively() }
+ * ```
  *
  * @throws KittenException.ModelMissing With the name of the first file that is not there.
  * @throws KittenException.Storage If a file cannot be copied, for example because there is not enough free space.

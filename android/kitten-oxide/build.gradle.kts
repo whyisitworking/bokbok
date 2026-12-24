@@ -69,7 +69,7 @@ val buildRustLibrary by tasks.registering(Exec::class) {
     commandLine(
         if (cargo.exists()) cargo.path else "cargo",
         // Only this crate type: cargo skips link-time optimisation when it makes a Rust library along with it.
-        "rustc", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
+        "rustc", "--locked", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
         "--target-dir", "$repository/rust/target/android-package", // not the one of the demo and of other builds
     )
 }
@@ -100,7 +100,7 @@ val copyTestModel by tasks.registering {
 
 // With several devices, ANDROID_SERIAL has to name one, for Gradle as for adb.
 val adb = androidComponents.sdkComponents.adb.get().asFile.path
-val largeModels = "/data/local/tmp/kitten-oxide-models" // as in LargeModelsTest
+val largeModels = "/data/local/tmp/kitten-oxide-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
     description = "Puts mini and Kokoro onto the device. Inside the tests, they would take up their 670 MB several times."
