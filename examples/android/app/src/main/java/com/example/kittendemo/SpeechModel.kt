@@ -1,6 +1,9 @@
 package com.example.kittendemo
 
 import android.app.Application
+import android.content.Context
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -33,23 +36,27 @@ data class Request(
 )
 
 sealed interface State {
-    data object NotDownloaded : State
+    data object NoModel : State
     data object Downloading : State
     data class Failed(val message: String) : State
 
     /** The files are of no use, and have to be downloaded again. */
     data class Damaged(val message: String) : State
-    data object Loading : State
+    data object Opening : State
 
     /** Stays while another option is being opened. */
     data object Ready : State
 }
 
-/** Gets nano onto the device, and speaks with it. */
+/** Gets a model onto the device, and speaks with it. */
 class SpeechModel(private val app: Application) : AndroidViewModel(app) {
-    val nano = KittenModel.NANO
+    var state by mutableStateOf<State>(State.NoModel)
+        private set
 
-    var state by mutableStateOf<State>(State.NotDownloaded)
+    /** The model that speaks, or that is on its way. */
+    var model by mutableStateOf<KittenModel?>(null)
+        private set
+    var downloaded by mutableStateOf(emptySet<KittenModel>())
         private set
 
     /** Null until the first bytes. */
@@ -74,7 +81,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     var gpuProblem by mutableStateOf<String?>(null)
         private set
 
-    /** The latest timing on each accelerator, for the current [request] and precision. */
+    /** The latest timing on each accelerator, for the current [model], [request] and precision. */
     val timings = mutableStateMapOf<Accelerator, SpeechResult>()
 
     private var currentRequest by mutableStateOf(Request())
@@ -85,67 +92,101 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             currentRequest = value
         }
 
-    val canSpeak get() = tts != null && request.text.isNotBlank()
-
     /** Not while another engine is being opened. */
-    val canChoose get() = tts != null && !isSpeaking
+    val isReady get() = state == State.Ready && tts != null
+    val canSpeak get() = isReady && request.text.isNotBlank()
+    val canChooseOptions get() = isReady && !isSpeaking
 
+    /** Not while another one is on its way. */
+    val canChooseModel get() = when (state) {
+        State.Downloading, State.Opening -> false
+        State.Ready -> canChooseOptions
+        else -> true
+    }
+
+    private val settings = app.getSharedPreferences("demo", Context.MODE_PRIVATE)
     private var tts by mutableStateOf<KittenTts?>(null)
+
+    /** Can still speak if the download of another one is cancelled. */
+    private var previous: KittenModel? = null
     private var opening: Job? = null
     private var speech: Job? = null
 
     init {
-        // Open at once if the model is there; if not, the user decides about the large download.
-        if (nano.isDownloaded(app)) {
-            state = State.Loading
-            open()
-        }
+        findDownloaded()
+        // Open the latest one at once if it is still there; if not, the user decides about the large download.
+        downloaded.find { it.name == settings.getString("model", null) }?.let(::choose)
     }
 
     // Getting ready
 
-    /** Goes on where an earlier download stopped. */
-    fun download() {
+    /** Opens the model, and downloads it before if necessary. Goes on where an earlier download stopped. */
+    fun choose(model: KittenModel) {
+        if (!canChooseModel || isReady && model == this.model) return
+        previous = this.model.takeIf { isReady }
+        this.model = model
         progress = null
-        state = State.Downloading
-        open()
+        state = if (model in downloaded) State.Opening else State.Downloading
+        open(model)
     }
 
     fun cancelDownload() {
         if (state != State.Downloading) return
         opening?.cancel()
-        state = State.NotDownloaded
+        model = previous
+        state = if (previous == null) State.NoModel else State.Ready
+    }
+
+    private fun findDownloaded() {
+        downloaded = KittenModel.entries.filter { it.isDownloaded(app) }.toSet()
     }
 
     fun choose(accelerator: Accelerator) {
-        if (!canChoose || accelerator == this.accelerator) return
+        if (!canChooseOptions || accelerator == this.accelerator) return
         this.accelerator = accelerator
-        open()
+        reopen()
     }
 
     fun chooseFast(isFast: Boolean) {
-        if (!canChoose || isFast == this.isFast) return
+        if (!canChooseOptions || isFast == this.isFast) return
         this.isFast = isFast
         timings.clear()
-        open()
+        reopen()
     }
 
     /** The options belong to an open engine, so another option needs another engine. */
-    private fun open() {
-        opening?.cancel()
+    private fun reopen() {
+        val model = model ?: return
+        findDownloaded()
+        if (model !in downloaded) {
+            close()
+            this.model = null
+            state = State.NoModel // `download` below would fetch the files without asking
+            return
+        }
+        close()
+        open(model)
+    }
+
+    /** Before the next engine, which needs the memory. */
+    private fun close() {
         tts?.close()
         tts = null
         gpuProblem = null
         error = null
-        if (state != State.Downloading && !nano.isDownloaded(app)) {
-            state = State.NotDownloaded // `download` below would fetch the files without asking
-            return
-        }
+    }
+
+    private fun open(model: KittenModel) {
+        opening?.cancel()
         opening = viewModelScope.launch {
             try {
                 // Returns at once if the files are there.
-                val files = nano.download(app) { progress = it }
-                if (state != State.Ready) state = State.Loading
+                val files = model.download(app) { progress = it }
+                close()
+                if (state != State.Ready) {
+                    timings.clear()
+                    state = State.Opening
+                }
                 val tts = KittenTts.open(
                     app, files, precision = if (isFast) Precision.FAST else Precision.EXACT, accelerator = accelerator,
                 )
@@ -154,11 +195,13 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 voices = tts.voices
                 if (request.voice !in voices) request = request.copy(voice = voices.first())
                 state = State.Ready
+                settings.edit().putString("model", model.name).apply()
             } catch (e: KittenException.ModelDamaged) {
                 dropDamaged(e)
             } catch (e: KittenException) {
                 state = State.Failed(e.message.orEmpty())
             }
+            findDownloaded()
         }
     }
 
@@ -168,10 +211,11 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         tts = null
         // Otherwise the next download would find these files, and return them again.
         try {
-            nano.deleteDownload(app)
+            model?.deleteDownload(app)
         } catch (_: KittenException.Storage) {
             // Then the next download ends here again.
         }
+        findDownloaded()
         state = State.Damaged(error.message.orEmpty())
     }
 
@@ -187,15 +231,15 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         val request = request
         val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
+            val session = mediaSession()
             try {
                 val result = tts.speak(request.text, request.voice, request.speed) { word ->
                     spoken = request.text to word
                 }
                 Log.i("KittenDemo", "$inUse fast=$isFast $result")
                 // Not if the GPU failed on the way, or if the text or the voice has changed since.
-                if (result.audio > Duration.ZERO && result.accelerator == inUse && request == this@SpeechModel.request) {
-                    timings[inUse] = result
-                }
+                val isCurrent = result.accelerator == inUse && request == this@SpeechModel.request
+                if (result.audio > Duration.ZERO && isCurrent) timings[inUse] = result
             } catch (_: KittenException.Interrupted) {
                 // A phone call, or headphones that were unplugged. Nothing to explain.
             } catch (_: KittenException.Replaced) {
@@ -205,11 +249,28 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: KittenException) {
                 error = e.message
             } finally {
+                session.release()
                 reportGpuFailure(tts)
                 spoken = null
                 isSpeaking = false
             }
         }
+    }
+
+    /**
+     * Gets the buttons of headphones while the app speaks. Some headphones press pause when they are taken out of the
+     * ears: they stay connected, so the library does not notice.
+     */
+    private fun mediaSession() = MediaSession(app, "KittenDemo").apply {
+        setCallback(object : MediaSession.Callback() {
+            override fun onPause() = stop()
+            override fun onStop() = stop()
+        })
+        val actions = PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+        setPlaybackState(
+            PlaybackState.Builder().setActions(actions).setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
+        )
+        isActive = true
     }
 
     /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
