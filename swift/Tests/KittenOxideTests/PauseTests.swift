@@ -166,6 +166,31 @@ extension AllTests { @Suite struct PauseTests {
         }
     }
 
+    /// During a call, the session may be had, or be the app's own, and only the engine is refused.
+    @Test(arguments: [true, false]) func theSystemMayRefuseTheEngine(_ managed: Bool) async throws {
+        let (session, starts) = (FakeSession(), FakeStarts())
+        starts.error = FakeStarts.insufficientPriority
+        let tts = try await KittenTTS(pico(), interruptions: .pause) {
+            Player(managesAudioSession: managed, session: session.session, startEngine: starts.start)
+        }
+        let speech = Task { try await tts.speak(sentence) }
+        try await wait { tts.state == .paused }
+        for _ in 0..<3 {
+            #expect(await !tts.resume())
+            #expect(tts.state == .paused && session.users == 0)
+        }
+        // Any other failure is one.
+        starts.error = CocoaError(.featureUnsupported)
+        #expect(await !tts.resume())
+        await #expect {
+            try await speech.value
+        } throws: { error in
+            guard case .audioOutput? = error as? KittenError else { return false }
+            return true
+        }
+        #expect(tts.state == .idle && session.users == 0)
+    }
+
     /// Such as an output that cannot be started again.
     @Test(arguments: [InterruptionBehavior.stop, .pause])
     func failureThatResumeCannotRepair(_ interruptions: InterruptionBehavior) async throws {
@@ -539,6 +564,26 @@ extension AllTests { @Suite struct PauseTests {
         #expect(player.audioEngine == nil)
     }
 
+    /// The second change comes before the player has noticed the pause for the first one.
+    @Test(.needsSound) func twoChangesAtOnceAreOneFailure() async throws {
+        let starts = FakeStarts()
+        let player = Player(managesAudioSession: true, volume: 0.001, startEngine: starts.start)
+        let tts = try await KittenTTS(pico(), interruptions: .pause) { player }
+        let speech = Task { try await tts.speak(sentence) }
+        try await wait { await player.heard() ?? 0 > 4800 }
+        let engine = try #require(player.audioEngine)
+        starts.error = CocoaError(.featureUnsupported)
+        player.queue.suspend()
+        for _ in 0..<2 { NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine) }
+        player.queue.resume()
+        try await wait { tts.state != .speaking }
+        try await wait { player.audioEngine == nil }
+        #expect(tts.state == .paused)
+        starts.error = nil
+        #expect(await tts.resume())
+        #expect(try await speech.value.audio > .zero)
+    }
+
     /// The session that an early `resume` has taken is the one of the speech.
     @Test(.needsSound) func holdsOneSession() async throws {
         let session = FakeSession()
@@ -746,5 +791,21 @@ private final class FakeSession: Sendable {
                 if !isHeld { state.users += 1 }
             }
         } release: { [state] in state.withLock { $0.users -= 1 } }
+    }
+}
+
+/// Starts audio engines, unless it has an error.
+private final class FakeStarts: Sendable {
+    static let insufficientPriority = NSError(domain: "com.apple.coreaudio.avfaudio", code: 0x2170_7269) // "!pri"
+
+    private let state = OSAllocatedUnfairLock<(any Error)?>(initialState: nil)
+    var error: (any Error)? {
+        get { state.withLock { $0 } }
+        set { state.withLock { $0 = newValue } }
+    }
+
+    @Sendable func start(_ engine: AVAudioEngine) throws {
+        if let error { throw error }
+        try engine.start()
     }
 }

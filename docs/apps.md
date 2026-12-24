@@ -260,7 +260,7 @@ actor Reader {
             return .success
         }
         commands.playCommand.addTarget { @Sendable _ in
-            Task { await Self.resume(tts) }
+            Task { await self.resume() }
             return .success
         }
         NotificationCenter.default.addObserver(
@@ -284,14 +284,16 @@ actor Reader {
         try await tts.speak(text)
     }
 
-    /// For a button of the app.
-    func resume() async -> Bool { await Self.resume(tts) }
-
+    /// Also for a button of the app.
     @discardableResult
-    private static func resume(_ tts: KittenTTS) async -> Bool {
+    func resume() async -> Bool {
+        guard tts.state == .paused else { return false }
+        let session = AVAudioSession.sharedInstance()
         // A call, for example, has ended the session.
-        guard (try? AVAudioSession.sharedInstance().setActive(true)) != nil else { return false }
-        return await tts.resume()
+        guard (try? session.setActive(true)) != nil else { return false }
+        if await tts.resume() { return true }
+        if running == 0 { try? session.setActive(false, options: .notifyOthersOnDeactivation) }
+        return false
     }
 }
 ```

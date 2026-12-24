@@ -36,6 +36,7 @@ final class Player: AudioOutput, @unchecked Sendable {
     private let session: AudioSession?
     private let volume: Float
     private let extraLatency: Double
+    private let startEngine: @Sendable (AVAudioEngine) throws -> Void
     let queue = DispatchQueue(label: "KittenOxide.Player", qos: .userInitiated) // the tests keep it busy
 
     // MARK: Under the lock
@@ -92,17 +93,22 @@ final class Player: AudioOutput, @unchecked Sendable {
     private var known = 0
     /// From where it goes on after it has failed.
     private var failedAt: Int?
+    /// It has failed, and the pause for that is on its way. What comes until then belongs to the same failure.
+    private var failing = false
 
     private static let format = AVAudioFormat(standardFormatWithSampleRate: Double(KittenTTS.sampleRate), channels: 1)!
 
-    /// The tests pretend with `extraLatency`, in seconds, that the device is slow, and have a `session` of their own.
+    /// The tests pretend with `extraLatency`, in seconds, that the device is slow, and have a `session` and a
+    /// `startEngine` of their own.
     init(
-        managesAudioSession: Bool, volume: Float = 1, extraLatency: Double = 0, session: AudioSession? = .system
+        managesAudioSession: Bool, volume: Float = 1, extraLatency: Double = 0, session: AudioSession? = .system,
+        startEngine: @escaping @Sendable (AVAudioEngine) throws -> Void = { try $0.start() }
     ) {
         self.managesAudioSession = managesAudioSession
         self.session = managesAudioSession ? session : nil
         self.volume = volume
         self.extraLatency = extraLatency
+        self.startEngine = startEngine
     }
 
     /// For the tests.
@@ -186,6 +192,7 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     /// Takes the audio session, and starts an engine. Returns false if the system has stopped that at once.
     private func open() throws -> Bool {
+        failing = false
         try takeSession()
         let (engine, node) = (AVAudioEngine(), AVAudioPlayerNode())
         sound = (engine, node)
@@ -193,12 +200,17 @@ final class Player: AudioOutput, @unchecked Sendable {
         engine.connect(node, to: engine.mainMixerNode, format: Self.format)
         engine.mainMixerNode.outputVolume = volume
         observe(engine)
-        try engine.start()
+        do { try startEngine(engine) } catch let error as NSError where error.code == Self.insufficientPriority {
+            throw AudioSession.Refused(message: error.localizedDescription)
+        }
         guard Self.play(node, on: engine) else { return false }
         watch(engine, since: nil)
         follow(engine)
         return true
     }
+
+    /// `AVAudioSession.ErrorCode.insufficientPriority`, which a Mac does not have: “!pri”, for example during a call.
+    private static let insufficientPriority = 0x2170_7269
 
     /// Also if it holds it already: a call may have ended it since.
     private func takeSession() throws {
@@ -223,6 +235,7 @@ final class Player: AudioOutput, @unchecked Sendable {
     private func hold() {
         if held || isStopped { return }
         held = true
+        failing = false
         // Rather a syllable twice than one lost: what is on its way to the ear is gone. The clock is a little off, and
         // `known` a little old if the engine has stopped by itself.
         known = max(known, position() ?? 0)
@@ -361,7 +374,7 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     /// The output has changed, for example to Bluetooth, which stops the engine. Goes on from where it was.
     private func restart() {
-        guard !isStopped, let sound else { return }
+        guard !isStopped, !failing, let sound else { return }
         if !pieces.isEmpty {
             // Rather a syllable twice than one lost: what is on its way to the ear is gone, and a little more.
             let heard = (halted ?? .now) - began - latency - .milliseconds(200)
@@ -373,7 +386,7 @@ final class Player: AudioOutput, @unchecked Sendable {
         round += 1
         halted = nil
         sound.node.stop()
-        do { try sound.engine.start() } catch { return fail() }
+        do { try startEngine(sound.engine) } catch { return fail() }
         guard Self.play(sound.node, on: sound.engine) else { return fail() }
         began = .now
         scheduled = 0
@@ -414,7 +427,8 @@ final class Player: AudioOutput, @unchecked Sendable {
 
     /// The sound has stopped, and nobody said why. If it has hardly played since the last time, `resume` is no help.
     private func fail() {
-        if isStopped { return }
+        if isStopped || failing { return }
+        failing = true
         known = max(known, position() ?? 0)
         if let failedAt, known - failedAt < KittenTTS.sampleRate / 2 {
             onInterruption?(Self.stops)

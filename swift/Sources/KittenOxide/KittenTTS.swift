@@ -132,9 +132,15 @@ public final class KittenTTS: Sendable {
         let speech = Speech(output: makeOutput(), playback: playback)
         defer { playback.end(speech) } // also if it did not begin
         return try await withTaskCancellationHandler {
-            let request = try await engine.begin(text: text, voice: voice, speed: speed) { [playback] in
-                playback.begin(speech)
-            } onEnd: { speech.end($0) }
+            let request: Engine.Request
+            do {
+                request = try await engine.begin(text: text, voice: voice, speed: speed) { [playback] in
+                    playback.begin(speech)
+                } onEnd: { speech.end($0) }
+            } catch {
+                speech.end(.failure(error)) // an early `resume` may have taken the audio session
+                throw error
+            }
             defer { engine.end(request) }
             var (samples, computing) = (0, Duration.zero)
             var firstAudio: Duration?
