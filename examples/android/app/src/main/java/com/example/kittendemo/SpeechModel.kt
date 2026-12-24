@@ -20,7 +20,9 @@ import io.github.whyisitworking.kittenoxide.download.deleteDownload
 import io.github.whyisitworking.kittenoxide.download.download
 import io.github.whyisitworking.kittenoxide.download.isDownloaded
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration
 
 /** What to say. */
@@ -35,7 +37,7 @@ sealed interface State {
     data object Downloading : State
     data class Failed(val message: String) : State
 
-    /** The files could not be opened, and have to be downloaded again. */
+    /** The files are of no use, and have to be downloaded again. */
     data class Damaged(val message: String) : State
     data object Loading : State
 
@@ -153,17 +155,24 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 if (request.voice !in voices) request = request.copy(voice = voices.first())
                 state = State.Ready
             } catch (e: KittenException.ModelDamaged) {
-                // Otherwise the next download would find these files, and return them again.
-                try {
-                    nano.deleteDownload(app)
-                } catch (_: KittenException.Storage) {
-                    // Then the next download ends here again.
-                }
-                state = State.Damaged(e.message.orEmpty())
+                dropDamaged(e)
             } catch (e: KittenException) {
                 state = State.Failed(e.message.orEmpty())
             }
         }
+    }
+
+    /** Some damage shows when the model is opened, and some only when it speaks. To the end, also after [stop]. */
+    private suspend fun dropDamaged(error: KittenException.ModelDamaged) = withContext(NonCancellable) {
+        tts?.close()
+        tts = null
+        // Otherwise the next download would find these files, and return them again.
+        try {
+            nano.deleteDownload(app)
+        } catch (_: KittenException.Storage) {
+            // Then the next download ends here again.
+        }
+        state = State.Damaged(error.message.orEmpty())
     }
 
     // Speaking
@@ -191,6 +200,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 // A phone call, or headphones that were unplugged. Nothing to explain.
             } catch (_: KittenException.Replaced) {
                 // A newer text. Nothing to explain either.
+            } catch (e: KittenException.ModelDamaged) {
+                dropDamaged(e)
             } catch (e: KittenException) {
                 error = e.message
             } finally {
