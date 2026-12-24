@@ -17,7 +17,8 @@ public enum KittenError: LocalizedError, Equatable {
     case unknownVoice(String)
     /// The speed is not in 0.7 to 4.
     case speedOutOfRange(Float)
-    /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged.
+    /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged. With
+    /// ``InterruptionBehavior/pause``, the speech pauses instead.
     case interrupted
     /// A newer call of ``KittenTTS/speak(_:voice:speed:onWord:)``, ``KittenTTS/stream(_:voice:speed:)`` or
     /// ``KittenTTS/save(_:to:voice:speed:)`` took over.

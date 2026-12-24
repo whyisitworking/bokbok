@@ -62,7 +62,9 @@ jobs:
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
           scripts/build-xcframework.sh
       - name: Tests
-        run: KT_MODELS="$PWD/engine/models" swift test --skip SpeakTests # these need a sound output
+        env:
+          KT_NO_SOUND: 1 # skips the tests that need a sound output
+        run: KT_MODELS="$PWD/engine/models" swift test
       - name: Build for iPhones
         run: xcodebuild build -scheme KittenOxide -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 

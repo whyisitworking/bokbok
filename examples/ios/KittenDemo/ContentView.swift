@@ -6,8 +6,6 @@ struct ContentView: View {
     @FocusState private var isEditing: Bool
     @State private var showsLicences = false
 
-    private var isButtonEnabled: Bool { model.isSpeaking || model.canSpeak }
-
     var body: some View {
         NavigationStack {
             Form {
@@ -46,16 +44,31 @@ struct ContentView: View {
             }
         }
         Section {
-            Button {
-                isEditing = false
-                model.isSpeaking ? model.stop() : model.speak()
-            } label: {
-                Label(model.isSpeaking ? "Stop" : "Speak", systemImage: model.isSpeaking ? "stop.fill" : "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(isButtonEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+            Toggle(isOn: Binding { model.isFast } set: { model.chooseFast($0) }) {
+                Text("Fast mode")
+                Text("Makes no difference on Apple devices").font(.caption)
             }
-            .disabled(!isButtonEnabled)
+            .disabled(!model.canChoose)
+        }
+        Section {
+            HStack {
+                if model.isSpeaking {
+                    if model.isPaused {
+                        button("Resume", systemImage: "play.fill") { model.resume() }
+                    } else {
+                        button("Pause", systemImage: "pause.fill") { model.pause() }
+                    }
+                    Divider()
+                    button("Stop", systemImage: "stop.fill") { model.stop() }
+                } else {
+                    button("Speak", systemImage: "play.fill") {
+                        isEditing = false
+                        model.speak()
+                    }
+                    .disabled(!model.canSpeak)
+                }
+            }
+            .buttonStyle(.borderless) // otherwise a tap on the row presses both
             if model.isSpeaking { LabeledContent("Word", value: model.word) }
         }
         // Nothing was said if it was stopped before the first sound.
@@ -64,6 +77,12 @@ struct ContentView: View {
         }
         if let error = model.error {
             Section { ErrorLabel(error) }
+        }
+    }
+
+    private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage).font(.headline).frame(maxWidth: .infinity)
         }
     }
 }
