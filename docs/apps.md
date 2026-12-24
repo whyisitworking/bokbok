@@ -122,9 +122,9 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
 - **In the background,** a download stops while iOS suspends the app, and ends with the app's process on Android. There,
   [a worker of WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running)
   can call it and keep the process alive.
-- **If opening throws `modelDamaged`** (Kotlin: `ModelDamaged`), call `deleteDownload` and offer the download again.
-  Otherwise `download` finds the same files and returns them. Do the same if speaking fails with `engine` (Kotlin: `Engine`)
-  and the message "the model made no valid sound: its file may be damaged". After any other error, keep the files.
+- **If opening or speaking throws `modelDamaged`** (Kotlin: `ModelDamaged`), close the engine, call `deleteDownload` and
+  offer the download again. Otherwise `download` finds the same files and returns them. If the damaged file is the one that
+  all models share, the others need a short download too. After any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
@@ -383,8 +383,10 @@ Kokoro alone, fetch `nano` too.
 
 - It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.
 - It runs on 64-bit Arm only.
+- A few things are read wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
+  "half". Write them out if you can.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
-- Speech is computed in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
 
 ## Related projects
