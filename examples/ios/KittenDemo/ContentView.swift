@@ -36,7 +36,7 @@ struct ContentView: View {
             }
             LabeledContent("Speed") {
                 HStack {
-                    Slider(value: $model.speed, in: 0.5...2, step: 0.1) { Text("Speed") }
+                    Slider(value: $model.speed, in: 0.7...2, step: 0.1) { Text("Speed") }
                     Text(model.speed, format: .number.precision(.fractionLength(1)))
                         .monospacedDigit()
                 }

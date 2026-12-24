@@ -72,7 +72,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 | | Swift | Kotlin |
 |---|---|---|
-| Voice and speed (0.5 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
+| Voice and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
 | Names of the voices | `tts.voices` | `tts.voices` |
 | Silence | `tts.stop()` | `tts.stop()` |
 | Each word as it is heard, for [captions](#captions) | `try await tts.speak("Hi.") { word in }` | `tts.speak("Hi.") { word -> }` |
