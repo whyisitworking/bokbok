@@ -10,6 +10,14 @@
 Fast English text to speech that runs on the phone itself.<br>
 For Swift, Kotlin, Rust and C.
 
+[![Tests](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/whyisitworking/bokbok?color=c44a1c)](https://github.com/whyisitworking/bokbok/releases)
+[![Maven Central](https://img.shields.io/maven-central/v/io.github.whyisitworking/bokbok?label=Maven%20Central&color=c44a1c)](https://central.sonatype.com/artifact/io.github.whyisitworking/bokbok)
+[![Swift Package Manager](https://img.shields.io/badge/SwiftPM-compatible-c44a1c)](#swift)
+[![iOS 16.4+, macOS 13.3+, Android 8+](https://img.shields.io/badge/platforms-iOS%20%7C%20macOS%20%7C%20Android-c44a1c)](#platforms)
+[![Models on Hugging Face](https://img.shields.io/badge/models-Hugging%20Face-c44a1c)](https://huggingface.co/gareeeb/bokbok)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-c44a1c)](LICENSE)
+
 [Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust) · [Speed](#speed) · [App guide](docs/apps.md) · [Changelog](CHANGELOG.md)
 
 </div>
@@ -116,8 +124,8 @@ The [app guide](docs/apps.md) covers models inside the app, long texts, the GPU,
 
 ## Quick start
 
-To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later. Clone the repository and download nano (95 MB) from
-[Hugging Face](https://huggingface.co/gareeeb/bokbok):
+To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
+Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
 
 ```bash
 git clone https://github.com/whyisitworking/bokbok
