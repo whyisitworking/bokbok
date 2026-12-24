@@ -20,7 +20,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -53,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.kittenoxide.Accelerator
 import io.github.whyisitworking.kittenoxide.KittenTts
 import io.github.whyisitworking.kittenoxide.SpeechResult
-import io.github.whyisitworking.kittenoxide.download.downloadSize
 import kotlin.math.roundToInt
 import kotlin.time.Duration
 import kotlin.time.DurationUnit
@@ -80,7 +78,8 @@ fun SpeechScreen(model: SpeechModel) {
             Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (model.state == State.Ready) Speech(model) else Setup(model)
+            ModelList(model)
+            Speech(model)
         }
     }
     if (showsLicences) Licences { showsLicences = false }
@@ -97,8 +96,9 @@ private fun Speech(model: SpeechModel) {
         label = { Text("Something to say") },
         modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp),
         minLines = 3,
+        enabled = model.isReady,
     )
-    VoicePicker(model.voices, request.voice) { model.request = request.copy(voice = it) }
+    VoicePicker(model.voices, request.voice, model.isReady) { model.request = request.copy(voice = it) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Speed")
         Slider(
@@ -106,6 +106,7 @@ private fun Speech(model: SpeechModel) {
             onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
             valueRange = 0.7f..2f,
             steps = 12,
+            enabled = model.isReady,
             modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
         )
         Text("%.1f×".format(request.speed))
@@ -118,7 +119,7 @@ private fun Speech(model: SpeechModel) {
         Switch(
             checked = model.isFast,
             onCheckedChange = model::chooseFast,
-            enabled = model.canChoose,
+            enabled = model.canChooseOptions,
             modifier = Modifier.semantics { contentDescription = "Fast mode" },
         )
     }
@@ -128,7 +129,7 @@ private fun Speech(model: SpeechModel) {
                 selected = model.accelerator == accelerator,
                 onClick = { model.choose(accelerator) },
                 shape = SegmentedButtonDefaults.itemShape(index, Accelerator.entries.size),
-                enabled = model.canChoose,
+                enabled = model.canChooseOptions,
             ) { Text(accelerator.label) }
         }
     }
@@ -143,67 +144,29 @@ private fun Speech(model: SpeechModel) {
     model.spoken?.let { (text, word) -> Highlighted(text, word.source) }
     model.gpuProblem?.let { ErrorText(it) }
     model.error?.let { ErrorText(it) }
-    if (model.timings.isNotEmpty()) TimingTable(model.timings)
-}
-
-/** Everything before the first word: the download, and opening the model. */
-@Composable
-private fun Setup(model: SpeechModel) {
-    val size = megabytes(model.nano.downloadSize)
-    when (val state = model.state) {
-        State.NotDownloaded -> {
-            WideButton("Download ($size)", model::download)
-            Text("The voices are downloaded once, from Hugging Face. After that, the app works offline.")
-        }
-        State.Downloading -> {
-            val progress = model.progress
-            Text("Downloading")
-            LinearProgressIndicator(progress = { progress?.fraction ?: 0f }, modifier = Modifier.fillMaxWidth())
-            Text("${megabytes(progress?.received ?: 0)} of $size")
-            WideButton("Cancel", model::cancelDownload)
-            Text("Keep the app open. What has arrived is kept if you cancel.")
-        }
-        is State.Failed -> {
-            ErrorText(state.message)
-            WideButton("Retry", model::download)
-        }
-        is State.Damaged -> {
-            ErrorText(state.message)
-            WideButton("Download again ($size)", model::download)
-        }
-        State.Loading -> {
-            Text("Opening the voices")
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        State.Ready -> Unit
-    }
-}
-
-private fun megabytes(bytes: Long) = "%d MB".format(bytes / 1_000_000)
-
-@Composable
-private fun WideButton(label: String, onClick: () -> Unit) {
-    Button(onClick, Modifier.fillMaxWidth()) { Text(label) }
+    if (model.timings.isNotEmpty()) TimingTable(model.timings, model.model?.name.orEmpty().lowercase())
 }
 
 @Composable
-private fun ErrorText(message: String) {
+fun ErrorText(message: String) {
     Text(message, color = MaterialTheme.colorScheme.error)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun VoicePicker(voices: List<String>, selected: String, onSelect: (String) -> Unit) {
+private fun VoicePicker(voices: List<String>, selected: String, isEnabled: Boolean, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    fun title(voice: String) = voice.replaceFirstChar { it.uppercase() }
-    ExposedDropdownMenuBox(expanded, onExpandedChange = { expanded = it }) {
+    // Kokoro's are codes, such as af_heart.
+    fun title(voice: String) = if ('_' in voice) voice else voice.replaceFirstChar { it.uppercase() }
+    ExposedDropdownMenuBox(expanded, onExpandedChange = { expanded = it && isEnabled }) {
         OutlinedTextField(
             value = title(selected),
             onValueChange = {},
             readOnly = true,
+            enabled = isEnabled,
             label = { Text("Voice") },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, isEnabled).fillMaxWidth(),
         )
         ExposedDropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             for (voice in voices) {
@@ -228,7 +191,7 @@ private fun Highlighted(text: String, word: IntRange) {
 
 /** The accelerators side by side, for the same text and settings. */
 @Composable
-private fun TimingTable(timings: Map<Accelerator, SpeechResult>) {
+private fun TimingTable(timings: Map<Accelerator, SpeechResult>, model: String) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TimingRow("", Accelerator.entries.map { it.label })
@@ -237,7 +200,7 @@ private fun TimingTable(timings: Map<Accelerator, SpeechResult>) {
             TimingRow("Computing", row { it.computing.milliseconds() })
             TimingRow("First audio after", row { it.firstAudio.milliseconds() })
             TimingRow("Faster than real time", row { "%.1f×".format(it.audio / it.computing) })
-            Text("nano on two threads", style = MaterialTheme.typography.bodySmall)
+            Text("$model on two threads", style = MaterialTheme.typography.bodySmall)
         }
     }
 }

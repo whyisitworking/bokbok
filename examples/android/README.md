@@ -1,7 +1,7 @@
 # Android demo
 
-A small Jetpack Compose app: type a text, pick one of nano's ten voices and a speed, and press Speak. Run it on the CPU
-and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
+A small Jetpack Compose app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. Run it
+on the CPU and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
 is heard.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The demo on a OnePlus 13: 4.18 seconds of speech made in 518 ms on the CPU and 200 ms through Vulkan">
@@ -19,7 +19,7 @@ Set `ANDROID_HOME`, or write `sdk.dir=…` into `android/local.properties` as we
 library from this repository, and looks for the SDK in both places. Then open `examples/android` in Android Studio and
 press Run.
 
-The app contains no model: it offers to download nano, 95 MB, from
+The app contains no model. Choosing one, of 55 to 364 MB, downloads it from
 [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
 
 To measure speed, use the release build, which is 2.9 MB and shrunk by R8:
@@ -39,7 +39,8 @@ this repository.
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens the model, speaks and stops |
+| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens a model, speaks and stops |
+| [`ModelList.kt`](app/src/main/java/com/example/kittendemo/ModelList.kt) | The list of models, and the download |
 | [`SpeechScreen.kt`](app/src/main/java/com/example/kittendemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 
 Fast mode and Vulkan are chosen when the model is opened, so changing one closes the engine and opens another. If Vulkan
