@@ -241,7 +241,8 @@ and start it while the app is visible. Without one, an app that targets Android 
 `speak` throws `Interrupted` or pauses. Android 17
 [silences such apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
 
-Neither has been tried with this library yet.
+On an iPhone 14 Pro, speech went on with the screen locked, in a test app. The foreground service on Android has not been
+tried with this library yet.
 
 ### Headphones taken out of the ears
 

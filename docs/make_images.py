@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Draws the README's myna and the speed chart, each for light and dark pages. The sound wave is Eleanor's clip in
-docs/audio, and the chart shows the raw phone measurements. Needs ffmpeg to read the clip, and no Python packages.
+"""Draws the README's myna and speed charts, each for light and dark pages. The sound wave is Eleanor's clip in
+docs/audio, and the charts show the raw phone measurements. Needs ffmpeg to read the clip, and no Python packages.
 
     python3 docs/make_images.py
 """
@@ -8,7 +8,6 @@ import array
 import json
 import math
 import subprocess
-from collections import defaultdict
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
@@ -21,6 +20,13 @@ BARS = (  # name, then runtime, mode, device and whether pieces overlap
     ("Bokbok, standard", ("bokbok", "fp32", "cpu", False)),
     ("Bokbok, fast", ("bokbok", "fast", "cpu", False)),
     ("Bokbok, fast on the GPU", ("bokbok", "fast", "gpu", False)),
+    ("The same, overlapping", ("bokbok", "fast", "gpu", True)),
+)
+
+KOKORO = (
+    ("CPU, standard", ("bokbok", "fp32", "cpu", False)),
+    ("CPU, fast", ("bokbok", "fast", "cpu", False)),
+    ("GPU, fast", ("bokbok", "fast", "gpu", False)),
     ("The same, overlapping", ("bokbok", "fast", "gpu", True)),
 )
 
@@ -71,32 +77,36 @@ def myna(theme):
     svg(f"myna-{theme}", 1280, 264, "A talking myna, with a sound wave coming out of its beak", body, style)
 
 
-def means():
-    """[(name, ms of computing per SPEECH_S seconds of speech)] for nano on THREADS threads, in the cool phone: the first round."""
-    rtf = defaultdict(list)
+def means(model, bars, seconds):
+    """[(name, ms of computing per `seconds` of speech)] on THREADS threads in a cool phone: the last such run of each kind."""
+    rtf = {}
     for line in RUNS.read_text().splitlines():
         row = json.loads(line)
-        if row["model"] == "nano" and row["threads"] == THREADS and row["round"] == 1:
-            rtf[row["runtime"], row["mode"], row["device"], row["overlapped"]].append(row["total_rtf"])
-    return [(name, sum(rtf[key]) / len(rtf[key]) * SPEECH_S * 1000) for name, key in BARS]
+        if row["model"] == model and row["threads"] == THREADS and row["round"] != 2:
+            rtf[row["runtime"], row["mode"], row["device"], row["overlapped"]] = row["total_rtf"]
+    return [(name, rtf[key] * seconds * 1000) for name, key in bars]
 
 
-def chart(bars, theme):
+def chart(file, bars, theme, title, unit):
+    """`unit` writes a number of milliseconds. The bars of the other runtime are grey."""
     orange, ink, quiet, other = THEMES[theme]
     left, width, y = 420, 690, 16
     scale = width / max(ms for _, ms in bars)
     out = []
-    for i, (name, ms) in enumerate(bars):
-        ours, w = i > 0, ms * scale
+    for name, ms in bars:
+        ours, w = "ONNX" not in name, ms * scale
         out.append(text(0, y + 34, 28, name, ink, 600 if ours else 400))
         out.append(f'<rect x="{left}" y="{y}" width="{w:.1f}" height="48" rx="4" fill="{orange if ours else other}"/>')
-        out.append(text(f"{left + w + 16:.1f}", y + 34, 28, f"{ms:,.0f} ms", ink if ours else quiet, 700 if ours else 400))
+        out.append(text(f"{left + w + 16:.1f}", y + 34, 28, unit(ms), ink if ours else quiet, 700 if ours else 400))
         y += 66
-    label = "; ".join(f"{name}: {ms:.0f} ms" for name, ms in bars)
-    svg(f"speed-{theme}", 1280, y, f"Time to make {SPEECH_S} seconds of speech. {label}", "".join(out))
+    label = "; ".join(f"{name}: {unit(ms)}" for name, ms in bars)
+    svg(f"{file}-{theme}", 1280, y, f"{title}. {label}", "".join(out))
 
 
 if __name__ == "__main__":
     for theme in THEMES:
         myna(theme)
-        chart(means(), theme)
+        chart("speed", means("nano", BARS, SPEECH_S), theme, f"Time to make {SPEECH_S} seconds of speech",
+              lambda ms: f"{ms:,.0f} ms")
+        chart("kokoro", means("kokoro", KOKORO, 60), theme, "Time to make a minute of speech with Kokoro",
+              lambda ms: f"{ms / 1000:.1f} s")

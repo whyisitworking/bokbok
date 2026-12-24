@@ -1,0 +1,10 @@
+# Endurance on a Mac with an M5, 2026-12-24: random texts with random voices and speeds, two models at a time, 5 minutes each.
+# About one text in ten is stopped early on purpose. Odd pieces are nearly silent: single words by nano at speed 4.
+END kokoro Cpu: 247 texts, 49.8 min of speech, 29 stopped early, odd pieces 0, 451 MB, 9.9 x
+END kokoro Gpu: 1251 texts, 307.3 min of speech, 140 stopped early, odd pieces 0, 1235 MB, 61.5 x
+END mini Cpu: 261 texts, 48.9 min of speech, 31 stopped early, odd pieces 0, 445 MB, 9.8 x
+END mini Gpu: 1206 texts, 271.0 min of speech, 134 stopped early, odd pieces 0, 1114 MB, 54.2 x
+END nano Cpu: 721 texts, 156.5 min of speech, 88 stopped early, odd pieces 10, 85 MB, 31.3 x
+END nano Gpu: 2205 texts, 493.2 min of speech, 238 stopped early, odd pieces 26, 371 MB, 98.7 x
+END pico Cpu: 1519 texts, 323.9 min of speech, 169 stopped early, odd pieces 0, 113 MB, 64.8 x
+END pico Gpu: 4320 texts, 890.9 min of speech, 436 stopped early, odd pieces 0, 299 MB, 178.2 x
