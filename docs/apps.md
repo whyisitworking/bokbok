@@ -529,8 +529,8 @@ its stress. The other models do not know them: there, spell a name the way it so
   and "½" is not read as "half". Write them out if you can.
 - Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ among
   themselves, by up to 9 dB.
-- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.", as
-  in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
+- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.",
+  as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.

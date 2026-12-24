@@ -56,7 +56,7 @@ ONNX Runtime has not been measured on the iPhone.
   and needs a text long enough for several pieces.
 - **Heat:** phones slow down as they warm up, so expect less in long use.
 
-[More results](../engine/README.md#results) · [Raw data](../engine/baselines)
+[More results](../engine/README.md#results) · [Raw data](../engine/baselines), which calls the library by its first name, kitten-oxide
 
 ### mini and Kokoro
 
