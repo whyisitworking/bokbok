@@ -119,7 +119,7 @@ final class Engine: Sendable {
     ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw KittenError.closed }
-        guard (0.5...4).contains(speed) else { throw KittenError.speedOutOfRange(speed) }
+        guard (0.7...4).contains(speed) else { throw KittenError.speedOutOfRange(speed) }
         // By the library's own spelling, so that it cannot disagree about the name.
         let known = try voice.map { voice in
             guard let known = voices.first(where: { $0.lowercased() == voice.lowercased() }) else {

@@ -15,7 +15,7 @@ public enum KittenError: LocalizedError, Equatable {
     case modelDamaged(String)
     /// The model has no voice of this name.
     case unknownVoice(String)
-    /// The speed is not in 0.5 to 4.
+    /// The speed is not in 0.7 to 4.
     case speedOutOfRange(Float)
     /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged.
     case interrupted
@@ -37,7 +37,7 @@ public enum KittenError: LocalizedError, Equatable {
         case .modelMissing(let file): "The model file \(file) is missing."
         case .modelDamaged(let message): "The model is damaged: \(message)"
         case .unknownVoice(let name): "There is no voice “\(name)”."
-        case .speedOutOfRange(let speed): "The speed \(speed) is not between 0.5 and 4."
+        case .speedOutOfRange(let speed): "The speed \(speed) is not between 0.7 and 4."
         case .interrupted: "The speech was interrupted."
         case .replaced: "A newer text took over."
         case .closed: "The speech engine has been closed."

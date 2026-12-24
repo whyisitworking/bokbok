@@ -108,7 +108,7 @@ extension AllTests { @Suite struct EngineTests {
         await #expect(throws: KittenError.unknownVoice("nobody")) {
             try await pieces(tts.stream("Hello there.", voice: "nobody"))
         }
-        for speed: Float in [0.49, 4.01, .nan] {
+        for speed: Float in [0.69, 4.01, .nan] {
             await #expect {
                 try await pieces(tts.stream("Hello there.", speed: speed))
             } throws: { error in
@@ -116,7 +116,9 @@ extension AllTests { @Suite struct EngineTests {
                 return value == speed || value.isNaN && speed.isNaN
             }
         }
-        #expect(try await !pieces(tts.stream("Hello there.", voice: "ELEANOR")).isEmpty)
+        for speed: Float in [0.7, 4] {
+            #expect(try await !pieces(tts.stream("Hello there.", voice: "ELEANOR", speed: speed)).isEmpty)
+        }
     }
 
     @Test func missingAndDamagedModels() async throws {

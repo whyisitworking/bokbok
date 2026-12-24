@@ -1,7 +1,7 @@
 # iOS demo
 
-A small SwiftUI app: type a text, pick one of nano's ten voices and a speed, and press Speak. It shows each word as it
-is heard, and how long the library took to compute the speech.
+A small SwiftUI app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. It shows each
+word as it is heard, and how long the library took to compute the speech.
 
 <img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The demo on an iPhone 14 Pro: 3.58 seconds of speech made in 82 ms">
 
@@ -13,7 +13,7 @@ You need a Mac with Apple silicon and Xcode 16 or later (tested with 27.3). Open
 open examples/ios/KittenDemo.xcodeproj
 ```
 
-Pick a simulator and press Run. The app contains no model: it offers to download nano, 95 MB, from
+Pick a simulator and press Run. The app contains no model. Choosing one, of 55 to 364 MB, downloads it from
 [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
 
 For an iPhone, choose your team under Signing & Capabilities and change the bundle identifier `com.example.KittenDemo`
@@ -38,7 +38,7 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.swift`](KittenDemo/SpeechModel.swift) | Downloads and opens the model, speaks and stops |
+| [`SpeechModel.swift`](KittenDemo/SpeechModel.swift) | Downloads and opens a model, speaks and stops |
 | [`ContentView.swift`](KittenDemo/ContentView.swift) | The screen, and the licences that an app has to show |
 
 ## Status
