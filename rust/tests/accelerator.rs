@@ -71,7 +71,7 @@ fn sounds_like_the_cpu_for_every_text_voice_and_speed() {
             return;
         };
         let voices: Vec<String> = cpu.voices().names().map(String::from).collect();
-        let speeds = [1.0, 0.5, 4.0, 1.7];
+        let speeds = [1.0, 0.7, 4.0, 1.7];
         for i in 0..TEXTS.len().max(voices.len()) {
             let (text, voice) = (TEXTS[i % TEXTS.len()], &voices[i % voices.len()]);
             let utterance = Utterance::new(text).voice(voice).speed(speeds[i % speeds.len()]);

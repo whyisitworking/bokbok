@@ -1,6 +1,6 @@
 //! The simple API against the parts it is made of. Needs the converted models, see `testing.rs`.
 use kitten_oxide::fe::Frontend;
-use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Speech, Synthesizer, Utterance, Voices};
+use kitten_oxide::{audio, Chunk, Error, KittenTts, Model, Precision, Speech, Synthesizer, Utterance, Voices, SPEEDS};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +98,7 @@ fn mistakes_are_told_apart_before_anything_is_spoken() {
     assert!(
         matches!(tts.stream(Utterance::new("Hi.").voice("ottis")), Err(Error::UnknownVoice(name)) if name == "ottis")
     );
-    for speed in [0.0, 0.49, 4.1, f32::NAN, f32::INFINITY] {
+    for speed in [0.0, 0.69, 4.1, f32::NAN, f32::INFINITY] {
         assert!(matches!(tts.stream(Utterance::new("Hi.").speed(speed)), Err(Error::InvalidSpeed(_))));
     }
     match KittenTts::open(models.join("tiger")) {
@@ -137,7 +137,7 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
         let mut splits = 0;
         // Six threads also meet the limit in the prosody worked out ahead.
         for (threads, speed, text) in
-            [(2, 0.5, &hesitant), (6, 0.5, &hesitant), (6, 1.0, &dots), (2, 0.5, &dots), (2, 0.5, &commas)]
+            [(2, 0.7, &hesitant), (6, 0.7, &hesitant), (6, 1.0, &dots), (2, 0.7, &dots), (2, 0.7, &commas)]
         {
             let mut tts = KittenTts::builder().threads(threads).open(&model).unwrap();
             let text = format!("Hello there, this comes first. {text} And this is the rest of it.");
@@ -156,17 +156,20 @@ fn text_full_of_pauses_is_spoken_to_the_end() {
     }
 }
 
-/// Memory grows with a piece, and mini and Kokoro need a lot of it.
+/// Memory grows with a piece, and mini and Kokoro need a lot of it. These are slow voices: with most others, the pieces
+/// stay just below the limit.
 #[test]
 fn slow_speech_comes_in_more_pieces_cut_after_sentences() {
     let Some(models) = models() else { return };
     let sentence = "The keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand. ";
     let text = sentence.repeat(8);
-    for model in ["pico", "nano", "mini", "kokoro"] {
+    for (model, voice) in [("nano", "danny"), ("mini", "danny"), ("kokoro", "bm_lewis")] {
         let mut tts = KittenTts::builder().threads(4).open(models.join(model)).unwrap();
-        let mut speak =
-            |speed| -> Vec<_> { tts.stream(Utterance::new(&text).speed(speed)).unwrap().map(Result::unwrap).collect() };
-        let (normal, slow) = (speak(1.0), speak(0.5));
+        let mut speak = |speed| -> Vec<_> {
+            let utterance = Utterance::new(&text).voice(voice).speed(speed);
+            tts.stream(utterance).unwrap().map(Result::unwrap).collect()
+        };
+        let (normal, slow) = (speak(1.0), speak(*SPEEDS.start()));
         assert!(slow.len() > normal.len(), "{model}: {} pieces", slow.len());
         let mut end = Duration::ZERO;
         for speech in &slow {
@@ -189,11 +192,11 @@ fn slow_speech_comes_in_more_pieces_cut_after_sentences() {
 fn slow_speech_cut_within_a_sentence_goes_on_soon() {
     let Some(models) = models() else { return };
     let text = "the keeper climbed the narrow stairs with a can of oil and a clean cloth in his hand and ".repeat(8);
-    for model in ["nano", "kokoro"] {
+    for (model, voice) in [("nano", "danny"), ("kokoro", "bm_lewis")] {
         // Six threads also work out the prosody ahead, which then turns out too long.
         let [few, many] = [2, 6].map(|threads| -> Vec<Speech> {
             let mut tts = KittenTts::builder().threads(threads).open(models.join(model)).unwrap();
-            let pieces = tts.stream(Utterance::new(&text).speed(0.5)).unwrap();
+            let pieces = tts.stream(Utterance::new(&text).voice(voice).speed(*SPEEDS.start())).unwrap();
             pieces.map(Result::unwrap).collect()
         });
         assert!(few == many, "{model}");
