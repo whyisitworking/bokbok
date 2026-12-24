@@ -23,7 +23,7 @@ internal val models: File by lazy {
 
 internal fun pico() = KittenModelFiles(File(models, "pico"))
 
-/** mini or Kokoro. Gradle puts these onto the device and takes them off again. */
+/** nano, mini or Kokoro. Gradle puts these onto the device and takes them off again. */
 internal fun large(model: KittenModel) =
     KittenModelFiles(File("/data/local/tmp/kitten-oxide-models", model.name.lowercase()))
 

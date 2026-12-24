@@ -1,6 +1,7 @@
 package io.github.whyisitworking.kittenoxide
 
 import android.content.Context
+import io.github.whyisitworking.kittenoxide.KittenVoice.Accent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -23,13 +24,21 @@ import kotlin.time.Duration.Companion.milliseconds
  * [NANO] and [PICO] are fast enough on the CPU. [MINI] and [KOKORO] need about eight times the computing of nano, so
  * open them with [Accelerator.GPU] and [Precision.FAST], and try them on the phones that you care about. The library
  * does not choose the GPU by itself.
+ *
+ * @property voices The voices of the model, known without its files. In the order of [KittenTts.voices], so the first
+ * is the default.
  */
-public enum class KittenModel {
+// The genders and accents are only what the authors state. For nano, pico and mini, these are the tables "Voices" of
+// the model cards, huggingface.co/KittenML/kitten-tts-2-nano, -pico and -mini, which say nothing about accents. For
+// Kokoro, it is huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md.
+public enum class KittenModel(public val voices: List<KittenVoice>) {
     /** 95 MB to download, ten voices. A good first choice: it sounds better than pico. */
-    NANO,
+    NANO(
+        female("eleanor", "martha", "serena", "iris", "grace", "edith") + male("otis", "vincent", "max", "danny")
+    ),
 
     /** 55 MB to download, four voices. The smallest, and about twice as fast as nano. */
-    PICO,
+    PICO(female("eleanor", "edith") + male("otis", "frank")),
 
     /**
      * 355 MB to download, 11 voices. The large model of the same family.
@@ -39,7 +48,10 @@ public enum class KittenModel {
      * took over the decoder too, which made a short "Hello there." quicker, 0.12 s instead of 0.17. On the CPU of a
      * phone it has not been measured; expect it to be as slow as [KOKORO].
      */
-    MINI,
+    MINI(
+        female("eleanor", "martha", "serena", "iris", "grace", "edith", "diana")
+            + male("otis", "vincent", "max", "danny")
+    ),
 
     /**
      * 364 MB to download, 28 voices. Kokoro, by hexgrad. Its eight British voices, `bf_…` and `bm_…`, read American
@@ -51,7 +63,16 @@ public enum class KittenModel {
      * On the CPU, for other texts at the same clock speed, it was only 1.1 to 1.8 times as fast as real time, and once
      * slower than that, so the speech can break off.
      */
-    KOKORO,
+    KOKORO(
+        female(
+            "af_heart", "af_alloy", "af_aoede", "af_bella", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river",
+            "af_sarah", "af_sky", accent = Accent.AMERICAN,
+        ) + male(
+            "am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck", "am_santa",
+            accent = Accent.AMERICAN,
+        ) + female("bf_alice", "bf_emma", "bf_isabella", "bf_lily", accent = Accent.BRITISH)
+            + male("bm_daniel", "bm_fable", "bm_george", "bm_lewis", accent = Accent.BRITISH)
+    ),
 }
 
 /**

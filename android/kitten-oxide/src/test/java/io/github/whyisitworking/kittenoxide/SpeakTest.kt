@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -34,11 +35,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 /** [PIECES] pieces. */
-private const val TEXT = "A long text."
+internal const val TEXT = "A long text."
 
 /** One piece. */
-private const val SENTENCE = "Hello there."
-private const val PIECES = 6
+internal const val SENTENCE = "Hello there."
+internal const val PIECES = 6
 
 /** Two in each piece, one right after another. */
 private val ALL_WORDS = List(2 * PIECES) { "word $it" }
@@ -459,11 +460,6 @@ class SpeakTest {
 
     private enum class Moment { COMPUTING, FULL, FINISHING }
 
-    /** Fails rather than hangs. */
-    private fun test(body: suspend Setup.() -> Unit) = runBlocking(Dispatchers.Default) {
-        withTimeout(60.seconds) { supervisorScope { Setup(this).use { it.body() } } }
-    }
-
     /** For a speech that computes, one whose output has enough for now, and one that waits for the end of the sound. */
     private fun atEveryMoment(
         onWord: ((SpokenWord) -> Unit)? = null, body: suspend Setup.(FakeOutput, Deferred<SpeechResult>) -> Unit,
@@ -488,31 +484,44 @@ class SpeakTest {
     }
 }
 
-private class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoCloseable {
+/** Fails rather than hangs. */
+internal fun test(
+    interruptions: InterruptionBehavior = InterruptionBehavior.STOP, body: suspend Setup.() -> Unit,
+) = runBlocking(Dispatchers.Default) {
+    withTimeout(60.seconds) { supervisorScope { Setup(this, interruptions).use { it.body() } } }
+}
+
+internal class Setup(scope: CoroutineScope, interruptions: InterruptionBehavior = InterruptionBehavior.STOP) :
+    CoroutineScope by scope, AutoCloseable {
     val model = FakeModel()
     val outputs = CopyOnWriteArrayList<FakeOutput>()
+
+    /** They would run for ever. */
+    val watchers = mutableListOf<Job>()
 
     /** For the next speeches. When there is none left, they get one that plays everything at once. */
     private val prepared = ConcurrentLinkedQueue<FakeOutput>()
 
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "engine") }
-    val tts = KittenTts(Engine(model, listOf("one", "two"), null, thread)) {
+    val tts = KittenTts(Engine(model, listOf("one", "two"), null, thread), interruptions) {
         (prepared.poll() ?: FakeOutput()).also { outputs += it }
     }
 
     fun prepare(output: FakeOutput) = output.also { prepared += it }
 
     override fun close() {
+        watchers.forEach { it.cancel() }
         model.release()
         tts.close()
     }
 }
 
-/** Gives pieces of silence, with two words in each. */
-private class FakeModel : SpeechModel {
+/** Gives pieces of [sample], with two words in each. */
+internal class FakeModel : SpeechModel {
     /** The pieces that the GPU computes. */
     @Volatile var gpuPieces = IntRange.EMPTY
     @Volatile var failAt: Int? = null
+    @Volatile var sample = 0f
     val computed = AtomicInteger()
 
     /** Whether it has come to the piece of [holdAt]. */
@@ -549,7 +558,7 @@ private class FakeModel : SpeechModel {
             val word = start + it * PIECE / 2
             SpokenWord(ALL_WORDS[2 * (next - 1) + it], 0..0, word, word + PIECE / 2)
         }
-        return SpeechPiece(FloatArray(PIECE), words)
+        return SpeechPiece(FloatArray(PIECE) { sample }, words)
     }
 
     override fun free() = Unit
@@ -560,7 +569,7 @@ private class FakeModel : SpeechModel {
 }
 
 /** Plays everything at once, or keeps it. [heard] is its clock: how many samples have been heard. */
-private class FakeOutput(
+internal class FakeOutput(
     private val consumes: Boolean = true,
     private val holdsFinish: Boolean = false,
     private val startError: Exception? = null,
@@ -574,8 +583,17 @@ private class FakeOutput(
         private set
     @Volatile var samples = 0
         private set
+
+    /** Whether the system refuses the sound, and what makes it impossible to go on. */
+    @Volatile var refuses = false
+    @Volatile var resumeError: Exception? = null
+    @Volatile var paused = false
+        private set
+
+    /** Every start, pause and answer to a resume. */
+    val log = CopyOnWriteArrayList<String>()
     private var pieces = 0
-    private lateinit var onInterruption: () -> Unit
+    @Volatile override var onInterruption: (Exception?) -> Unit = {}
     private val released = CompletableDeferred<Unit>()
 
     /** Whether it holds a caller of [enqueue]. */
@@ -583,10 +601,10 @@ private class FakeOutput(
     val finishing = CompletableDeferred<Unit>()
     val audio get() = (samples.toDouble() / KittenTts.SAMPLE_RATE).seconds
 
-    override suspend fun start(onInterruption: () -> Unit) {
+    override suspend fun start() {
         startError?.let { throw it }
         check(!started)
-        this.onInterruption = onInterruption
+        log += if (paused) "start paused" else "start"
         started = true
     }
 
@@ -600,14 +618,36 @@ private class FakeOutput(
     override suspend fun waitUntilHeard(sample: Long) {
         waits.incrementAndGet()
         withContext(NonCancellable + OUTPUT_THREAD) {
-            while (heard <= sample && !released.isCompleted) delay(1.milliseconds)
+            while ((paused || heard <= sample) && !released.isCompleted) delay(1.milliseconds)
         }
     }
 
     override suspend fun finish() {
         finishing.complete(Unit)
-        if (holdsFinish) withContext(NonCancellable) { released.await() }
+        withContext(NonCancellable) {
+            if (holdsFinish) released.await()
+            while (paused && !released.isCompleted) delay(1.milliseconds)
+        }
         releaseAll()
+    }
+
+    /** Under a lock: the real one does all of this on its thread, one after another. */
+    override fun pause() = synchronized(log) {
+        paused = true
+        log += "pause"
+    }
+
+    override fun resume(answer: (Result<Boolean>) -> Unit) {
+        fun pauses() = log.count { it == "pause" }
+        val before = pauses()
+        OUTPUT_THREAD.executor.execute {
+            val result = synchronized(log) {
+                log += "resume"
+                val goesOn = !refuses && pauses() == before
+                resumeError?.let { Result.failure(it) } ?: Result.success(goesOn).also { if (goesOn) paused = false }
+            }
+            answer(result)
+        }
     }
 
     override fun stop() {
@@ -615,17 +655,17 @@ private class FakeOutput(
         releaseAll()
     }
 
-    fun interrupt() = onInterruption()
+    fun interrupt(error: Exception? = null) = onInterruption(error)
 
     fun releaseAll() { released.complete(Unit) }
 }
 
 /** Where the clock of every [FakeOutput] runs, as the player's does. */
-private val OUTPUT_THREAD = Executors.newSingleThreadExecutor { work ->
+internal val OUTPUT_THREAD = Executors.newSingleThreadExecutor { work ->
     Thread(work, "output").apply { isDaemon = true }
 }.asCoroutineDispatcher()
 
-private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
+internal suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
     try {
         body()
     } catch (e: Throwable) {

@@ -1,7 +1,8 @@
 package io.github.whyisitworking.kittenoxide
 
 /**
- * Why something failed. Cancelling a coroutine throws `CancellationException` instead.
+ * Why something failed. Cancelling a coroutine throws `CancellationException` instead, and so does [KittenTts.stop] for
+ * [KittenTts.save].
  *
  * Minor versions may add classes, so a `when` needs an `else`.
  */
@@ -33,10 +34,13 @@ public abstract class KittenException internal constructor(message: String, caus
     public class SpeedOutOfRange internal constructor(public val speed: Float) :
         KittenException("The speed $speed is not between 0.7 and 4.")
 
-    /** The system stopped the sound, for example for a call, or because the headphones were unplugged. */
+    /**
+     * The system stopped the sound, for example for a call, or because the headphones were unplugged. Not with
+     * [InterruptionBehavior.PAUSE].
+     */
     public class Interrupted internal constructor() : KittenException("The speech was interrupted.")
 
-    /** A newer call of [KittenTts.speak] or [KittenTts.stream] took over. */
+    /** A newer call of [KittenTts.speak], [KittenTts.save] or [KittenTts.stream] took over. */
     public class Replaced internal constructor() : KittenException("A newer text took over.")
 
     /** The engine has been closed. */
@@ -51,11 +55,11 @@ public abstract class KittenException internal constructor(message: String, caus
         KittenException("The model could not be downloaded: $message", cause)
 
     /**
-     * The model's files could not be copied or deleted, for example because there is not enough free space. Public for
-     * the package `kitten-oxide-download`, which throws it.
+     * A file of the model, or the one of [KittenTts.save], could not be written or deleted, for example because there
+     * is not enough free space. Public for the package `kitten-oxide-download`, which throws it.
      */
     public class Storage(message: String, cause: Throwable? = null) :
-        KittenException("The model's files could not be copied or deleted: $message", cause)
+        KittenException("A file could not be written or deleted: $message", cause)
 
     /** Anything else that the library reports, also when the system lacks something to open a model. */
     public class Engine internal constructor(message: String) :

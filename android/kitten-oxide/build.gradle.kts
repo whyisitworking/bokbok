@@ -103,8 +103,10 @@ val adb = androidComponents.sdkComponents.adb.get().asFile.path
 val largeModels = "/data/local/tmp/kitten-oxide-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
-    description = "Puts mini and Kokoro onto the device. Inside the tests, they would take up their 670 MB several times."
-    val models = listOf("mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf")
+    description = "Puts nano, mini and Kokoro onto the device. In the tests, their 765 MB would be there several times."
+    val models = listOf(
+        "nano.ktw", "nano_en.ktv", "mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf",
+    )
     commandLine(
         listOf("sh", "-ec", "adb=\$1; to=\$2; shift 2; \"\$adb\" shell mkdir -p \"\$to\"; \"\$adb\" push \"\$@\" \"\$to/\"")
             + listOf("sh", adb, largeModels) + models.map { File(modelFolder, it).path }
@@ -112,7 +114,7 @@ val pushLargeModels by tasks.registering(Exec::class) {
 }
 
 val removeLargeModels by tasks.registering(Exec::class) {
-    description = "Takes mini and Kokoro off the device again."
+    description = "Takes nano, mini and Kokoro off the device again."
     commandLine(adb, "shell", "rm", "-rf", largeModels)
 }
 

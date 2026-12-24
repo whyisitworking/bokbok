@@ -1,6 +1,8 @@
 package io.github.whyisitworking.kittenoxide
 
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.system.Os
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,7 +27,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -51,6 +57,7 @@ class EngineTest {
         // Two engines, since the noise in the voice moves on with every piece of an engine.
         val (tts, other) = open() to open()
         assertEquals(4, tts.voices.size)
+        assertEquals(tts.voices, KittenModel.PICO.voices.map { it.name })
         val byDefault = tts.stream("Hello there.").toList()
         assertSame(byDefault.map { it.samples }, other.stream("Hello there.", voice = other.voices[0]).toList())
     }
@@ -175,6 +182,58 @@ class EngineTest {
         val whole = tts.stream("Hello\u0301 there my friend.").toList().sumOf { it.samples.size }
         val withNul = tts.stream("Hello\u0000\u0301 there my friend.").toList().sumOf { it.samples.size }
         assertTrue(abs(withNul - whole) < whole / 5)
+    }
+
+    // Saving
+
+    /** The system can read it, and it is what the engine has made. */
+    @Test fun savesWhatItSays() = test {
+        val file = File(context.cacheDir, "speech.wav").apply { writeText("old") }
+        try {
+            val expected = speakWithTheCApi(text)
+            val result = open().save(text, file)
+            val size = expected.sumOf { it.size }
+            assertEquals(duration(size.toLong()), result.audio)
+            assertTrue(result.computing > Duration.ZERO)
+            assertTrue(result.firstAudio in Duration.ZERO..result.computing + 1.seconds)
+
+            val bytes = ByteBuffer.wrap(file.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+            assertEquals(44 + 2 * size, bytes.capacity())
+            bytes.position(44)
+            for (sample in expected.asSequence().flatMap { it.asSequence() }) {
+                assertEquals(sample, bytes.getShort() / 32767f, 0.51f / 32767)
+            }
+
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(file.path)
+                val format = extractor.getTrackFormat(0)
+                assertEquals(KittenTts.SAMPLE_RATE, format.getInteger(MediaFormat.KEY_SAMPLE_RATE))
+                assertEquals(1, format.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
+                val read = format.getLong(MediaFormat.KEY_DURATION).microseconds
+                assertTrue("$read", (read - result.audio).absoluteValue < 1.milliseconds)
+            } finally {
+                extractor.release()
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test fun stoppedSavingLeavesNoFile() = test {
+        val folder = File(context.cacheDir, "saving").apply { deleteRecursively(); mkdirs() }
+        try {
+            val tts = open()
+            val saving = async(Dispatchers.Default) { tts.save(text, File(folder, "speech.wav")) }
+            while (folder.list()!!.isEmpty()) delay(1.milliseconds)
+            tts.stop()
+            assertThrows<CancellationException> { saving.await() }
+            assertEquals(emptyList<String>(), folder.list()!!.toList())
+            tts.save("Hello there.", File(folder, "speech.wav"))
+            assertEquals(listOf("speech.wav"), folder.list()!!.toList())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     // Words

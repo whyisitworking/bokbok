@@ -12,11 +12,13 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.whyisitworking.kittenoxide.Accelerator
+import io.github.whyisitworking.kittenoxide.InterruptionBehavior
 import io.github.whyisitworking.kittenoxide.KittenException
 import io.github.whyisitworking.kittenoxide.KittenModel
 import io.github.whyisitworking.kittenoxide.KittenTts
 import io.github.whyisitworking.kittenoxide.Precision
 import io.github.whyisitworking.kittenoxide.SpeechResult
+import io.github.whyisitworking.kittenoxide.SpeechState
 import io.github.whyisitworking.kittenoxide.SpokenWord
 import io.github.whyisitworking.kittenoxide.download.DownloadProgress
 import io.github.whyisitworking.kittenoxide.download.deleteDownload
@@ -69,6 +71,10 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     var isFast by mutableStateOf(false)
         private set
     var isSpeaking by mutableStateOf(false)
+        private set
+
+    /** By the button, by headphones, or by the system, for example for a call. Then [isSpeaking] too. */
+    var isPaused by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
         private set
@@ -189,6 +195,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 }
                 val tts = KittenTts.open(
                     app, files, precision = if (isFast) Precision.FAST else Precision.EXACT, accelerator = accelerator,
+                    interruptions = InterruptionBehavior.PAUSE,
                 )
                 this@SpeechModel.tts = tts
                 gpuProblem = tts.acceleratorProblem?.let { "Vulkan is not available, so the CPU speaks: $it" }
@@ -232,6 +239,12 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
             val session = mediaSession()
+            val watching = launch {
+                tts.state.collect {
+                    isPaused = it == SpeechState.PAUSED
+                    session.setPlaybackState(playbackState(isPaused))
+                }
+            }
             try {
                 val result = tts.speak(request.text, request.voice, request.speed) { word ->
                     spoken = request.text to word
@@ -240,8 +253,6 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 // Not if the GPU failed on the way, or if the text or the voice has changed since.
                 val isCurrent = result.accelerator == inUse && request == this@SpeechModel.request
                 if (result.audio > Duration.ZERO && isCurrent) timings[inUse] = result
-            } catch (_: KittenException.Interrupted) {
-                // A phone call, or headphones that were unplugged. Nothing to explain.
             } catch (_: KittenException.Replaced) {
                 // A newer text. Nothing to explain either.
             } catch (e: KittenException.ModelDamaged) {
@@ -249,6 +260,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: KittenException) {
                 error = e.message
             } finally {
+                watching.cancel()
+                isPaused = false
                 session.release()
                 reportGpuFailure(tts)
                 spoken = null
@@ -258,19 +271,35 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Gets the buttons of headphones while the app speaks. Some headphones press pause when they are taken out of the
-     * ears: they stay connected, so the library does not notice.
+     * Gets the buttons of headphones while the app speaks, or is paused. Some headphones press pause when they are taken
+     * out of the ears: they stay connected, so the library does not notice.
      */
     private fun mediaSession() = MediaSession(app, "KittenDemo").apply {
         setCallback(object : MediaSession.Callback() {
-            override fun onPause() = stop()
+            override fun onPlay() = resume()
+            override fun onPause() = pause()
             override fun onStop() = stop()
         })
-        val actions = PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
-        setPlaybackState(
-            PlaybackState.Builder().setActions(actions).setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
-        )
         isActive = true
+    }
+
+    /** Tells which of the callbacks above a button calls. */
+    private fun playbackState(isPaused: Boolean): PlaybackState {
+        val action = if (isPaused) PlaybackState.ACTION_PLAY else PlaybackState.ACTION_PAUSE
+        val state = if (isPaused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING
+        return PlaybackState.Builder()
+            .setActions(action or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
+            .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPaused) 0f else 1f)
+            .build()
+    }
+
+    fun pause() {
+        tts?.pause()
+    }
+
+    /** Stays paused if the system refuses the sound, for example during a call. The button can be pressed again. */
+    fun resume() {
+        viewModelScope.launch { tts?.resume() }
     }
 
     /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
