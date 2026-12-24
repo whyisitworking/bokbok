@@ -4,19 +4,20 @@
 //! (which can change words that depend on their neighbours, as in the Python), and the sentences are
 //! packed into chunks in order, each as full as possible.
 //!
-//! Kokoro reads as in its own Python package instead: misaki gets the text as it is, line by line, and chunks have up to
-//! 510 phonemes.
+//! Kokoro reads as in its own Python package instead: misaki gets the text as it is, line by line, and chunks end where
+//! they do there. Only their greatest length is the same as for the other models. With the package's 510 phonemes, memory
+//! grows, and the first sound takes longer.
 //!
 //! Derived from KittenTTS kittentts2_tiny/frontend (Copyright KittenML, Apache-2.0): `front_end`, `_wrap`,
 //! `EnglishG2P`, `phonemize` and `KittenTTS2Tiny._tokens`. Changed: ported to Rust, plus input limits.
 //! The part for Kokoro is derived from kokoro/pipeline.py (Copyright hexgrad, Apache-2.0): `KPipeline.__call__`,
 //! `en_tokenize` and `waterfall_last`. See THIRD_PARTY_NOTICES.md.
 use super::data::{text, StrTable};
-use super::misaki::{FallbackWord, G2p};
+use super::misaki::{take_hints, FallbackWord, G2p};
 use super::regex::Regex;
 use super::tts_norm::TtsNorm;
 use super::unicode;
-use super::words::{words_in_chunks, ChunkWord, SpokenWord};
+use super::words::{words_in_chunks, written_words, ChunkWord, SpokenWord, WrittenWord};
 use crate::check;
 use crate::error::Result;
 use crate::model::{Framing, Model, Reading};
@@ -27,7 +28,7 @@ use std::path::Path;
 /// The most phonemes in a chunk.
 const MAX_PHONEMES: usize = 350;
 
-/// The most phonemes in a chunk for Kokoro.
+/// The most phonemes in a chunk in Kokoro's package.
 const MAX_KOKORO_PHONEMES: usize = 510;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
@@ -82,6 +83,16 @@ pub struct Frontend {
     g2p: G2p,
     symbols: SymbolTable,
     sentence_break: Regex,
+    max_phonemes: usize,
+}
+
+/// A text as read, before the words are told apart.
+struct Read {
+    result: FeResult,
+    words: Vec<SpokenWord>,
+    written: Vec<WrittenWord>,
+    /// Chunks that are only counted, and not spoken.
+    remnants: Vec<usize>,
 }
 
 /// Phonemes the model can read, and what was lost on the way.
@@ -110,6 +121,7 @@ impl Frontend {
             g2p: G2p::load(weights)?,
             symbols: SymbolTable::load(weights)?,
             sentence_break: Regex::new(r"(?<=[.!?…।])\s+|(?<=[。！？])")?,
+            max_phonemes: MAX_PHONEMES,
         })
     }
 
@@ -118,10 +130,11 @@ impl Frontend {
         self.symbols.framing = model.framing();
     }
 
-    /// Like [`set_model`](Self::set_model) with Kokoro, for the comparison with its Python.
+    /// Reads like Kokoro's package, with chunks as long as there, for the comparison with it.
     #[doc(hidden)]
     pub fn read_like_kokoro(&mut self) {
         self.symbols.framing = Framing::KOKORO;
+        self.max_phonemes = MAX_KOKORO_PHONEMES;
     }
 
     /// Converts UTF-8 text; invalid bytes are replaced by U+FFFD. Fails for text over 10,000 characters.
@@ -132,49 +145,70 @@ impl Frontend {
             utf8.len() <= 4 * MAX_CHARS && input.len() <= MAX_CHARS,
             "text longer than {MAX_CHARS} characters: split it (e.g. by paragraph)"
         );
-        let (mut result, words) = match self.symbols.framing.reading {
+        let Read { mut result, words, written, remnants } = match self.symbols.framing.reading {
             Reading::KittenTts => self.read_like_kitten_tts(&input),
             Reading::Kokoro => self.read_lines(&input),
         };
-        result.words = words_in_chunks(&result.chunks, &words, &input);
-        if self.symbols.framing.reading == Reading::Kokoro {
-            leave_out_remnants(&mut result);
+        result.words = words_in_chunks(&result.chunks, &words, &written);
+        for &chunk in remnants.iter().rev() {
+            result.chunks.remove(chunk);
+            result.words.remove(chunk);
         }
+        result.phonemes = result.chunks.join(" | ");
         result.tokens = result.chunks.iter().map(|chunk| self.symbols.tokens(chunk)).collect();
         Ok(result)
     }
 
     /// `front_end`
-    fn read_like_kitten_tts(&mut self, input: &[char]) -> (FeResult, Vec<SpokenWord>) {
+    fn read_like_kitten_tts(&mut self, input: &[char]) -> Read {
         let normalized = self.norm.normalize(input);
         let whole = self.phonemize(&normalized);
         let text = normalized.iter().collect();
-        if whole.phonemes.chars().count() <= MAX_PHONEMES {
+        let (result, words) = if whole.phonemes.chars().count() <= MAX_PHONEMES {
             let Phonemes { phonemes, words, fallback, skipped, dropped, .. } = whole;
-            let chunks = if phonemes.is_empty() { Vec::new() } else { vec![phonemes.clone()] };
-            (FeResult { text, phonemes, fallback, skipped, dropped, chunks, ..FeResult::default() }, words)
+            let chunks = if phonemes.is_empty() { Vec::new() } else { vec![phonemes] };
+            (FeResult { text, fallback, skipped, dropped, chunks, ..FeResult::default() }, words)
         } else {
             self.phonemize_sentences(text, &normalized)
-        }
+        };
+        let written = written_words(byte_starts(input).into_iter().zip(input.iter().copied()));
+        Read { result, words, written, remnants: Vec::new() }
     }
 
     /// `KPipeline.__call__`
-    fn read_lines(&mut self, input: &[char]) -> (FeResult, Vec<SpokenWord>) {
-        let mut words = Vec::new();
+    fn read_lines(&mut self, input: &[char]) -> Read {
+        let starts = byte_starts(input);
+        let (mut words, mut written, mut remnants) = (Vec::new(), Vec::new(), Vec::new());
         let mut result = FeResult::default();
-        for line in input.split(|&c| c == '\n').filter(|line| !unicode::trim(line).is_empty()) {
+        // Spaces at the end change how misaki reads the last word: "$5\r\n" is only "five".
+        let end = input.iter().rposition(|&c| !unicode::is_space(c)).map_or(0, |last| last + 1);
+        let mut next = 0;
+        for line in input[..end].split(|&c| c == '\n') {
+            let start = next;
+            next += line.len() + 1;
+            if unicode::trim(line).is_empty() {
+                continue;
+            }
+            let plain = take_hints(line);
+            let places = plain.places.into_iter().map(|place| starts[start + place]);
+            written.extend(written_words(places.zip(plain.text)));
             let line = self.phonemize(line);
             if !result.text.is_empty() {
                 result.text.push('\n');
             }
             result.text += &line.text;
-            result.chunks.extend(pack(&line.tokens));
+            for (chunk, is_remnant) in pack(&line.tokens, self.max_phonemes) {
+                if is_remnant {
+                    remnants.push(result.chunks.len());
+                }
+                result.chunks.push(chunk);
+            }
             words.extend(line.words);
             extend_with_new(&mut result.fallback, line.fallback);
             extend_with_new(&mut result.skipped, line.skipped);
             extend_with_new(&mut result.dropped, line.dropped);
         }
-        (result, words)
+        Read { result, words, written, remnants }
     }
 
     /// Splits a chunk in two, without the space between them. In its middle third, the end of a sentence is best, then
@@ -244,7 +278,6 @@ impl Frontend {
         if !chunk.is_empty() {
             result.chunks.push(chunk);
         }
-        result.phonemes = result.chunks.join(" | ");
         (result, words)
     }
 
@@ -316,15 +349,18 @@ fn wrap(phonemes: &str) -> Vec<&str> {
 }
 
 /// Cuts the pieces of a line into chunks for Kokoro (`en_tokenize`), after a sentence or a pause where possible.
-fn pack(tokens: &[(String, bool)]) -> Vec<String> {
+///
+/// A chunk still comes out too long if a single word is, or by a symbol, as spaces are miscounted. The Python leaves out
+/// the rest. Here only a rest of a symbol or two is left out, which by itself would be a noise: it is marked with `true`.
+fn pack(tokens: &[(String, bool)], max_phonemes: usize) -> Vec<(String, bool)> {
     let mut chunks = Vec::new();
     // the chunk being filled, and its length as the Python counts it: without the space at its end after a cut
     let (mut start, mut count) = (0, 0);
     for (i, (phonemes, space_after)) in tokens.iter().enumerate() {
         let len = phonemes.trim_end_matches(unicode::is_space).chars().count();
         let mut space = usize::from(*space_after);
-        if count + len > MAX_KOKORO_PHONEMES {
-            let cut = start + cut_after_pause(&tokens[start..i], count + len);
+        if count + len > max_phonemes {
+            let cut = start + cut_after_pause(&tokens[start..i], count + len, max_phonemes);
             chunks.push(joined(&tokens[start..cut]));
             start = cut;
             count = joined(&tokens[start..i]).chars().count();
@@ -335,34 +371,24 @@ fn pack(tokens: &[(String, bool)]) -> Vec<String> {
         count += phonemes.chars().count() + space;
     }
     chunks.push(joined(&tokens[start..]));
-    // A chunk is too long if a single word is, or by a symbol, as spaces are miscounted. The Python leaves out the rest.
-    let is_full = |phonemes: &Vec<char>| !phonemes.is_empty();
-    let pieces = chunks.iter().flat_map(|chunk| {
+    let mut pieces = Vec::new();
+    for chunk in chunks {
         let phonemes: Vec<char> = chunk.chars().collect();
-        phonemes.chunks(MAX_KOKORO_PHONEMES).map(<[char]>::to_vec).filter(is_full).collect::<Vec<_>>()
-    });
-    pieces.map(|piece| piece.into_iter().collect()).collect()
+        for (i, piece) in phonemes.chunks(max_phonemes).enumerate() {
+            pieces.push((piece.iter().collect(), i > 0 && piece.len() <= 2));
+        }
+    }
+    pieces
 }
 
-/// Drops the last sound or mark of a chunk where it did not fit, as the Python does: by itself it would be a noise. More
-/// than that is the end of a very long word, and stays. Then joins the phonemes.
-fn leave_out_remnants(result: &mut FeResult) {
-    let mut was_full = false;
-    let mut is_kept = Vec::with_capacity(result.chunks.len());
-    for chunk in &result.chunks {
-        let len = chunk.chars().count();
-        is_kept.push(!was_full || len > 2);
-        was_full = len == MAX_KOKORO_PHONEMES;
-    }
-    let mut kept = is_kept.iter();
-    result.chunks.retain(|_| kept.next() == Some(&true));
-    let mut kept = is_kept.iter();
-    result.words.retain(|_| kept.next() == Some(&true));
-    result.phonemes = result.chunks.join(" | ");
+/// The byte at which each character of a text begins.
+fn byte_starts(text: &[char]) -> Vec<usize> {
+    let after = |byte: &mut usize, c: &char| Some(std::mem::replace(byte, *byte + c.len_utf8()));
+    text.iter().scan(0, after).collect()
 }
 
 /// How many of the pieces to put into a chunk when the next one would make it `next_count` long (`waterfall_last`).
-fn cut_after_pause(tokens: &[(String, bool)], next_count: usize) -> usize {
+fn cut_after_pause(tokens: &[(String, bool)], next_count: usize, max_phonemes: usize) -> usize {
     let is_any = |token: &(String, bool), marks: &str| {
         let mut symbols = token.0.chars();
         matches!((symbols.next(), symbols.next()), (Some(symbol), None) if marks.contains(symbol))
@@ -371,7 +397,7 @@ fn cut_after_pause(tokens: &[(String, bool)], next_count: usize) -> usize {
         let Some(last) = tokens.iter().rposition(|token| is_any(token, marks)) else { continue };
         let is_closed_after = tokens.get(last + 1).is_some_and(|token| is_any(token, ")”"));
         let cut = last + 1 + usize::from(is_closed_after);
-        if next_count - joined(&tokens[..cut]).chars().count() <= MAX_KOKORO_PHONEMES {
+        if next_count - joined(&tokens[..cut]).chars().count() <= max_phonemes {
             return cut;
         }
     }
@@ -419,9 +445,13 @@ impl SymbolTable {
     }
 
     /// Whether English phonemes may contain the symbol. The model also has ʉ, but was not trained with it
-    /// for English.
+    /// for English. The table is KittenTTS', which has five more symbols than Kokoro.
     fn is_phoneme(&self, symbol: char) -> bool {
-        symbol != 'ʉ' && self.ids.contains_key(&symbol)
+        let foreign = match self.framing.reading {
+            Reading::KittenTts => "ʉ",
+            Reading::Kokoro => "ħʏʑʕˤ",
+        };
+        !foreign.contains(symbol) && self.ids.contains_key(&symbol)
     }
 
     /// The model input for a chunk (`_tokens`). Parentheses without a token of their own become commas.
@@ -458,12 +488,15 @@ mod tests {
     fn chunks_for_kokoro_end_after_a_pause() {
         let word = |len: usize| ("a".repeat(len), true);
         let mark = |mark: &str| (mark.to_string(), true);
-        let lens = |tokens: &[(String, bool)]| pack(tokens).iter().map(String::len).collect::<Vec<_>>();
+        let pack = |tokens: &[(String, bool)]| pack(tokens, 510);
+        let lens = |tokens: &[(String, bool)]| pack(tokens).iter().map(|chunk| chunk.0.len()).collect::<Vec<_>>();
         assert_eq!(lens(&[word(300), mark(","), word(50), mark("."), word(100), word(100)]), [355, 201]);
         // after the comma, since too much would be left after the full stop
         assert_eq!(lens(&[word(30), mark("."), word(440), mark(","), word(150)]), [475, 150]);
         assert_eq!(lens(&[word(300), word(200), word(100)]), [501, 100]);
         assert_eq!(lens(&[word(1100)]), [510, 510, 80]);
+        let is_remnant = |tokens: &[(String, bool)]| pack(tokens).last().is_some_and(|chunk| chunk.1);
+        assert!(is_remnant(&[word(512)]) && !is_remnant(&[word(513)]) && !is_remnant(&[word(510), word(1)]));
         assert!(pack(&[mark("")]).is_empty() && pack(&[]).is_empty());
     }
 

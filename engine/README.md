@@ -503,7 +503,7 @@ BSD-2 CMUdict, Unicode v3). Ship both with an app.
 **Not covered:**
 - Other languages (espeak-ng, GPL).
 - mini's phonemizer v2 fold, which changes nothing in English.
-- Markdown-style `[text](/phonemes/)` overrides, which misaki supports but which can't survive `tts_norm`
+- Markdown-style `[text](/phonemes/)` overrides (the Rust library has them for Kokoro), which misaki supports but which can't survive `tts_norm`
   (it removes brackets).
 
 ### Front-end review

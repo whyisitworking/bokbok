@@ -12,6 +12,9 @@ pub(super) struct SpokenWord {
     pub phonemes: usize,
 }
 
+/// What identifies a word of the original text ([`key`]), and its bytes there.
+pub(super) type WrittenWord = (Option<String>, Range<usize>);
+
 /// A word within a chunk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChunkWord {
@@ -31,8 +34,8 @@ fn is_mark(symbol: char) -> bool {
 
 /// Finds the words in chunks of phonemes. The chunks have the words' phonemes in order; only the spaces may differ.
 /// Words without a sound are left out, and a word that was cut in two is in both chunks.
-pub(super) fn words_in_chunks(chunks: &[String], words: &[SpokenWord], input: &[char]) -> Vec<Vec<ChunkWord>> {
-    let sources = sources(words, input);
+pub(super) fn words_in_chunks(chunks: &[String], words: &[SpokenWord], written: &[WrittenWord]) -> Vec<Vec<ChunkWord>> {
+    let sources = sources(words, written);
     let mut words = words.iter().zip(sources).filter(|(word, _)| word.phonemes > 0);
     let mut current = words.next();
     let mut left = current.as_ref().map_or(0, |(word, _)| word.phonemes);
@@ -80,10 +83,9 @@ fn key(word: impl Iterator<Item = char>) -> Option<String> {
     (!key.is_empty()).then_some(key)
 }
 
-/// The bytes of `input` that every spoken word comes from. Words that are the same in both are matched up (as many as
+/// The bytes of the original text that every spoken word comes from. Words that are the same in both are matched up (as many as
 /// possible, in order); what was spoken between two of them comes from whatever was written between them.
-fn sources(spoken: &[SpokenWord], input: &[char]) -> Vec<Range<usize>> {
-    let written = written_words(input);
+fn sources(spoken: &[SpokenWord], written: &[WrittenWord]) -> Vec<Range<usize>> {
     let mut ids = HashMap::new();
     let mut id = |key: Option<String>| {
         let new = ids.len() as u32 + 1;
@@ -113,23 +115,15 @@ fn sources(spoken: &[SpokenWord], input: &[char]) -> Vec<Range<usize>> {
     sources
 }
 
-/// The words between spaces, with their bytes.
-fn written_words(input: &[char]) -> Vec<(Option<String>, Range<usize>)> {
-    let mut byte = 0;
-    let mut words = Vec::new();
-    for word in input.split_inclusive(|&c| unicode::is_space(c)) {
-        let start = byte;
-        byte += word.iter().map(|c| c.len_utf8()).sum::<usize>();
-        let word = match word {
-            [word @ .., last] if unicode::is_space(*last) => word,
-            word => word,
-        };
-        if !word.is_empty() {
-            let end = start + word.iter().map(|c| c.len_utf8()).sum::<usize>();
-            words.push((key(word.iter().copied()), start..end));
-        }
-    }
-    words
+/// The words between spaces, given the characters and the byte at which each begins.
+pub(super) fn written_words(input: impl IntoIterator<Item = (usize, char)>) -> Vec<WrittenWord> {
+    let input: Vec<(usize, char)> = input.into_iter().collect();
+    let words = input.split(|&(_, c)| unicode::is_space(c));
+    let word = |word: &[(usize, char)]| {
+        let (&(start, _), &(last, c)) = (word.first()?, word.last()?);
+        Some((key(word.iter().map(|&(_, c)| c)), start..last + c.len_utf8()))
+    };
+    words.filter_map(word).collect()
 }
 
 /// The index pairs of a longest common subsequence. Takes time and bits by the product of the lengths, which the
@@ -186,19 +180,19 @@ mod tests {
             ("salt & a — b", "salt and a b", "salt|&|a|b"),
             ("wow", "oh wow oh", "wow|wow|wow"),
         ] {
-            let input: Vec<char> = written.chars().collect();
-            let found: Vec<&str> = sources(&spoken(said), &input).into_iter().map(|range| &written[range]).collect();
+            let words = written_words(written.char_indices());
+            let found: Vec<&str> = sources(&spoken(said), &words).into_iter().map(|range| &written[range]).collect();
             assert_eq!(found.join("|"), expected);
         }
         assert_eq!(sources(&spoken("a b"), &[]), [0..0, 0..0]);
-        assert!(sources(&[], &['a']).is_empty());
+        assert!(sources(&[], &written_words([(0, 'a')])).is_empty());
     }
 
     #[test]
     fn words_are_found_across_chunks_whatever_the_spaces() {
         let word = |text: &str, phonemes| SpokenWord { text: text.to_string(), phonemes };
         let words = [word("“Hi,", 4), word("-", 0), word("you", 2), word("…", 1), word("longest", 4)];
-        let input: Vec<char> = "“Hi, - you … longest".chars().collect();
+        let input = written_words("“Hi, - you … longest".char_indices());
         let chunks = ["“hI, ju ".to_string(), " …lo".to_string(), "ŋɡ".to_string()];
         let found = words_in_chunks(&chunks, &words, &input);
         let brief = |words: &[ChunkWord]| -> Vec<(String, Range<usize>)> {

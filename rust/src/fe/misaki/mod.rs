@@ -21,3 +21,4 @@ mod word;
 
 pub use fallback::{FallbackWord, Source};
 pub use g2p::G2p;
+pub(super) use hints::take_hints;

@@ -33,16 +33,21 @@ fn words_point_to_the_text_they_were_written_as() {
     let text = "Dr. Smith paid $5 today, didn’t he?";
     for model in models() {
         let speech = KittenTts::open(&model).unwrap().synthesize(text).unwrap();
-        let expected = [
-            ("Doctor", "Dr."),
-            ("Smith", "Smith"),
-            ("paid", "paid"),
-            ("five", "$5"),
-            ("dollars", "$5"),
-            ("today,", "today,"),
-            ("didn't", "didn’t"),
-            ("he?", "he?"),
-        ];
+        // Kokoro reads the text as it is, and the others write it out first.
+        let expected = if model.ends_with("kokoro") {
+            text.split(' ').map(|word| (word, word)).collect()
+        } else {
+            vec![
+                ("Doctor", "Dr."),
+                ("Smith", "Smith"),
+                ("paid", "paid"),
+                ("five", "$5"),
+                ("dollars", "$5"),
+                ("today,", "today,"),
+                ("didn't", "didn’t"),
+                ("he?", "he?"),
+            ]
+        };
         assert_eq!(captions(speech.words(), text), expected, "{model:?}");
     }
 }
@@ -140,8 +145,9 @@ fn words_of_a_stream_are_those_of_the_whole_in_order() {
             assert!(pair[0].start() < pair[0].end() && pair[0].end() <= pair[1].start(), "{model:?} {pair:?}");
             assert!(pair[0].source().start <= pair[1].source().start, "{model:?} {pair:?}");
         }
-        // "1999." is two words, "Dr." and "$5" are said differently, and nothing else changes
-        assert_eq!(words.len(), 18 * 21, "{model:?}");
+        // Written out, "$5" and "1999." are two words each. Kokoro reads them as they are.
+        let count = if model.ends_with("kokoro") { 19 } else { 21 };
+        assert_eq!(words.len(), 18 * count, "{model:?}");
         assert!(words.iter().all(|word| !text[word.source()].contains(char::is_whitespace)), "{model:?}");
     }
 }

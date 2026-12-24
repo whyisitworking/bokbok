@@ -198,17 +198,17 @@ typedef struct kt_frontend kt_frontend;
 KT_API kt_frontend* kt_frontend_load(const char* ktf_path);
 KT_API void kt_frontend_free(kt_frontend* f);
 /* Read for this model from now on (Rust library only). Needed for Kokoro, which reads like its own Python package:
- * without tts_norm, line by line, in chunks of up to 510 phonemes. m is not kept. Returns 0, or -1 for NULL. */
+ * without tts_norm, line by line. m is not kept. Returns 0, or -1 for NULL. */
 KT_API int kt_frontend_set_model(kt_frontend* f, const kt_model* m);
 /* Run on NUL-terminated UTF-8 text of at most 10,000 code points (about 10 minutes of speech; split longer
  * text by paragraph). Returns the number of chunks (0 for text with nothing to say), or -1. Runs of more
- * than 80 characters without whitespace, links apart, are broken with a space every 80 characters. Results stay valid
+ * than 80 characters without whitespace, links apart, are (but for Kokoro) broken with a space every 80 characters. Results stay valid
  * until the next call on f. On Android, convert Java strings to UTF-8 in Java/Kotlin
  * (getBytes(UTF_8)), not with JNI GetStringUTFChars, whose "modified UTF-8" mangles emoji. */
 KT_API int kt_frontend_run(kt_frontend* f, const char* utf8_text);
 /* Token ids of chunk i, with start and end tokens, ready for kt_synthesize. */
 KT_API const int32_t* kt_frontend_tokens(const kt_frontend* f, int chunk, int* n_tokens);
-/* The phonemes of chunk i, and the normalised text, as UTF-8 (for display and debugging). */
+/* The phonemes of chunk i, and the normalised text (for Kokoro, the text without links), as UTF-8 (for display and debugging). */
 KT_API const char* kt_frontend_phonemes(const kt_frontend* f, int chunk);
 KT_API const char* kt_frontend_text(const kt_frontend* f);
 

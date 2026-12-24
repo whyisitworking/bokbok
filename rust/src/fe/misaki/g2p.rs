@@ -3,8 +3,8 @@
 //! A word is looked up as a whole first, then in ever smaller pieces if it has several [parts](super::word::Part).
 //! Words are handled from the last to the first, because the sound of "the" and "to" depends on what follows.
 use super::fallback::{Fallback, FallbackWord};
-use super::hints::take_hints;
-use super::lexicon::{is_infinitive_to, Lexicon};
+use super::hints::{take_hints, Plain};
+use super::lexicon::{is_infinitive_to, Lexicon, Runs};
 use super::phonology::{is_consonant, is_pause, is_vowel, respell_taps, Emphasis, PRIMARY};
 use super::split::Splitter;
 use super::word::{written, Context, Part};
@@ -54,7 +54,7 @@ impl G2p {
 
     /// Pronounces `text`.
     pub fn pronounce(&mut self, text: &[char]) -> Pronunciation {
-        let (text, hints) = take_hints(unicode::trim_start(text));
+        let Plain { text, hints, .. } = take_hints(unicode::trim_start(text));
         let mut words = self.splitter.words(&text, &hints);
         let mut speaker =
             Speaker { lexicon: &self.lexicon, fallback: &mut self.fallback, result: Pronunciation::default() };
@@ -136,9 +136,11 @@ impl Speaker<'_> {
     /// goes on with what is left before it. If some part is unknown, the whole word goes to the fallback.
     fn say_parts(&mut self, parts: &mut [Part], mut context: Context) -> Context {
         let (mut start, mut end) = (0, parts.len());
+        let runs = Runs::new(parts);
         while start < end {
             let run = &mut parts[start..end];
-            let merged = if run.iter().any(Part::is_settled) { None } else { Part::merged(run) };
+            let is_worth_it = runs.may_be_known(start, end) && !run.iter().any(Part::is_settled);
+            let merged = if is_worth_it { Part::merged(run) } else { None };
             let known = merged.and_then(|merged| Some((self.lexicon.pronounce(&merged, &context)?, merged)));
             if let Some((phonemes, merged)) = known {
                 context = context_before(&merged, Some(&phonemes), context);

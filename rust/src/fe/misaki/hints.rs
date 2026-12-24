@@ -13,23 +13,34 @@ pub enum Hint {
     Stress(Emphasis),
 }
 
-/// The text without the links, and the hints with the characters of it that they are for.
-pub fn take_hints(text: &[char]) -> (Vec<char>, Vec<(Range<usize>, Hint)>) {
-    let mut plain = Vec::with_capacity(text.len());
-    let mut hints = Vec::new();
-    let mut rest = text;
-    while let [first, after @ ..] = rest {
-        if let Some((label, target, after)) = link(rest) {
-            let start = plain.len();
-            plain.extend(label);
-            hints.extend(hint(&target.iter().collect::<String>()).map(|hint| (start..plain.len(), hint)));
-            rest = after;
+/// A text without its links.
+#[derive(Debug, Default)]
+pub struct Plain {
+    pub text: Vec<char>,
+    /// Where each of its characters was.
+    pub places: Vec<usize>,
+    /// The hints, with the characters of the text that they are for.
+    pub hints: Vec<(Range<usize>, Hint)>,
+}
+
+pub fn take_hints(text: &[char]) -> Plain {
+    let mut plain = Plain::default();
+    let mut at = 0;
+    while at < text.len() {
+        let start = plain.text.len();
+        if let Some((label, target, after)) = link(&text[at..]) {
+            plain.text.extend(label);
+            plain.places.extend(at + 1..at + 1 + label.len());
+            let hint = hint(&target.iter().collect::<String>());
+            plain.hints.extend(hint.map(|hint| (start..plain.text.len(), hint)));
+            at = text.len() - after.len();
         } else {
-            plain.push(*first);
-            rest = after;
+            plain.text.push(text[at]);
+            plain.places.push(at);
+            at += 1;
         }
     }
-    (plain, hints)
+    plain
 }
 
 /// Splits off a link: what is in the square brackets, what is in the round ones, and what follows.
@@ -70,8 +81,10 @@ mod tests {
     #[test]
     fn links_become_their_text() {
         let read = |text: &str| {
-            let (plain, hints) = take_hints(&text.chars().collect::<Vec<_>>());
-            (plain.into_iter().collect::<String>(), hints)
+            let input: Vec<char> = text.chars().collect();
+            let plain = take_hints(&input);
+            assert!(plain.places.iter().map(|&place| input[place]).eq(plain.text.iter().copied()));
+            (plain.text.into_iter().collect::<String>(), plain.hints)
         };
         let (plain, hints) = read("Say [New York](/nu jɔɹk/), [or](-1) [see](https://example.com) [this].");
         assert_eq!(plain, "Say New York, or see [this].");

@@ -572,7 +572,20 @@ fn first_section(text: &str) -> &str {
         let limit = text.char_indices().nth(MAX_CHARS).map_or(text.len(), |(limit, _)| limit);
         text[..limit].find(char::is_whitespace).unwrap_or(limit)
     };
-    &text[..end.unwrap_or_else(after_long_word)]
+    let end = end.unwrap_or_else(after_long_word);
+    &text[..start_of_link(text, end).unwrap_or(end)]
+}
+
+/// Where the link begins that `end` is inside of, if any: `[text](target)`, which Kokoro takes for a hint.
+fn start_of_link(text: &str, end: usize) -> Option<usize> {
+    let link_end = |start: usize| {
+        let rest = &text[start..];
+        let rest = &rest[..rest.char_indices().nth(MAX_CHARS).map_or(rest.len(), |(limit, _)| limit)];
+        let target = rest.find(']')? + 1;
+        Some(start + target + rest[target..].strip_prefix('(')?.find(')')? + 2)
+    };
+    let starts = text[..end].match_indices('[').map(|(start, _)| start);
+    starts.filter(|&start| start > 0).find(|&start| link_end(start).is_some_and(|link_end| link_end > end))
 }
 
 /// Whether a text surely ends with a sentence, given what follows. After a short word, a full stop may belong to an
@@ -655,5 +668,8 @@ mod tests {
             assert!(sections >= 2);
         }
         assert_eq!(first_section("short.\n\ntext"), "short.\n\ntext");
+        let before = "word ".repeat(598); // 2,990 characters
+        assert_eq!(first_section(&format!("{before}[the new york](/nˌu jˈɔɹk/) {words}")), before);
+        assert_eq!(first_section(&format!("{before}[the new york] (/nˌu jˈɔɹk/) {words}")).len(), before.len() + 9);
     }
 }

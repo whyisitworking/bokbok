@@ -401,6 +401,12 @@ phase0/.venv/bin/python engine/tools/convert_frontend.py
 For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so for
 Kokoro alone, fetch `nano` too.
 
+## Pronunciation hints
+
+Kokoro follows the hints of its own package, written like links. `[Kokoro](/kˈOkəɹO/)` gives the sounds of a word in
+[misaki's phonemes](https://github.com/hexgrad/misaki/blob/main/EN_PHONES.md), and `[or](-1)` or `[or](+2)` lowers or raises
+its stress. The other models do not know them.
+
 ## Limits
 
 - It speaks English only. Kokoro's eight British voices are included, but read American pronunciations.

@@ -71,7 +71,37 @@ fn hints_belong_to_their_words() {
     assert_eq!(result.text, "Say New York now.\nFor $5.");
     assert_eq!(result.chunks.len(), 2);
     let words: Vec<&str> = result.words.iter().flatten().map(|word| &text[word.source.clone()]).collect();
-    assert_eq!(words, ["Say", "[New York](/nu jɔɹk/)", "now.", "For", "$5."]);
+    assert_eq!(words, ["Say", "New York", "now.", "For", "$5."]);
+    let text = "[The](1) [cat](/kˈæt/) [sat](1) on [é](my cat) cat.";
+    let result = frontend.run(text.as_bytes()).unwrap();
+    let words: Vec<&str> = result.words.iter().flatten().map(|word| &text[word.source.clone()]).collect();
+    assert_eq!(words, ["The", "cat", "sat", "on", "é", "cat."]);
+}
+
+#[test]
+fn space_around_a_text_for_kokoro_changes_nothing() {
+    let Some(mut frontend) = frontend() else { return };
+    frontend.read_like_kokoro();
+    for text in ["It costs $5", "I paid $20", "Come in"] {
+        let expected = frontend.run(text.as_bytes()).unwrap().chunks;
+        for after in ["\r\n", "\t", " ", " \n\n"] {
+            assert_eq!(
+                frontend.run(format!("\n {text}{after}").as_bytes()).unwrap().chunks,
+                expected,
+                "{text}{after:?}"
+            );
+        }
+    }
+}
+
+/// Links and codes come in any length. Taking the cube of it, this would run for hours.
+#[test]
+fn long_words_do_not_keep_kokoro_busy() {
+    let Some(mut frontend) = frontend() else { return };
+    frontend.read_like_kokoro();
+    for part in ["x1", "ab-", "a/", "aB3xK9-_", "a."] {
+        assert!(!frontend.run(part.repeat(4_000 / part.len()).as_bytes()).unwrap().chunks.is_empty());
+    }
 }
 
 /// In a debug build this also checks that every phoneme belongs to a word.

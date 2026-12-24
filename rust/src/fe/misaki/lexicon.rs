@@ -133,6 +133,55 @@ impl Usage<'_> {
     }
 }
 
+/// The longest runs of parts that the dictionaries might have, in characters, with room for an ending.
+const LONGEST_KNOWN: usize = 64;
+
+/// Tells which runs of a word's parts are not worth looking up. The search tries them all, so without this it would take
+/// time by the cube of the length of a long link or code.
+pub(super) struct Runs {
+    /// For the first parts, from none to all, sums of what [`Runs::new`] counts.
+    sums: Vec<[usize; 5]>,
+}
+
+impl Runs {
+    pub fn new(parts: &[Part]) -> Self {
+        let mut sums = vec![[0; 5]];
+        let mut sum = [0; 5];
+        let mut letters = 0; // without a point between them
+        for part in parts {
+            let word = normalize_word(&part.text);
+            let is_only = |is_fine: fn(u8) -> bool| usize::from(!word.bytes().all(is_fine));
+            letters = if word.ends_with('.') { 0 } else { letters + word.len() };
+            let counts = [
+                part.text.chars().count(),
+                // what rules out an abbreviation such as "U.S.A."
+                is_only(|b| b.is_ascii_alphabetic() || b == b'.'),
+                usize::from(letters > 2),
+                // what rules out a word in capitals
+                is_only(|b| b.is_ascii_uppercase()),
+                // what rules out a number
+                is_only(|b| b.is_ascii_digit() || b == b',' || b == b'.'),
+            ];
+            sum = std::array::from_fn(|i| sum[i] + counts[i]);
+            sums.push(sum);
+        }
+        Runs { sums }
+    }
+
+    /// False only if [`Lexicon::pronounce`] would surely give up on these parts together.
+    pub fn may_be_known(&self, start: usize, end: usize) -> bool {
+        let has_no = |what: usize, start: usize, end: usize| self.sums[start.max(end)][what] == self.sums[start][what];
+        if end - start <= 3 || self.sums[end][0] - self.sums[start][0] <= LONGEST_KNOWN {
+            return true;
+        }
+        // Of the first two letters, some may belong to those before the run.
+        (has_no(1, start, end) && has_no(2, start + 2, end))
+            // The first part can be a small letter or a minus, and the last two an ending: an apostrophe and an "s".
+            || has_no(3, start + 1, end - 2)
+            || has_no(4, start + 1, end - 2)
+    }
+}
+
 impl Lexicon {
     /// Loads the dictionaries from the front end's data file.
     pub fn load(weights: &Weights) -> Result<Self> {
@@ -391,6 +440,29 @@ fn normalize_word(word: &str) -> Cow<'_, str> {
 mod tests {
     use super::*;
     use crate::fe::test_data;
+
+    #[test]
+    fn long_runs_are_skipped_only_if_unknown() {
+        let part = |text: &str| Part::new(text.to_string(), Tag::NUMBER, false);
+        let word = |text: &str| Runs::new(&text.chars().map(|c| part(&c.to_string())).collect::<Vec<_>>());
+        for text in ["a.", "aB.", "1..", "A", "1,"] {
+            assert!(word(&text.repeat(70)).may_be_known(0, 70), "{text}");
+        }
+        for ending in ["'s", "s", "th"] {
+            assert!(word(&format!("-{}{ending}", "1".repeat(70))).may_be_known(0, 70), "{ending}");
+            assert!(word(&format!("a{}{ending}", "B".repeat(70))).may_be_known(0, 70), "{ending}");
+        }
+        for text in ["x1", "a-", "aB", "aBc.", "1-", "½"] {
+            let word = word(&text.repeat(70));
+            assert!(word.may_be_known(3, 60) && !word.may_be_known(3, 70), "{text}");
+        }
+        let Some(weights) = test_data() else { return };
+        for name in ["lex.gold", "lex.silver"] {
+            let table = StrTable::open(&weights, name).unwrap();
+            let longest = table.iter().map(|(word, _)| word.len()).max().unwrap();
+            assert!(longest + 4 <= LONGEST_KNOWN, "{longest}");
+        }
+    }
 
     #[test]
     fn function_words_depend_on_what_follows() {

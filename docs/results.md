@@ -148,9 +148,10 @@ The library is compared with KittenTTS' own Python and PyTorch code. Results of 
 | Audio in `fast` mode, `reduced` tier, nano and pico | 12 of 12 chunks each | runs as standard mode | runs as standard mode |
 
 Kokoro's text processing is compared with that of its own Python package, given KittenTTS' way to say unknown words in
-place of espeak. The text that differs has a web address so long that the package leaves out its end. 2026-12-24.
+place of espeak. The text that differs has a web address so long that the package leaves out its end.
+For this, both make chunks of up to 510 phonemes; when it speaks, the library keeps to 350. 2026-12-24.
 
-A chunk is a stretch of up to 350 phonemes, or 510 for Kokoro. Among other checks, `exact` requires every sound to have the same length and
+A chunk is a stretch of up to 350 phonemes. Among other checks, `exact` requires every sound to have the same length and
 the waveform to match at 25 dB or better; the phones reached 37 to 72 dB. `reduced` allows 25 ms of difference per
 sound.
 
