@@ -1,11 +1,15 @@
 package com.example.bokbokdemo
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +17,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -25,6 +31,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -45,6 +52,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -217,15 +225,20 @@ private fun SpeakButtons(model: SpeechModel) {
     val keyboard = LocalSoftwareKeyboardController.current
     val button = Modifier.heightIn(min = 58.dp)
     val style = MaterialTheme.typography.titleMedium
-    Row(
-        Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (model.isSpeaking) {
+    // Speak turns into Stop, and Pause grows beside it.
+    val split by animateFloatAsState(if (model.isSpeaking) 1f else 0f, tween(300), label = "split")
+    Row(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (split > 0) {
             FilledTonalButton(
                 onClick = { if (model.isPaused) model.resume() else model.pause() },
-                modifier = button.weight(1f),
-            ) { Text(if (model.isPaused) "Resume" else "Pause", style = style) }
+                modifier = button.weight(split).alpha(split),
+                enabled = model.isSpeaking,
+                colors = ButtonDefaults.filledTonalButtonColors().let {
+                    it.copy(disabledContainerColor = it.containerColor, disabledContentColor = it.contentColor)
+                },
+                contentPadding = PaddingValues(0.dp),
+            ) { Text(if (model.isPaused) "Resume" else "Pause", style = style, maxLines = 1, softWrap = false) }
+            Spacer(Modifier.width(12.dp * split))
         }
         Button(
             onClick = {
@@ -235,7 +248,16 @@ private fun SpeakButtons(model: SpeechModel) {
             enabled = model.isSpeaking || model.canSpeak,
             modifier = button.weight(1f),
             contentPadding = PaddingValues(16.dp),
-        ) { Text(if (model.isSpeaking) "Stop" else "Speak", style = style) }
+        ) {
+            AnimatedContent(
+                if (model.isSpeaking) "Stop" else "Speak",
+                transitionSpec = {
+                    fadeIn(tween(300)) togetherWith fadeOut(tween(300)) using SizeTransform(clip = false)
+                },
+                contentAlignment = Alignment.Center,
+                label = "speak or stop",
+            ) { Text(it, style = style) }
+        }
     }
 }
 

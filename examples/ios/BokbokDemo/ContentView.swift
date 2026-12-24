@@ -84,31 +84,72 @@ struct ContentView: View {
 
     /// Always in reach, below everything that scrolls.
     private var buttons: some View {
-        HStack(spacing: 12) {
-            if model.isSpeaking {
-                Button { model.isPaused ? model.resume() : model.pause() } label: {
-                    label(model.isPaused ? "Resume" : "Pause").foregroundStyle(Color.primary)
-                }
-                .background(Color(.systemGray4), in: .capsule)
-            }
-            Button {
-                isEditing = false
-                model.isSpeaking ? model.stop() : model.speak()
-            } label: {
-                label(model.isSpeaking ? "Stop" : "Speak").foregroundStyle(Color(.systemBackground))
-            }
-            .background(.primary, in: .capsule)
-            .disabled(!model.isSpeaking && !model.canSpeak)
-            .opacity(model.isSpeaking || model.canSpeak ? 1 : 0.3)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color(.systemGroupedBackground))
-        .transaction { $0.animation = nil } // or the old label is still there while the button gets narrower
+        SpeakButtons(model: model, split: model.isSpeaking ? 1 : 0) { isEditing = false }
+            .animation(.easeInOut(duration: 0.3), value: model.isSpeaking)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Color(.systemGroupedBackground))
+    }
+}
+
+/// Speak turns into Stop, and Pause grows beside it.
+private struct SpeakButtons: View, Animatable {
+    @ObservedObject var model: SpeechModel
+    /// From 0, only Speak, to 1, Pause and Stop. The one value that is animated, so that all parts move together.
+    var split: Double
+    let willSpeak: () -> Void
+
+    @ScaledMetric private var height: CGFloat = 58
+
+    var animatableData: Double {
+        get { split }
+        set { split = newValue }
     }
 
-    private func label(_ title: String) -> some View {
-        Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 58).contentShape(.capsule)
+    var body: some View {
+        GeometryReader { bar in
+            let half = (bar.size.width - 12) / 2
+            HStack(spacing: 12 * split) {
+                Button { model.isPaused ? model.resume() : model.pause() } label: {
+                    text(model.isPaused ? "Resume" : "Pause")
+                        .foregroundStyle(Color.primary)
+                        .frame(width: half * split, height: height)
+                        .background(Color(.systemGray4))
+                        .clipShape(.capsule)
+                }
+                .opacity(split)
+                .disabled(!model.isSpeaking)
+                .accessibilityHidden(!model.isSpeaking)
+                Button {
+                    willSpeak()
+                    model.isSpeaking ? model.stop() : model.speak()
+                } label: {
+                    ZStack {
+                        text("Speak").opacity(1 - split)
+                        text("Stop").opacity(split)
+                    }
+                    .foregroundStyle(Color(.systemBackground))
+                    .frame(width: bar.size.width - (half + 12) * split, height: height)
+                    .background(.primary, in: .capsule)
+                    .contentShape(.capsule)
+                }
+                .disabled(!model.isSpeaking && !model.canSpeak)
+                .opacity(model.isSpeaking || model.canSpeak ? 1 : 0.3)
+                .accessibilityLabel(model.isSpeaking ? "Stop" : "Speak")
+            }
+            .buttonStyle(PillStyle())
+            .transaction { $0.animation = nil }
+        }
+        .frame(height: height)
+    }
+
+    /// Never cut or wrapped while a button changes its width.
+    private func text(_ title: String) -> some View { Text(title).font(.headline).fixedSize() }
+}
+
+private struct PillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.8 : 1)
     }
 }
 
@@ -222,7 +263,7 @@ private struct Timing: View {
                 .font(.system(.largeTitle, weight: .bold))
             Group {
                 Text("faster than real time on the CPU")
-                Text("\(seconds, format: .number.precision(.fractionLength(1))) s of speech in \(milliseconds(result.computing)) ms")
+                Text("\(seconds) s of speech in \(milliseconds(result.computing)) ms")
                 Text("First sound after \(milliseconds(result.firstAudio)) ms")
             }
             .font(.caption)
@@ -231,7 +272,7 @@ private struct Timing: View {
         .padding(.vertical, 4)
     }
 
-    private var seconds: Double { result.audio / .seconds(1) }
+    private var seconds: String { (result.audio / .seconds(1)).formatted(.number.precision(.fractionLength(1))) }
 
     private func milliseconds(_ duration: Duration) -> Int { Int(duration / .milliseconds(1)) }
 }
