@@ -200,6 +200,12 @@ impl Scratch {
         self.heap().peak_bytes
     }
 
+    /// What the slabs cost: [`Scratch::peak_bytes`] and the gaps.
+    #[cfg(test)]
+    pub fn touched_bytes(&self) -> usize {
+        self.heap().slabs.iter().map(|slab| slab.touched * LINE).sum()
+    }
+
     /// Restarts peak tracking from what is in use now.
     pub fn reset_peak(&self) {
         let mut heap = self.heap();
@@ -357,6 +363,16 @@ impl<T: Element> Tensor<T> {
         for (c, row) in source.rows().enumerate() {
             self.row_mut(first + c).copy_from_slice(row);
         }
+    }
+
+    /// Moves to the lowest gap in memory that is large enough, unless that is higher up.
+    pub fn moved_down(self) -> Self {
+        let mut moved = Self::new(&self.scratch, self.channels, self.len);
+        if moved.base() > self.base() {
+            return self;
+        }
+        moved.copy_rows(0, &self);
+        moved
     }
 
     /// A view that parallel tasks can share to write disjoint parts of the tensor.
@@ -523,11 +539,10 @@ mod tests {
     #[test]
     fn a_much_shorter_text_frees_the_memory_of_a_long_one() {
         let scratch = Scratch::new();
-        let touched = || scratch.heap().slabs.iter().map(|slab| slab.touched).sum::<usize>() * LINE;
         for (len, kept) in [(100_000, true), (60_000, true), (40_000, false)] {
             drop(Tensor::<f32>::new(&scratch, 8, len));
             scratch.end_round();
-            assert_eq!(touched() >= 8 * 100_000 * 4, kept, "after {len} steps");
+            assert_eq!(scratch.touched_bytes() >= 8 * 100_000 * 4, kept, "after {len} steps");
         }
     }
 
@@ -568,6 +583,20 @@ mod tests {
         let first = tensor(1000);
         assert_eq!(address(&first), low_address);
         assert!(address(&tensor(4500)) > high_address, "no gap is large enough");
+    }
+
+    #[test]
+    fn a_tensor_moves_down_but_never_up() {
+        let scratch = Scratch::new();
+        let below = Tensor::<f32>::new(&scratch, 3, 1000);
+        let tensor = Tensor::<f32>::from_rows(&scratch, 3, 900, |c, row| row.fill(c as f32));
+        let (bottom, start) = (below.base(), tensor.base());
+        let tensor = tensor.moved_down();
+        assert_eq!(tensor.base(), start, "the only gap is above");
+        drop(below);
+        let tensor = tensor.moved_down();
+        assert_eq!(tensor.base(), bottom);
+        assert!(tensor.rows().enumerate().all(|(c, row)| row.iter().all(|&v| v == c as f32)));
     }
 
     #[test]

@@ -474,3 +474,34 @@ fn predict(model: &Model, runtime: &mut Runtime, chunk: &Chunk, speed: f32) -> R
     runtime.scratch.end_round();
     prosody
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::STYLE_LEN;
+    use crate::testing::models_with;
+
+    #[test]
+    fn little_memory_is_lost_between_tensors() {
+        let tokens: Vec<i32> = (0..60).map(|i| if i % 6 == 0 { 16 } else { 43 + i * 7 % 26 }).collect();
+        for name in ["nano.ktw", "pico.ktw", "mini.ktw", "kokoro.ktw"] {
+            let Some(folder) = models_with(&[name]) else { return };
+            let model = Arc::new(Model::load(folder.join(name)).unwrap());
+            for precision in [Precision::Exact, Precision::Fastest] {
+                // Different lengths: whether gaps can be filled depends on them.
+                for speed in [0.5, 0.8, 1.3] {
+                    let mut synthesizer = Synthesizer::new(model.clone(), 2).unwrap();
+                    synthesizer.set_precision(precision);
+                    let chunk = Chunk { tokens: &tokens, style: &[0.1; STYLE_LEN] };
+                    let seconds = synthesizer.synthesize(chunk, speed).unwrap().samples.len() / 24_000;
+                    let (needed, used) = (synthesizer.peak_bytes(), synthesizer.runtime.scratch.touched_bytes());
+                    eprintln!("{name} {precision:?}, {seconds} s: {used} for {needed} bytes");
+                    assert!(
+                        used <= needed + needed / 10,
+                        "{name} {precision:?}, {seconds} s: {used} for {needed} bytes"
+                    );
+                }
+            }
+        }
+    }
+}
