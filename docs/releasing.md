@@ -5,7 +5,8 @@ library is built on your Mac, the Android packages on GitHub.
 
 ## Once
 
-Set four secrets in this repository, under Settings > Secrets and variables > Actions. Never write them into a file.
+Set four secrets in this repository, under Settings > Secrets and variables > Actions. Never write them into a file. Also switch on
+private vulnerability reporting under Settings > Advanced Security, which `SECURITY.md` sends people to.
 
 | Secret | Contents |
 |---|---|
@@ -24,7 +25,8 @@ These steps are for 0.1.0. For another version, first change it in `rust/Cargo.t
 `Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to another
 revision, also correct the link to it in [the app guide](apps.md#downloading).
 
-1. **Build and test,** with all changes committed and all nine model files in `engine/models`:
+1. **Build and test,** with all changes committed and all nine model files in `engine/models`, where
+   `scripts/fetch-models.sh` puts them:
 
    ```bash
    scripts/release.sh 0.1.0
@@ -32,9 +34,11 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
    checksum, so from here on keep the one in `dist`.
-2. **Try the files as a customer would.** The second line needs a running emulator:
+2. **Test on Android and try the files as a customer would.** All but the second line need a running emulator, the oldest
+   and the newest Android in turn for the first. If a phone is connected too, `ANDROID_SERIAL` keeps the tests off it:
 
    ```bash
+   (cd android && ANDROID_SERIAL=emulator-5554 ./gradlew connectedDebugAndroidTest)
    tests/customer/swift/run.sh
    ANDROID_SERIAL=emulator-5554 tests/customer/android/run.sh
    ```
@@ -55,7 +59,7 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
 5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish
    nothing" ticked. It builds, checks and signs everything and tries the secrets, but uploads nothing to Maven Central.
    Users get the Android packages that GitHub builds, not those from your Mac, so test them too: delete `dist/maven`,
-   unpack the run's artifact `maven` into a new one, and repeat the second line of step 2.
+   unpack the run's artifact `maven` into a new one, and repeat the last line of step 2.
 6. **Release:** the same without the tick. It uploads the Android packages, waits until Maven Central accepts them, and
    then publishes the draft, which makes the tag. The Swift package is now public.
 7. **Compare the two runs.** The step "Build and check" ends with the SHA-256 of both packages. They should be those of

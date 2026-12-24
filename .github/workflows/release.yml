@@ -129,21 +129,7 @@ jobs:
           echo "JAVA_HOME=$JAVA_HOME_25_arm64" >> "$GITHUB_ENV"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" < <(yes) > /dev/null
       - name: Models
-        run: |
-          source=android/kitten-oxide-download/src/main/java/io/github/whyisitworking/kittenoxide/download/Download.kt
-          revision=$(sed -n 's/.*REVISION = "\([0-9a-f]*\)"$/\1/p' "$source")
-          sed -n 's/.*ModelFile("\([a-z_.]*\)", [0-9_]*, "\([0-9a-f]*\)").*/\2  \1/p' "$source" > "$RUNNER_TEMP/models"
-          if [ -z "$revision" ] || [ "$(wc -l < "$RUNNER_TEMP/models")" -ne 9 ]; then
-            echo "::error::Cannot read the revision and the nine files from $source"
-            exit 1
-          fi
-          mkdir -p engine/models
-          cd engine/models
-          while read -r _ file; do
-            curl --fail --silent --show-error --location --retry 3 --output "$file" \
-              "https://huggingface.co/gareeeb/kitten-oxide/resolve/$revision/tts/$file"
-          done < "$RUNNER_TEMP/models"
-          shasum -a 256 --check "$RUNNER_TEMP/models"
+        run: scripts/fetch-models.sh
       - name: Rust
         env:
           KT_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
