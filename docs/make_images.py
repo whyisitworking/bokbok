@@ -13,14 +13,15 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
 IMAGES = DOCS / "images"
-RUNS = DOCS.parent / "engine/baselines/snapdragon-8-elite-current.jsonl"
+RUNS = DOCS.parent / "engine/baselines/snapdragon-8-elite_2026-12-24.jsonl"
 SPEECH_S = 10
 THREADS = 2
-BARS = (  # name, then runtime, mode, device and whether pieces overlap. These runs still have the old name
+BARS = (  # name, then runtime, mode, device and whether pieces overlap
     ("ONNX Runtime, int8 model", ("onnxruntime-1.32.0", "int8 model", "cpu", False)),
-    ("Bokbok, standard", ("kitten-oxide", "fp32", "cpu", False)),
-    ("Bokbok, fast", ("kitten-oxide", "fast", "cpu", False)),
-    ("Bokbok, fast on the GPU", ("kitten-oxide", "fast", "gpu", False)),
+    ("Bokbok, standard", ("bokbok", "fp32", "cpu", False)),
+    ("Bokbok, fast", ("bokbok", "fast", "cpu", False)),
+    ("Bokbok, fast on the GPU", ("bokbok", "fast", "gpu", False)),
+    ("The same, overlapping", ("bokbok", "fast", "gpu", True)),
 )
 
 THEMES = {  # orange, ink, quiet text, the other runtime's bars
@@ -71,11 +72,11 @@ def myna(theme):
 
 
 def means():
-    """[(name, ms of computing per SPEECH_S seconds of speech)] for nano on THREADS threads, averaged over the rounds."""
+    """[(name, ms of computing per SPEECH_S seconds of speech)] for nano on THREADS threads, in the cool phone: the first round."""
     rtf = defaultdict(list)
     for line in RUNS.read_text().splitlines():
         row = json.loads(line)
-        if row["model"] == "nano" and row["threads"] == THREADS:
+        if row["model"] == "nano" and row["threads"] == THREADS and row["round"] == 1:
             rtf[row["runtime"], row["mode"], row["device"], row["overlapped"]].append(row["total_rtf"])
     return [(name, sum(rtf[key]) / len(rtf[key]) * SPEECH_S * 1000) for name, key in BARS]
 

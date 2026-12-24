@@ -430,8 +430,8 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
 - **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro took 1 s
   on a warm phone.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
-- **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
-  only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
+- **Try it on your phones.** On a Snapdragon 8 Elite, the only phone tested, it was [twice as fast](results.md#gpu) as the CPU
+  with nano, and 5 times with Kokoro. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
 - **Emulators** usually have no real GPU, so the CPU does the work there. Try the GPU on a phone.
 
 iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be

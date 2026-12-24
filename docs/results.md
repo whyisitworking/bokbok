@@ -6,29 +6,48 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/speed-dark.svg">
-  <img src="images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. Bokbok, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
+  <img src="images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
 </picture>
-
-A short "Hello there." takes 48 ms in standard mode and 34 ms in `fast` mode, against about 204 ms with ONNX Runtime.
 
 ### Android
 
-Times faster than real time, on a OnePlus phone with a Snapdragon 8 Elite. Higher is better.
+Times faster than real time, on a OnePlus phone with a Snapdragon 8 Elite and two threads. Higher is better.
 
-| nano | 1 thread | 2 threads | 8 threads | Peak memory, 2 threads |
+| Speed | nano | pico | mini | Kokoro |
 |---|---|---|---|---|
-| ONNX Runtime, int8 model | 6.5× | 11× | 13× | 353 MB |
-| Bokbok, standard | 8.9× | 17× | 29× | **141 MB** |
-| Bokbok, `fast` | 13× | 25× | 40× | 150 MB |
-| Bokbok, `fast` on the GPU | | 45× | | 183 MB |
-| The same, overlapping pieces | | **66×** | | 194 MB |
+| ONNX Runtime, int8 model | 11× | | 2.0× | |
+| Standard | 17× | 39× | 2.3× | 2.1× |
+| `fast` | 25× | 50× | 3.2× | 3.2× |
+| `fast` on the GPU | 53× | 93× | 16× | 17× |
+| The same, overlapping pieces | **74×** | **118×** | **19×** | **20×** |
 
-| pico, 2 threads | Speed | Peak memory |
+| "Hello there.", until it is computed | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| ONNX Runtime, int8 model | 214 ms | | 763 ms | |
+| Standard | 48 ms | 21 ms | 566 ms | 797 ms |
+| `fast` | 34 ms | 17 ms | 382 ms | 530 ms |
+| `fast` on the GPU | 27 ms | 13 ms | 132 ms | 146 ms |
+
+| Peak memory, with the model file | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| ONNX Runtime, int8 model | 355 MB | | 1000 MB | |
+| Standard | 143 MB | 84 MB | 550 MB | 559 MB |
+| `fast` | 144 MB | 80 MB | 567 MB | 577 MB |
+| `fast` on the GPU | 192 MB | 136 MB | 542 MB | 545 MB |
+| The same, overlapping pieces | 205 MB | 148 MB | 555 MB | 558 MB |
+
+**This is a cool phone.** Once it had warmed up and lowered its fast cores from 4.32 to 1.69 GHz, nano dropped to 12 times
+in standard mode, and to 57 times on the GPU with overlapping pieces. Kokoro dropped to 1.6 and 17 times.
+
+**More threads help the CPU.** These are from an earlier run, on 2026-12-23:
+
+| nano | 1 thread | 8 threads |
 |---|---|---|
-| Standard | 38× | 80 MB |
-| `fast` | 49× | 86 MB |
-| `fast` on the GPU | 77× | 128 MB |
-| The same, overlapping pieces | **107×** | 140 MB |
+| ONNX Runtime, int8 model | 6.5× | 13× |
+| Standard | 8.9× | 29× |
+| `fast` | 13× | 40× |
+
+[Raw data](../engine/baselines/snapdragon-8-elite_2026-12-24.jsonl)
 
 ### iPhone
 
@@ -49,57 +68,32 @@ ONNX Runtime has not been measured on the iPhone. [Raw data](../engine/baselines
 
 ### How this was measured
 
-- **Both phones:** the same 12 pieces of text, about 70 seconds of speech, in two rounds. Turning text into sounds is not
-  included, on either side. The Android phone was measured on 2026-12-23, and the iPhone on 2026-12-24.
-- **Android:** from the command line, on battery. The nano runs began with the fast cores allowed their full 4.32 GHz,
-  except two of Bokbok with 8 threads, which began at 3.51. In most, the phone lowered that to 2.44 GHz on the way.
-  The pico runs began at 3.51 GHz.
-- **ONNX Runtime:** version 1.32.0 with KittenML's int8 model, a 17 MB file against 65 MB here. Its sound passes the same
-  `reduced` accuracy tier as `fast` mode; standard mode passes the stricter `exact` tier.
-- **iPhone:** inside an app, with one round for a single thread. Apple's memory figure leaves out the model file (65 MB for nano), and Android's counts it, so
-  do not compare the two.
+- **Both phones:** the same 12 pieces of text, 68 to 78 seconds of speech depending on the model. Turning text into
+  sounds is not included, on either side. Both were measured on 2026-12-24.
+- **Android:** from the command line, on the two fast cores, plugged in with a full battery. Each figure is one run, with
+  every piece spoken once before to warm up. Each began with the battery at 31 °C and the fast cores allowed their full
+  4.32 GHz, which the phone lowered during most runs.
+- **ONNX Runtime:** version 1.32.0 with KittenML's int8 models, on the CPU. nano's file has 17 MB, against 65 MB here. Its
+  sound passes the same `reduced` accuracy tier as `fast` mode; standard mode passes the stricter `exact` tier. Kokoro
+  and pico have not been compared.
+- **iPhone:** inside an app, in two rounds, but only one for a single thread. Apple's memory figure leaves out the model
+  file (65 MB for nano), and Android's counts it, so do not compare the two.
 - **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `bb_synthesize_batch` in the C API,
   and needs a text long enough for several pieces.
 - **Heat:** phones slow down as they warm up, so expect less in long use.
 
-[More results](../engine/README.md#results) · [Raw data](../engine/baselines), which calls the library by its first name, kitten-oxide
+[More results](../engine/README.md#results) · [Raw data of all runs](../engine/baselines): the older ones call the
+library by its first name, kitten-oxide
 
 ### mini and Kokoro
 
-Times faster than real time on the Snapdragon 8 Elite, with two threads, for the same 12 pieces of text as above. The phone held
-its fast cores at 1.69 GHz of their 4.32 throughout, so nano is here for comparison: its CPU speed was about half of that
-in the table above. 2026-12-23, two rounds:
-
-| At 1.69 GHz | Kokoro | mini | nano |
-|---|---|---|---|
-| CPU, standard | 1.1 to 1.2× | | 8.9 to 9.5× |
-| CPU, `fast` | 1.5 to 1.8× | | |
-| `fast` on the GPU | **7.3×** | 6.7 to 7.2× | 35 to 38× |
-| The same, overlapping pieces, one run | 8.0× | | |
-
-- **The CPU alone is too slow** for Kokoro on a phone in this state. A third run in standard mode took 1.4 times as long as the
-  speech lasts.
-- **First sound:** a short "Hello there." took 0.25 s on the GPU, and a piece of 19 s took 2.4 s.
-- **Memory:** 496 MB at the peak on the GPU, with the model file.
-- **Accuracy:** Kokoro passed `exact` on the phone for 12 of 12 chunks, on the CPU and, in standard mode, on the GPU.
-
-[Raw data](../engine/baselines/kokoro_phone_2026-12-23.txt)
-
-Since 2026-12-24 the decoder runs on the GPU too. Before and after on the same phone, in `fast` mode with two threads. The long
-text is two pieces, 31 s of speech, and not the 12 of the table above, so compare only within this one:
-
-| Kokoro, `fast` on the GPU | Before | After |
-|---|---|---|
-| Long text, fast cores at 4.32 GHz | 11.9× | **17.7×** |
-| Long text, at 1.69 GHz | 8.6× | **13.7×** |
-| "Hello there.", at 1.96 GHz | 0.20 s | 0.14 s |
-| Opening the model, at 1.69 GHz | 0.8 s | 1.0 s |
-| Memory at the peak | 470 MB | 531 MB |
-
-With mini, "Hello there." went from 0.17 to 0.12 s. Nano changed little. The sound is the same as before to 47 dB or better.
-The accuracy tiers were checked again on a Mac only.
-
-[Raw data](../engine/baselines/kokoro_phone_gpu_decoder_2026-12-24.txt)
+- **On Android, use the GPU.** The CPU of the Snapdragon 8 Elite reaches 2 to 3 times real time in a cool phone, but only
+  just keeps up in a warm one: on 2026-12-23, Kokoro ran at 1.1 to 1.2 times there, and one run took 1.4 times as long as
+  the speech lasts.
+- **First sound:** the first piece of a long text can be 19 seconds long, and took Kokoro 1.0 second on the GPU, or 1.3 in a warm
+  phone.
+- **Accuracy on the phone:** on the GPU, both models pass `exact` for 12 of 12 chunks in standard mode, and `reduced` for
+  12 of 12 in `fast` mode. On the CPU, Kokoro passed `exact` for 12 of 12.
 
 On a Mac with an M5, for two pieces of text, 7 s of speech from mini and 11 s from Kokoro. 2026-12-23:
 
@@ -130,11 +124,12 @@ tier in standard mode and the `reduced` tier in `fast` mode. [Raw data](../engin
 
 ## GPU
 
-With nano, the optional [GPU mode](apps.md#gpu) was 1.8 times as fast as the CPU in `fast` mode above, and 2.7 times with
-overlapping pieces. With pico it was 1.6 and 2.2 times.
+With nano, the optional [GPU mode](apps.md#gpu) was 2.1 times as fast as the CPU in `fast` mode above, and 2.9 times with
+overlapping pieces. With pico it was 1.9 and 2.4 times, and with mini and Kokoro 5 and 6 times.
 
-- **Short texts gain little or nothing.** "Hello there." took 25 and 47 ms on the GPU, against 34 on the CPU. The text model
-  only moves to the GPU from 100 tokens, which is roughly 100 letters.
+- **Long work goes to the GPU in short parts.** On this phone, 75 seconds of speech as a single job came back unfinished 6
+  out of 6 times. In parts it was complete 6 out of 6 times, and 32 seconds took as long either way. If the GPU loses a
+  part, the library notices and the CPU speaks that text instead.
 - **Accuracy:** in `fast` mode both models pass `reduced` for 12 of 12 chunks. In standard mode nano passes `exact` for 12
   of 12, and pico for 4 of 12.
 - **Not tested:** other phones and GPUs, and battery use.

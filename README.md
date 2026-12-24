@@ -13,13 +13,12 @@ Written in Rust, with a C API.
 
 </div>
 
-- **Fast:** nano speaks 47 times faster than real time on an iPhone's CPU, and Kokoro 9 times. On an
-  Android phone nano reaches 66 times, for long texts on the GPU in `fast` mode, and 17 times on the CPU in standard
-  mode.
-- **Quick to answer:** once loaded, nano computes a short "Hello there." in 40 ms on the iPhone and 48 ms on the
-  Android phone, or 34 ms there in `fast` mode.
-- **Ahead of ONNX Runtime:** on the same Android phone with two threads, nano is 1.6 times as fast on the CPU with
-  less than half the memory. In `fast` mode on the GPU it is 4 times as fast with about half.
+- **Fast:** on an Android phone's GPU, nano speaks up to 74 times faster than real time, and Kokoro up to 20 times. On an
+  iPhone's CPU alone, they reach 47 and 9 times.
+- **Quick to answer:** once loaded, nano computes a short "Hello there." in 27 ms on the Android phone's GPU, and in 40 ms
+  on the iPhone.
+- **Ahead of ONNX Runtime:** on the same Android phone, nano is 1.6 times as fast on the CPU, with less than half the
+  memory. On the GPU it is up to 6.7 times as fast.
 - **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
   KittenTTS' own PyTorch code. `fast` mode passes a looser one.
 - **Small:** the library in the Android package is 1.6 MB, with GPU support. nano's files add 95 MB, pico's 55 MB.
@@ -35,13 +34,10 @@ It runs four models:
 | KittenTTS 2 mini | 11 | 355 MB | KittenML's largest of the three |
 | [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) | 28 | 364 MB | The widest choice of voices |
 
-mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. There Kokoro spoke 13
-times faster than real time on a warm phone, while the CPU [could barely keep up](docs/results.md#mini-and-kokoro). The
-CPU of an iPhone 14 Pro is enough: Kokoro reached 9 times there, and mini 7.
+mini and Kokoro need about eight times the computing of nano, so on Android use them with the GPU. The CPU of an iPhone 14
+Pro is enough for them.
 
 You can also [mix voices](docs/apps.md#voices) into new ones, like `"af_heart:70+am_adam:30"`.
-
-https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 
 ## Use it in an app
 
@@ -125,19 +121,20 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. Bokbok, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
+  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
 </picture>
 
-| Times faster than real time, 2 threads | nano | pico |
-|---|---|---|
-| Snapdragon 8 Elite, standard | 17× | 38× |
-| Snapdragon 8 Elite, `fast` | 25× | 49× |
-| Snapdragon 8 Elite, `fast` on the GPU | 45× | 77× |
-| The same, for long texts in overlapping pieces | 66× | 107× |
-| iPhone 14 Pro, standard | 47× | 88× |
+| Times faster than real time | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| Snapdragon 8 Elite, GPU, long texts in overlapping pieces | **74×** | **118×** | **19×** | **20×** |
+| Snapdragon 8 Elite, GPU | 53× | 93× | 16× | 17× |
+| Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
+| Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
+| iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
 
-`fast` mode can shift the length of a sound by 25 ms. The [GPU mode](docs/apps.md#gpu) is optional and uses Vulkan, or
-Metal on Macs. These are the only two phones measured, and the time to turn text into sounds is not included.
+These are the only two phones measured, both with two threads and while cool; a warm phone is slower. The [GPU
+mode](docs/apps.md#gpu) is optional and shown here in `fast` mode, which can shift the length of a sound by 25 ms. It uses
+Vulkan, or Metal on Macs. The time to turn text into sounds is not included.
 [How this was measured, with memory and accuracy](docs/results.md)
 
 ## Platforms
