@@ -104,8 +104,8 @@ private fun Speech(model: SpeechModel) {
         Slider(
             value = request.speed,
             onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
-            valueRange = 0.5f..2f,
-            steps = 14,
+            valueRange = 0.7f..2f,
+            steps = 12,
             modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
         )
         Text("%.1f×".format(request.speed))

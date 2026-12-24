@@ -82,7 +82,7 @@ internal class Engine(
     ): Request {
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw KittenException.Closed()
-        if (speed !in 0.5f..4f) throw KittenException.SpeedOutOfRange(speed)
+        if (speed !in 0.7f..4f) throw KittenException.SpeedOutOfRange(speed)
         // By the library's own spelling, so that it cannot disagree about the name.
         val known = voice?.let {
             voices.firstOrNull { name -> name.equals(it, ignoreCase = true) } ?: throw KittenException.UnknownVoice(it)

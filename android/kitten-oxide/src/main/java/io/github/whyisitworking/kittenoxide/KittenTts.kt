@@ -84,7 +84,7 @@ public class KittenTts internal constructor(
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
-     * @param speed 0.5 to 4. 1 is normal.
+     * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      * @param onWord Is called when a word begins to be heard, by the clock of the sound output: for each word once, in
      * order, and for all of them before this returns. None comes after the speech has ended in another way, such as
      * [stop]; only a call that is just beginning or running on another thread then still finishes, and this waits for
@@ -177,7 +177,7 @@ public class KittenTts internal constructor(
      *
      * @param text What to say. Text with nothing to say gives no pieces, or silence.
      * @param voice One of [voices], in upper or lower case, or null for the first.
-     * @param speed 0.5 to 4. 1 is normal.
+     * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      */
     public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> = flow {
         val request = engine.begin(text, voice, speed)

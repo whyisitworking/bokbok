@@ -221,13 +221,15 @@ class EngineTest {
         val tts = open()
         val error = assertThrows<KittenException.UnknownVoice> { tts.stream("Hello there.", voice = "nobody").toList() }
         assertEquals("nobody", error.voice)
-        for (speed in listOf(0.49f, 4.01f, Float.NaN)) {
+        for (speed in listOf(0.69f, 4.01f, Float.NaN)) {
             val wrong = assertThrows<KittenException.SpeedOutOfRange> {
                 tts.stream("Hello there.", speed = speed).toList()
             }
             assertEquals(speed, wrong.speed, 0f)
         }
-        assertTrue(tts.stream("Hello there.", voice = "ELEANOR").toList().isNotEmpty())
+        for (speed in listOf(0.7f, 4f)) {
+            assertTrue(tts.stream("Hello there.", voice = "ELEANOR", speed = speed).toList().isNotEmpty())
+        }
     }
 
     @Test fun badInputDoesNotEndTheSpeech() = test {
