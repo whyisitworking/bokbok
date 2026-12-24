@@ -22,7 +22,6 @@ final class SpeechModel: ObservableObject {
     @Published var text = "Hello there. This is Bokbok, speaking from an iPhone."
     @Published var voice = ""
     @Published var speed: Float = 1
-    @Published private(set) var voices: [String] = []
     @Published private(set) var isSpeaking = false
     /// By the user, or by the system for a call or because of unplugged headphones.
     @Published private(set) var isPaused = false
@@ -78,8 +77,9 @@ final class SpeechModel: ObservableObject {
                 let tts = try await BokbokTTS(files, interruptions: .pause)
                 self.tts = tts
                 showPauses(of: tts.states)
-                voices = tts.voices
-                if !voices.contains(voice) { voice = voices[0] }
+                // Silent: the first speech after opening is slower than the rest.
+                for try await _ in tts.stream("Hello there.") {}
+                if !tts.voices.contains(voice) { voice = tts.voices[0] }
                 state = .ready
                 UserDefaults.standard.set(chosen.rawValue, forKey: "model")
             } catch is CancellationError {
@@ -126,7 +126,7 @@ final class SpeechModel: ObservableObject {
                     Task { @MainActor in self.show(word, of: text) }
                 }
                 // Nothing was said if it was stopped before the first sound.
-                if result.audio > .zero { withAnimation(.easeInOut(duration: 0.4)) { self.result = result } }
+                if result.audio > .zero { withAnimation(.lively) { self.result = result } }
             } catch BokbokError.replaced {
                 // A newer text. Nothing to explain.
             } catch {

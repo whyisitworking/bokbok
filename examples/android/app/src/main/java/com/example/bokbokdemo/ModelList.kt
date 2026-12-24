@@ -27,8 +27,8 @@ import io.github.whyisitworking.bokbok.download.downloadSize
 private class Choice(val model: BokbokModel, val name: String, val voices: Int)
 
 private val choices = listOf(
-    Choice(BokbokModel.NANO, "KittenTTS nano", 10),
     Choice(BokbokModel.PICO, "KittenTTS pico", 4),
+    Choice(BokbokModel.NANO, "KittenTTS nano", 10),
     Choice(BokbokModel.MINI, "KittenTTS mini", 11),
     Choice(BokbokModel.KOKORO, "Kokoro", 28),
 )

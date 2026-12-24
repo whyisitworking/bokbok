@@ -26,6 +26,7 @@ import io.github.whyisitworking.bokbok.download.download
 import io.github.whyisitworking.bokbok.download.isDownloaded
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
@@ -63,8 +64,6 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
 
     /** Null until the first bytes. */
     var progress by mutableStateOf<DownloadProgress?>(null)
-        private set
-    var voices by mutableStateOf(emptyList<String>())
         private set
     var accelerator by mutableStateOf(Accelerator.CPU)
         private set
@@ -198,8 +197,9 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                     interruptions = InterruptionBehavior.PAUSE,
                 )
                 this@SpeechModel.tts = tts
+                tts.stream("Hello there.").collect() // silent: the first speech after opening is slower than the rest
                 gpuProblem = tts.acceleratorProblem?.let { "Vulkan is not available, so the CPU speaks: $it" }
-                voices = tts.voices
+                val voices = tts.voices
                 if (request.voice !in voices) request = request.copy(voice = voices.first())
                 state = State.Ready
                 settings.edit().putString("model", model.name).apply()

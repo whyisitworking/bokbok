@@ -3,7 +3,9 @@ package com.example.bokbokdemo
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,8 +34,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -61,6 +61,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.BokbokTts
@@ -137,7 +138,7 @@ private fun SpeechText(model: SpeechModel) {
 private fun Options(model: SpeechModel) {
     val request = model.request
     Section {
-        VoiceRow(model.voices, request.voice, model.isReady) { model.request = request.copy(voice = it) }
+        VoiceRow(model)
         RowDivider()
         OptionRow("Speed") {
             Slider(
@@ -200,22 +201,16 @@ private fun OptionRow(
 }
 
 @Composable
-private fun VoiceRow(voices: List<String>, selected: String, isEnabled: Boolean, onSelect: (String) -> Unit) {
+private fun VoiceRow(model: SpeechModel) {
     var isOpen by remember { mutableStateOf(false) }
-    // Kokoro's are codes, such as af_heart.
-    fun title(voice: String) = if ('_' in voice) voice else voice.replaceFirstChar { it.uppercase() }
-    OptionRow("Voice", modifier = Modifier.clickable(isEnabled) { isOpen = true }) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            Text("${title(selected)}  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            DropdownMenu(isOpen, onDismissRequest = { isOpen = false }) {
-                for (voice in voices) {
-                    DropdownMenuItem(text = { Text(title(voice)) }, onClick = {
-                        onSelect(voice)
-                        isOpen = false
-                    })
-                }
-            }
-        }
+    val selected = model.request.voice
+    OptionRow("Voice", modifier = Modifier.clickable(model.isReady) { isOpen = true }) {
+        Spacer(Modifier.weight(1f))
+        Text("${voiceTitle(selected)}  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val voices = model.model?.voices
+    if (isOpen && voices != null) {
+        VoicePicker(voices, selected, { model.request = model.request.copy(voice = it) }, onClose = { isOpen = false })
     }
 }
 
@@ -226,12 +221,12 @@ private fun SpeakButtons(model: SpeechModel) {
     val button = Modifier.heightIn(min = 58.dp)
     val style = MaterialTheme.typography.titleMedium
     // Speak turns into Stop, and Pause grows beside it.
-    val split by animateFloatAsState(if (model.isSpeaking) 1f else 0f, tween(300), label = "split")
+    val split by animateFloatAsState(if (model.isSpeaking) 1f else 0f, lively(), label = "split")
     Row(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
         if (split > 0) {
             FilledTonalButton(
                 onClick = { if (model.isPaused) model.resume() else model.pause() },
-                modifier = button.weight(split).alpha(split),
+                modifier = button.weight(split).alpha(split.coerceAtMost(1f)),
                 enabled = model.isSpeaking,
                 colors = ButtonDefaults.filledTonalButtonColors().let {
                     it.copy(disabledContainerColor = it.containerColor, disabledContentColor = it.contentColor)
@@ -252,7 +247,7 @@ private fun SpeakButtons(model: SpeechModel) {
             AnimatedContent(
                 if (model.isSpeaking) "Stop" else "Speak",
                 transitionSpec = {
-                    fadeIn(tween(300)) togetherWith fadeOut(tween(300)) using SizeTransform(clip = false)
+                    fadeIn(tween(220)) togetherWith fadeOut(tween(160)) using SizeTransform(clip = false)
                 },
                 contentAlignment = Alignment.Center,
                 label = "speak or stop",
@@ -261,6 +256,9 @@ private fun SpeakButtons(model: SpeechModel) {
     }
 }
 
+/** Starts fast, and goes a little too far before it settles. */
+private fun <T> lively(threshold: T? = null) = spring(dampingRatio = 0.72f, stiffness = 195f, threshold)
+
 /** Pushes what is below it down smoothly, and stays while it fades out. */
 @Composable
 private fun SlidingTimings(timings: Map<Accelerator, SpeechResult>) {
@@ -268,8 +266,8 @@ private fun SlidingTimings(timings: Map<Accelerator, SpeechResult>) {
     if (timings.isNotEmpty()) latest = timings.toMap()
     AnimatedVisibility(
         timings.isNotEmpty(),
-        enter = expandVertically(tween(400)) + fadeIn(tween(400, delayMillis = 100)),
-        exit = shrinkVertically(tween(300)) + fadeOut(tween(200)),
+        enter = expandVertically(lively(IntSize.VisibilityThreshold)) + fadeIn(tween(250, delayMillis = 80)),
+        exit = shrinkVertically(lively(IntSize.VisibilityThreshold)) + fadeOut(tween(160)),
     ) {
         Box(Modifier.padding(bottom = 18.dp)) { Timings(latest) }
     }

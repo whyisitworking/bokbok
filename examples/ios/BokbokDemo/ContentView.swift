@@ -5,6 +5,7 @@ struct ContentView: View {
     @StateObject private var model = SpeechModel()
     @FocusState private var isEditing: Bool
     @State private var showsLicences = false
+    @State private var showsVoices = false
 
     var body: some View {
         Form {
@@ -26,6 +27,9 @@ struct ContentView: View {
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom) { buttons }
         .sheet(isPresented: $showsLicences) { LicencesView() }
+        .sheet(isPresented: $showsVoices) {
+            if let voices = model.model?.voices { VoicePicker(voices: voices, selection: $model.voice) }
+        }
         .tint(.primary) // black and white, like the Android demo
     }
 
@@ -68,11 +72,16 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var options: some View {
-        Picker("Voice", selection: $model.voice) {
-            // Kokoro's are codes, such as af_heart.
-            ForEach(model.voices, id: \.self) { Text($0.contains("_") ? $0 : $0.capitalized).tag($0) }
+        Button { showsVoices = true } label: {
+            HStack {
+                Text("Voice")
+                Spacer()
+                Text(voiceTitle(model.voice)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
+            }
+            .contentShape(Rectangle())
         }
-        .tint(.secondary)
+        .buttonStyle(.plain)
         HStack(spacing: 16) {
             Text("Speed")
             Slider(value: $model.speed, in: 0.7...2) { Text("Speed") }
@@ -85,11 +94,16 @@ struct ContentView: View {
     /// Always in reach, below everything that scrolls.
     private var buttons: some View {
         SpeakButtons(model: model, split: model.isSpeaking ? 1 : 0) { isEditing = false }
-            .animation(.easeInOut(duration: 0.3), value: model.isSpeaking)
+            .animation(.lively, value: model.isSpeaking)
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
             .background(Color(.systemGroupedBackground))
     }
+}
+
+extension Animation {
+    /// Starts fast, and goes a little too far before it settles.
+    static let lively = spring(response: 0.45, dampingFraction: 0.72)
 }
 
 /// Speak turns into Stop, and Pause grows beside it.
@@ -109,6 +123,7 @@ private struct SpeakButtons: View, Animatable {
     var body: some View {
         GeometryReader { bar in
             let half = (bar.size.width - 12) / 2
+            let split = max(split, 0) // the way back goes a little too far as well
             HStack(spacing: 12 * split) {
                 Button { model.isPaused ? model.resume() : model.pause() } label: {
                     text(model.isPaused ? "Resume" : "Pause")
@@ -164,8 +179,8 @@ private struct ModelSection: View {
     @ObservedObject var model: SpeechModel
 
     private let models: [(model: BokbokModel, name: String, voices: Int)] = [
-        (.nano, "KittenTTS nano", 10),
         (.pico, "KittenTTS pico", 4),
+        (.nano, "KittenTTS nano", 10),
         (.mini, "KittenTTS mini", 11),
         (.kokoro, "Kokoro", 28),
     ]
