@@ -16,15 +16,15 @@ scripts/fetch-models.sh # 760 MB
 
 | Part | Tests |
 |---|---|
-| Rust | `BB_REQUIRE_MODELS=1 cargo test --release --manifest-path rust/Cargo.toml` |
-| Swift, on a Mac | `scripts/build-xcframework.sh`, then `BB_MODELS="$PWD/engine/models" swift test` |
+| Rust | `BB_REQUIRE_MODELS=1 cargo test --release` |
+| Swift, on a Mac | `scripts/build-xcframework.sh`, then `BB_MODELS="$PWD/models" swift test` |
 | Android, without a device | `cd android && ./gradlew testDebugUnitTest lint` |
 | Android, on an emulator or a phone | `cd android && ./gradlew connectedDebugAndroidTest` |
 
 On a machine without a sound output, set `BB_NO_SOUND=1` for the Swift tests. It skips those that play something.
 
-[rust/README.md](rust/README.md) describes the structure of the library and its GPU tests, and
-[engine/README.md](engine/README.md) how its sound is compared with the original models.
+[Working on the library](docs/development.md) describes its structure, its design and its GPU tests, and
+[reference](reference/README.md) how it is compared with the original models.
 
 ## Pull requests
 

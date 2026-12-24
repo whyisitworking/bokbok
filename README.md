@@ -160,7 +160,7 @@ In a clone of this repository next to your project, add `bokbok = { path = "../b
 ```rust
 use bokbok::{BokbokTts, Utterance};
 
-let mut tts = BokbokTts::open("../bokbok/engine/models/nano")?; // from the quick start
+let mut tts = BokbokTts::open("../bokbok/models/nano")?; // from the quick start
 tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
 tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
 ```
@@ -225,15 +225,15 @@ Clone the repository and download nano (95 MB) from [Hugging Face](https://huggi
 ```bash
 git clone https://github.com/whyisitworking/bokbok
 cd bokbok
-curl -fL --create-dirs --output-dir engine/models --remote-name-all \
+curl -fL --create-dirs --output-dir models --remote-name-all \
   "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
 ```
 
 Then build it and let it speak:
 
 ```bash
-cargo build --release --manifest-path rust/Cargo.toml
-rust/target/release/bokbok-say engine/models/nano "Hello there." hello.wav
+cargo build --release
+target/release/bokbok-say models/nano "Hello there." hello.wav
 afplay hello.wav
 ```
 
@@ -279,7 +279,7 @@ Against the original Python models: how 15,111 texts are read, and what the spee
 - **The same length for every sound** as in the original PyTorch models, in 12 test pieces per model. In standard mode
   on the CPU, all four models pass this [strictest comparison](docs/results.md#accuracy) on the iPhone, and nano, pico
   and Kokoro on the Android phone. `fast` mode passes a looser one.
-- **42 hours of speech in 40 minutes,** without a crash: [11,730 random texts](engine/baselines/endurance_mac_m5_2026-12-24.txt)
+- **42 hours of speech in 40 minutes,** without a crash: [11,730 random texts](benchmarks/mac-m5_endurance_2026-12-24.txt)
   on a Mac, with all four models, on the CPU and the GPU.
 
 </details>
@@ -297,7 +297,7 @@ x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](do
 
 ## Licence
 
-[Apache-2.0](LICENSE). Apps must also show the [third-party notices](engine/THIRD_PARTY_NOTICES.md), which the packages
+[Apache-2.0](LICENSE). Apps must also show the [third-party notices](THIRD_PARTY_NOTICES.md), which the packages
 [return as a text](docs/apps.md#speaking).
 
 The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS) and, for Kokoro,

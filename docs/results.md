@@ -47,7 +47,9 @@ in standard mode, and to 57 times on the GPU with overlapping pieces. Kokoro dro
 | Standard | 8.9× | 29× |
 | `fast` | 13× | 40× |
 
-[Raw data](../engine/baselines/snapdragon-8-elite_2026-12-24.jsonl)
+Raw data: [2026-12-24](../benchmarks/snapdragon-8-elite_2026-12-24.jsonl),
+[2026-12-23](../benchmarks/snapdragon-8-elite_2026-12-23.jsonl). The older file calls the library by its first name,
+kitten-oxide.
 
 ### iPhone
 
@@ -64,7 +66,7 @@ Through the Swift package, with text processing and in a warmer phone, a text of
 with Kokoro, 7.3 to 8.3 with mini, 31 to 35 with nano, and 79 to 86 with pico. The first piece of that text took Kokoro
 2.1 to 2.7 seconds, and nano half a second.
 
-ONNX Runtime has not been measured on the iPhone. [Raw data](../engine/baselines/iphone-14-pro_2026-12-24.txt)
+ONNX Runtime has not been measured on the iPhone. [Raw data](../benchmarks/iphone-14-pro_2026-12-24.txt)
 
 ### How this was measured
 
@@ -82,9 +84,6 @@ ONNX Runtime has not been measured on the iPhone. [Raw data](../engine/baselines
   and needs a text long enough for several pieces.
 - **Heat:** phones slow down as they warm up, so expect less in long use.
 
-[More results](../engine/README.md#results) · [Raw data of all runs](../engine/baselines): the older ones call the
-library by its first name, kitten-oxide
-
 ### mini and Kokoro
 
 - **On Android, use the GPU.** The CPU of the Snapdragon 8 Elite reaches 2 to 3 times real time in a cool phone, but only
@@ -94,6 +93,8 @@ library by its first name, kitten-oxide
   phone.
 - **Accuracy on the phone:** on the GPU, both models pass `exact` for 12 of 12 chunks in standard mode, and `reduced` for
   12 of 12 in `fast` mode. On the CPU, Kokoro passed `exact` for 12 of 12.
+- **Raw data:** [2026-12-23](../benchmarks/snapdragon-8-elite_kokoro_2026-12-23.txt),
+  [2026-12-24](../benchmarks/snapdragon-8-elite_gpu-decoder_2026-12-24.txt).
 
 On a Mac with an M5, for two pieces of text, 7 s of speech from mini and 11 s from Kokoro. 2026-12-23:
 
@@ -106,21 +107,21 @@ On a Mac with an M5, for two pieces of text, 7 s of speech from mini and 11 s fr
 | The same with 4 threads | 9.1× | 9.7× |
 | `fast` on the GPU, through MoltenVK | 26× | 28× |
 
-ONNX Runtime with KittenML's int8 mini reached 2.0× with one thread and 5.0× with four on the same Mac, in an earlier
-run. Kokoro has not been compared with ONNX Runtime. A piece of 19 seconds took 228 MB of working memory with Kokoro on
+ONNX Runtime with KittenML's int8 mini reached 2.0× with one thread and 5.0× with four on the same Mac, in an
+[earlier run](../benchmarks/mac-m5_onnxruntime_2026-12-22.json). Kokoro has not been compared with ONNX Runtime. A piece of 19 seconds took 228 MB of working memory with Kokoro on
 the CPU, and 283 MB on the GPU, besides the model file.
 
-Through Metal, with 2 threads, over the 12 test texts (68 to 78 s of speech). On the CPU, the same texts took mini and
-Kokoro to 14×. 2026-12-24:
+Through Metal, with 2 threads, over the 12 test texts (68 to 78 s of speech). 2026-12-24:
 
-| On the M5's GPU, through Metal | nano | pico | mini | Kokoro |
+| On the M5, through Metal | nano | pico | mini | Kokoro |
 |---|---|---|---|---|
+| Standard, on the CPU for comparison | 73× | 149× | 14× | 14× |
 | Standard | 127× | 250× | 62× | 67× |
 | `fast` | 208× | 333× | 79× | 81× |
 | `fast`, overlapping pieces | 256× | 385× | 98× | 100× |
 
 There, a piece of 19 seconds took 415 MB of working memory with Kokoro. All 12 texts of mini and Kokoro passed the `exact`
-tier in standard mode and the `reduced` tier in `fast` mode. [Raw data](../engine/baselines/mac_m5_metal_2026-12-24.txt)
+tier in standard mode and the `reduced` tier in `fast` mode. [Raw data](../benchmarks/mac-m5_metal_2026-12-24.txt)
 
 ## GPU
 
@@ -134,7 +135,7 @@ overlapping pieces. With pico it was 1.9 and 2.4 times, and with mini and Kokoro
   of 12, and pico for 4 of 12.
 - **Not tested:** other phones and GPUs, and battery use.
 
-[Details](../engine/README.md#5-gpu-vocoder)
+[What runs there, and why](development.md#gpu)
 
 ## Accuracy
 
@@ -161,5 +162,5 @@ sound.
 On the Mac, mini and Kokoro also pass `reduced` in `fp16` and on the GPU. Kokoro is held to
 20 dB instead of 25, and reached 21 to 46: its waveform is so sensitive to rounding that PyTorch's own fp32 output is only 22 to
 42 dB from its float64 output. Its reference is hexgrad's published network, with the text processing of KittenTTS.
-[How the tiers work](../phase0/README.md#acceptance-tiers) ·
-[Run the tests](../rust/README.md#test)
+[How the tiers work](../reference/README.md#acceptance-tiers) ·
+[Run the tests](development.md#test)

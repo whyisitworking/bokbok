@@ -18,14 +18,14 @@ private vulnerability reporting under Settings > Advanced Security, which `SECUR
 
 The Mac needs macOS 26 or later and a GPU with Metal 4, which the tests of the GPU ask for. It needs Xcode with an iPhone
 simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
-that `engine/THIRD_PARTY_NOTICES.md` names, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
+that `THIRD_PARTY_NOTICES.md` names, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` and `aarch64-apple-darwin`.
 
-These steps are for 0.1.0. For another version, first change it in `rust/Cargo.toml` (and run Cargo, which updates
+These steps are for 0.1.0. For another version, first change it in `Cargo.toml` (and run Cargo, which updates
 `Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to another
 revision, also correct the link to it in [the app guide](apps.md#downloading).
 
-1. **Build and test,** with all changes committed and all nine model files in `engine/models`, where
+1. **Build and test,** with all changes committed and all nine model files in `models`, where
    `scripts/fetch-models.sh` puts them:
 
    ```bash

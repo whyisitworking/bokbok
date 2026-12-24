@@ -1,10 +1,16 @@
 # Android demo
 
-A small Jetpack Compose app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. Run it
-on the CPU and through Vulkan, and it shows how long each took to compute the speech. While it speaks, it highlights the word that
-is heard, and you can pause and resume it. A call, another app that takes the sound, or unplugged headphones pause it too.
+A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the four
+models in the list, type a text, pick a voice and a speed, and press Speak, the button that stays at the bottom. The word
+that is heard is highlighted in the text. You can pause the speech, and a call, another app that takes the sound, or
+unplugged headphones pause it too.
+
+"Runs on" switches between the CPU and the GPU. Afterwards a large figure for each shows how many times faster than real
+time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
+
+The picture shows an earlier look of the app.
 
 ## Run it
 
@@ -43,18 +49,18 @@ this repository.
 | [`ModelList.kt`](app/src/main/java/com/example/bokbokdemo/ModelList.kt) | The list of models, and the download |
 | [`SpeechScreen.kt`](app/src/main/java/com/example/bokbokdemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 
-Fast mode and Vulkan are chosen when the model is opened, so changing one closes the engine and opens another. If Vulkan
-cannot be used, the CPU speaks and the app says why. If Vulkan fails in the middle of a text, the CPU takes over and no
-timing is shown.
+Fast mode and the GPU are chosen when the model is opened, so changing one closes the engine and opens another. The library
+reaches the GPU through Vulkan. If that cannot be used, the CPU speaks and the app says why. If it fails in the middle of a
+text, the CPU takes over and no timing is shown.
 
 ## Status
 
-This version has run on a OnePlus 13 (Snapdragon 8 Elite) with Android 17, and in emulators with Android 8 and 15, on
+An earlier look of this app ran on a OnePlus 13 (Snapdragon 8 Elite) with Android 17, and in emulators with Android 8 and 15, on
 2026-12-23. The figures are from the release build on the phone: nano on two threads, 4.17 s of speech, medians of four
-runs each, CPU and Vulkan taking turns. The battery was full and the phone at 30 °C. The first speech after opening the
+runs each, CPU and GPU taking turns. The battery was full and the phone at 30 °C. The first speech after opening the
 model is not counted.
 
-| Mode | | CPU | Vulkan |
+| Mode | | CPU | GPU |
 |---|---|---|---|
 | Standard | Computing | 185 ms | 122 ms |
 | | First audio after | 219 ms | 149 ms |
@@ -63,10 +69,7 @@ model is not counted.
 | | First audio after | 165 ms | 131 ms |
 | | Memory of the app | 183 MB | 246 MB |
 
-Memory is the highest of three readings (total PSS) while speaking a long text. It covers the whole app, and Vulkan was
+Memory is the highest of three readings (total PSS) while speaking a long text. It covers the whole app, and the GPU was
 measured after the CPU in the same process, so part of its figure may be left over from before.
-
-An earlier version took 513 ms on the CPU and 237 ms through Vulkan in standard mode on the same day. The two were not
-measured under the same conditions, so the difference is not a measure of the library's progress.
 
 The phone sets its own clock speed, so expect other numbers on another day. No other phone has been tried.

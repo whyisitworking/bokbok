@@ -1,5 +1,5 @@
 kitten-bench on an Apple M5 with macOS 27.0.1, 2026-12-24, 2 threads, through Metal and on the CPU.
-Five rounds of three repetitions; the 12 texts of phase0's goldens, about 70 s of speech.
+Five rounds of three repetitions; the 12 test texts, about 70 s of speech.
 "before" is commit e2ba425, with the decoder on the CPU; "after" is commit 6fb2879, with the decoder on the GPU.
 "--batch" compares the texts one by one with overlapped ones. "mem" gives the peaks of the whole process.
 

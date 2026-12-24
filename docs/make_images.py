@@ -12,7 +12,7 @@ from pathlib import Path
 
 DOCS = Path(__file__).resolve().parent
 IMAGES = DOCS / "images"
-RUNS = DOCS.parent / "engine/baselines/snapdragon-8-elite_2026-12-24.jsonl"
+RUNS = DOCS.parent / "benchmarks/snapdragon-8-elite_2026-12-24.jsonl"
 SPEECH_S = 10
 THREADS = 2
 BARS = (  # name, then runtime, mode, device and whether pieces overlap

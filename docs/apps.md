@@ -436,8 +436,8 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
 - **Emulators** usually have no real GPU, so the CPU does the work there. Try the GPU on a phone.
 
 iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
-[built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
-with macOS 26. On an M5, the only Mac tested, nano is then [1.7 times as fast](../engine/README.md#5-gpu-vocoder) and
+[built for the GPU](development.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
+with macOS 26. On an M5, the only Mac tested, nano is then [1.7 times as fast](results.md#mini-and-kokoro) and
 Kokoro 4.7 times. In `fast` mode, where the text model of pieces of any length runs on the GPU too, it is 2.9 and 5.7
 times. Preparing the GPU takes up to 0.5 s there the first time, and up to 0.13 s from then on. Treat it as experimental on
 an M1 to M4, where nobody has tried it yet.
@@ -454,20 +454,20 @@ the phone has fast cores is best.
 | `.fast`, `FAST` | `Fastest` | `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
 
 `fast` leaves out whatever the CPU has no instructions for. On the CPU of Apple devices every mode runs as the exact
-one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measurements](../engine/README.md#later-speed-work)
+one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measurements](results.md)
 
 ## C
 
-For other languages, [build the library](../rust/README.md#build) and download nano as in the
+For other languages, [build the library](development.md#build) and download nano as in the
 [quick start](../README.md#quick-start). Seven functions are all that most apps need.
-[`bokbok.h`](../engine/include/bokbok.h) describes them, and the parts behind them for more control.
+[`bokbok.h`](../include/bokbok.h) describes them, and the parts behind them for more control.
 
 ```c
 #include <stdio.h>
 #include "bokbok.h"
 
 int main(void) {
-    bb_tts *tts = bb_tts_open("engine/models/nano", 2);
+    bb_tts *tts = bb_tts_open("models/nano", 2);
     if (!tts || bb_tts_start(tts, "Hello from C.", "eleanor", 1.0f) < 0)
         return fprintf(stderr, "%s\n", bb_last_error()), 1;
 
@@ -485,15 +485,15 @@ int main(void) {
 Saved as `say.c` in the root of the repository:
 
 ```bash
-cc say.c -Iengine/include -Lrust/target/release -lbokbok -o say
+cc say.c -Iinclude -Ltarget/release -lbokbok -o say
 ./say > hello.f32
 ```
 
 - `bb_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
 - Keep the three files of a model next to each other: `bb_tts_open` finds them all from the one path.
 - Each call of `bb_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
-- Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
-  [`engine/licenses`](../engine/licenses) with the app.
+- Ship [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and the texts in
+  [`licenses`](../licenses) with the app.
 
 ## Convert the models yourself
 
@@ -502,11 +502,12 @@ Run them in the root of the repository to make your own. They need
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 1.2 GB of disk space.
 
 ```bash
-uv venv -p 3.11 phase0/.venv
-uv pip install -p phase0/.venv/bin/python -r phase0/requirements.txt
-phase0/.venv/bin/python phase0/scripts/fetch_models.py --families nano
-phase0/.venv/bin/python engine/tools/convert_weights.py nano
-phase0/.venv/bin/python engine/tools/convert_frontend.py
+uv venv -p 3.11 reference/.venv
+uv pip install -p reference/.venv/bin/python -r reference/requirements.txt
+reference/.venv/bin/python reference/fetch_sources.py
+reference/.venv/bin/python reference/fetch_weights.py --families nano
+reference/.venv/bin/python reference/convert_weights.py nano
+reference/.venv/bin/python reference/convert_frontend.py
 ```
 
 For another model, use `pico`, `mini` or `kokoro` in place of `nano`. `convert_frontend.py` needs one of KittenML's, so for
