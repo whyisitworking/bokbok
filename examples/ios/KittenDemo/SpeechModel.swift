@@ -9,7 +9,7 @@ final class SpeechModel: ObservableObject {
         /// Without a progress until the first bytes.
         case downloading(DownloadProgress?)
         case failed(String)
-        /// The files could not be opened, and have to be downloaded again.
+        /// The files are of no use, and have to be downloaded again.
         case damaged(String)
         case loading
         case ready
@@ -69,14 +69,20 @@ final class SpeechModel: ObservableObject {
                 state = .notDownloaded
             } catch {
                 if case KittenError.modelDamaged = error {
-                    // Otherwise the next download would find these files, and return them again.
-                    try? await nano.deleteDownload()
-                    state = .damaged(error.localizedDescription)
+                    await dropDamaged(error)
                 } else {
                     state = .failed(error.localizedDescription)
                 }
             }
         }
+    }
+
+    /// Some damage shows when the model is opened, and some only when it speaks.
+    private func dropDamaged(_ error: any Error) async {
+        tts = nil
+        // Otherwise the next download would find these files, and return them again.
+        try? await nano.deleteDownload()
+        state = .damaged(error.localizedDescription)
     }
 
     private func show(_ progress: DownloadProgress) {
@@ -99,7 +105,11 @@ final class SpeechModel: ObservableObject {
             } catch KittenError.interrupted, KittenError.replaced {
                 // A phone call, headphones that were unplugged, or a newer text. Nothing to explain.
             } catch {
-                self.error = error.localizedDescription
+                if case KittenError.modelDamaged = error {
+                    await dropDamaged(error)
+                } else {
+                    self.error = error.localizedDescription
+                }
             }
             isSpeaking = false
             word = ""

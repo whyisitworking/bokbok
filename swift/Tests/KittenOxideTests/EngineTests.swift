@@ -10,8 +10,6 @@ extension AllTests { @Suite struct EngineTests {
     /// At least 4 pieces.
     let text = String(repeating: "One more sentence about the kitten and the moon. ", count: 40)
 
-    /// For answers that must not wait for the piece that is being computed. The rest of that takes far longer.
-    let answerLimit = Duration.milliseconds(50)
 
     @Test func sameSamplesAsTheCApi() async throws {
         let tts = try await KittenTTS(pico())
@@ -53,12 +51,12 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     @Test func newestWinsWhileComputing() async throws {
-        let tts = try await KittenTTS(pico())
+        let tts = try await openSlow()
         let first = try await computing(tts)
         let start = ContinuousClock.now
         async let second = pieces(tts.stream("Hello there."))
         await #expect(throws: KittenError.replaced) { try await first.value }
-        #expect(ContinuousClock.now - start < answerLimit)
+        #expect(ContinuousClock.now - start < atOnce)
         #expect(try await !second.isEmpty)
     }
 
@@ -69,21 +67,21 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     @Test func cancelEndsWithCancellation() async throws {
-        let tts = try await KittenTTS(pico())
+        let tts = try await openSlow()
         let speech = try await computing(tts)
         let start = ContinuousClock.now
         speech.cancel()
         await #expect(throws: CancellationError.self) { try await speech.value }
-        #expect(ContinuousClock.now - start < answerLimit)
+        #expect(ContinuousClock.now - start < atOnce)
         #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
     }
 
     @Test func closeReturnsAtOnce() async throws {
-        let tts = try await KittenTTS(pico())
+        let tts = try await openSlow()
         let speech = try await computing(tts)
         let start = ContinuousClock.now
         tts.close()
-        #expect(ContinuousClock.now - start < .milliseconds(50))
+        #expect(ContinuousClock.now - start < atOnce)
         await #expect(throws: KittenError.closed) { try await speech.value }
         await #expect(throws: KittenError.closed) { try await pieces(tts.stream("Hello there.")) }
         tts.close()
@@ -183,11 +181,13 @@ extension AllTests { @Suite struct EngineTests {
         #expect(KittenModelFiles(url: relative) == KittenModelFiles(url: URL(filePath: "/a/nano")))
     }
 
-    @Test func openingErrors() {
+    @Test func kindsOfErrors() {
         let files = KittenModelFiles(url: URL(filePath: "/a: b/nano"))
         for (message, kind, error) in [
             ("kitten: /a: b/nano.ktw: not a KTW1 file", KT_ERROR_DAMAGED_FILE,
                 KittenError.modelDamaged("nano.ktw: not a KTW1 file")),
+            ("kitten: /a: b/nano.ktw: the model made no valid sound", KT_ERROR_DAMAGED_FILE,
+                .modelDamaged("nano.ktw: the model made no valid sound")),
             ("kitten: /a: b/nano_en.ktv: bad voices header", KT_ERROR_DAMAGED_FILE,
                 .modelDamaged("nano_en.ktv: bad voices header")),
             // The kind decides, not the words.
@@ -198,7 +198,39 @@ extension AllTests { @Suite struct EngineTests {
             ("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)", KT_ERROR_OTHER,
                 .engine("kitten: cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
         ] {
-            #expect(files.openingError(message, kind: kind) == error)
+            #expect(files.error(message, kind: kind) == error)
+        }
+    }
+
+    /// As after a disk error. The model opens, and the damage shows only with the first piece.
+    @Test func damageThatShowsOnlyInSpeech() async throws {
+        let files = try damagedPico("pico.ktw") { data in
+            let half = data.count / 2
+            data.replaceSubrange(half..., with: Data(count: data.count - half))
+        }
+        defer { try? FileManager.default.removeItem(at: files.url.deletingLastPathComponent()) }
+        let damaged = KittenError.modelDamaged("pico.ktw: the model made no valid sound")
+        let tts = try await KittenTTS(files)
+        var stream = tts.stream("Hello there.").makeAsyncIterator()
+        await #expect(throws: damaged) { try await stream.next() }
+        #expect(try await stream.next() == nil)
+        await #expect(throws: damaged) { try await tts.speak("Hello there.") }
+        // For the user, and true of speaking as well as of opening.
+        #expect(damaged.localizedDescription
+            == "The model is damaged: pico.ktw: the model made no valid sound")
+    }
+
+    /// The numbers at the end are none.
+    @Test func damagedVoices() async throws {
+        let files = try damagedPico("pico_en.ktv") {
+            $0.replaceSubrange(($0.count - 4)..., with: Data(repeating: 0xFF, count: 4))
+        }
+        defer { try? FileManager.default.removeItem(at: files.url.deletingLastPathComponent()) }
+        await #expect {
+            try await KittenTTS(files)
+        } throws: { error in
+            guard case .modelDamaged(let message)? = error as? KittenError else { return false }
+            return message.hasPrefix("pico_en.ktv: ")
         }
     }
 
@@ -358,13 +390,26 @@ extension AllTests { @Suite struct EngineTests {
 
     // MARK: Helpers
 
-    /// A task that reads `text`, has its first piece and is computing the second.
+    /// Pico in a folder of its own, with changes in one file.
+    private func damagedPico(_ name: String, _ change: (inout Data) -> Void) throws -> KittenModelFiles {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for other in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] where other != name {
+            try FileManager.default.createSymbolicLink(
+                at: folder.appendingPathComponent(other), withDestinationURL: models().appendingPathComponent(other))
+        }
+        var data = try Data(contentsOf: models().appendingPathComponent(name))
+        change(&data)
+        try data.write(to: folder.appendingPathComponent(name))
+        return KittenModelFiles(url: folder.appendingPathComponent("pico"))
+    }
+
+    /// A task that reads `slowText`, has its first piece and is computing the second.
     private func computing(_ tts: KittenTTS) async throws -> Task<Void, any Error> {
         let (started, signal) = AsyncStream.makeStream(of: Void.self)
-        let text = text
         let task = Task {
             defer { signal.finish() }
-            for try await _ in tts.stream(text) { signal.yield() }
+            for try await _ in tts.stream(slowText) { signal.yield() }
         }
         for await _ in started { break }
         try await Task.sleep(for: .milliseconds(20))
@@ -377,6 +422,19 @@ extension AllTests { @Suite struct EngineTests {
         return pieces
     }
 } }
+
+/// For answers that must not wait for anything: generous, because a Mac can be busy. What they could wait for takes
+/// 1.5 s or longer.
+let atOnce = Duration.milliseconds(500)
+
+/// The second piece of `slowText` takes this engine 2 s on an M5. The first is short.
+func openSlow(makeOutput: @escaping @Sendable () -> any AudioOutput = { Player(managesAudioSession: true) })
+    async throws -> KittenTTS {
+    let mini = KittenModelFiles(url: models().appendingPathComponent("mini"))
+    return try await KittenTTS(mini, threads: 1, makeOutput: makeOutput)
+}
+
+let slowText = "One \(String(repeating: "W", count: 79)) more."
 
 /// The folder with the model files.
 func models() -> URL {
