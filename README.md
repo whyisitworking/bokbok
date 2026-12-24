@@ -98,7 +98,7 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - **42 hours of speech** without a crash, in eight test runs of 5 minutes on a Mac
 
 <p align="center">
-  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
+  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro while nano speaks: the word being heard is highlighted">
   &nbsp;&nbsp;
   <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
 </p>

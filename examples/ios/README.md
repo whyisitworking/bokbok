@@ -8,9 +8,7 @@ call or unplugged headphones pause it too.
 
 There is no switch for fast mode, because it makes no difference on Apple devices.
 
-<img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
-
-The picture shows an earlier look of the app.
+<img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The iOS demo on an iPhone 14 Pro while nano speaks: the word being heard is highlighted">
 
 ## Run it
 
