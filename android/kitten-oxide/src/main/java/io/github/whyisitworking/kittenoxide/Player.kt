@@ -13,6 +13,7 @@ import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
@@ -54,11 +55,17 @@ internal interface AudioOutput {
  */
 internal class Player(
     private val context: Context, private val managesAudioFocus: Boolean, private val volume: Float = 1f,
+    private val makeHandler: (Looper) -> Handler = ::Handler,
 ) : AudioOutput {
     /** Guards what follows. */
     private val lock = Any()
     private var stopped = false
+
+    /** Null before [start] and after [release]. */
     private var handler: Handler? = null
+
+    /** The calls whose work has not begun. */
+    private val queued = mutableSetOf<Continuation<Unit>>()
 
     // On the thread only.
 
@@ -112,7 +119,7 @@ internal class Player(
             if (stopped) return
             val thread = HandlerThread("kitten-oxide-player", Process.THREAD_PRIORITY_AUDIO)
             thread.start()
-            handler = Handler(thread.looper)
+            handler = makeHandler(thread.looper)
         }
         onThread { call ->
             this.onInterruption = onInterruption
@@ -148,11 +155,16 @@ internal class Player(
         handler?.postAtFrontOfQueue(::release)
     }
 
-    /** Runs [work] on the thread. It has to resume the call or keep it; [release] resumes those that are kept. */
+    /**
+     * Runs [work] on the thread. It has to resume the call or keep it; [release] resumes those that are kept, and also
+     * those that are still in the queue: Android 17 can accept work and never run it, if the looper quits just then.
+     */
     private suspend fun onThread(work: (Continuation<Unit>) -> Unit) = suspendCoroutine { call ->
-        val handler = synchronized(lock) { handler }
-        val queued = handler != null && handler.post { if (released) call.resume(Unit) else work(call) }
-        if (!queued) call.resume(Unit) // it has never started, or its thread has ended
+        val isQueued = synchronized(lock) {
+            val isPosted = handler?.post { if (synchronized(lock) { queued.remove(call) }) work(call) } == true
+            isPosted.also { if (it) queued += call }
+        }
+        if (!isQueued) call.resume(Unit) // it has never started, or its thread has ended
     }
 
     // On the thread.
@@ -269,10 +281,12 @@ internal class Player(
         track = null
         if (listening) context.unregisterReceiver(unplugged)
         focus?.release(this)
-        handler!!.looper.quitSafely() // what is queued already still runs
-        waitingForRoom?.resume(Unit)
-        waitingForEnd?.resume(Unit)
-        waitingForSample?.resume(Unit)
+        val left = synchronized(lock) {
+            handler!!.looper.quitSafely()
+            handler = null
+            queued.toList().also { queued.clear() }
+        }
+        (listOfNotNull(waitingForRoom, waitingForEnd, waitingForSample) + left).forEach { it.resume(Unit) }
     }
 
     // News about the audio focus, from another thread.

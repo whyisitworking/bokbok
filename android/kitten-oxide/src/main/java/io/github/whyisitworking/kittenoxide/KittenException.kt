@@ -16,11 +16,11 @@ public abstract class KittenException internal constructor(message: String, caus
         KittenException("The model file $file is missing.")
 
     /**
-     * A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
-     * `deleteDownload`, and download it again.
+     * A file of the model is damaged. The message says which and why. Some damage shows only when the model speaks. If
+     * the model was downloaded, delete it with `deleteDownload`, and download it again.
      */
     public class ModelDamaged internal constructor(message: String) :
-        KittenException("The model cannot be opened: $message")
+        KittenException("The model is damaged: $message")
 
     /** The model has no voice of the name [voice]. */
     public class UnknownVoice internal constructor(public val voice: String) :

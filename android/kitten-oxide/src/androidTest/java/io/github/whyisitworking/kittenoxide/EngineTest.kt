@@ -34,8 +34,8 @@ class EngineTest {
     /** At least 4 pieces. */
     private val text = "One more sentence about the kitten and the moon. ".repeat(40)
 
-    /** For answers that must not wait for the piece that is being computed. The rest of that takes far longer. */
-    private val answerLimit = 50.milliseconds
+    /** For answers that must not wait for the piece that is being computed. That takes 0.3 to 0.5 s in the emulator. */
+    private val answerLimit = 200.milliseconds
 
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val opened = mutableListOf<KittenTts>()
@@ -121,7 +121,7 @@ class EngineTest {
         val tts = open()
         val speech = computing(tts)
         val waited = measureTime { tts.close() }
-        assertTrue("$waited", waited < 50.milliseconds)
+        assertTrue("$waited", waited < answerLimit)
         assertThrows<KittenException.Closed> { speech.await() }
         assertThrows<KittenException.Closed> { tts.stream("Hello there.").toList() }
         tts.close()

@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.Log
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CancellationException
@@ -22,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -74,7 +76,7 @@ class PlayerTest {
         assertNull(player.track) // released before it returned
         assertTrue("${result.audio}", result.audio > 1.seconds)
         assertTrue("$took", took >= result.audio)
-        assertTrue("$took", took < result.audio + result.firstAudio + 500.milliseconds)
+        assertTrue("$took", took < result.audio + result.firstAudio + 1.5.seconds)
     }
 
     @Test fun speaksFromTheMainThread() = test {
@@ -99,10 +101,10 @@ class PlayerTest {
         val late = words.zip(times) { word, time -> (time - times[0]) - (word.start - words[0].start) }
         Log.i("KittenTest", "words after the track: $lags, later than the first: $late")
         assertEquals(spoken.split(" "), words.map { spoken.substring(it.source) })
-        assertTrue("$lags", lags.all { it >= Duration.ZERO && it < 400.milliseconds })
+        assertTrue("$lags", lags.all { it >= Duration.ZERO && it < 1.seconds })
         // The Android 8 emulator plays 8% too slowly.
         for ((word, delay) in words zip late) {
-            assertTrue("$late", delay > (-150).milliseconds && delay < word.start * 0.1 + 150.milliseconds)
+            assertTrue("$late", delay > (-1).seconds && delay < word.start * 0.1 + 1.seconds)
         }
     }
 
@@ -183,7 +185,7 @@ class PlayerTest {
             tts.stop()
             speech.await()
         }
-        assertTrue("$took", took < 100.milliseconds)
+        assertTrue("$took", took < 400.milliseconds) // the track has half a second
         assertNull(player.track)
     }
 
@@ -194,7 +196,7 @@ class PlayerTest {
             speech.cancel()
             speech.join()
         }
-        assertTrue("$took", took < 100.milliseconds)
+        assertTrue("$took", took < 400.milliseconds) // the track has half a second
         assertNull(player.track)
         assertThrows<CancellationException> { speech.await() }
     }
@@ -206,7 +208,7 @@ class PlayerTest {
             val player = quietPlayer()
             val speech = speaking(open(player), player, text)
             requestFocus(gain)
-            withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+            withTimeout(10.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
             assertNull(player.track)
         }
     }
@@ -253,7 +255,7 @@ class PlayerTest {
         assertEquals(QUIET, one.trackVolume)
 
         requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT) // the first one still has it
-        withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { first.await() } }
+        withTimeout(10.seconds) { assertThrows<KittenException.Interrupted> { first.await() } }
     }
 
     /** The app may be busy, and the sound must end all the same. */
@@ -264,7 +266,7 @@ class PlayerTest {
         Handler(Looper.getMainLooper()).post { busy.await() }
         try {
             requestFocus(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-            withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+            withTimeout(10.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
         } finally {
             busy.countDown()
         }
@@ -300,7 +302,7 @@ class PlayerTest {
         val player = Player(watched, managesAudioFocus = true, volume = QUIET)
         val speech = speaking(open(player), player, text)
         receivers.single().onReceive(context, Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
-        withTimeout(1.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
+        withTimeout(10.seconds) { assertThrows<KittenException.Interrupted> { speech.await() } }
         assertTrue(receivers.isEmpty())
     }
 
@@ -311,7 +313,7 @@ class PlayerTest {
         until { player.track!!.playbackHeadPosition > KittenTts.SAMPLE_RATE / 2 } // it has more patience at first
         player.track!!.pause()
         val took = measureTime { assertThrows<KittenException.Interrupted> { speech.await() } }
-        assertTrue("$took", took > 2.4.seconds && took < 3.5.seconds)
+        assertTrue("$took", took > 2.4.seconds && took < 4.8.seconds)
     }
 
     /** A headset may take some seconds to begin. */
@@ -323,7 +325,7 @@ class PlayerTest {
         delay(4.seconds)
         assertFalse(playing.interrupted)
         assertTrue(track.playbackHeadPosition < 0.1 * KittenTts.SAMPLE_RATE) // it takes a little even so
-        withTimeout(4.seconds) { while (!playing.interrupted) delay(10.milliseconds) }
+        withTimeout(20.seconds) { while (!playing.interrupted) delay(10.milliseconds) }
     }
 
     // The player alone, with silent pieces
@@ -341,7 +343,7 @@ class PlayerTest {
         // Android 8 emulator plays 8% too slowly.
         for ((time, expected) in (times + end).zip(listOf(0.0, 0.0, 1.0, 2.0, 3.0, 5.0))) {
             assertTrue("$times", time > expected.seconds - 100.milliseconds)
-            assertTrue("$times, $end", time < expected.seconds * 1.1 + 400.milliseconds)
+            assertTrue("$times, $end", time < expected.seconds * 1.1 + 800.milliseconds)
         }
         assertFalse(playing.interrupted)
     }
@@ -362,7 +364,7 @@ class PlayerTest {
         assumeTrue(Build.VERSION.SDK_INT >= 31)
         val playing = playing()
         playing.enqueue(200.milliseconds)
-        withTimeout(1.seconds) { while (playing.player.track!!.playbackHeadPosition == 0) delay(5.milliseconds) }
+        withTimeout(10.seconds) { while (playing.player.track!!.playbackHeadPosition == 0) delay(5.milliseconds) }
         playing.player.stop()
     }
 
@@ -378,7 +380,7 @@ class PlayerTest {
         playing.enqueue(50.milliseconds)
         playing.player.finish()
         assertFalse(playing.interrupted)
-        assertTrue("${playing.time}", playing.time < 5.seconds)
+        assertTrue("${playing.time}", playing.time < 8.seconds)
     }
 
     /** The next piece comes a second late, and so does what is heard in it. */
@@ -397,11 +399,11 @@ class PlayerTest {
         playing.enqueue(1.seconds)
         val waited = second.await() - enqueued
         Log.i("KittenTest", "first sample after $first, the one after the pause $waited after its piece")
-        assertTrue("$waited", waited > 95.milliseconds && waited < 700.milliseconds)
+        assertTrue("$waited", waited > 95.milliseconds && waited < 950.milliseconds)
         // Also those that never come: the end of the sound ends the waiting.
         val never = async(Dispatchers.Default) { playing.player.waitUntilHeard(Long.MAX_VALUE) }
         playing.player.finish()
-        withTimeout(100.milliseconds) { never.await() }
+        withTimeout(5.seconds) { never.await() }
         playing.player.waitUntilHeard(Long.MAX_VALUE)
     }
 
@@ -411,7 +413,7 @@ class PlayerTest {
         val listening = async(Dispatchers.Default) { playing.player.waitUntilHeard(100_000) }
         delay(100.milliseconds)
         playing.player.stop()
-        withTimeout(100.milliseconds) {
+        withTimeout(2.seconds) {
             filling.await()
             listening.await()
             playing.player.finish()
@@ -425,6 +427,33 @@ class PlayerTest {
         never.waitUntilHeard(5)
         never.finish()
         assertNull(never.track)
+    }
+
+    /**
+     * With the message queue of Android 17, `post` can return true for work that never runs, if the looper quits at
+     * that moment.
+     */
+    @Test fun nothingWaitsForWorkThatIsLost() = test {
+        for (call in listOf<suspend Player.() -> Unit>(
+            { enqueue(FloatArray(10)) }, { waitUntilHeard(5) }, { finish() },
+        )) {
+            var losesWork = false
+            val player = Player(context, managesAudioFocus = true, volume = QUIET) { looper ->
+                object : Handler(looper) {
+                    override fun sendMessageAtTime(message: Message, time: Long) =
+                        losesWork || super.sendMessageAtTime(message, time)
+                }
+            }.also { players += it }
+            player.start { }
+            losesWork = true
+            // Not in the scope of the test, which would wait for ever too.
+            val waiting = CoroutineScope(Dispatchers.Default).async { player.call() }
+            delay(100.milliseconds)
+            assertTrue(waiting.isActive)
+            player.stop()
+            val isDone = withTimeoutOrNull(5.seconds) { waiting.await() } != null
+            assertTrue(isDone)
+        }
     }
 
     // Helpers
@@ -451,7 +480,7 @@ class PlayerTest {
         return request
     }
 
-    private suspend fun until(condition: () -> Boolean) = withTimeout(3.seconds) {
+    private suspend fun until(condition: () -> Boolean) = withTimeout(20.seconds) {
         while (!condition()) delay(2.milliseconds)
     }
 

@@ -58,7 +58,10 @@ public class KittenTts internal constructor(
     /** The names of the voices. The first is the default. */
     public val voices: List<String> get() = engine.voices
 
-    /** What is in use now. Turns into [Accelerator.CPU] if the GPU fails on the way. */
+    /**
+     * What is in use now. Turns into [Accelerator.CPU] if the GPU fails on the way. If only a single piece is too long
+     * for the GPU, the CPU does that one, and this still says [Accelerator.GPU].
+     */
     public val accelerator: Accelerator get() = engine.accelerator
 
     /** Why the GPU could not be used when opening, or null if it could or was not asked for. */
@@ -76,7 +79,8 @@ public class KittenTts internal constructor(
      * Throws [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
      * [KittenException.Interrupted], also when the system refuses the audio focus, for example during a call;
      * [KittenException.Replaced] when a newer text takes over; [KittenException.AudioOutput] when the sound cannot be
-     * played; [KittenException.Closed] after [close].
+     * played; [KittenException.Closed] after [close]; [KittenException.ModelDamaged] when the model makes no valid
+     * sound; [KittenException.Engine] when the engine fails otherwise, for example for lack of memory.
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
@@ -167,7 +171,9 @@ public class KittenTts internal constructor(
      *
      * The speech begins when the flow is collected, and anew each time. Collecting is also what throws:
      * [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
-     * [KittenException.Replaced] when a newer text takes over; [KittenException.Closed] after [close].
+     * [KittenException.Replaced] when a newer text takes over; [KittenException.Closed] after [close];
+     * [KittenException.ModelDamaged] when the model makes no valid sound; [KittenException.Engine] when the engine
+     * fails otherwise, for example for lack of memory.
      *
      * @param text What to say. Text with nothing to say gives no pieces, or silence.
      * @param voice One of [voices], in upper or lower case, or null for the first.
@@ -241,7 +247,8 @@ public class KittenTts internal constructor(
  * @property audio The length of the speech. After [KittenTts.stop], of the part that was ready to be played.
  * @property computing How long it took to compute.
  * @property firstAudio The time from the call until the first sound was ready to be played.
- * @property accelerator What did every piece. [Accelerator.CPU] if it did any of them, or if there was nothing to say.
+ * @property accelerator What did the pieces. [Accelerator.CPU] if it had to take over from the GPU, or if there was
+ * nothing to say. Like [KittenTts.accelerator], it does not tell of a piece that was too long for the GPU.
  */
 @ConsistentCopyVisibility
 public data class SpeechResult internal constructor(

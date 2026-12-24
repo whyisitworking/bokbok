@@ -2,9 +2,11 @@ package io.github.whyisitworking.kittenoxide
 
 import android.os.Process
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
@@ -168,24 +170,29 @@ internal class Engine(
         onEnd = null
     }
 
-    /** Runs [work] on the thread and waits for it, until the request ends. */
-    private suspend fun onThread(request: Request, work: () -> Piece?): Piece? = suspendCancellableCoroutine { call ->
-        val refusal = synchronized(lock) {
-            when {
-                closed -> Result.failure(KittenException.Closed())
-                request.stopped -> Result.success(null)
-                request !== newest -> Result.failure(KittenException.Replaced())
-                over -> Result.success(null)
-                else -> {
-                    check(waiting == null) { "two calls at once for one request" }
-                    waiting = call
-                    thread.execute { answer(call, work) } // under the lock, so never after `close`
-                    null
+    /**
+     * Runs [work] on the thread and waits for it, until the request ends. Comes back from another thread: a caller
+     * whose dispatcher has none would go on where this is resumed, and could wait there for the engine for ever.
+     */
+    private suspend fun onThread(request: Request, work: () -> Piece?): Piece? = withContext(Dispatchers.Default) {
+        suspendCancellableCoroutine { call ->
+            val refusal = synchronized(lock) {
+                when {
+                    closed -> Result.failure(KittenException.Closed())
+                    request.stopped -> Result.success(null)
+                    request !== newest -> Result.failure(KittenException.Replaced())
+                    over -> Result.success(null)
+                    else -> {
+                        check(waiting == null) { "two calls at once for one request" }
+                        waiting = call
+                        thread.execute { answer(call, work) } // under the lock, so never after `close`
+                        null
+                    }
                 }
             }
+            // Runs at once if the call has been cancelled by now.
+            if (refusal == null) call.invokeOnCancellation { end(request) } else call.resumeWith(refusal)
         }
-        // Runs at once if the call has been cancelled by now.
-        if (refusal == null) call.invokeOnCancellation { end(request) } else call.resumeWith(refusal)
     }
 
     /** On the thread. The memory is there while somebody waits: [close] takes that call as it queues the freeing. */
@@ -233,7 +240,7 @@ internal class Engine(
             files.check()
             // More than 64 would be an error.
             val tts = Native.open(files.path.path.toByteArray(), threads.coerceIn(1, 64))
-            if (tts == 0L) throw files.openingError(lastError(), Native.lastErrorKind())
+            if (tts == 0L) throw files.modelError(lastError(), Native.lastErrorKind())
             try {
                 val voices = generateSequence(0) { it + 1 }.map { Native.voiceName(tts, it) }
                     .takeWhile { it != null }.map { it!!.decodeToString() }.toList()
@@ -243,7 +250,7 @@ internal class Engine(
                     acceleratorOf(Native.setAccelerator(tts, wanted.native)) == wanted -> null
                     else -> lastError()
                 }
-                return Engine(NativeModel(tts), voices, problem, thread)
+                return Engine(NativeModel(tts, files), voices, problem, thread)
             } catch (e: Throwable) {
                 Native.free(tts)
                 throw e
@@ -252,7 +259,7 @@ internal class Engine(
     }
 }
 
-private class NativeModel(private val tts: Long) : SpeechModel {
+private class NativeModel(private val tts: Long, private val files: KittenModelFiles) : SpeechModel {
     /** The one that is being read. */
     private var sent = SentText("")
 
@@ -267,7 +274,7 @@ private class NativeModel(private val tts: Long) : SpeechModel {
     override fun next(): SpeechPiece? {
         val samples = Native.next(tts)
         if (samples == null) {
-            lastError().let { if (it.isNotEmpty()) throw KittenException.Engine(it) }
+            lastError().let { if (it.isNotEmpty()) throw files.modelError(it, Native.lastErrorKind()) }
             return null
         }
         return SpeechPiece(samples, words())

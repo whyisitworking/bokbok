@@ -89,10 +89,11 @@ class SentTextTest {
     /** A book, with a source for every word: not from the beginning for each. */
     @Test fun longText() {
         val sentence = "The naïve 🙂 kitten sleeps. "
-        val sent = SentText(sentence.repeat(20_000))
+        val sent = SentText(sentence.repeat(50_000))
         val bytes = sentence.toByteArray().size
         val start = System.nanoTime()
-        repeat(20_000) { assertEquals(it * 28 + 4, sent.source(it * bytes + 4, it * bytes + 10).first) }
-        assertTrue(System.nanoTime() - start < 2_000_000_000)
+        repeat(50_000) { assertEquals(it * 28 + 4, sent.source(it * bytes + 4, it * bytes + 10).first) }
+        val took = (System.nanoTime() - start) / 1_000_000
+        assertTrue("$took ms", took < 10_000) // a few ms, or 20 s if it began anew for each
     }
 }

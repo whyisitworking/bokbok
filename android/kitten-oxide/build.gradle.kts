@@ -69,7 +69,7 @@ val buildRustLibrary by tasks.registering(Exec::class) {
     commandLine(
         if (cargo.exists()) cargo.path else "cargo",
         // Only this crate type: cargo skips link-time optimisation when it makes a Rust library along with it.
-        "rustc", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
+        "rustc", "--locked", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
         "--target-dir", "$repository/rust/target/android-package", // not the one of the demo and of other builds
     )
 }
