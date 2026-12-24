@@ -1,10 +1,15 @@
 # iOS demo
 
-A small SwiftUI app: choose one of the four models, type a text, pick a voice and a speed, and press Speak. You can
-pause it, and a call or unplugged headphones pause it too. It shows each word as it is heard, and how long the library
-took to compute the speech.
+A small SwiftUI app in black and white, laid out like the [Android demo](../android/README.md). Choose one of the four
+models in the list, type a text, pick a voice and a speed, and press Speak, the button that stays at the bottom. The word
+that is heard is highlighted in the text. Afterwards a large figure shows how many times faster than real time the
+library was. You can pause the speech, and a call or unplugged headphones pause it too.
+
+There is no switch for fast mode, because it makes no difference on Apple devices.
 
 <img src="../../docs/images/iphone-14-pro.jpg" width="260" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
+
+The picture shows an earlier look of the app.
 
 ## Run it
 
@@ -40,7 +45,7 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 | File | Contents |
 |---|---|
 | [`SpeechModel.swift`](BokbokDemo/SpeechModel.swift) | Downloads and opens a model, speaks, pauses and stops |
-| [`ContentView.swift`](BokbokDemo/ContentView.swift) | The screen, and the licences that an app has to show |
+| [`ContentView.swift`](BokbokDemo/ContentView.swift) | The screen with the list of models, and the licences that an app has to show |
 
 ## Status
 

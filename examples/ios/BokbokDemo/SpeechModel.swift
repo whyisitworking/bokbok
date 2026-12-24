@@ -23,13 +23,11 @@ final class SpeechModel: ObservableObject {
     @Published var voice = ""
     @Published var speed: Float = 1
     @Published private(set) var voices: [String] = []
-    /// Another mode needs another engine.
-    @Published private(set) var isFast = false
     @Published private(set) var isSpeaking = false
     /// By the user, or by the system for a call or because of unplugged headphones.
     @Published private(set) var isPaused = false
-    /// What is being heard.
-    @Published private(set) var word = ""
+    /// The text that is being spoken, and the word that is heard.
+    @Published private(set) var spoken: (text: String, word: SpokenWord)?
     @Published private(set) var result: SpeechResult?
     @Published private(set) var error: String?
 
@@ -61,19 +59,6 @@ final class SpeechModel: ObservableObject {
         if canChoose, !(isReady && chosen == model) { open(chosen) }
     }
 
-    func chooseFast(_ isFast: Bool) {
-        guard canChoose, isFast != self.isFast else { return }
-        self.isFast = isFast
-        guard isReady, let model else { return }
-        findDownloaded()
-        if downloaded.contains(model) { return open(model) }
-        // Otherwise this would download it without asking.
-        tts?.close()
-        tts = nil
-        self.model = nil
-        state = .noModel
-    }
-
     private func open(_ chosen: BokbokModel) {
         // Can still speak if the download is cancelled.
         let previous = isReady ? model : nil
@@ -90,7 +75,7 @@ final class SpeechModel: ObservableObject {
                 tts = nil
                 result = nil
                 error = nil
-                let tts = try await BokbokTTS(files, precision: isFast ? .fast : .exact, interruptions: .pause)
+                let tts = try await BokbokTTS(files, interruptions: .pause)
                 self.tts = tts
                 showPauses(of: tts.states)
                 voices = tts.voices
@@ -136,10 +121,10 @@ final class SpeechModel: ObservableObject {
         isSpeaking = true
         error = nil
         result = nil
-        Task {
+        Task { [text] in
             do {
                 result = try await tts.speak(text, voice: voice, speed: speed) { word in
-                    Task { @MainActor in self.show(word) }
+                    Task { @MainActor in self.show(word, of: text) }
                 }
             } catch BokbokError.replaced {
                 // A newer text. Nothing to explain.
@@ -151,13 +136,13 @@ final class SpeechModel: ObservableObject {
                 }
             }
             isSpeaking = false
-            word = ""
+            spoken = nil
         }
     }
 
-    private func show(_ word: SpokenWord) {
+    private func show(_ word: SpokenWord, of text: String) {
         // The last one may arrive late.
-        if isSpeaking { self.word = word.text }
+        if isSpeaking { spoken = (text, word) }
     }
 
     func stop() { tts?.stop() }

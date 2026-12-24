@@ -7,83 +7,115 @@ struct ContentView: View {
     @State private var showsLicences = false
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
+            Group {
+                Section { header }
                 ModelSection(model: model)
-                speech.disabled(!model.isReady)
+                Section("Text") { text }
+                // Nothing was said if it was stopped before the first sound.
+                if let result = model.result, result.audio > .zero {
+                    Section { Timing(result: result) }
+                }
+                if let error = model.error {
+                    Section { ErrorLabel(error) }
+                }
+                Section { options }.disabled(!model.isReady)
             }
-            .navigationTitle("Bokbok")
-            .scrollDismissesKeyboard(.interactively)
-            .toolbar {
-                Button("Licences", systemImage: "info.circle") { showsLicences = true }
-            }
-            .sheet(isPresented: $showsLicences) { LicencesView() }
+            .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
         }
+        .compactSections()
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom) { buttons }
+        .sheet(isPresented: $showsLicences) { LicencesView() }
+        .tint(.primary) // black and white, like the Android demo
     }
 
-    @ViewBuilder private var speech: some View {
-        Section("Text") {
+    private var header: some View {
+        HStack {
+            Text("Bokbok").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("Licences") { showsLicences = true }.buttonStyle(.borderless).font(.subheadline.weight(.medium))
+        }
+        .listRowBackground(Color.clear)
+    }
+
+    /// The text to edit, and while it is spoken, the same text with the word that is heard.
+    @ViewBuilder private var text: some View {
+        if let spoken = model.spoken {
+            Text(highlighted(spoken.word.source, in: spoken.text))
+                .font(.title3)
+                .frame(maxWidth: .infinity, minHeight: 84, alignment: .topLeading)
+                .padding(.top, 8) // where the editor has its first line
+                .padding(.leading, 5)
+        } else {
             // Not a TextField with a line limit: in a form, that grows to fit a long text when it loses focus.
             TextEditor(text: $model.text)
-                .frame(height: 100)
+                .font(.title3)
+                .frame(height: 92)
                 .foregroundStyle(model.isReady ? .primary : .tertiary) // it does not show that it is disabled
                 .focused($isEditing)
+                .disabled(!model.isReady)
                 .accessibilityLabel("Something to say")
-        }
-        Section {
-            Picker("Voice", selection: $model.voice) {
-                // Kokoro's are codes, such as af_heart.
-                ForEach(model.voices, id: \.self) { Text($0.contains("_") ? $0 : $0.capitalized).tag($0) }
-            }
-            LabeledContent("Speed") {
-                HStack {
-                    Slider(value: $model.speed, in: 0.7...2, step: 0.1) { Text("Speed") }
-                    Text(model.speed, format: .number.precision(.fractionLength(1)))
-                        .monospacedDigit()
-                }
-            }
-        }
-        Section {
-            Toggle(isOn: Binding { model.isFast } set: { model.chooseFast($0) }) {
-                Text("Fast mode")
-                Text("Makes no difference on Apple devices").font(.caption)
-            }
-            .disabled(!model.canChoose)
-        }
-        Section {
-            HStack {
-                if model.isSpeaking {
-                    if model.isPaused {
-                        button("Resume", systemImage: "play.fill") { model.resume() }
-                    } else {
-                        button("Pause", systemImage: "pause.fill") { model.pause() }
-                    }
-                    Divider()
-                    button("Stop", systemImage: "stop.fill") { model.stop() }
-                } else {
-                    button("Speak", systemImage: "play.fill") {
-                        isEditing = false
-                        model.speak()
-                    }
-                    .disabled(!model.canSpeak)
-                }
-            }
-            .buttonStyle(.borderless) // otherwise a tap on the row presses both
-            if model.isSpeaking { LabeledContent("Word", value: model.word) }
-        }
-        // Nothing was said if it was stopped before the first sound.
-        if let result = model.result, result.audio > .zero, let name = model.model?.rawValue {
-            TimingSection(result: result, model: name)
-        }
-        if let error = model.error {
-            Section { ErrorLabel(error) }
         }
     }
 
-    private func button(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage).font(.headline).frame(maxWidth: .infinity)
+    private func highlighted(_ word: Range<String.Index>, in text: String) -> AttributedString {
+        var result = AttributedString(text)
+        if let range = Range(word, in: result) {
+            result[range].backgroundColor = .primary
+            result[range].foregroundColor = Color(.systemBackground)
         }
+        return result
+    }
+
+    @ViewBuilder private var options: some View {
+        Picker("Voice", selection: $model.voice) {
+            // Kokoro's are codes, such as af_heart.
+            ForEach(model.voices, id: \.self) { Text($0.contains("_") ? $0 : $0.capitalized).tag($0) }
+        }
+        .tint(.secondary)
+        HStack(spacing: 16) {
+            Text("Speed")
+            Slider(value: $model.speed, in: 0.7...2) { Text("Speed") }
+            Text("\(model.speed, format: .number.precision(.fractionLength(1)))×")
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// Always in reach, below everything that scrolls.
+    private var buttons: some View {
+        HStack(spacing: 12) {
+            if model.isSpeaking {
+                Button { model.isPaused ? model.resume() : model.pause() } label: {
+                    label(model.isPaused ? "Resume" : "Pause").foregroundStyle(Color.primary)
+                }
+                .background(Color(.systemGray4), in: .capsule)
+            }
+            Button {
+                isEditing = false
+                model.isSpeaking ? model.stop() : model.speak()
+            } label: {
+                label(model.isSpeaking ? "Stop" : "Speak").foregroundStyle(Color(.systemBackground))
+            }
+            .background(.primary, in: .capsule)
+            .disabled(!model.isSpeaking && !model.canSpeak)
+            .opacity(model.isSpeaking || model.canSpeak ? 1 : 0.3)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+        .background(Color(.systemGroupedBackground))
+        .transaction { $0.animation = nil } // or the old label is still there while the button gets narrower
+    }
+
+    private func label(_ title: String) -> some View {
+        Text(title).font(.headline).frame(maxWidth: .infinity, minHeight: 58).contentShape(.capsule)
+    }
+}
+
+private extension View {
+    @ViewBuilder func compactSections() -> some View {
+        if #available(iOS 17, *) { listSectionSpacing(18) } else { self }
     }
 }
 
@@ -104,8 +136,6 @@ private struct ModelSection: View {
             progress
         } header: {
             Text("Model")
-        } footer: {
-            Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
         }
     }
 
@@ -113,16 +143,16 @@ private struct ModelSection: View {
         Button { model.choose(choice) } label: {
             HStack {
                 VStack(alignment: .leading) {
-                    Text(name)
+                    Text(name).fontWeight(choice == model.model ? .semibold : .regular)
                     Text("\(voices) voices, \(megabytes(choice.downloadSize))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
                 if choice == model.model {
-                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                    Image(systemName: "checkmark").fontWeight(.semibold)
                 } else if !model.downloaded.contains(choice) {
-                    Image(systemName: "arrow.down.circle").foregroundStyle(.tint).accessibilityLabel("Download")
+                    Text("Download").font(.subheadline.weight(.medium))
                 }
             }
             .contentShape(Rectangle())
@@ -134,7 +164,11 @@ private struct ModelSection: View {
 
     @ViewBuilder private var progress: some View {
         switch model.state {
-        case .noModel, .ready:
+        case .noModel:
+            Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case .ready:
             EmptyView()
         case .downloading(let progress):
             ProgressView(value: progress?.fraction ?? 0) {
@@ -162,7 +196,7 @@ private struct ModelSection: View {
     }
 
     private func megabytes(_ bytes: Int64) -> String {
-        bytes.formatted(.byteCount(style: .file, allowedUnits: .mb, spellsOutZero: false))
+        "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"
     }
 }
 
@@ -176,31 +210,27 @@ private struct ErrorLabel: View {
     }
 }
 
-private struct TimingSection: View {
+private struct Timing: View {
     let result: SpeechResult
-    let model: String
 
     var body: some View {
-        Section {
-            row("Speech", result.audio / .seconds(1), "s", digits: 2)
-            row("Computing", result.computing / .milliseconds(1), "ms", digits: 0)
-            row("First audio after", result.firstAudio / .milliseconds(1), "ms", digits: 0)
-            row("Faster than real time", result.audio / result.computing, "×", digits: 1)
-        } header: {
-            Text("Timing")
-        } footer: {
-            Text("""
-                \(model) on two threads. Shown once the speech has been heard; after Stop, for the part that was \
-                ready. A simulator uses the Mac's processor, so only a real iPhone gives iPhone numbers.
-                """)
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(result.audio / result.computing, format: .number.precision(.fractionLength(0)))×")
+                .font(.system(.largeTitle, weight: .bold))
+            Group {
+                Text("faster than real time on the CPU")
+                Text("\(seconds, format: .number.precision(.fractionLength(1))) s of speech in \(milliseconds(result.computing)) ms")
+                Text("First sound after \(milliseconds(result.firstAudio)) ms")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
         }
+        .padding(.vertical, 4)
     }
 
-    private func row(_ name: LocalizedStringKey, _ value: Double, _ unit: String, digits: Int) -> some View {
-        LabeledContent(name) {
-            Text("\(value, format: .number.precision(.fractionLength(digits))) \(unit)").monospacedDigit()
-        }
-    }
+    private var seconds: Double { result.audio / .seconds(1) }
+
+    private func milliseconds(_ duration: Duration) -> Int { Int(duration / .milliseconds(1)) }
 }
 
 private struct LicencesView: View {
