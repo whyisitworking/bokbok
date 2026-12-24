@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -258,6 +259,26 @@ class EngineTest {
             File(folder, "pico.ktw").writeBytes(ByteArray(100))
             val damaged = assertThrows<KittenException.ModelDamaged> { open(files) }
             assertTrue(damaged.message!!, damaged.message!!.endsWith(": pico.ktw: not a KTW1 file"))
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    /** Half of the numbers are zero, which shows only when it speaks. */
+    @Test fun damageThatShowsLate() = test {
+        val folder = File(context.cacheDir, "half").apply { deleteRecursively(); mkdirs() }
+        try {
+            for (name in models.list()!!) File(models, name).copyTo(File(folder, name))
+            RandomAccessFile(File(folder, "pico.ktw"), "rw").use {
+                val size = it.length()
+                it.setLength(size / 2)
+                it.setLength(size)
+            }
+            val tts = open(KittenModelFiles(File(folder, "pico")))
+            for (speak in listOf<suspend () -> Unit>({ tts.stream("Hi.").toList() }, { tts.speak("Hi.") })) {
+                val error = assertThrows<KittenException.ModelDamaged> { speak() }
+                assertTrue(error.message!!, error.message!!.endsWith(": pico.ktw: the model made no valid sound"))
+            }
         } finally {
             folder.deleteRecursively()
         }
