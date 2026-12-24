@@ -1,7 +1,6 @@
 //! The simple way in: [`KittenTts`] turns text into speech, whole or piece by piece.
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
-use crate::check;
 use crate::error::{Error, Result};
 use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
 use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
@@ -11,7 +10,7 @@ use crate::weights::Weights;
 use std::collections::VecDeque;
 use std::iter::FusedIterator;
 use std::ops::{Range, RangeInclusive};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,6 +49,8 @@ pub struct KittenTts {
     /// What `frontend` was made from, to make another.
     language: Arc<Weights>,
     model: Arc<Model>,
+    /// The file of `model`, to blame it.
+    weights: PathBuf,
     options: Builder,
 }
 
@@ -118,7 +119,8 @@ impl KittenTts {
     /// and working memory are its own.
     pub fn try_clone(&self) -> Result<Self> {
         let frontend = Frontend::from_weights(&self.language)?;
-        self.options.assemble(Arc::clone(&self.model), self.voices.clone(), Arc::clone(&self.language), frontend)
+        let (model, language) = (Arc::clone(&self.model), Arc::clone(&self.language));
+        self.options.assemble(model, self.weights.clone(), self.voices.clone(), language, frontend)
     }
 
     /// The C API's way to change the accelerator after opening.
@@ -219,12 +221,14 @@ impl Builder {
         if voices.names().len() == 0 {
             return Err(Error::new("the file has no voices").in_file(path));
         }
-        self.assemble(Arc::new(Model::load(model)?), voices, language, frontend)
+        let weights = model.as_ref().to_owned();
+        self.assemble(Arc::new(Model::load(&weights)?), weights, voices, language, frontend)
     }
 
     fn assemble(
         &self,
         model: Arc<Model>,
+        weights: PathBuf,
         voices: Voices,
         language: Arc<Weights>,
         mut frontend: Frontend,
@@ -235,7 +239,7 @@ impl Builder {
         synthesizer.set_seed(self.seed);
         // Slower speech beats none.
         let _ = synthesizer.set_accelerator(self.accelerator);
-        Ok(KittenTts { synthesizer, voices, frontend, language, model, options: self.clone() })
+        Ok(KittenTts { synthesizer, voices, frontend, language, model, weights, options: self.clone() })
     }
 }
 
@@ -483,7 +487,9 @@ impl Reading {
         }
         let Some((mut audio, words, base)) = self.synthesize(tts)? else { return Ok(None) };
         // In nano's longest pauses, a few are not finite. They become silence.
-        check!(audio.samples.iter().any(|x| x.is_finite()), "the model made no valid sound: its file may be damaged");
+        if !audio.samples.iter().any(|x| x.is_finite()) {
+            return Err(Error::new("the model made no valid sound").in_file(&tts.weights));
+        }
 
         let start = self.spoken;
         let (samples, offset) = if tts.model.framing().is_trimmed {
