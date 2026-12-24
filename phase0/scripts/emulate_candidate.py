@@ -67,7 +67,7 @@ def build(family: str, mode: str) -> Reference:
             for name, mod in net["bert"].named_modules():
                 if isinstance(mod, torch.nn.Linear) and "pooler" not in name:
                     w = mod.weight
-                    GW = int(os.environ.get("KT_EMU_WGROUP", "0"))
+                    GW = int(os.environ.get("BB_EMU_WGROUP", "0"))
                     if GW:  # one scale per output channel per group of GW input channels
                         ws = w.reshape(w.shape[0], w.shape[1] // GW, GW)
                         sw = ws.abs().amax(dim=-1, keepdim=True).clamp_min(1e-12) / 127
@@ -75,9 +75,9 @@ def build(family: str, mode: str) -> Reference:
                     else:
                         sw = w.abs().amax(dim=1, keepdim=True).clamp_min(1e-12) / 127
                         w.copy_(torch.round(w / sw) * sw)
-                    skip = [k for k in os.environ.get("KT_EMU_SKIP", "").split(",") if k]
+                    skip = [k for k in os.environ.get("BB_EMU_SKIP", "").split(",") if k]
                     if mode == "albert_int8" and not any(k in name for k in skip):
-                        G = int(os.environ.get("KT_EMU_GROUP", "0"))
+                        G = int(os.environ.get("BB_EMU_GROUP", "0"))
 
                         def pre(_m, inp, G=G):
                             x = inp[0]

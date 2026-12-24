@@ -1,4 +1,4 @@
-//! The simple way in: [`KittenTts`] turns text into speech, whole or piece by piece.
+//! The simple way in: [`BokbokTts`] turns text into speech, whole or piece by piece.
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::error::{Error, Result};
@@ -36,18 +36,18 @@ pub const SPEEDS: RangeInclusive<f32> = 0.7..=4.0;
 /// once, give each its own engine with [`try_clone`](Self::try_clone).
 ///
 /// ```no_run
-/// use kitten_oxide::{KittenTts, Utterance};
+/// use bokbok::{BokbokTts, Utterance};
 ///
-/// let mut tts = KittenTts::open("models/nano")?;
+/// let mut tts = BokbokTts::open("models/nano")?;
 /// tts.synthesize("Hello from Rust.")?.write_wav("hello.wav")?;
 ///
 /// let story = Utterance::new("Once upon a time...").voice("otis").speed(1.2);
 /// for speech in tts.stream(story)? {
 ///     let samples = speech?.into_samples(); // 24 kHz mono, ready to play
 /// }
-/// # Ok::<(), kitten_oxide::Error>(())
+/// # Ok::<(), bokbok::Error>(())
 /// ```
-pub struct KittenTts {
+pub struct BokbokTts {
     synthesizer: Synthesizer,
     voices: Voices,
     frontend: Frontend,
@@ -59,16 +59,16 @@ pub struct KittenTts {
     options: Builder,
 }
 
-impl std::fmt::Debug for KittenTts {
+impl std::fmt::Debug for BokbokTts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KittenTts")
+        f.debug_struct("BokbokTts")
             .field("synthesizer", &self.synthesizer)
             .field("voices", &self.voices)
             .finish_non_exhaustive()
     }
 }
 
-impl KittenTts {
+impl BokbokTts {
     /// Opens a model with the default options, see [`Builder::open`]. Its files must not change while the engine
     /// exists.
     pub fn open(model: impl AsRef<Path>) -> Result<Self> {
@@ -140,13 +140,13 @@ impl KittenTts {
     }
 }
 
-/// Options for opening a [`KittenTts`].
+/// Options for opening a [`BokbokTts`].
 ///
 /// ```no_run
-/// use kitten_oxide::{KittenTts, Precision};
+/// use bokbok::{BokbokTts, Precision};
 ///
-/// let tts = KittenTts::builder().threads(4).precision(Precision::Fastest).open("models/nano")?;
-/// # Ok::<(), kitten_oxide::Error>(())
+/// let tts = BokbokTts::builder().threads(4).precision(Precision::Fastest).open("models/nano")?;
+/// # Ok::<(), bokbok::Error>(())
 /// ```
 #[derive(Debug, Clone)]
 #[must_use = "options do nothing until a model is opened"]
@@ -178,7 +178,7 @@ impl Builder {
     }
 
     /// The hardware for the heaviest part of the work. The default is [`Accelerator::Cpu`]. Where another cannot be
-    /// used, the CPU does the work instead: [`KittenTts::accelerator`] tells.
+    /// used, the CPU does the work instead: [`BokbokTts::accelerator`] tells.
     ///
     /// A GPU takes a few tenths of a second to prepare when the model is opened. Its speech differs from the CPU's
     /// inaudibly.
@@ -198,7 +198,7 @@ impl Builder {
     /// `models`. Models in one folder share the last.
     ///
     /// The files must not change while the engine exists, see [`crate::weights`].
-    pub fn open(&self, model: impl AsRef<Path>) -> Result<KittenTts> {
+    pub fn open(&self, model: impl AsRef<Path>) -> Result<BokbokTts> {
         let model = model.as_ref();
         let named = |suffix| {
             let mut name = model.file_name().unwrap_or_default().to_owned();
@@ -216,7 +216,7 @@ impl Builder {
         model: impl AsRef<Path>,
         voices: impl AsRef<Path>,
         language: impl AsRef<Path>,
-    ) -> Result<KittenTts> {
+    ) -> Result<BokbokTts> {
         let path = language.as_ref();
         let language = Arc::new(Weights::open(path)?);
         let frontend = Frontend::from_weights(&language).map_err(|e| e.in_file(path))?;
@@ -236,7 +236,7 @@ impl Builder {
         voices: Voices,
         language: Arc<Weights>,
         mut frontend: Frontend,
-    ) -> Result<KittenTts> {
+    ) -> Result<BokbokTts> {
         frontend.set_model(&model);
         let mut synthesizer = Synthesizer::new(Arc::clone(&model), self.threads)?;
         synthesizer.set_precision(self.precision);
@@ -244,7 +244,7 @@ impl Builder {
         synthesizer.set_max_frames(PIECE_FRAMES);
         // Slower speech beats none.
         let _ = synthesizer.set_accelerator(self.accelerator);
-        Ok(KittenTts { synthesizer, voices, frontend, language, model, weights, options: self.clone() })
+        Ok(BokbokTts { synthesizer, voices, frontend, language, model, weights, options: self.clone() })
     }
 }
 
@@ -252,7 +252,7 @@ impl Builder {
 ///
 /// A `&str` or `String` becomes one with the default voice at normal speed.
 #[derive(Debug, Clone, PartialEq)]
-#[must_use = "an utterance is not spoken until it is passed to a `KittenTts`"]
+#[must_use = "an utterance is not spoken until it is passed to a `BokbokTts`"]
 pub struct Utterance {
     text: String,
     voice: Option<String>,
@@ -266,7 +266,7 @@ impl Utterance {
     }
 
     /// Selects a voice by name, in upper or lower case, or a mix like `"otis:70+eleanor:30"`, see [`Voices::voice`].
-    /// The default is the first of [`KittenTts::voices`].
+    /// The default is the first of [`BokbokTts::voices`].
     pub fn voice(mut self, name: impl Into<String>) -> Self {
         self.voice = Some(name.into());
         self
@@ -420,13 +420,13 @@ fn timed(words: Vec<ChunkWord>, durations: &[i32], base: usize, offset: i64, lim
     timed
 }
 
-/// The pieces of an utterance, each spoken when asked for. Made by [`KittenTts::stream`].
+/// The pieces of an utterance, each spoken when asked for. Made by [`BokbokTts::stream`].
 ///
 /// Ends after the last piece or the first error.
 #[derive(Debug)]
 #[must_use = "a stream speaks only as it is iterated over"]
 pub struct Stream<'a> {
-    tts: &'a mut KittenTts,
+    tts: &'a mut BokbokTts,
     reading: Reading,
 }
 
@@ -470,7 +470,7 @@ impl Reading {
     }
 
     /// Speaks the next piece.
-    pub fn next(&mut self, tts: &mut KittenTts) -> Option<Result<Speech>> {
+    pub fn next(&mut self, tts: &mut BokbokTts) -> Option<Result<Speech>> {
         let speech = self.speak(tts).transpose();
         if matches!(speech, None | Some(Err(_))) {
             self.read = self.utterance.text.len();
@@ -479,7 +479,7 @@ impl Reading {
         speech
     }
 
-    fn speak(&mut self, tts: &mut KittenTts) -> Result<Option<Speech>> {
+    fn speak(&mut self, tts: &mut BokbokTts) -> Result<Option<Speech>> {
         // An overlapped synthesis also wants to know what comes next.
         let wanted = 1 + usize::from(tts.synthesizer.overlaps());
         while self.pieces.len() < wanted && self.read < self.utterance.text.len() {
@@ -518,7 +518,7 @@ impl Reading {
 
     /// The network's audio for the next piece, which is split if it turns out too long to speak at once: at low
     /// speed, or with many pauses.
-    fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<(Audio, Piece, usize)>> {
+    fn synthesize(&mut self, tts: &mut BokbokTts) -> Result<Option<(Audio, Piece, usize)>> {
         while let Some((piece, base)) = self.pieces.pop_front() {
             let chunk = |tokens| Chunk { tokens, style: self.voice.style(<[i32]>::len(tokens)) };
             // An accelerated synthesis would let the first sound wait for the second piece's prosody.
@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn engines_and_utterances_can_move_between_threads() {
         fn is_send<T: Send + 'static>() {}
-        is_send::<KittenTts>();
+        is_send::<BokbokTts>();
         is_send::<Utterance>();
         is_send::<Speech>();
         is_send::<Error>();

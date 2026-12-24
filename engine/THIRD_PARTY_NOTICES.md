@@ -1,6 +1,6 @@
 # Third-party notices
 
-The library (`libkitten_oxide`, or `libkitten_tts` when built from C++) and its front-end data file (`en_frontend.ktf`) contain code ported from,
+The library (`libbokbok`, or `libbokbok_cpp` when built from C++) and its front-end data file (`en_frontend.ktf`) contain code ported from,
 and data taken from, the projects below. Ship this file and the texts in `licenses/` with any app that
 includes them, for example on an "Open-source licences" screen.
 
@@ -69,8 +69,8 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 
 | Part | In | Licence | Copyright |
 |---|---|---|---|
-| LLVM's `libunwind` | `libkitten_oxide.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
-| Start-up code of Android's C library | `libkitten_oxide.so` (`crtbegin_so.o`), `libkitten_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
+| LLVM's `libunwind` | `libbokbok.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
+| Start-up code of Android's C library | `libbokbok.so` (`crtbegin_so.o`), `libbokbok_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
 
 ## Packages in the Rust library built for Macs with `--features metal`
 

@@ -1,5 +1,5 @@
 [package]
-name = "kitten-oxide"
+name = "bokbok"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.90"
@@ -8,7 +8,7 @@ description = "On-device KittenTTS 2 (pico, nano, mini) and Kokoro: text front e
 publish = false
 
 [lib]
-name = "kitten_oxide"
+name = "bokbok"
 # cdylib: the C API for Android; staticlib: iOS; rlib: Rust apps and this crate's own tools and tests
 crate-type = ["cdylib", "staticlib", "rlib"]
 
@@ -31,7 +31,7 @@ vulkan = ["dep:ash"]
 # The same on a Mac's GPU, through Metal. Changes nothing elsewhere, and goes before `vulkan` if both are on
 metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
 # For the comparisons in engine/tests: the programs that test_fe.py runs, and the hooks that test_engine.py needs in the
-# C API (engine/src/kitten_tts_test.h). Not for apps
+# C API (engine/src/bokbok_test.h). Not for apps
 probes = []
 
 [[bin]]

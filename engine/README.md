@@ -1,8 +1,8 @@
 # C++ reference engine
 
 The C++17 version of the library in [`rust/`](../rust/README.md), which was ported from it. It reads the same nano and
-pico files and gives the same results, but lacks the newer parts of the C API: the `kt_tts_*` functions, the
-accelerators, `kt_frontend_set_model`, `kt_last_error_kind` and mixes of voices. New work goes into the Rust library, and both are
+pico files and gives the same results, but lacks the newer parts of the C API: the `bb_tts_*` functions, the
+accelerators, `bb_frontend_set_model`, `bb_last_error_kind` and mixes of voices. New work goes into the Rust library, and both are
 checked against the original Python models. This directory stays because the C header, model converters, measurements
 and comparison tests here serve both. The [project README](../README.md) introduces the models.
 
@@ -21,8 +21,8 @@ for GPUs were not archived; the tools listed here repeat them.
 
 | Path | What |
 |---|---|
-| `include/kitten_tts.h` | Public C API (model, context, synthesize, voices, post-processing) |
-| `src/kitten_tts_test.h` | Hooks for the golden tests; not part of the public API |
+| `include/bokbok.h` | Public C API (model, context, synthesize, voices, post-processing) |
+| `src/bokbok_test.h` | Hooks for the golden tests; not part of the public API |
 | `src/model.cpp` | The forward pass, one function per upstream module |
 | `src/kernels.cpp`, `src/vmath.h` | conv1d micro-kernel, norms, BiLSTM, GELU/softmax, NEON sin/exp/tanh |
 | `src/common.*`, `src/threadpool.*`, `src/weights.*` | Activations with halos, scratch allocator, thread pool, mmapped weights |
@@ -31,12 +31,12 @@ for GPUs were not archived; the tools listed here repeat them.
 | `tools/ort_cli.cpp` | The same benchmark on ONNX Runtime |
 | `gpu/` | Vulkan compute trial of the vocoder convolutions |
 | `licenses/`, `THIRD_PARTY_NOTICES.md` | Notices to ship with an app |
-| `tools/kt_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
+| `tools/bb_cli.cpp` | Benchmark / batch CLI (runs on Android via adb) |
 | `tests/test_kernels.cpp`, `tests/test_engine.py` | Kernel unit tests + benchmark; engine-level tests against the goldens |
-| `baselines/` | Phone measurements: JSON lines, and the output of `kitten-bench` for Kokoro (text) |
+| `baselines/` | Phone measurements: JSON lines, and the output of `bokbok-bench` for Kokoro (text) |
 | `src/fe/` | English text front end: normaliser, spaCy tokenizer + tagger, misaki, CMUdict + BART fallback, regex engine, num2words, Unicode |
 | `tools/convert_frontend.py`, `tools/gen_unicode.py` | Front-end data → `models/en_frontend.ktf`; Unicode tables from Python itself |
-| `tools/kt_say.cpp` | Text → WAV with only the C API (front end + engine) |
+| `tools/bb_say.cpp` | Text → WAV with only the C API (front end + engine) |
 | `tools/make_fe_corpus.py`, `tools/make_fe_goldens.py`, `tests/fe/`, `tests/test_fe.py` | Front-end corpus, Python goldens, probes and comparisons |
 
 ## Build, convert, test
@@ -46,7 +46,7 @@ for GPUs were not archived; the tools listed here repeat them.
 cmake -S engine -B engine/build/mac -G Ninja && cmake --build engine/build/mac
 cd phase0
 .venv/bin/python ../engine/tools/convert_weights.py nano pico
-../engine/build/mac/kt_tests                                   # kernel tests (+ `bench 1` for GMAC/s)
+../engine/build/mac/bb_tests                                   # kernel tests (+ `bench 1` for GMAC/s)
 .venv/bin/python -m pytest -q ../engine/tests/test_engine.py   # exact tier, threads, errors, post-processing, voices
 # text front end: data file, corpus, Python goldens, then compare (about 2 minutes)
 .venv/bin/python ../engine/tools/convert_frontend.py --model-dir models/nano --out ../engine/models/en_frontend.ktf
@@ -54,7 +54,7 @@ cd phase0
 .venv/bin/python ../engine/tools/make_fe_goldens.py
 .venv/bin/python -m pytest -q ../engine/tests/test_fe.py
 # text to speech
-../engine/build/mac/kt_say ../engine/models/nano.ktw ../engine/models/nano_en.ktv ../engine/models/en_frontend.ktf \
+../engine/build/mac/bb_say ../engine/models/nano.ktw ../engine/models/nano_en.ktv ../engine/models/en_frontend.ktf \
   "Hello there." out.wav
 ```
 
@@ -67,17 +67,17 @@ cmake -S engine -B engine/build/android-arm64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$N
 # run on a phone: bundle golden inputs, push, run, pull the audio back and grade it
 cd phase0
 .venv/bin/python ../engine/tools/run_engine.py make-inputs --family nano --out ../engine/out/nano.ktin
-adb push ../engine/build/android-arm64/kt_cli ../engine/models/nano.ktw ../engine/out/nano.ktin /data/local/tmp/kitten/
-adb shell "cd /data/local/tmp/kitten && ./kt_cli nano.ktw nano.ktin --threads 2 --pin 6,7 --out out.ktout"
-adb pull /data/local/tmp/kitten/out.ktout ../engine/out/
+adb push ../engine/build/android-arm64/bb_cli ../engine/models/nano.ktw ../engine/out/nano.ktin /data/local/tmp/bokbok/
+adb shell "cd /data/local/tmp/bokbok && ./bb_cli nano.ktw nano.ktin --threads 2 --pin 6,7 --out out.ktout"
+adb pull /data/local/tmp/bokbok/out.ktout ../engine/out/
 .venv/bin/python ../engine/tools/run_engine.py read-outputs --family nano --ktin ../engine/out/nano.ktin \
   --ktout ../engine/out/out.ktout --out ../engine/out/nano_phone
 .venv/bin/python scripts/compare.py synth --golden goldens/nano --candidate ../engine/out/nano_phone --tier exact
 ```
 
-`KT_PROFILE=1` prints a per-stage profile in `kt_cli`. `KT_KERNEL=lane|dup` forces a micro-kernel variant.
+`BB_PROFILE=1` prints a per-stage profile in `bb_cli`. `BB_KERNEL=lane|dup` forces a micro-kernel variant.
 
-The stripped Android library is 1.42 MB with libc++ linked statically and kept private: only the 32 `kt_*` functions
+The stripped Android library is 1.42 MB with libc++ linked statically and kept private: only the 32 `bb_*` functions
 are exported. The weights are mmapped, so loading them takes a few milliseconds at most.
 
 ## Results
@@ -177,12 +177,12 @@ runs at 52–63 GMAC/s on an unthrottled Oryon core, close to the 61 GMAC/s meas
   count (tested). The LSTMs are sequential and run their two directions in parallel.
 - **Memory.** A scratch allocator reuses blocks. After each call it releases the blocks that call did not
   use. The iSTFT builds its frames per output block, so it holds no whole-utterance frame buffer. One call
-  is capped at `KT_MAX_FRAMES` = 3,000 frames (75 s of audio, about 300 MB of scratch at the limit for nano).
+  is capped at `BB_MAX_FRAMES` = 3,000 frames (75 s of audio, about 300 MB of scratch at the limit for nano).
   Callers should chunk by sentence, as the Python package already does; typical chunks are 2–25 s.
 
 ## Half-precision vocoder
 
-`kt_ctx_set_precision(ctx, KT_PRECISION_FP16_VOCODER)` (or `KT_PRECISION=fp16`) runs the generator's residual-block
+`bb_ctx_set_precision(ctx, BB_PRECISION_FP16_VOCODER)` (or `BB_PRECISION=fp16`) runs the generator's residual-block
 convolutions in fp16. Those are the `resblocks` and `noise_res` convs, about 55% of single-thread time.
 - **What changes:** conv inputs (written as halves by the Snake activation) and weights (fp16 copies made at
   load, about 1.9 MB) are fp16, and the multiplies are 8-lane fp16 FMLA. fp16 partial sums are flushed into
@@ -191,7 +191,7 @@ convolutions in fp16. Those are the `resblocks` and `noise_res` convs, about 55%
   Durations are therefore untouched.
 - **Where it runs:** `src/kernels_fp16.cpp` is the only file compiled for ARMv8.2+fp16, and it runs only when the
   CPU reports FEAT_FP16 (`HWCAP_ASIMDHP`; all Apple arm64). On ARMv8.0 phones, fp32 is
-  used instead; `kt_ctx_set_precision` returns the mode in effect.
+  used instead; `bb_ctx_set_precision` returns the mode in effect.
 
 | | nano | pico |
 |---|---|---|
@@ -224,8 +224,8 @@ passes the `reduced` tier.
 
 | # | Item | Result |
 |---|---|---|
-| 1 | **int8 ALBERT (I8MM), `KT_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap; without the first of three rounds, which gave 0.97×). |
-| 2 | **Overlap sentences**, `kt_synthesize_batch` | Kept, used automatically at 6+ threads. 1.78× on the phone at 8 threads; slower at 2–4 threads, where it is not used. |
+| 1 | **int8 ALBERT (I8MM), `BB_PRECISION_FAST`** | Kept. Kernel 2.8× fp32 on the M5 (183–186 GMAC/s); end to end 1.40× (Mac, 1 thread) and 1.43–1.53× (phone, 2 threads, same clock cap; without the first of three rounds, which gave 0.97×). |
+| 2 | **Overlap sentences**, `bb_synthesize_batch` | Kept, used automatically at 6+ threads. 1.78× on the phone at 8 threads; slower at 2–4 threads, where it is not used. |
 | 3 | **Matrix units (Apple)** | Kept. Every conv / linear layer and the attention go through Accelerate on Apple. Mac 1 thread 0.0641 → **0.0194**, 3× faster than ORT; still exact. |
 | 4 | **Small vocoder wins** | No measurable phone gain (0.0641 → 0.0644 fp32, 0.0473 → 0.0469 fast, alternating runs at a steady 2.65 GHz). Kept because tested and slightly more accurate. |
 | 5 | **GPU vocoder (Adreno, Vulkan)** | Stopped at the feasibility gate, then taken up again with better shaders. Now the `vulkan` feature of the Rust library, about 2× on the phone. Spikes in `gpu/`. |
@@ -239,19 +239,19 @@ passes the `reduced` tier.
 - **Quality:** passes the `reduced` tier 12/12 for nano and pico, on the Mac and from the phone. Worst log-mel
   0.9953 (nano) and 0.9943 (pico); KittenML's own int8 release scores 0.9961 and 0.9943. Durations change by
   ±1 frame on some tokens in 5/12 nano chunks, as with that release.
-- **Simulation first:** Phase 0's emulator was extended with `--mode albert_int8` (env `KT_EMU_GROUP`,
-  `KT_EMU_WGROUP`, `KT_EMU_SKIP`) to check this before writing the kernel.
+- **Simulation first:** Phase 0's emulator was extended with `--mode albert_int8` (env `BB_EMU_GROUP`,
+  `BB_EMU_WGROUP`, `BB_EMU_SKIP`) to check this before writing the kernel.
 
 ### 2. Overlapping sentences
 
-- `kt_synthesize_batch` runs chunk i+1's front half (text, ALBERT, prosody) while chunk i's vocoder runs, on
+- `bb_synthesize_batch` runs chunk i+1's front half (text, ALBERT, prosody) while chunk i's vocoder runs, on
   separate thread pools, and hands each chunk's audio to a callback as soon as it is ready.
-- The output is bit-identical to calling `kt_synthesize` chunk by chunk (tested).
+- The output is bit-identical to calling `bb_synthesize` chunk by chunk (tested).
 - Splitting cores only pays where one pool scales poorly. Measured:
   - 8 threads: 1.78× on the phone (two core clusters);
   - 2–4 threads: 0.7–0.8× on the phone and Mac;
   - 10 threads on the Mac: 1.25×, but only matching the best 8-thread run.
-- So it runs automatically at 6+ threads; `KT_PIPELINE=0|1` overrides.
+- So it runs automatically at 6+ threads; `BB_PIPELINE=0|1` overrides.
 
 ### 3. Matrix units
 
@@ -285,7 +285,7 @@ source and the Fourier transforms, on the GPU. Measured on 2026-12-23 on a Snapd
 `Fastest` mode, 2 threads on the prime cores, which the phone held to 1.69 GHz, plugged in, from the adb shell. The same
 12 texts each time, about 70 s of audio. Real-time factors, lower is faster:
 
-| | CPU | GPU | GPU, `kt_synthesize_batch` |
+| | CPU | GPU | GPU, `bb_synthesize_batch` |
 |---|---|---|---|
 | nano | 0.0605–0.0647 | 0.0304–0.0305 | 0.0270 |
 | pico | 0.0316–0.0323 | 0.0164–0.0166 | 0.0151 |
@@ -343,7 +343,7 @@ after in turns, on the same phone later on 2026-12-23. "Cool" runs began at the 
 ALBERT too. Measured on 2026-12-24 on an M5 with macOS 27.0.1, the 12 texts above, 2 threads, times real time. Raw runs
 are in `baselines/mac_m5_metal_2026-12-24.txt`:
 
-| | CPU | GPU | GPU, `kt_synthesize_batch` |
+| | CPU | GPU | GPU, `bb_synthesize_batch` |
 |---|---|---|---|
 | nano | 73× | 127× | 154× |
 | nano, `Fastest` | 73× | 208× | 256× |
@@ -393,15 +393,15 @@ Phone measurements, RTF at a 2.65 GHz cap:
 | pico | 0.058 | 0.045 | 0.030 | 0.028 |
 
 - **Flagship Android** (Snapdragon 8 Elite / Gen 3, Dimensity 9300+, which all have I8MM): nano, `FAST`,
-  2 threads on the prime cores (≈20× real time). Use 8 threads with `kt_synthesize_batch` for long text.
+  2 threads on the prime cores (≈20× real time). Use 8 threads with `bb_synthesize_batch` for long text.
 - **Mid-range** (Cortex-A78/A710 big cores): nano, `FAST`. A710 and later have I8MM; A78 gets the fp16
   vocoder only.
 - **Low-end** (Cortex-A55/A53 only): pico. On one prime core here pico runs at 0.045–0.058; an A55 is several
   times slower per core, so expect roughly real time to 5× real time on one or two little cores. Not measured:
   no such phone was available.
 - **iPhone / Mac:** nano, any mode (runs as fp32 on Accelerate); 1–4 threads.
-- `KT_PRECISION_FAST` never fails: without I8MM it drops int8 ALBERT, without FP16 the fp16 vocoder.
-  `kt_ctx_get_precision` says what is in effect.
+- `BB_PRECISION_FAST` never fails: without I8MM it drops int8 ALBERT, without FP16 the fp16 vocoder.
+  `bb_ctx_get_precision` says what is in effect.
 
 ## Text front end (English)
 
@@ -455,7 +455,7 @@ in numpy, but none does on this corpus. A separate check of the tagger alone fou
 | Snapdragon 8 Elite, 1 little core (3.53 GHz) | 3.4 ms | 13–17 ms |
 
 That is under 1% of synthesis time. A 10-second sentence on two prime cores took 3–4 ms in the
-front end and 480–500 ms in synthesis (`kt_say`). The first sentence with a new unknown word pays about 0.6 ms
+front end and 480–500 ms in synthesis (`bb_say`). The first sentence with a new unknown word pays about 0.6 ms
 per word for BART on the Mac; later ones hit a memo.
 
 Getting there took three changes:
@@ -485,10 +485,10 @@ The goldens apply the same rule before calling Python.
 With these limits, the worst inputs found (10,000 characters of glued "ab-", "x1", digits, emoji, spaces,
 dots, or combining marks) take 0.02–1.1 s on the Mac, including process start-up.
 
-**API.** `kt_frontend_load(path)`, `kt_frontend_run(f, utf8)` → number of chunks, then
-`kt_frontend_tokens(f, i, &n)` straight into `kt_synthesize`. `kt_frontend_phonemes` and
-`kt_frontend_text` are for display. A `kt_frontend` keeps a BART memo and per-call reports: use one per
-thread. `tools/kt_say.cpp` is the whole text-to-WAV path in 150 lines.
+**API.** `bb_frontend_load(path)`, `bb_frontend_run(f, utf8)` → number of chunks, then
+`bb_frontend_tokens(f, i, &n)` straight into `bb_synthesize`. `bb_frontend_phonemes` and
+`bb_frontend_text` are for display. A `bb_frontend` keeps a BART memo and per-call reports: use one per
+thread. `tools/bb_say.cpp` is the whole text-to-WAV path in 150 lines.
 
 **Licences of the redistributed data:**
 - misaki lexicon: Apache-2.0;
@@ -521,9 +521,9 @@ where Python returns a result matched, except one. Fixed since:
 | Low | Malformed data file: modulo by a zero-row table, unchecked value sizes | Checked at load and lookup |
 | Low | `TtsNorm` copyable with a raw pointer (double free on copy) | Copying deleted |
 | Low | BART memo grows forever in a long-running app | Cleared at 20,000 words |
-| Low | `kt_say` crashed on a voices file without voices or on bad options | Errors reported |
+| Low | `bb_say` crashed on a voices file without voices or on bad options | Errors reported |
 | Low | No third-party notices for the ported code and data | `THIRD_PARTY_NOTICES.md`, `licenses/`, file headers |
-| Low | `kt_frontend_run` takes a NUL-terminated string; JNI's "modified UTF-8" mangles emoji | Documented in the header |
+| Low | `bb_frontend_run` takes a NUL-terminated string; JNI's "modified UTF-8" mangles emoji | Documented in the header |
 
 Two of the review's low items were left as they are:
 - **One U+FFFD per invalid byte.** Python's `errors="replace"` gives one per maximal sequence; this only
@@ -543,7 +543,7 @@ which has the fixes, matched on the phone on 2026-12-23.
 An independent review found no critical or high-severity issues; it found 6 medium and 8 low ones, all fixed,
 with regression tests in `tests/`:
 - bounds checks that could wrap on corrupt `.ktv`/`.ktw` files;
-- C API calls that could abort the app instead of failing (`kt_voices_name` out of range, thread start
+- C API calls that could abort the app instead of failing (`bb_voices_name` out of range, thread start
   failure, unchecked NULLs);
 - exported libc++ symbols;
 - a frame cap that allowed over 1 GB per call;
@@ -555,7 +555,7 @@ with regression tests in `tests/`:
 The engine also runs clean under AddressSanitizer, UBSan and ThreadSanitizer, and matches PyTorch in the
 `exact` tier on inputs outside the goldens: 3, 4, 60 and 510 tokens, and speeds 0.5 and 2.0.
 
-`kt_last_error()` is per thread: Kotlin coroutine or JNI callers must read it on the thread that made the
+`bb_last_error()` is per thread: Kotlin coroutine or JNI callers must read it on the thread that made the
 failing call.
 
 ## Not done

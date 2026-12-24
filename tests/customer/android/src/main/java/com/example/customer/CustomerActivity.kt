@@ -3,11 +3,11 @@ package com.example.customer
 import android.app.Activity
 import android.media.AudioManager
 import android.util.Log
-import io.github.whyisitworking.kittenoxide.KittenModel
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.download.download
-import io.github.whyisitworking.kittenoxide.download.isDownloaded
-import io.github.whyisitworking.kittenoxide.fromAssets
+import io.github.whyisitworking.bokbok.BokbokModel
+import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.download.download
+import io.github.whyisitworking.bokbok.download.isDownloaded
+import io.github.whyisitworking.bokbok.fromAssets
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -37,7 +37,7 @@ class CustomerActivity : Activity() {
     }
 
     private suspend fun speak(mode: String?): String {
-        val model = KittenModel.PICO
+        val model = BokbokModel.PICO
         val files = when (mode) {
             "online" -> {
                 check(!model.isDownloaded(this)) { "the model is already there, so this would not test the download" }
@@ -55,20 +55,20 @@ class CustomerActivity : Activity() {
         val volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
         try {
-            return KittenTts.open(this, files).use { use(it) }
+            return BokbokTts.open(this, files).use { use(it) }
         } finally {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
         }
     }
 
-    private suspend fun use(tts: KittenTts): String {
+    private suspend fun use(tts: BokbokTts): String {
         var samples = 0
         val written = mutableListOf<String>()
         tts.stream(SENTENCE).collect { piece ->
             samples += piece.samples.size
             piece.words.forEach { written += SENTENCE.substring(it.source) }
         }
-        val streamed = (samples.toDouble() / KittenTts.SAMPLE_RATE).seconds
+        val streamed = (samples.toDouble() / BokbokTts.SAMPLE_RATE).seconds
         check(streamed > 1.seconds) { "stream gave only $streamed" }
         check(written == SENTENCE.split(" ")) { "stream gave the words $written" }
 
@@ -91,7 +91,7 @@ class CustomerActivity : Activity() {
         }
         check(stopping < 1.seconds) { "speak returned only $stopping after stop" }
 
-        val licences = KittenTts.licences(this)
+        val licences = BokbokTts.licences(this)
         check("Apache License" in licences && "libunwind" in licences) { "the licences are not complete" }
 
         return "streamed $streamed, spoke $spoken and ${heard.size} words in $speaking, returned $stopping after stop, " +

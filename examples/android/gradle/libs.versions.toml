@@ -5,7 +5,7 @@ activityCompose = "1.13.0"
 composeBom = "2026.06.00"
 lifecycle = "2.11.0"
 coreKtx = "1.19.0"
-kittenOxide = "0.1.0"
+bokbok = "0.1.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -13,8 +13,8 @@ androidx-activity-compose = { group = "androidx.activity", name = "activity-comp
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
-kitten-oxide = { group = "io.github.whyisitworking", name = "kitten-oxide", version.ref = "kittenOxide" }
-kitten-oxide-download = { group = "io.github.whyisitworking", name = "kitten-oxide-download", version.ref = "kittenOxide" }
+bokbok = { group = "io.github.whyisitworking", name = "bokbok", version.ref = "bokbok" }
+bokbok-download = { group = "io.github.whyisitworking", name = "bokbok-download", version.ref = "bokbok" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

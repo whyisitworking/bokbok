@@ -8,7 +8,7 @@
 #include <algorithm>
 #include <cstddef>
 
-namespace kt::fe {
+namespace bb::fe {
 namespace {
 struct FlagRange { uint32_t lo, hi, v; };
 struct MapRow { uint32_t cp, off, len; };
@@ -225,16 +225,16 @@ int digit_value(char32_t c) {
   return p ? (int)p->b : -1;
 }
 
-#define KT_ALL(pred)                         \
+#define BB_ALL(pred)                         \
   if (s.empty()) return false;               \
   for (char32_t c : s) if (!pred(c)) return false; \
   return true;
-bool is_alpha(U32V s) { KT_ALL(is_alpha) }
-bool is_digit(U32V s) { KT_ALL(is_digit) }
-bool is_decimal(U32V s) { KT_ALL(is_decimal) }
-bool is_space(U32V s) { KT_ALL(is_space) }
-bool is_alnum(U32V s) { KT_ALL(is_alnum) }
-#undef KT_ALL
+bool is_alpha(U32V s) { BB_ALL(is_alpha) }
+bool is_digit(U32V s) { BB_ALL(is_digit) }
+bool is_decimal(U32V s) { BB_ALL(is_decimal) }
+bool is_space(U32V s) { BB_ALL(is_space) }
+bool is_alnum(U32V s) { BB_ALL(is_alnum) }
+#undef BB_ALL
 
 bool is_upper(U32V s) {
   bool any = false;
@@ -319,4 +319,4 @@ U32 rstrip(U32V s, U32V chars) {
   return U32(s.substr(0, b));
 }
 }  // namespace uni
-}  // namespace kt::fe
+}  // namespace bb::fe

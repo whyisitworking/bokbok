@@ -17,12 +17,12 @@
 
 #if (defined(__ARM_NEON) || defined(__aarch64__)) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
 #include <arm_neon.h>
-#define KT_F16 1
+#define BB_F16 1
 #endif
 
-namespace kt {
+namespace bb {
 
-#if KT_F16
+#if BB_F16
 namespace {
 constexpr int MR = 8, NR = 24;
 
@@ -51,23 +51,23 @@ inline void tile16(const __fp16* wblk, const __fp16* x, int ld, int Cin, int K, 
       const __fp16* xr = xk + (size_t)ci * ld;
       float16x8_t x0 = vld1q_f16(xr), x1 = vld1q_f16(xr + 8), x2 = vld1q_f16(xr + 16);
       if (DUP) {
-#define KT_ROW16D(r)                                                \
+#define BB_ROW16D(r)                                                \
   {                                                                 \
     float16x8_t w = vld1q_dup_f16(wp + (r));                        \
     a[(r) * 3 + 0] = vfmaq_f16(a[(r) * 3 + 0], x0, w);              \
     a[(r) * 3 + 1] = vfmaq_f16(a[(r) * 3 + 1], x1, w);              \
     a[(r) * 3 + 2] = vfmaq_f16(a[(r) * 3 + 2], x2, w);              \
   }
-        KT_ROW16D(0) KT_ROW16D(1) KT_ROW16D(2) KT_ROW16D(3) KT_ROW16D(4) KT_ROW16D(5) KT_ROW16D(6) KT_ROW16D(7)
-#undef KT_ROW16D
+        BB_ROW16D(0) BB_ROW16D(1) BB_ROW16D(2) BB_ROW16D(3) BB_ROW16D(4) BB_ROW16D(5) BB_ROW16D(6) BB_ROW16D(7)
+#undef BB_ROW16D
       } else {
         float16x8_t w = vld1q_f16(wp);
-#define KT_ROW16(r)                                         \
+#define BB_ROW16(r)                                         \
   a[(r) * 3 + 0] = vfmaq_laneq_f16(a[(r) * 3 + 0], x0, w, r); \
   a[(r) * 3 + 1] = vfmaq_laneq_f16(a[(r) * 3 + 1], x1, w, r); \
   a[(r) * 3 + 2] = vfmaq_laneq_f16(a[(r) * 3 + 2], x2, w, r);
-        KT_ROW16(0) KT_ROW16(1) KT_ROW16(2) KT_ROW16(3) KT_ROW16(4) KT_ROW16(5) KT_ROW16(6) KT_ROW16(7)
-#undef KT_ROW16
+        BB_ROW16(0) BB_ROW16(1) BB_ROW16(2) BB_ROW16(3) BB_ROW16(4) BB_ROW16(5) BB_ROW16(6) BB_ROW16(7)
+#undef BB_ROW16
       }
       wp += 8;
       if (++cnt == flush) {
@@ -117,7 +117,7 @@ void tile_and_store(const ConvW16& w, const Act16& x, const Act& y, int dil, int
 
 // Time both fp16 variants once on a generator-like shape (as kernels.cpp does for fp32).
 static void pick_variant16() {
-  if (const char* v = std::getenv("KT_KERNEL16")) {
+  if (const char* v = std::getenv("BB_KERNEL16")) {
     g_dup16 = std::string(v) == "dup";
     return;
   }
@@ -141,12 +141,12 @@ static void pick_variant16() {
 
 void conv1d_f16(ThreadPool& tp, const ConvW16& w, const Act16& x, const Act& y, int dil, int pad, const Epilogue& e,
                 int flush) {
-  KT_CHECK(fp16_supported(), "conv1d_f16: CPU lacks fp16 arithmetic");
+  BB_CHECK(fp16_supported(), "conv1d_f16: CPU lacks fp16 arithmetic");
   static std::once_flag once;
   std::call_once(once, pick_variant16);
-  KT_CHECK(x.C == w.Cin && y.C == w.Cout, "conv1d_f16: channel mismatch");
-  KT_CHECK(pad <= PAD && (w.K - 1) * dil - pad + NR <= PAD, "conv1d_f16: halo too small for this kernel");
-  KT_CHECK(y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d_f16: output reads past the input halo");
+  BB_CHECK(x.C == w.Cin && y.C == w.Cout, "conv1d_f16: channel mismatch");
+  BB_CHECK(pad <= PAD && (w.K - 1) * dil - pad + NR <= PAD, "conv1d_f16: halo too small for this kernel");
+  BB_CHECK(y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d_f16: output reads past the input halo");
   if (flush < 1) flush = 1;
   const int nCB = (w.Cout + MR - 1) / MR, nTT = (y.L + NR - 1) / NR;
   const int want = 4 * tp.size();
@@ -158,7 +158,7 @@ void conv1d_f16(ThreadPool& tp, const ConvW16& w, const Act16& x, const Act& y, 
     if (nSpan * ((nCB + grp - 1) / grp) < want) grp = std::max(1, std::min(grp, 2));
   }
   int nGrp = (nCB + grp - 1) / grp;
-  static const bool fz16 = !std::getenv("KT_NO_FZ16");
+  static const bool fz16 = !std::getenv("BB_NO_FZ16");
   std::vector<double> parts(e.stats ? (size_t)nGrp * nSpan * 2 * w.Cout : 0, 0.0);
   tp.parallel_for(nGrp * nSpan, [&](int task) {
     double* part = e.stats ? &parts[(size_t)task * 2 * w.Cout] : nullptr;
@@ -192,4 +192,4 @@ void conv1d_f16(ThreadPool&, const ConvW16&, const Act16&, const Act&, int, int,
 
 #endif
 
-}  // namespace kt
+}  // namespace bb

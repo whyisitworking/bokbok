@@ -16,7 +16,7 @@
 #include "num2words.h"
 #include "pystr.h"
 
-namespace kt::fe {
+namespace bb::fe {
 namespace {
 
 const U32 PRIMARY = U"ˈ", SECONDARY = U"ˌ";
@@ -169,7 +169,7 @@ Lexicon::Lexicon(const FeData& d)
 
 static void parse_entry(std::string_view v, bool* is_dict, OptU32* str,
                         std::vector<std::pair<std::string, OptU32>>* dict) {
-  KT_CHECK(!v.empty(), "bad lexicon entry");
+  BB_CHECK(!v.empty(), "bad lexicon entry");
   if (v[0] == '\0') {
     *is_dict = false;
     *str = from_utf8(v.substr(1));
@@ -183,7 +183,7 @@ static void parse_entry(std::string_view v, bool* is_dict, OptU32* str,
     if (q == std::string_view::npos) q = v.size();
     std::string_view e = v.substr(p, q - p);
     size_t f = e.find('\x1f');
-    KT_CHECK(f != std::string_view::npos, "bad lexicon dict entry");
+    BB_CHECK(f != std::string_view::npos, "bad lexicon dict entry");
     std::string_view val = e.substr(f + 1);
     dict->emplace_back(std::string(e.substr(0, f)), val == "\x1e" ? OptU32() : OptU32(from_utf8(val)));
     p = q + 1;
@@ -1040,4 +1040,4 @@ U32 Misaki::operator()(U32V text_in, std::vector<U32>* unsaid) const {
   return result;
 }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

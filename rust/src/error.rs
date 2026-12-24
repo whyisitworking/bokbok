@@ -29,7 +29,7 @@ pub enum Error {
     /// A speed outside the range that was allowed.
     InvalidSpeed(f32),
     /// Speech longer than one synthesis can make, see [`MAX_FRAMES`](crate::MAX_FRAMES). Only for those who
-    /// cut text into chunks themselves; a [`KittenTts`](crate::KittenTts) splits it further.
+    /// cut text into chunks themselves; a [`BokbokTts`](crate::BokbokTts) splits it further.
     TooLong,
     /// Anything else, as a message.
     Other(String),
@@ -44,7 +44,7 @@ impl Error {
         Self::Other(message.into())
     }
 
-    /// The kind of error, as a `KT_ERROR_*` of `kitten_tts.h`.
+    /// The kind of error, as a `BB_ERROR_*` of `bokbok.h`.
     pub(crate) fn kind(&self) -> i32 {
         match self {
             Self::Other(_) => 1,

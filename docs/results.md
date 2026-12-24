@@ -6,7 +6,7 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/speed-dark.svg">
-  <img src="images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. kitten-oxide, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
+  <img src="images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. Bokbok, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
 </picture>
 
 A short "Hello there." takes 48 ms in standard mode and 34 ms in `fast` mode, against about 204 ms with ONNX Runtime.
@@ -18,9 +18,9 @@ Times faster than real time, on a OnePlus phone with a Snapdragon 8 Elite. Highe
 | nano | 1 thread | 2 threads | 8 threads | Peak memory, 2 threads |
 |---|---|---|---|---|
 | ONNX Runtime, int8 model | 6.5× | 11× | 13× | 353 MB |
-| kitten-oxide, standard | 8.9× | 17× | 29× | **141 MB** |
-| kitten-oxide, `fast` | 13× | 25× | 40× | 150 MB |
-| kitten-oxide, `fast` on the GPU | | 45× | | 183 MB |
+| Bokbok, standard | 8.9× | 17× | 29× | **141 MB** |
+| Bokbok, `fast` | 13× | 25× | 40× | 150 MB |
+| Bokbok, `fast` on the GPU | | 45× | | 183 MB |
 | The same, overlapping pieces | | **66×** | | 194 MB |
 
 | pico, 2 threads | Speed | Peak memory |
@@ -46,13 +46,13 @@ ONNX Runtime has not been measured on the iPhone.
 - **Both phones:** 2026-12-23, the same 12 pieces of text, about 70 seconds of speech, two alternating rounds. Turning
   text into sounds is not included, on either side.
 - **Android:** from the command line, on battery. The nano runs began with the fast cores allowed their full 4.32 GHz,
-  except two of kitten-oxide with 8 threads, which began at 3.51. In most, the phone lowered that to 2.44 GHz on the way.
+  except two of Bokbok with 8 threads, which began at 3.51. In most, the phone lowered that to 2.44 GHz on the way.
   The pico runs began at 3.51 GHz.
 - **ONNX Runtime:** version 1.32.0 with KittenML's int8 model, a 17 MB file against 65 MB here. Its sound passes the same
   `reduced` accuracy tier as `fast` mode; standard mode passes the stricter `exact` tier.
 - **iPhone:** inside an app. Apple's memory figure leaves out the model file (65 MB for nano), and Android's counts it, so
   do not compare the two.
-- **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `kt_synthesize_batch` in the C API,
+- **Overlapping pieces:** the CPU prepares the next piece while the GPU works. This is `bb_synthesize_batch` in the C API,
   and needs a text long enough for several pieces.
 - **Heat:** phones slow down as they warm up, so expect less in long use.
 

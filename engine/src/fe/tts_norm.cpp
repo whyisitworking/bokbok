@@ -17,7 +17,7 @@
 #include "pystr.h"
 #include "regex.h"
 
-namespace kt::fe {
+namespace bb::fe {
 namespace {
 
 // Not in the Python: runs of more than MAX_RUN characters without whitespace get a space every MAX_RUN, because
@@ -448,4 +448,4 @@ TtsNorm::TtsNorm() : impl_(new Impl()) {}
 TtsNorm::~TtsNorm() { delete impl_; }
 U32 TtsNorm::operator()(U32V text) const { return impl_->normalize(text); }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

@@ -9,12 +9,12 @@
 #include <string>
 #include <vector>
 
-namespace kt {
+namespace bb {
 
 [[noreturn]] void fail(const std::string& msg);
-#define KT_CHECK(cond, msg)                                    \
+#define BB_CHECK(cond, msg)                                    \
   do {                                                         \
-    if (!(cond)) ::kt::fail(std::string(msg) + " (" #cond ")"); \
+    if (!(cond)) ::bb::fail(std::string(msg) + " (" #cond ")"); \
   } while (0)
 
 // Activations are channel-major: element (c, t) lives at p[c * ld + t]. Every row carries PAD floats of
@@ -130,4 +130,4 @@ class Buf {
   size_t n_ = 0;
 };
 
-}  // namespace kt
+}  // namespace bb

@@ -18,10 +18,10 @@ int main() {
         in.remove_prefix(2);
         bool ok = false;
         switch (line[0]) {
-            case 'c': ok = kt::fe::n2w::cardinal(in, &out); break;
-            case 'o': ok = kt::fe::n2w::ordinal(in, &out); break;
-            case 'y': ok = kt::fe::n2w::year(in, &out); break;
-            case 'f': ok = kt::fe::n2w::cardinal_float(in, &out); break;
+            case 'c': ok = bb::fe::n2w::cardinal(in, &out); break;
+            case 'o': ok = bb::fe::n2w::ordinal(in, &out); break;
+            case 'y': ok = bb::fe::n2w::year(in, &out); break;
+            case 'f': ok = bb::fe::n2w::cardinal_float(in, &out); break;
         }
         std::cout << (ok ? out : std::string("!ERR")) << '\n';
     }

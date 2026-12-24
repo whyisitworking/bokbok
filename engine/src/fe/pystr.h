@@ -5,7 +5,7 @@
 
 #include "unicode.h"
 
-namespace kt::fe::py {
+namespace bb::fe::py {
 
 inline bool startswith(U32V s, U32V p) { return s.size() >= p.size() && s.substr(0, p.size()) == p; }
 inline bool endswith(U32V s, U32V p) { return s.size() >= p.size() && s.substr(s.size() - p.size()) == p; }
@@ -74,4 +74,4 @@ inline bool all_in(U32V s, U32V set) {
   return true;
 }
 
-}  // namespace kt::fe::py
+}  // namespace bb::fe::py

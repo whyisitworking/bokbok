@@ -8,7 +8,7 @@
 
 #include "../weights.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 // A sorted "STB1" string table viewed in place: binary search on UTF-8 bytes.
 class StrTable {
@@ -48,4 +48,4 @@ class FeData {
   Weights w_;
 };
 
-}  // namespace kt::fe
+}  // namespace bb::fe

@@ -38,7 +38,7 @@ subprojects {
                 name = project.name
                 description = provider { project.description }
                 inceptionYear = "2026"
-                url = "https://github.com/whyisitworking/kitten-oxide"
+                url = "https://github.com/whyisitworking/bokbok"
                 licenses {
                     license {
                         name = "The Apache License, Version 2.0"
@@ -54,9 +54,9 @@ subprojects {
                     }
                 }
                 scm {
-                    url = "https://github.com/whyisitworking/kitten-oxide"
-                    connection = "scm:git:https://github.com/whyisitworking/kitten-oxide.git"
-                    developerConnection = "scm:git:ssh://git@github.com/whyisitworking/kitten-oxide.git"
+                    url = "https://github.com/whyisitworking/bokbok"
+                    connection = "scm:git:https://github.com/whyisitworking/bokbok.git"
+                    developerConnection = "scm:git:ssh://git@github.com/whyisitworking/bokbok.git"
                 }
             }
         }

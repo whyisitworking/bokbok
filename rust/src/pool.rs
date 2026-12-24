@@ -156,7 +156,7 @@ impl ThreadPool {
         for id in 1..threads {
             let shared = Arc::clone(&pool.shared);
             let worker = std::thread::Builder::new()
-                .name(format!("kitten-{id}"))
+                .name(format!("bokbok-{id}"))
                 .spawn(move || shared.work(id - 1))
                 .map_err(|e| Error::new(format!("cannot start a worker thread: {e}")))?;
             pool.workers.push(worker);

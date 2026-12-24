@@ -13,7 +13,7 @@
 #include "../../src/fe/spacy.h"
 #include "../../src/fe/tts_norm.h"
 
-using namespace kt::fe;
+using namespace bb::fe;
 
 static std::string js(const std::string& s) {
   std::string o = "\"";

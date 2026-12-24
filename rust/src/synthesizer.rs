@@ -420,7 +420,7 @@ impl Synthesizer {
         let model = &*self.model;
         let (delivered, next) = std::thread::scope(|scope| {
             let next = next.map(|next| {
-                let thread = std::thread::Builder::new().name("kitten-front".into());
+                let thread = std::thread::Builder::new().name("bokbok-front".into());
                 thread.spawn_scoped(scope, || predict(model, front, next, speed))
             });
             back.scratch.reset_peak();

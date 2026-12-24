@@ -1035,7 +1035,7 @@ mod tests {
             let Some(model) = model(name) else { return };
             let core = model.vocoder_core();
             let Ok(backend) = MetalBackend::new(core) else {
-                assert!(std::env::var_os("KT_REQUIRE_GPU").is_none());
+                assert!(std::env::var_os("BB_REQUIRE_GPU").is_none());
                 return;
             };
             let rt = &mut Runtime::new(1).unwrap();

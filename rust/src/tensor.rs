@@ -31,7 +31,7 @@ impl Element for f32 {}
 impl Element for u16 {}
 impl Element for i8 {}
 
-/// Lines per slab, 512 MB: enough for the longest piece of [`KittenTts`](crate::KittenTts) with any model. Two slabs
+/// Lines per slab, 512 MB: enough for the longest piece of [`BokbokTts`](crate::BokbokTts) with any model. Two slabs
 /// cost more than one, because a tensor cannot reach from one into the next.
 const SLAB: usize = (512 << 20) / LINE;
 

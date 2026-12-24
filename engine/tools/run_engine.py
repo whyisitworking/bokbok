@@ -4,7 +4,7 @@
     python ../engine/tools/run_engine.py candidates --family nano --out ../engine/out/nano [--no-dumps]
     python scripts/compare.py synth --golden goldens/nano --candidate ../engine/out/nano --tier exact
 
-    # input bundle for kt_cli (e.g. to run on a phone), and turning its outputs back into candidates
+    # input bundle for bb_cli (e.g. to run on a phone), and turning its outputs back into candidates
     python ../engine/tools/run_engine.py make-inputs --family nano --out cases.ktin [--no-noise]
     python ../engine/tools/run_engine.py read-outputs --family nano --ktin cases.ktin --ktout out.ktout --out DIR
 
@@ -28,9 +28,9 @@ ENGINE = ROOT / "engine"
 
 
 def lib_path():
-    if os.environ.get("KT_LIB"):     # e.g. rust/target/release/libkitten_oxide.dylib
-        return Path(os.environ["KT_LIB"])
-    for p in (ENGINE / "build" / "mac" / "libkitten_tts.dylib", ENGINE / "build" / "host" / "libkitten_tts.so"):
+    if os.environ.get("BB_LIB"):     # e.g. rust/target/release/libbokbok.dylib
+        return Path(os.environ["BB_LIB"])
+    for p in (ENGINE / "build" / "mac" / "libbokbok_cpp.dylib", ENGINE / "build" / "host" / "libbokbok_cpp.so"):
         if p.exists():
             return p
     raise SystemExit("build the engine first: cmake -S engine -B engine/build/mac -G Ninja && cmake --build engine/build/mac")
@@ -42,28 +42,28 @@ DUMP_FN = C.CFUNCTYPE(None, C.c_void_p, C.c_char_p, C.POINTER(C.c_float), C.c_in
 class Engine:
     def __init__(self, family: str, threads: int = 4):
         L = C.CDLL(str(lib_path()))
-        L.kt_last_error.restype = C.c_char_p
-        L.kt_model_load.restype = C.c_void_p
-        L.kt_model_load.argtypes = [C.c_char_p]
-        L.kt_ctx_new.restype = C.c_void_p
-        L.kt_ctx_new.argtypes = [C.c_void_p, C.c_int]
-        L.kt_synthesize.restype = C.c_int64
-        L.kt_synthesize.argtypes = [C.c_void_p, C.POINTER(C.c_int32), C.c_int, C.POINTER(C.c_float), C.c_float]
-        L.kt_wav.restype = C.POINTER(C.c_float)
-        L.kt_wav.argtypes = [C.c_void_p, C.POINTER(C.c_int64)]
-        L.kt_durations.restype = C.POINTER(C.c_int32)
-        L.kt_durations.argtypes = [C.c_void_p, C.POINTER(C.c_int)]
-        L.kt_set_noise.argtypes = [C.c_void_p, C.POINTER(C.c_float), C.c_int64]
-        L.kt_set_dump.argtypes = [C.c_void_p, DUMP_FN, C.c_void_p]
-        L.kt_peak_scratch_bytes.restype = C.c_size_t
-        L.kt_peak_scratch_bytes.argtypes = [C.c_void_p]
-        L.kt_ctx_free.argtypes = [C.c_void_p]
-        L.kt_model_free.argtypes = [C.c_void_p]
+        L.bb_last_error.restype = C.c_char_p
+        L.bb_model_load.restype = C.c_void_p
+        L.bb_model_load.argtypes = [C.c_char_p]
+        L.bb_ctx_new.restype = C.c_void_p
+        L.bb_ctx_new.argtypes = [C.c_void_p, C.c_int]
+        L.bb_synthesize.restype = C.c_int64
+        L.bb_synthesize.argtypes = [C.c_void_p, C.POINTER(C.c_int32), C.c_int, C.POINTER(C.c_float), C.c_float]
+        L.bb_wav.restype = C.POINTER(C.c_float)
+        L.bb_wav.argtypes = [C.c_void_p, C.POINTER(C.c_int64)]
+        L.bb_durations.restype = C.POINTER(C.c_int32)
+        L.bb_durations.argtypes = [C.c_void_p, C.POINTER(C.c_int)]
+        L.bb_set_noise.argtypes = [C.c_void_p, C.POINTER(C.c_float), C.c_int64]
+        L.bb_set_dump.argtypes = [C.c_void_p, DUMP_FN, C.c_void_p]
+        L.bb_peak_scratch_bytes.restype = C.c_size_t
+        L.bb_peak_scratch_bytes.argtypes = [C.c_void_p]
+        L.bb_ctx_free.argtypes = [C.c_void_p]
+        L.bb_model_free.argtypes = [C.c_void_p]
         self.L = L
-        self.model = L.kt_model_load(str(ENGINE / "models" / f"{family}.ktw").encode())
+        self.model = L.bb_model_load(str(ENGINE / "models" / f"{family}.ktw").encode())
         if not self.model:
-            raise RuntimeError(L.kt_last_error().decode())
-        self.ctx = L.kt_ctx_new(self.model, threads)
+            raise RuntimeError(L.bb_last_error().decode())
+        self.ctx = L.bb_ctx_new(self.model, threads)
         self.dumps: dict[str, np.ndarray] = {}
 
         def on_dump(_user, name, data, nd, shape):
@@ -76,26 +76,26 @@ class Engine:
     def run(self, tokens, style, speed, noise=None, dumps=True):
         L = self.L
         self.dumps = {}
-        L.kt_set_dump(self.ctx, self._cb if dumps else DUMP_FN(), None)
+        L.bb_set_dump(self.ctx, self._cb if dumps else DUMP_FN(), None)
         if noise is not None:
             nz = np.ascontiguousarray(noise, np.float32).reshape(-1)
-            L.kt_set_noise(self.ctx, nz.ctypes.data_as(C.POINTER(C.c_float)), nz.size)
+            L.bb_set_noise(self.ctx, nz.ctypes.data_as(C.POINTER(C.c_float)), nz.size)
         tok = np.ascontiguousarray(tokens, np.int32)
         st = np.ascontiguousarray(style, np.float32).reshape(-1)
-        n = L.kt_synthesize(self.ctx, tok.ctypes.data_as(C.POINTER(C.c_int32)), tok.size,
+        n = L.bb_synthesize(self.ctx, tok.ctypes.data_as(C.POINTER(C.c_int32)), tok.size,
                             st.ctypes.data_as(C.POINTER(C.c_float)), float(speed))
         if n < 0:
-            raise RuntimeError(L.kt_last_error().decode())
+            raise RuntimeError(L.bb_last_error().decode())
         ns, nd = C.c_int64(), C.c_int()
-        wav = np.ctypeslib.as_array(L.kt_wav(self.ctx, C.byref(ns)), shape=(ns.value,)).copy()
-        dur = np.ctypeslib.as_array(L.kt_durations(self.ctx, C.byref(nd)), shape=(nd.value,)).astype(np.int64)
+        wav = np.ctypeslib.as_array(L.bb_wav(self.ctx, C.byref(ns)), shape=(ns.value,)).copy()
+        dur = np.ctypeslib.as_array(L.bb_durations(self.ctx, C.byref(nd)), shape=(nd.value,)).astype(np.int64)
         out = dict(self.dumps)
         out["wav"], out["durations"] = wav, dur
         out["tokens"] = np.asarray(tokens, np.int64)
         return out
 
     def peak_mb(self):
-        return self.L.kt_peak_scratch_bytes(self.ctx) / 2**20
+        return self.L.bb_peak_scratch_bytes(self.ctx) / 2**20
 
 
 def golden_chunks(family, case):

@@ -158,7 +158,7 @@ type TileFunction = unsafe fn(&[f32], Input, usize) -> [[f32; STEPS]; ROWS];
 /// rate on Qualcomm's Oryon, where broadcasting each weight first is faster. So this times both, once.
 fn tile_function() -> TileFunction {
     static FASTEST: OnceLock<TileFunction> = OnceLock::new();
-    *FASTEST.get_or_init(|| match std::env::var("KT_KERNEL").as_deref() {
+    *FASTEST.get_or_init(|| match std::env::var("BB_KERNEL").as_deref() {
         Ok("lane") => tile_by_lane,
         Ok("dup") => tile_by_broadcast,
         _ => {

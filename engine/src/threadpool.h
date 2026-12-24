@@ -10,7 +10,7 @@
 #include <thread>
 #include <vector>
 
-namespace kt {
+namespace bb {
 
 class ThreadPool {
  public:
@@ -48,4 +48,4 @@ class ThreadPool {
   std::atomic<int> pin_failures_{0};
 };
 
-}  // namespace kt
+}  // namespace bb

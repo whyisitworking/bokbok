@@ -1,11 +1,11 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kitten-dark.svg">
-  <img src="docs/images/kitten-light.svg" width="640" alt="A sound wave that turns into a kitten">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/myna-dark.svg">
+  <img src="docs/images/myna-light.svg" width="640" alt="A talking myna, with a sound wave coming out of its beak">
 </picture>
 
-# kitten-oxide
+# Bokbok
 
 **English text to speech that runs on the phone itself.**<br>
 Packages for Swift and Kotlin, and an optional GPU mode for Android and Macs.<br>
@@ -46,18 +46,18 @@ https://github.com/user-attachments/assets/5ab278ff-34da-4d19-90b5-1d3e1a6f2ccd
 `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/kitten-oxide", .upToNextMinor(from: "0.1.0")) // for the package
-.product(name: "KittenOxide", package: "kitten-oxide") // for the target
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.1.0")) // for the package
+.product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
 Then, in an async function:
 
 ```swift
-import KittenOxide
+import Bokbok
 
 // Downloads 95 MB the first time: ask the user before.
-let files = try await KittenModel.nano.download { print($0.fraction) }
-let tts = try await KittenTTS(files)
+let files = try await BokbokModel.nano.download { print($0.fraction) }
+let tts = try await BokbokTTS(files)
 try await tts.speak("Hello from Swift.")
 ```
 
@@ -65,33 +65,33 @@ try await tts.speak("Hello from Swift.")
 it:
 
 ```kotlin
-implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0")
+implementation("io.github.whyisitworking:bokbok-download:0.1.0")
 ```
 
 Then, in a coroutine:
 
 ```kotlin
-import io.github.whyisitworking.kittenoxide.KittenModel
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.download.download
+import io.github.whyisitworking.bokbok.BokbokModel
+import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.download.download
 
-if (KittenTts.isSupported) { // not on 32-bit phones
+if (BokbokTts.isSupported) { // not on 32-bit phones
     // Downloads 95 MB the first time: ask the user before.
-    val files = KittenModel.NANO.download(context) { println(it.fraction) }
-    KittenTts.open(context, files).use { tts -> tts.speak("Hello from Kotlin.") }
+    val files = BokbokModel.NANO.download(context) { println(it.fraction) }
+    BokbokTts.open(context, files).use { tts -> tts.speak("Hello from Kotlin.") }
 }
 ```
 
 The [app guide](docs/apps.md) goes on from there: models inside the app, long texts, the GPU, C and the limits. There is a
 demo app for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
 
-**Rust:** in a clone of this repository next to your project, add `kitten-oxide = { path = "../kitten-oxide/rust" }` to
+**Rust:** in a clone of this repository next to your project, add `bokbok = { path = "../bokbok/rust" }` to
 your dependencies:
 
 ```rust
-use kitten_oxide::{KittenTts, Utterance};
+use bokbok::{BokbokTts, Utterance};
 
-let mut tts = KittenTts::open("../kitten-oxide/engine/models/nano")?; // from the quick start
+let mut tts = BokbokTts::open("../bokbok/engine/models/nano")?; // from the quick start
 tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
 tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
 ```
@@ -99,20 +99,20 @@ tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.w
 ## Quick start
 
 To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
-Clone the repository, then download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide):
+Clone the repository, then download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
 
 ```bash
-git clone https://github.com/whyisitworking/kitten-oxide
-cd kitten-oxide
+git clone https://github.com/whyisitworking/bokbok
+cd bokbok
 curl -fL --create-dirs --output-dir engine/models --remote-name-all \
-  "https://huggingface.co/gareeeb/kitten-oxide/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
+  "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
 ```
 
 Then build and speak:
 
 ```bash
 cargo build --release --manifest-path rust/Cargo.toml
-rust/target/release/kitten-say engine/models/nano "Hello there." hello.wav
+rust/target/release/bokbok-say engine/models/nano "Hello there." hello.wav
 afplay hello.wav
 ```
 
@@ -122,7 +122,7 @@ Time to make 10 seconds of speech with nano on a Snapdragon 8 Elite, with two th
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. kitten-oxide, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
+  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 908 ms. Bokbok, standard: 578 ms, fast: 399 ms, fast on the GPU: 223 ms.">
 </picture>
 
 | Times faster than real time, 2 threads | nano | pico |

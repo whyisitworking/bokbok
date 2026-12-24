@@ -11,7 +11,7 @@
 #include "../common.h"
 #include "dot.h"
 
-namespace kt::fe {
+namespace bb::fe {
 namespace {
 constexpr int D = 128, F = 1024;
 
@@ -38,10 +38,10 @@ Bart::Bart(const FeData& d) {
   graph_all_ = from_utf8(w.raw("bart.graphemes"));
   phon_all_ = from_utf8(w.raw("bart.phonemes"));
   std::string_view ml = w.raw("bart.max_len");
-  KT_CHECK(ml.size() == 4, "bad bart.max_len");
+  BB_CHECK(ml.size() == 4, "bad bart.max_len");
   std::memcpy(&max_len_, ml.data(), 4);
-  KT_CHECK(max_len_ >= 3 && max_len_ <= 64, "unexpected BART max length");
-  KT_CHECK(graph_all_.size() > 4 && (int)graph_all_.size() <= vocab_ && phon_all_.size() > 4 &&
+  BB_CHECK(max_len_ >= 3 && max_len_ <= 64, "unexpected BART max length");
+  BB_CHECK(graph_all_.size() > 4 && (int)graph_all_.size() <= vocab_ && phon_all_.size() > 4 &&
                (int)phon_all_.size() <= vocab_, "unexpected BART vocab");
   graph_ = graph_all_.substr(4);
   shared_ = w.f32("bart.shared.weight", (size_t)vocab_ * D);
@@ -196,7 +196,7 @@ U32 Bart::g2p(U32V word) const {
     std::vector<int> ids = {1};
     for (size_t k = i; k < word.size() && k < i + step; ++k) {
       size_t p = graph_.find(word[k]);
-      KT_CHECK(p != U32::npos, "character without a BART token");
+      BB_CHECK(p != U32::npos, "character without a BART token");
       ids.push_back((int)p + 4);
     }
     ids.push_back(2);
@@ -206,4 +206,4 @@ U32 Bart::g2p(U32V word) const {
   return res;
 }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

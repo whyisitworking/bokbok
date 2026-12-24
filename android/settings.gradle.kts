@@ -13,6 +13,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "KittenOxide"
-include(":kitten-oxide")
-include(":kitten-oxide-download")
+rootProject.name = "Bokbok"
+include(":bokbok")
+include(":bokbok-download")

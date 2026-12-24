@@ -1,5 +1,5 @@
 //! When words are heard, for every model there is. Needs the converted models, see `testing.rs`.
-use kitten_oxide::{KittenTts, Speech, Utterance, Word};
+use bokbok::{BokbokTts, Speech, Utterance, Word};
 use std::path::PathBuf;
 use std::time::Duration;
 use testing::models_with;
@@ -32,7 +32,7 @@ fn loudness(speech: &Speech, from: Duration, to: Duration) -> f32 {
 fn words_point_to_the_text_they_were_written_as() {
     let text = "Dr. Smith paid $5 today, didn’t he?";
     for model in models() {
-        let speech = KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let speech = BokbokTts::open(&model).unwrap().synthesize(text).unwrap();
         // Kokoro reads the text as it is, and the others write it out first.
         let expected = if model.ends_with("kokoro") {
             text.split(' ').map(|word| (word, word)).collect()
@@ -56,7 +56,7 @@ fn words_point_to_the_text_they_were_written_as() {
 fn kokoro_says_whole_numbers_before_a_unit() {
     for model in models().into_iter().filter(|model| model.ends_with("kokoro")) {
         // Opened anew, because the noise in the voice goes on from one text to the next.
-        let speak = |text: &str| KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let speak = |text: &str| BokbokTts::open(&model).unwrap().synthesize(text).unwrap();
         let speech = speak("10km");
         assert_eq!(captions(speech.words(), "10km"), [("10km", "10km")]);
         assert!(speech.samples() == speak("ten km").samples());
@@ -66,7 +66,7 @@ fn kokoro_says_whole_numbers_before_a_unit() {
 #[test]
 fn line_breaks_and_tabs_separate_words() {
     let Some(model) = models().into_iter().next() else { return };
-    let mut tts = KittenTts::open(&model).unwrap();
+    let mut tts = BokbokTts::open(&model).unwrap();
     // "Zyxxwort" and "Kubernetes" are in no lexicon, and the fallback gets both at once.
     for (text, expected) in [
         ("Roses are red\nViolets are blue", "Roses|are|red|Violets|are|blue"),
@@ -89,7 +89,7 @@ fn line_breaks_and_tabs_separate_words() {
 #[test]
 fn a_long_run_that_is_broken_up_leaves_its_neighbours_places_alone() {
     let Some(model) = models().into_iter().next() else { return };
-    let mut tts = KittenTts::open(&model).unwrap();
+    let mut tts = BokbokTts::open(&model).unwrap();
     // Without spaces, and with some that only the rules for punctuation take away.
     for run in ["name,".repeat(40), format!("'name'{}", "\n,'name'".repeat(40)), "x".repeat(200)] {
         let text = format!("Read this {run} and sleep.");
@@ -114,7 +114,7 @@ fn every_model_opens_with_its_voices() {
             Some("mini") => 11,
             _ => 28,
         };
-        assert_eq!(KittenTts::open(&model).unwrap().voices().names().count(), voices, "{model:?}");
+        assert_eq!(BokbokTts::open(&model).unwrap().voices().names().count(), voices, "{model:?}");
     }
 }
 
@@ -123,7 +123,7 @@ fn words_are_heard_when_they_say() {
     // The commas make pauses, so that every word is between silences.
     let text = "Apples, oranges, bananas, melons.";
     for model in models() {
-        let speech = KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let speech = BokbokTts::open(&model).unwrap().synthesize(text).unwrap();
         let whole = loudness(&speech, Duration::ZERO, speech.duration());
         for word in speech.words() {
             assert!(loudness(&speech, word.start(), word.end()) > 0.5 * whole, "{model:?} {word:?}");
@@ -140,7 +140,7 @@ fn words_of_a_stream_are_those_of_the_whole_in_order() {
         "The kitten… looked at the moon, and the moon… looked back. Dr. Smith paid $5 for it in 1999. ".repeat(9);
     for (model, padding) in models().into_iter().zip([10_000, 0, 0, 0]) {
         let text = format!("{text}\n\n{}{text}", " ".repeat(padding));
-        let mut tts = KittenTts::builder().threads(4).open(&model).unwrap();
+        let mut tts = BokbokTts::builder().threads(4).open(&model).unwrap();
         let mut words: Vec<Word> = Vec::new();
         let utterance = match tts.voices().names().find(|&name| name == "danny") {
             Some(danny) => Utterance::new(&text).voice(danny).speed(0.7),

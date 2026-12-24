@@ -2,7 +2,7 @@
 #pragma once
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 class TtsNorm {
  public:
   TtsNorm();
@@ -15,4 +15,4 @@ class TtsNorm {
   struct Impl;
   Impl* impl_;
 };
-}  // namespace kt::fe
+}  // namespace bb::fe

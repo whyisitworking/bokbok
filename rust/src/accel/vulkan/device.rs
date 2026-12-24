@@ -664,7 +664,7 @@ mod tests {
 
     fn gpu() -> Option<Arc<Gpu>> {
         let gpu = Gpu::open();
-        assert!(gpu.is_ok() || std::env::var_os("KT_REQUIRE_GPU").is_none());
+        assert!(gpu.is_ok() || std::env::var_os("BB_REQUIRE_GPU").is_none());
         gpu.inspect_err(|error| eprintln!("skipped: {error}")).ok()
     }
 

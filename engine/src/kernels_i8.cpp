@@ -18,14 +18,14 @@
 
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
 #include <arm_neon.h>
-#define KT_I8 1
+#define BB_I8 1
 #endif
 
-namespace kt {
+namespace bb {
 
 static constexpr int G = 64;  // activation scale group (input channels)
 
-#if KT_I8
+#if BB_I8
 namespace {
 
 // QX layout: [Tp/2][Cin/8][16]: token pair, 8-channel step, then (token 0: 8 bytes, token 1: 8 bytes)
@@ -113,8 +113,8 @@ void tile_i8(const LinearI8& w, const int8_t* qx, const float* S, int Tp, int cb
 }  // namespace
 
 void linear_i8(ThreadPool& tp, Scratch& s, const LinearI8& w, const Act& x, const Act& y, const Epilogue& e) {
-  KT_CHECK(i8mm_supported(), "linear_i8: CPU lacks I8MM");
-  KT_CHECK(x.C == w.Cin && y.C == w.Cout && x.L == y.L && w.Cin % G == 0, "linear_i8: shape");
+  BB_CHECK(i8mm_supported(), "linear_i8: CPU lacks I8MM");
+  BB_CHECK(x.C == w.Cin && y.C == w.Cout && x.L == y.L && w.Cin % G == 0, "linear_i8: shape");
   const int T = x.L, Tp = round_up(T, 8), k8n = w.Cin / 8;
   Buf qbuf(s, ((size_t)Tp / 2 * k8n * 16 + 3) / 4), sbuf(s, (size_t)(w.Cin / G) * Tp);
   int8_t* qx = reinterpret_cast<int8_t*>(qbuf.p());
@@ -139,7 +139,7 @@ void linear_i8(ThreadPool&, Scratch&, const LinearI8&, const Act&, const Act&, c
 
 // Weight packing is plain C++ (no I8MM instructions), usable on any CPU.
 void pack_i8(const ConvW& w32, std::vector<int8_t>& qw, std::vector<float>& sw) {
-  KT_CHECK(w32.K == 1 && w32.Cin % 8 == 0, "pack_i8: linear weights with Cin % 8 == 0 only");
+  BB_CHECK(w32.K == 1 && w32.Cin % 8 == 0, "pack_i8: linear weights with Cin % 8 == 0 only");
   const int Cout = w32.Cout, Cin = w32.Cin, nCB = (Cout + 7) / 8, k8n = Cin / 8;
   auto W = [&](int co, int ci) { return w32.w[((size_t)(co / 8) * Cin + ci) * 8 + co % 8]; };
   sw.assign((size_t)nCB * 8, 0.f);
@@ -157,4 +157,4 @@ void pack_i8(const ConvW& w32, std::vector<int8_t>& qw, std::vector<float>& sw) 
   }
 }
 
-}  // namespace kt
+}  // namespace bb

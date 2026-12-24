@@ -1,4 +1,4 @@
-// misaki 0.9.4's English G2P (misaki/en.py: Lexicon + G2P, US, trf=False, unk="") and the Kitten
+// misaki 0.9.4's English G2P (misaki/en.py: Lexicon + G2P, US, trf=False, unk="") and the KittenTTS
 // training fallback that replaces espeak (kittentts2_tiny/frontend/english.py: CMUdict, then BART).
 #pragma once
 #include <memory>
@@ -13,7 +13,7 @@
 #include "spacy.h"
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 using OptU32 = std::optional<U32>;
 using OptStress = std::optional<double>;
@@ -106,4 +106,4 @@ class Misaki {
   Regex subtok_;
 };
 
-}  // namespace kt::fe
+}  // namespace bb::fe

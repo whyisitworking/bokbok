@@ -17,7 +17,7 @@
 #include <string>
 #include <string_view>
 
-namespace kt::fe::n2w {
+namespace bb::fe::n2w {
 
 // s: optional '+'/'-', then one or more ASCII digits (leading zeros allowed, any length).
 bool cardinal(std::string_view s, std::string* out);
@@ -37,4 +37,4 @@ bool cardinal_float(std::string_view s, std::string* out);
 // Returns false if s has anything else or no digit.
 bool parse_decimal(std::string_view s, double* out);
 
-}  // namespace kt::fe::n2w
+}  // namespace bb::fe::n2w

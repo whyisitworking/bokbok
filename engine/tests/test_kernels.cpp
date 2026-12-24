@@ -11,7 +11,7 @@
 #include "kernels.h"
 #include "vmath.h"
 
-using namespace kt;
+using namespace bb;
 
 static int failures = 0;
 
@@ -209,7 +209,7 @@ static void bench(int threads) {
       for (int r = 0; r < 5; ++r) {
         auto a = std::chrono::steady_clock::now();
         conv1d_f16(tp, ConvW16{w16.data(), b.data(), sh.Cout, sh.Cin, sh.K}, x16, y, sh.dil, sh.pad, {},
-                   std::getenv("KT_F16_FLUSH") ? std::atoi(std::getenv("KT_F16_FLUSH")) : 16);
+                   std::getenv("BB_F16_FLUSH") ? std::atoi(std::getenv("BB_F16_FLUSH")) : 16);
         b16 = std::min(b16, std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count());
       }
       std::printf("%-30s t=%d f16-%s %8.3f ms  %6.1f GMAC/s\n", sh.name, threads, conv_variant16(), b16 * 1e3,
@@ -239,7 +239,7 @@ int main(int argc, char** argv) {
     check_conv(tp, 1, 128, 1, 1, 0, 5, 5, false, 1.f, false);
     check_conv(tp, 50, 256, 1, 1, 0, 1, 1, false, 1.f, false);
   }
-#if KT_VMATH_NEON
+#if BB_VMATH_NEON
   // vector math against libm
   {
     double es = 0, ee = 0, et = 0;

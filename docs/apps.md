@@ -9,26 +9,26 @@ and download the voice model if you ask them to. The speech is made on the devic
 ## Swift
 
 For iOS 16.4 or macOS 13.3 and later, on Arm, with Xcode 16 or later. In Xcode, choose File > Add Package Dependencies and
-enter `https://github.com/whyisitworking/kitten-oxide`, with the rule Up to Next Minor Version. In a `Package.swift`, add
+enter `https://github.com/whyisitworking/bokbok`, with the rule Up to Next Minor Version. In a `Package.swift`, add
 both lines:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/kitten-oxide", .upToNextMinor(from: "0.1.0")) // for the package
-.product(name: "KittenOxide", package: "kitten-oxide") // for the target
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.1.0")) // for the package
+.product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
 Then, in an async function:
 
 ```swift
-import KittenOxide
+import Bokbok
 
 // Downloads 95 MB the first time: ask the user before.
-let files = try await KittenModel.nano.download { print($0.fraction) }
-let tts = try await KittenTTS(files)
+let files = try await BokbokModel.nano.download { print($0.fraction) }
+let tts = try await BokbokTTS(files)
 try await tts.speak("Hello from Swift.")
 ```
 
-**If the linker misses symbols such as `_kt_last_error`,** the project also builds for Intel, as release builds for the
+**If the linker misses symbols such as `_bb_last_error`,** the project also builds for Intel, as release builds for the
 simulator or the Mac do. The library has no Intel code, so set Excluded Architectures (`EXCLUDED_ARCHS`) of the app's
 target to `x86_64`.
 
@@ -41,8 +41,8 @@ cannot call directly. The packages are on Maven Central:
 
 ```kotlin
 dependencies {
-    implementation("io.github.whyisitworking:kitten-oxide:0.1.0")
-    implementation("io.github.whyisitworking:kitten-oxide-download:0.1.0") // adds the INTERNET permission
+    implementation("io.github.whyisitworking:bokbok:0.1.0")
+    implementation("io.github.whyisitworking:bokbok-download:0.1.0") // adds the INTERNET permission
 }
 ```
 
@@ -50,19 +50,19 @@ The second one only downloads models. Leave it out if the [app contains the mode
 otherwise use the same version of both. Then, in a coroutine:
 
 ```kotlin
-import io.github.whyisitworking.kittenoxide.KittenModel
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.download.download
+import io.github.whyisitworking.bokbok.BokbokModel
+import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.download.download
 
-if (KittenTts.isSupported) { // not on 32-bit phones
+if (BokbokTts.isSupported) { // not on 32-bit phones
     // Downloads 95 MB the first time: ask the user before.
-    val files = KittenModel.NANO.download(context) { println(it.fraction) }
-    KittenTts.open(context, files).use { tts -> tts.speak("Hello from Kotlin.") }
+    val files = BokbokModel.NANO.download(context) { println(it.fraction) }
+    BokbokTts.open(context, files).use { tts -> tts.speak("Hello from Kotlin.") }
 }
 ```
 
 **Other processors:** an app whose only native code is this library does not install on 32-bit phones. If other
-libraries bring code for them, as Jetpack Compose does, it installs, and `KittenTts.isSupported` is false there. Do not
+libraries bring code for them, as Jetpack Compose does, it installs, and `BokbokTts.isSupported` is false there. Do not
 offer the download then, because `open` throws `UnsupportedDevice`. For an emulator, take an `arm64-v8a` image.
 
 The [Android demo](../examples/android) is a complete app.
@@ -81,7 +81,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Samples instead of sound, 24 kHz mono | `for try await piece in tts.stream("Hi.") { piece.samples }` | `tts.stream("Hi.").collect { piece -> piece.samples }` |
 | A WAV file instead of sound | `try await tts.save("Hi.", to: url)` | `tts.save("Hi.", file)` |
 | Free the memory | `tts.close()`, or let go of it | `tts.close()`, always |
-| Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
+| Licences, which the app has to show | `BokbokTTS.licences` | `BokbokTts.licences(context)` |
 
 - `speak` returns when the last sound has been heard, or after `stop`. During a pause it waits. Text can be any length.
 - An engine says one text at a time. A new one ends the current one, whose `speak`, `stream` or `save` throws `replaced`
@@ -94,7 +94,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
   [pause it](#pause-and-resume) if you choose that. Other apps' music gets quieter while it speaks. If your app plays or
   records sound itself, open the engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage
   this yourself.
-- All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
+- All errors are a `BokbokError` (Kotlin: `BokbokException`), apart from cancellation. Minor versions may add errors,
   models, options, speech states, ways to treat interruptions, genders and accents: give a `switch` an
   `@unknown default`, and a `when` an `else`. Only the Swift 6 language mode insists on it; in Swift 5 mode there is a
   warning, and none from compilers before 6.2.3.
@@ -107,7 +107,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | Go on | `await tts.resume()` | `tts.resume()`, which suspends |
 | What it is doing: idle, speaking or paused | `tts.state` | `tts.state.value` |
 | Each change, for the button | `for await state in tts.states { }` | `tts.state.collect { state -> }` |
-| Pause instead of ending when the system stops the sound | `try await KittenTTS(files, interruptions: .pause)` | `KittenTts.open(context, files, interruptions = InterruptionBehavior.PAUSE)` |
+| Pause instead of ending when the system stops the sound | `try await BokbokTTS(files, interruptions: .pause)` | `BokbokTts.open(context, files, interruptions = InterruptionBehavior.PAUSE)` |
 
 - **What can be paused:** `speak`. With `stream` and `save`, your app decides when it takes the next piece.
 - **`resume` goes on where the voice stopped,** and repeats up to a fifth of a second. The calls for the
@@ -138,7 +138,7 @@ not chosen by itself: the CPU could barely keep up there. On an iPhone, their sp
 
 ### Voices
 
-`KittenModel.nano.voices` (Kotlin: `KittenModel.NANO.voices`) lists the voices of a model without a download, for example to
+`BokbokModel.nano.voices` (Kotlin: `BokbokModel.NANO.voices`) lists the voices of a model without a download, for example to
 let the user choose one. Each has a `name`, and a `gender` and an `accent` if the authors of the model state them. The
 first voice of each model is the default.
 
@@ -170,12 +170,12 @@ throws the same error as an unknown voice.
 
 | | Swift | Kotlin |
 |---|---|---|
-| Is it there? | `KittenModel.nano.isDownloaded()` | `KittenModel.NANO.isDownloaded(context)` |
-| Size in bytes | `KittenModel.nano.downloadSize` | `KittenModel.NANO.downloadSize` |
-| Download it, or find it | `try await KittenModel.nano.download()` | `KittenModel.NANO.download(context)` |
-| Delete it | `try await KittenModel.nano.deleteDownload()` | `KittenModel.NANO.deleteDownload(context)` |
+| Is it there? | `BokbokModel.nano.isDownloaded()` | `BokbokModel.NANO.isDownloaded(context)` |
+| Size in bytes | `BokbokModel.nano.downloadSize` | `BokbokModel.NANO.downloadSize` |
+| Download it, or find it | `try await BokbokModel.nano.download()` | `BokbokModel.NANO.download(context)` |
+| Delete it | `try await BokbokModel.nano.deleteDownload()` | `BokbokModel.NANO.deleteDownload(context)` |
 
-In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.download`. The last two suspend.
+In Kotlin, import each of these from `io.github.whyisitworking.bokbok.download`. The last two suspend.
 
 - **Ask the user first,** and show the size. Nothing is downloaded until you call `download`.
 - **When the app starts** and `isDownloaded` is true, call `download` without asking: it returns at once and needs no
@@ -190,17 +190,17 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
   all models share, the others need a short download too: opening them then throws `modelMissing` (`ModelMissing`). After
   any other error, keep the files.
 
-**Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
+**Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/bokbok), which
 sees the user's IP address. To avoid that, put the files of
-[this revision](https://huggingface.co/gareeeb/kitten-oxide/tree/8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07/tts) into a
+[this revision](https://huggingface.co/gareeeb/bokbok/tree/8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07/tts) into a
 folder on your server and name it. Other versions of the files are refused.
 
 ```swift
-let files = try await KittenModel.nano.download(from: URL(string: "https://example.com/kitten")!)
+let files = try await BokbokModel.nano.download(from: URL(string: "https://example.com/bokbok")!)
 ```
 
 ```kotlin
-val files = KittenModel.NANO.download(context, "https://example.com/kitten")
+val files = BokbokModel.NANO.download(context, "https://example.com/bokbok")
 ```
 
 ### A model inside the app
@@ -211,16 +211,16 @@ The library then never uses the network, and the app is larger by the size of th
 **Swift:** add the files to the app's target, so that they are at the top of its resources.
 
 ```swift
-let files = try KittenModel.nano.bundled()
+let files = try BokbokModel.nano.bundled()
 ```
 
-**Kotlin:** put the files into `src/main/assets/kitten`. The first call after each installation or update copies them,
+**Kotlin:** put the files into `src/main/assets/bokbok`. The first call after each installation or update copies them,
 because the library cannot open assets, so the model takes up its space twice.
 
 ```kotlin
-import io.github.whyisitworking.kittenoxide.fromAssets
+import io.github.whyisitworking.bokbok.fromAssets
 
-val files = KittenModel.NANO.fromAssets(context)
+val files = BokbokModel.NANO.fromAssets(context)
 ```
 
 ## Long texts
@@ -255,16 +255,16 @@ sound. Other apps' music then stops instead of getting quieter. Because the app 
 
 ```swift
 import AVFoundation
-import KittenOxide
+import Bokbok
 import MediaPlayer
 
 /// Make one for the whole app.
 actor Reader {
-    private let tts: KittenTTS
+    private let tts: BokbokTTS
     private var running = 0
 
-    init(_ files: KittenModelFiles) async throws {
-        let tts = try await KittenTTS(files, managesAudioSession: false, interruptions: .pause)
+    init(_ files: BokbokModelFiles) async throws {
+        let tts = try await BokbokTTS(files, managesAudioSession: false, interruptions: .pause)
         self.tts = tts
         let commands = MPRemoteCommandCenter.shared()
         commands.pauseCommand.addTarget { @Sendable _ in
@@ -321,13 +321,13 @@ Some headphones press pause when they are taken out. Other apps' music still onl
 import android.content.Context
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.SpeechState
+import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.SpeechState
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /** Call this on the main thread. */
-suspend fun KittenTts.read(context: Context, text: String) = coroutineScope {
+suspend fun BokbokTts.read(context: Context, text: String) = coroutineScope {
     val tts = this@read
     val session = MediaSession(context, "Reader")
     session.setCallback(object : MediaSession.Callback() {
@@ -406,7 +406,7 @@ for word in tts.synthesize(text)?.words() {
 dash or an emoji after a word, can be part of its `source`. Where a stretch of several numbers or symbols is spelled out,
 all of its words point to the whole stretch.
 
-In C, call `kt_tts_words` after `kt_tts_next`.
+In C, call `bb_tts_words` after `bb_tts_next`.
 
 The times come from the lengths that the network plans for its sounds, by the rule that Kokoro's own package uses. No
 audio is analysed, so they cost next to nothing. After pauses, sounds began within about 0.05 s of them in most
@@ -417,11 +417,11 @@ of the measurements; between words that run together, there is no such check.
 On Android, the library can move the heaviest part of the work to the GPU through Vulkan. It is off by default:
 
 ```kotlin
-import io.github.whyisitworking.kittenoxide.Accelerator
-import io.github.whyisitworking.kittenoxide.KittenTts
-import io.github.whyisitworking.kittenoxide.Precision
+import io.github.whyisitworking.bokbok.Accelerator
+import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.Precision
 
-val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)
+val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)
 ```
 
 - **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the work.
@@ -458,24 +458,24 @@ one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measur
 
 For other languages, [build the library](../rust/README.md#build) and download nano as in the
 [quick start](../README.md#quick-start). Seven functions are all that most apps need.
-[`kitten_tts.h`](../engine/include/kitten_tts.h) describes them, and the parts behind them for more control.
+[`bokbok.h`](../engine/include/bokbok.h) describes them, and the parts behind them for more control.
 
 ```c
 #include <stdio.h>
-#include "kitten_tts.h"
+#include "bokbok.h"
 
 int main(void) {
-    kt_tts *tts = kt_tts_open("engine/models/nano", 2);
-    if (!tts || kt_tts_start(tts, "Hello from C.", "eleanor", 1.0f) < 0)
-        return fprintf(stderr, "%s\n", kt_last_error()), 1;
+    bb_tts *tts = bb_tts_open("engine/models/nano", 2);
+    if (!tts || bb_tts_start(tts, "Hello from C.", "eleanor", 1.0f) < 0)
+        return fprintf(stderr, "%s\n", bb_last_error()), 1;
 
     const float *samples;
     int64_t count;
     int more;
-    while ((more = kt_tts_next(tts, &samples, &count)) > 0)
+    while ((more = bb_tts_next(tts, &samples, &count)) > 0)
         fwrite(samples, sizeof *samples, count, stdout); /* 24 kHz mono */
-    if (more < 0) fprintf(stderr, "%s\n", kt_last_error());
-    kt_tts_free(tts);
+    if (more < 0) fprintf(stderr, "%s\n", bb_last_error());
+    bb_tts_free(tts);
     return more < 0;
 }
 ```
@@ -483,19 +483,19 @@ int main(void) {
 Saved as `say.c` in the root of the repository:
 
 ```bash
-cc say.c -Iengine/include -Lrust/target/release -lkitten_oxide -o say
+cc say.c -Iengine/include -Lrust/target/release -lbokbok -o say
 ./say > hello.f32
 ```
 
-- `kt_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
-- Keep the three files of a model next to each other: `kt_tts_open` finds them all from the one path.
-- Each call of `kt_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
+- `bb_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
+- Keep the three files of a model next to each other: `bb_tts_open` finds them all from the one path.
+- Each call of `bb_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
 - Ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) and the texts in
   [`engine/licenses`](../engine/licenses) with the app.
 
 ## Convert the models yourself
 
-The [files on Hugging Face](https://huggingface.co/gareeeb/kitten-oxide) are KittenML's and hexgrad's, converted by these commands.
+The [files on Hugging Face](https://huggingface.co/gareeeb/bokbok) are KittenML's and hexgrad's, converted by these commands.
 Run them in the root of the repository to make your own. They need
 [uv](https://docs.astral.sh/uv/getting-started/installation/) and about 1.2 GB of disk space.
 
@@ -529,7 +529,8 @@ its stress. The other models do not know them: there, spell a name the way it so
   and "½" is not read as "half". Write them out if you can.
 - Kokoro is quieter than the others: by about 6 dB on average over all voices, with one text. Its voices also differ among
   themselves, by up to 9 dB.
-- At four times the speed, very short texts can lose a little of their first or last sound.
+- Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as "No.", as
+  in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
 - Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.

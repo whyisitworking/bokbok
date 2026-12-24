@@ -1,7 +1,7 @@
 //! Reads requests `<kind> <number>` (kind: c = cardinal, o = ordinal, y = year, f = cardinal_float), one per
 //! line on stdin, and prints one line each: the words, or `!ERR` where the function returns `None`.
 //! Run by `engine/tests/fe/test_num2words.py`.
-use kitten_oxide::fe::probe::num2words::{cardinal, cardinal_float, ordinal, year};
+use bokbok::fe::probe::num2words::{cardinal, cardinal_float, ordinal, year};
 use std::io::{BufWriter, Write};
 
 fn main() -> std::io::Result<()> {

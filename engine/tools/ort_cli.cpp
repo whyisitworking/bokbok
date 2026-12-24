@@ -1,4 +1,4 @@
-// ort_cli: the kt_cli benchmark, but running KittenML's ONNX model through ONNX Runtime (C++ API). Same
+// ort_cli: the bb_cli benchmark, but running KittenML's ONNX model through ONNX Runtime (C++ API). Same
 // .ktin input, same report columns and .ktout output, so the two can be compared run for run on a phone.
 //
 //   ort_cli model.onnx cases.ktin [--threads N] [--reps R] [--warmup W] [--out out.ktout] [--json]

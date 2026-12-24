@@ -1,0 +1,4 @@
+module CBokbok {
+    header "bokbok.h"
+    export *
+}

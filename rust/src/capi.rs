@@ -1,12 +1,12 @@
-//! The C API declared in `kitten_tts.h`, for Kotlin, Swift and everything else.
+//! The C API declared in `bokbok.h`, for Kotlin, Swift and everything else.
 //!
-//! Every function here checks its pointers for null and reports errors through `kt_last_error`. No panic
+//! Every function here checks its pointers for null and reports errors through `bb_last_error`. No panic
 //! crosses the boundary. What cannot be checked is the caller's side of the contract, which the header spells
 //! out: handles must come from this library and still be alive, and a handle must not be used from two threads
 //! at once.
 //!
-//! New contexts take options from the environment, for tests and measurements: `KT_PRECISION=fp16` or `fast`,
-//! `KT_ACCELERATOR=gpu`, `KT_PIPELINE=0` or `1` to force or forbid overlapped batches, and `KT_PROFILE` to time the
+//! New contexts take options from the environment, for tests and measurements: `BB_PRECISION=fp16` or `fast`,
+//! `BB_ACCELERATOR=gpu`, `BB_PIPELINE=0` or `1` to force or forbid overlapped batches, and `BB_PROFILE` to time the
 //! stages.
 
 use crate::accel::Accelerator;
@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::fe::{FeResult, Frontend};
 use crate::model::{Model, STYLE_LEN};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
-use crate::tts::{KittenTts, Reading, Speech, Utterance};
+use crate::tts::{BokbokTts, Reading, Speech, Utterance};
 use crate::voices::Voices;
 use std::cell::{Cell, RefCell};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
@@ -27,27 +27,27 @@ use std::sync::Arc;
 
 const DEFAULT_THREADS: usize = 4;
 
-pub struct KtModel(Arc<Model>);
+pub struct BbModel(Arc<Model>);
 
 /// The simple API: an engine, and what it is reading.
-pub struct KtTts {
-    tts: KittenTts,
+pub struct BbTts {
+    tts: BokbokTts,
     voices: Vec<CString>,
     reading: Option<Reading>,
     /// The latest piece, which the caller may still be looking at.
     speech: Speech,
     /// Its words, whose texts are in `word_texts`.
-    words: Vec<KtWord>,
+    words: Vec<BbWord>,
     word_texts: Vec<CString>,
 }
 
-impl KtTts {
+impl BbTts {
     fn set_speech(&mut self, speech: Speech) {
         self.words.clear();
         self.word_texts = speech.words().iter().map(|word| c_string(word.text())).collect();
         self.words.extend(speech.words().iter().zip(&self.word_texts).map(|(word, text)| {
             let (source, samples) = (word.source(), word.samples());
-            KtWord {
+            BbWord {
                 text: text.as_ptr(),
                 text_start: source.start as i64,
                 text_end: source.end as i64,
@@ -59,9 +59,9 @@ impl KtTts {
     }
 }
 
-/// `kt_word` in the header.
+/// `bb_word` in the header.
 #[repr(C)]
-pub struct KtWord {
+pub struct BbWord {
     text: *const c_char,
     text_start: i64,
     text_end: i64,
@@ -71,7 +71,7 @@ pub struct KtWord {
 
 /// A context. Callbacks hold a pointer to it while a synthesis is running on it, so nothing here may borrow it
 /// as a whole: [`enter`] lends out the synthesizer to one call at a time, and the audio is borrowed by itself.
-pub struct KtCtx {
+pub struct BbCtx {
     busy: Cell<bool>,
     synthesizer: Synthesizer,
     /// The latest result.
@@ -92,21 +92,21 @@ impl Drop for Entered<'_> {
 }
 
 /// Fails if a call on this context is already running, which means that a callback made this one.
-unsafe fn enter<'a>(ctx: *mut KtCtx) -> Result<Entered<'a>> {
+unsafe fn enter<'a>(ctx: *mut BbCtx) -> Result<Entered<'a>> {
     check!(!ctx.is_null(), "null argument");
     // SAFETY: not null, and alive by the header's contract.
     let busy = unsafe { &(*ctx).busy };
-    check!(!busy.replace(true), "a callback may only call kt_wav and kt_durations on its context");
+    check!(!busy.replace(true), "a callback may only call bb_wav and bb_durations on its context");
     // SAFETY: as above, and `busy` was clear, so nobody else has borrowed the synthesizer.
     Ok(Entered { busy, synthesizer: unsafe { &mut (*ctx).synthesizer } })
 }
 
-pub struct KtVoices {
+pub struct BbVoices {
     voices: Voices,
     names: Vec<CString>,
 }
 
-pub struct KtFrontend {
+pub struct BbFrontend {
     frontend: Frontend,
     text: CString,
     phonemes: Vec<CString>,
@@ -121,7 +121,7 @@ type DumpCallback =
 // ---- errors ----
 
 thread_local! {
-    /// The message, and its kind: a `KT_ERROR_*`, 0 for none.
+    /// The message, and its kind: a `BB_ERROR_*`, 0 for none.
     static LAST_ERROR: RefCell<(CString, c_int)> = RefCell::default();
 }
 
@@ -142,12 +142,12 @@ fn guard<T>(failure: T, f: impl FnOnce() -> Result<T>) -> T {
             set_last_error("", 0);
             return value;
         }
-        Ok(Err(error)) => (format!("kitten: {error}"), error.kind()),
+        Ok(Err(error)) => (format!("bokbok: {error}"), error.kind()),
         Err(panic) => {
             let detail = panic.downcast_ref::<String>().map(String::as_str);
             let detail = detail.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
             let error = Error::new(format!("internal error: {detail}"));
-            (format!("kitten: {error}"), error.kind())
+            (format!("bokbok: {error}"), error.kind())
         }
     };
     set_last_error(&message, kind);
@@ -215,29 +215,29 @@ where
 }
 
 #[no_mangle]
-pub extern "C" fn kt_last_error() -> *const c_char {
+pub extern "C" fn bb_last_error() -> *const c_char {
     LAST_ERROR.with_borrow(|(message, _)| message.as_ptr())
 }
 
 #[no_mangle]
-pub extern "C" fn kt_last_error_kind() -> c_int {
+pub extern "C" fn bb_last_error_kind() -> c_int {
     LAST_ERROR.with_borrow(|&(_, kind)| kind)
 }
 
 // ---- text to speech ----
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_open(model: *const c_char, n_threads: c_int) -> *mut KtTts {
+pub unsafe extern "C" fn bb_tts_open(model: *const c_char, n_threads: c_int) -> *mut BbTts {
     guard(ptr::null_mut(), || {
         // SAFETY: by the header's contract, here and in all functions below.
         let model = unsafe { path(model) }?;
-        let mut options = KittenTts::builder();
+        let mut options = BokbokTts::builder();
         if let Some(threads) = usize::try_from(n_threads).ok().filter(|&n| n > 0) {
             options = options.threads(threads);
         }
         let tts = options.open(model)?;
         let voices = tts.voices().names().map(c_string).collect();
-        Ok(into_handle(KtTts {
+        Ok(into_handle(BbTts {
             tts,
             voices,
             reading: None,
@@ -249,13 +249,13 @@ pub unsafe extern "C" fn kt_tts_open(model: *const c_char, n_threads: c_int) -> 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_free(tts: *mut KtTts) {
+pub unsafe extern "C" fn bb_tts_free(tts: *mut BbTts) {
     // SAFETY: by the header's contract.
     unsafe { free(tts) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_set_precision(tts: *mut KtTts, mode: c_int) -> c_int {
+pub unsafe extern "C" fn bb_tts_set_precision(tts: *mut BbTts, mode: c_int) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
@@ -268,7 +268,7 @@ pub unsafe extern "C" fn kt_tts_set_precision(tts: *mut KtTts, mode: c_int) -> c
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_set_accelerator(tts: *mut KtTts, accelerator: c_int) -> c_int {
+pub unsafe extern "C" fn bb_tts_set_accelerator(tts: *mut BbTts, accelerator: c_int) -> c_int {
     let mut in_use = -1;
     guard((), || {
         // SAFETY: by the header's contract.
@@ -284,19 +284,19 @@ pub unsafe extern "C" fn kt_tts_set_accelerator(tts: *mut KtTts, accelerator: c_
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_get_accelerator(tts: *const KtTts) -> c_int {
+pub unsafe extern "C" fn bb_tts_get_accelerator(tts: *const BbTts) -> c_int {
     // SAFETY: by the header's contract.
     guard(-1, || Ok(unsafe { tts.as_ref() }.ok_or_else(null)?.tts.accelerator() as c_int))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_voice_count(tts: *const KtTts) -> c_int {
+pub unsafe extern "C" fn bb_tts_voice_count(tts: *const BbTts) -> c_int {
     // SAFETY: by the header's contract.
     unsafe { tts.as_ref() }.map_or(0, |tts| tts.voices.len() as c_int)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_voice_name(tts: *const KtTts, i: c_int) -> *const c_char {
+pub unsafe extern "C" fn bb_tts_voice_name(tts: *const BbTts, i: c_int) -> *const c_char {
     // SAFETY: by the header's contract.
     let tts = unsafe { tts.as_ref() };
     let name = tts.and_then(|tts| tts.voices.get(usize::try_from(i).ok()?));
@@ -304,8 +304,8 @@ pub unsafe extern "C" fn kt_tts_voice_name(tts: *const KtTts, i: c_int) -> *cons
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_start(
-    tts: *mut KtTts,
+pub unsafe extern "C" fn bb_tts_start(
+    tts: *mut BbTts,
     utf8_text: *const c_char,
     voice: *const c_char,
     speed: f32,
@@ -324,7 +324,7 @@ pub unsafe extern "C" fn kt_tts_start(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_next(tts: *mut KtTts, samples: *mut *const f32, n_samples: *mut i64) -> c_int {
+pub unsafe extern "C" fn bb_tts_next(tts: *mut BbTts, samples: *mut *const f32, n_samples: *mut i64) -> c_int {
     let publish = |speech: &[f32]| {
         // SAFETY: valid for writes by the header's contract.
         let data = unsafe { export(Some(speech), n_samples) };
@@ -349,7 +349,7 @@ pub unsafe extern "C" fn kt_tts_next(tts: *mut KtTts, samples: *mut *const f32, 
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_tts_words(tts: *const KtTts, n_words: *mut c_int) -> *const KtWord {
+pub unsafe extern "C" fn bb_tts_words(tts: *const BbTts, n_words: *mut c_int) -> *const BbWord {
     // SAFETY: by the header's contract.
     let tts = unsafe { tts.as_ref() };
     // SAFETY: by the header's contract.
@@ -359,36 +359,36 @@ pub unsafe extern "C" fn kt_tts_words(tts: *const KtTts, n_words: *mut c_int) ->
 // ---- model and context ----
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_model_load(ktw_path: *const c_char) -> *mut KtModel {
+pub unsafe extern "C" fn bb_model_load(ktw_path: *const c_char) -> *mut BbModel {
     // SAFETY: by the header's contract, here and in all functions below.
-    guard(ptr::null_mut(), || Ok(into_handle(KtModel(Arc::new(Model::load(unsafe { path(ktw_path) }?)?)))))
+    guard(ptr::null_mut(), || Ok(into_handle(BbModel(Arc::new(Model::load(unsafe { path(ktw_path) }?)?)))))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_model_free(model: *mut KtModel) {
+pub unsafe extern "C" fn bb_model_free(model: *mut BbModel) {
     // SAFETY: by the header's contract.
     unsafe { free(model) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_new(model: *mut KtModel, n_threads: c_int) -> *mut KtCtx {
+pub unsafe extern "C" fn bb_ctx_new(model: *mut BbModel, n_threads: c_int) -> *mut BbCtx {
     guard(ptr::null_mut(), || {
         // SAFETY: by the header's contract.
         let model = unsafe { model.as_ref() }.ok_or_else(null)?;
         let threads = usize::try_from(n_threads).ok().filter(|&n| n > 0).unwrap_or(DEFAULT_THREADS);
         let mut synthesizer = Synthesizer::new(Arc::clone(&model.0), threads)?;
         let option = |name| std::env::var(name).ok();
-        if let Some(precision) = option("KT_PRECISION") {
+        if let Some(precision) = option("BB_PRECISION") {
             synthesizer.set_precision(precision.parse()?);
         }
-        if let Some(accelerator) = option("KT_ACCELERATOR") {
+        if let Some(accelerator) = option("BB_ACCELERATOR") {
             synthesizer.set_accelerator(accelerator.parse()?)?;
         }
-        if let Some(overlap) = option("KT_PIPELINE") {
+        if let Some(overlap) = option("BB_PIPELINE") {
             synthesizer.set_overlap(overlap != "0");
         }
-        synthesizer.set_profiling(option("KT_PROFILE").is_some());
-        Ok(into_handle(KtCtx {
+        synthesizer.set_profiling(option("BB_PROFILE").is_some());
+        Ok(into_handle(BbCtx {
             busy: Cell::new(false),
             synthesizer,
             audio: Audio::default(),
@@ -398,13 +398,13 @@ pub unsafe extern "C" fn kt_ctx_new(model: *mut KtModel, n_threads: c_int) -> *m
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_free(ctx: *mut KtCtx) {
+pub unsafe extern "C" fn bb_ctx_free(ctx: *mut BbCtx) {
     // SAFETY: by the header's contract.
     unsafe { free(ctx) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_pin(ctx: *mut KtCtx, cpus: *const c_int, n: c_int) -> c_int {
+pub unsafe extern "C" fn bb_ctx_pin(ctx: *mut BbCtx, cpus: *const c_int, n: c_int) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let (ctx, cpus) = unsafe { (enter(ctx)?, slice(cpus, n)?) };
@@ -416,7 +416,7 @@ pub unsafe extern "C" fn kt_ctx_pin(ctx: *mut KtCtx, cpus: *const c_int, n: c_in
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_trim(ctx: *mut KtCtx) {
+pub unsafe extern "C" fn bb_ctx_trim(ctx: *mut BbCtx) {
     guard((), || {
         // SAFETY: by the header's contract.
         unsafe { enter(ctx) }?.synthesizer.trim();
@@ -425,13 +425,13 @@ pub unsafe extern "C" fn kt_ctx_trim(ctx: *mut KtCtx) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_peak_scratch_bytes(ctx: *const KtCtx) -> usize {
+pub unsafe extern "C" fn bb_peak_scratch_bytes(ctx: *const BbCtx) -> usize {
     // SAFETY: by the header's contract, here and below.
     guard(0, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.peak_bytes()))
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_profile(ctx: *const KtCtx) -> *const c_char {
+pub unsafe extern "C" fn bb_profile(ctx: *const BbCtx) -> *const c_char {
     guard(c"".as_ptr(), || {
         let ctx = ctx.cast_mut();
         // SAFETY: by the header's contract.
@@ -458,7 +458,7 @@ fn precision(mode: c_int) -> Result<Precision> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c_int {
+pub unsafe extern "C" fn bb_ctx_set_precision(ctx: *mut BbCtx, mode: c_int) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let ctx = unsafe { enter(ctx) }?;
@@ -468,7 +468,7 @@ pub unsafe extern "C" fn kt_ctx_set_precision(ctx: *mut KtCtx, mode: c_int) -> c
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_get_precision(ctx: *const KtCtx) -> c_int {
+pub unsafe extern "C" fn bb_ctx_get_precision(ctx: *const BbCtx) -> c_int {
     // SAFETY: by the header's contract.
     guard(-1, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.precision() as c_int))
 }
@@ -482,7 +482,7 @@ fn accelerator_from(number: c_int) -> Result<Accelerator> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_set_accelerator(ctx: *mut KtCtx, accelerator: c_int) -> c_int {
+pub unsafe extern "C" fn bb_ctx_set_accelerator(ctx: *mut BbCtx, accelerator: c_int) -> c_int {
     let mut in_use = -1;
     guard((), || {
         // SAFETY: by the header's contract.
@@ -497,23 +497,23 @@ pub unsafe extern "C" fn kt_ctx_set_accelerator(ctx: *mut KtCtx, accelerator: c_
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_ctx_get_accelerator(ctx: *const KtCtx) -> c_int {
+pub unsafe extern "C" fn bb_ctx_get_accelerator(ctx: *const BbCtx) -> c_int {
     // SAFETY: by the header's contract.
     guard(-1, || Ok(unsafe { enter(ctx.cast_mut()) }?.synthesizer.accelerator() as c_int))
 }
 
 #[no_mangle]
-pub extern "C" fn kt_fp16_supported() -> c_int {
+pub extern "C" fn bb_fp16_supported() -> c_int {
     c_int::from(cpu::has_fp16())
 }
 
 #[no_mangle]
-pub extern "C" fn kt_i8mm_supported() -> c_int {
+pub extern "C" fn bb_i8mm_supported() -> c_int {
     c_int::from(cpu::has_i8mm())
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_set_seed(ctx: *mut KtCtx, seed: u64) {
+pub unsafe extern "C" fn bb_set_seed(ctx: *mut BbCtx, seed: u64) {
     guard((), || {
         // SAFETY: by the header's contract.
         unsafe { enter(ctx) }?.synthesizer.set_seed(seed);
@@ -524,8 +524,8 @@ pub unsafe extern "C" fn kt_set_seed(ctx: *mut KtCtx, seed: u64) {
 // ---- synthesis ----
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_synthesize(
-    ctx: *mut KtCtx,
+pub unsafe extern "C" fn bb_synthesize(
+    ctx: *mut BbCtx,
     tokens: *const i32,
     n_tokens: c_int,
     style: *const f32,
@@ -547,8 +547,8 @@ pub unsafe extern "C" fn kt_synthesize(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_synthesize_batch(
-    ctx: *mut KtCtx,
+pub unsafe extern "C" fn bb_synthesize_batch(
+    ctx: *mut BbCtx,
     n_chunks: c_int,
     tokens: *const *const i32,
     n_tokens: *const c_int,
@@ -584,7 +584,7 @@ pub unsafe extern "C" fn kt_synthesize_batch(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_wav(ctx: *const KtCtx, n_samples: *mut i64) -> *const f32 {
+pub unsafe extern "C" fn bb_wav(ctx: *const BbCtx, n_samples: *mut i64) -> *const f32 {
     // SAFETY: by the header's contract. Borrows only the audio, since this may run inside a batch callback.
     let audio = if ctx.is_null() { None } else { Some(unsafe { &(*ctx).audio }) };
     // SAFETY: by the header's contract.
@@ -592,15 +592,15 @@ pub unsafe extern "C" fn kt_wav(ctx: *const KtCtx, n_samples: *mut i64) -> *cons
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_durations(ctx: *const KtCtx, n_tokens: *mut c_int) -> *const i32 {
-    // SAFETY: as in `kt_wav`.
+pub unsafe extern "C" fn bb_durations(ctx: *const BbCtx, n_tokens: *mut c_int) -> *const i32 {
+    // SAFETY: as in `bb_wav`.
     let audio = if ctx.is_null() { None } else { Some(unsafe { &(*ctx).audio }) };
     // SAFETY: by the header's contract.
     unsafe { export(audio.map(|audio| &*audio.durations), n_tokens) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_postprocess(
+pub unsafe extern "C" fn bb_postprocess(
     wav: *const f32,
     n: i64,
     durations: *const i32,
@@ -627,29 +627,29 @@ pub unsafe extern "C" fn kt_postprocess(
 // ---- voices ----
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_voices_load(ktv_path: *const c_char) -> *mut KtVoices {
+pub unsafe extern "C" fn bb_voices_load(ktv_path: *const c_char) -> *mut BbVoices {
     guard(ptr::null_mut(), || {
         // SAFETY: by the header's contract.
         let voices = Voices::load(unsafe { path(ktv_path) }?)?;
         let names = voices.names().map(c_string).collect();
-        Ok(into_handle(KtVoices { voices, names }))
+        Ok(into_handle(BbVoices { voices, names }))
     })
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_voices_free(voices: *mut KtVoices) {
+pub unsafe extern "C" fn bb_voices_free(voices: *mut BbVoices) {
     // SAFETY: by the header's contract.
     unsafe { free(voices) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_voices_count(voices: *const KtVoices) -> c_int {
+pub unsafe extern "C" fn bb_voices_count(voices: *const BbVoices) -> c_int {
     // SAFETY: by the header's contract.
     unsafe { voices.as_ref() }.map_or(0, |voices| voices.names.len() as c_int)
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_voices_name(voices: *const KtVoices, i: c_int) -> *const c_char {
+pub unsafe extern "C" fn bb_voices_name(voices: *const BbVoices, i: c_int) -> *const c_char {
     guard(ptr::null(), || {
         // SAFETY: by the header's contract.
         let voices = unsafe { voices.as_ref() }.ok_or_else(null)?;
@@ -659,8 +659,8 @@ pub unsafe extern "C" fn kt_voices_name(voices: *const KtVoices, i: c_int) -> *c
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_voices_style(
-    voices: *const KtVoices,
+pub unsafe extern "C" fn bb_voices_style(
+    voices: *const BbVoices,
     name: *const c_char,
     n_tokens: c_int,
     out: *mut f32,
@@ -680,22 +680,22 @@ pub unsafe extern "C" fn kt_voices_style(
 // ---- English front end ----
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_load(ktf_path: *const c_char) -> *mut KtFrontend {
+pub unsafe extern "C" fn bb_frontend_load(ktf_path: *const c_char) -> *mut BbFrontend {
     guard(ptr::null_mut(), || {
         // SAFETY: by the header's contract.
         let frontend = Frontend::load(unsafe { path(ktf_path) }?)?;
-        Ok(into_handle(KtFrontend { frontend, text: CString::default(), phonemes: Vec::new(), tokens: Vec::new() }))
+        Ok(into_handle(BbFrontend { frontend, text: CString::default(), phonemes: Vec::new(), tokens: Vec::new() }))
     })
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_free(frontend: *mut KtFrontend) {
+pub unsafe extern "C" fn bb_frontend_free(frontend: *mut BbFrontend) {
     // SAFETY: by the header's contract.
     unsafe { free(frontend) }
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_set_model(frontend: *mut KtFrontend, model: *const KtModel) -> c_int {
+pub unsafe extern "C" fn bb_frontend_set_model(frontend: *mut BbFrontend, model: *const BbModel) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let (frontend, model) = unsafe { (frontend.as_mut().ok_or_else(null)?, model.as_ref().ok_or_else(null)?) };
@@ -705,7 +705,7 @@ pub unsafe extern "C" fn kt_frontend_set_model(frontend: *mut KtFrontend, model:
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_run(frontend: *mut KtFrontend, utf8_text: *const c_char) -> c_int {
+pub unsafe extern "C" fn bb_frontend_run(frontend: *mut BbFrontend, utf8_text: *const c_char) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let (frontend, input) = unsafe { (frontend.as_mut().ok_or_else(null)?, text(utf8_text)?) };
@@ -721,8 +721,8 @@ pub unsafe extern "C" fn kt_frontend_run(frontend: *mut KtFrontend, utf8_text: *
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_tokens(
-    frontend: *const KtFrontend,
+pub unsafe extern "C" fn bb_frontend_tokens(
+    frontend: *const BbFrontend,
     chunk: c_int,
     n_tokens: *mut c_int,
 ) -> *const i32 {
@@ -734,7 +734,7 @@ pub unsafe extern "C" fn kt_frontend_tokens(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_phonemes(frontend: *const KtFrontend, chunk: c_int) -> *const c_char {
+pub unsafe extern "C" fn bb_frontend_phonemes(frontend: *const BbFrontend, chunk: c_int) -> *const c_char {
     // SAFETY: by the header's contract.
     let frontend = unsafe { frontend.as_ref() };
     let phonemes = frontend.and_then(|frontend| frontend.phonemes.get(usize::try_from(chunk).ok()?));
@@ -742,16 +742,16 @@ pub unsafe extern "C" fn kt_frontend_phonemes(frontend: *const KtFrontend, chunk
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn kt_frontend_text(frontend: *const KtFrontend) -> *const c_char {
+pub unsafe extern "C" fn bb_frontend_text(frontend: *const BbFrontend) -> *const c_char {
     // SAFETY: by the header's contract.
     unsafe { frontend.as_ref() }.map_or(ptr::null(), |frontend| frontend.text.as_ptr())
 }
 
-// ---- test hooks, declared in `engine/src/kitten_tts_test.h` ----
+// ---- test hooks, declared in `engine/src/bokbok_test.h` ----
 
 #[cfg(feature = "probes")]
 #[no_mangle]
-pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64) -> c_int {
+pub unsafe extern "C" fn bb_set_noise(ctx: *mut BbCtx, noise: *const f32, n: i64) -> c_int {
     guard(-1, || {
         // SAFETY: by the header's contract.
         let ctx = unsafe { enter(ctx) }?;
@@ -765,8 +765,8 @@ pub unsafe extern "C" fn kt_set_noise(ctx: *mut KtCtx, noise: *const f32, n: i64
 
 #[cfg(feature = "probes")]
 #[no_mangle]
-pub unsafe extern "C" fn kt_set_dump(ctx: *mut KtCtx, callback: Option<DumpCallback>, user: *mut c_void) -> c_int {
-    /// The caller's pointer, which it gets back on the thread that calls `kt_synthesize`.
+pub unsafe extern "C" fn bb_set_dump(ctx: *mut BbCtx, callback: Option<DumpCallback>, user: *mut c_void) -> c_int {
+    /// The caller's pointer, which it gets back on the thread that calls `bb_synthesize`.
     struct User(*mut c_void);
     // SAFETY: only passed back to the caller, never used here.
     unsafe impl Send for User {}
@@ -797,33 +797,33 @@ mod tests {
 
     fn last_error() -> String {
         // SAFETY: always a valid C string.
-        unsafe { CStr::from_ptr(kt_last_error()) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(bb_last_error()) }.to_string_lossy().into_owned()
     }
 
     #[test]
     fn null_handles_and_bad_arguments_are_errors() {
         // SAFETY: null is allowed everywhere.
         unsafe {
-            assert!(kt_model_load(ptr::null()).is_null());
+            assert!(bb_model_load(ptr::null()).is_null());
             assert!(last_error().contains("null"));
-            assert!(kt_model_load(c"/no/such/file".as_ptr()).is_null());
+            assert!(bb_model_load(c"/no/such/file".as_ptr()).is_null());
             assert!(last_error().contains("/no/such/file"));
-            assert_eq!(kt_last_error_kind(), 2);
-            assert_eq!(kt_synthesize(ptr::null_mut(), ptr::null(), 0, ptr::null(), 1.0), -1);
-            assert!(kt_wav(ptr::null(), ptr::null_mut()).is_null());
-            assert_eq!(kt_voices_count(ptr::null()), 0);
-            assert!(kt_tts_open(ptr::null(), 2).is_null());
-            assert_eq!(kt_tts_next(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), -1);
-            assert_eq!(kt_tts_start(ptr::null_mut(), c"Hi.".as_ptr(), ptr::null(), 1.0), -1);
-            kt_tts_free(ptr::null_mut());
-            kt_model_free(ptr::null_mut());
+            assert_eq!(bb_last_error_kind(), 2);
+            assert_eq!(bb_synthesize(ptr::null_mut(), ptr::null(), 0, ptr::null(), 1.0), -1);
+            assert!(bb_wav(ptr::null(), ptr::null_mut()).is_null());
+            assert_eq!(bb_voices_count(ptr::null()), 0);
+            assert!(bb_tts_open(ptr::null(), 2).is_null());
+            assert_eq!(bb_tts_next(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), -1);
+            assert_eq!(bb_tts_start(ptr::null_mut(), c"Hi.".as_ptr(), ptr::null(), 1.0), -1);
+            bb_tts_free(ptr::null_mut());
+            bb_model_free(ptr::null_mut());
         }
     }
 
     #[test]
     fn a_model_without_a_valid_sound_is_a_damaged_file() {
         let Some(models) = models_with(&PICO) else { return };
-        let folder = std::env::temp_dir().join(format!("kitten-damaged-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("bokbok-damaged-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for name in PICO {
             let mut file = std::fs::read(models.join(name)).unwrap();
@@ -837,13 +837,13 @@ mod tests {
         let (mut samples, mut count) = (ptr::null(), 0);
         // SAFETY: the engine is alive until it is freed.
         let (status, kind, error) = unsafe {
-            let tts = kt_tts_open(model.as_ptr(), 2);
+            let tts = bb_tts_open(model.as_ptr(), 2);
             assert!(!tts.is_null(), "{}", last_error());
-            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 1.0), 0);
-            let status = kt_tts_next(tts, &mut samples, &mut count);
-            let (kind, error) = (kt_last_error_kind(), last_error());
-            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0, "the error has ended the text");
-            kt_tts_free(tts);
+            assert_eq!(bb_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 1.0), 0);
+            let status = bb_tts_next(tts, &mut samples, &mut count);
+            let (kind, error) = (bb_last_error_kind(), last_error());
+            assert_eq!(bb_tts_next(tts, &mut samples, &mut count), 0, "the error has ended the text");
+            bb_tts_free(tts);
             (status, kind, error)
         };
         std::fs::remove_dir_all(&folder).unwrap();
@@ -855,34 +855,34 @@ mod tests {
     fn speaks_a_text_through_the_simple_api() {
         let Some(models) = models_with(&PICO) else { return };
         let model = models.join("pico").to_str().unwrap().to_owned();
-        let mut expected = KittenTts::open(&model).unwrap();
+        let mut expected = BokbokTts::open(&model).unwrap();
         let expected = expected.synthesize(Utterance::new("Hello. Is it you?").voice("otis")).unwrap();
         let model = c_string(&model);
         let (mut samples, mut count) = (ptr::null(), 0);
         // SAFETY: the engine is alive, and the samples are read before the next call.
         unsafe {
-            let tts = kt_tts_open(model.as_ptr(), 0);
+            let tts = bb_tts_open(model.as_ptr(), 0);
             assert!(!tts.is_null(), "{}", last_error());
-            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0, "nothing to say yet");
-            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), c"nobody".as_ptr(), 1.0), -1);
-            assert_eq!(last_error(), "kitten: no voice \"nobody\"");
-            assert_eq!(kt_last_error_kind(), 4);
-            assert_eq!(kt_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 9.0), -1);
-            assert_eq!(kt_last_error_kind(), 5);
-            assert_eq!(kt_tts_start(tts, c"Hello. Is it you?".as_ptr(), c"OTIS".as_ptr(), 1.0), 0);
-            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 1);
+            assert_eq!(bb_tts_next(tts, &mut samples, &mut count), 0, "nothing to say yet");
+            assert_eq!(bb_tts_start(tts, c"Hi.".as_ptr(), c"nobody".as_ptr(), 1.0), -1);
+            assert_eq!(last_error(), "bokbok: no voice \"nobody\"");
+            assert_eq!(bb_last_error_kind(), 4);
+            assert_eq!(bb_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 9.0), -1);
+            assert_eq!(bb_last_error_kind(), 5);
+            assert_eq!(bb_tts_start(tts, c"Hello. Is it you?".as_ptr(), c"OTIS".as_ptr(), 1.0), 0);
+            assert_eq!(bb_tts_next(tts, &mut samples, &mut count), 1);
             let mut n_words = 0;
-            let words = std::slice::from_raw_parts(kt_tts_words(tts, &mut n_words), 4);
+            let words = std::slice::from_raw_parts(bb_tts_words(tts, &mut n_words), 4);
             assert_eq!(n_words, 4);
             assert_eq!(CStr::from_ptr(words[0].text), c"Hello.");
             assert_eq!((words[3].text_start, words[3].text_end), (13, 17));
             assert!(words.iter().all(|word| 0 <= word.start && word.start < word.end && word.end <= count));
             assert!(std::slice::from_raw_parts(samples, count as usize) == expected.samples());
-            assert_eq!(kt_tts_next(tts, &mut samples, &mut count), 0);
+            assert_eq!(bb_tts_next(tts, &mut samples, &mut count), 0);
             assert!(samples.is_null() && count == 0);
-            assert!(!kt_tts_voice_name(tts, 0).is_null() && kt_tts_voice_name(tts, kt_tts_voice_count(tts)).is_null());
-            assert_eq!((kt_tts_set_precision(tts, 0), kt_tts_set_precision(tts, 3)), (0, -1));
-            kt_tts_free(tts);
+            assert!(!bb_tts_voice_name(tts, 0).is_null() && bb_tts_voice_name(tts, bb_tts_voice_count(tts)).is_null());
+            assert_eq!((bb_tts_set_precision(tts, 0), bb_tts_set_precision(tts, 3)), (0, -1));
+            bb_tts_free(tts);
         }
     }
 
@@ -894,50 +894,50 @@ mod tests {
         let path = c_string(models.join("pico").to_str().unwrap());
         // SAFETY: null is allowed everywhere; the engine is alive until freed.
         unsafe {
-            assert_eq!((kt_tts_set_accelerator(ptr::null_mut(), 1), kt_tts_get_accelerator(ptr::null())), (-1, -1));
-            assert_eq!((kt_ctx_set_accelerator(ptr::null_mut(), 1), kt_ctx_get_accelerator(ptr::null())), (-1, -1));
-            let required = std::env::var_os("KT_REQUIRE_GPU").is_some();
-            let tts = kt_tts_open(path.as_ptr(), 2);
+            assert_eq!((bb_tts_set_accelerator(ptr::null_mut(), 1), bb_tts_get_accelerator(ptr::null())), (-1, -1));
+            assert_eq!((bb_ctx_set_accelerator(ptr::null_mut(), 1), bb_ctx_get_accelerator(ptr::null())), (-1, -1));
+            let required = std::env::var_os("BB_REQUIRE_GPU").is_some();
+            let tts = bb_tts_open(path.as_ptr(), 2);
             assert!(!tts.is_null(), "{}", last_error());
-            assert_eq!(kt_tts_get_accelerator(tts), 0, "the default");
+            assert_eq!(bb_tts_get_accelerator(tts), 0, "the default");
             for unknown in [-1, 2, c_int::MAX] {
-                assert_eq!(kt_tts_set_accelerator(tts, unknown), -1);
-                assert_eq!(last_error(), "kitten: unknown accelerator");
-                assert_eq!(kt_tts_get_accelerator(tts), 0, "unchanged");
+                assert_eq!(bb_tts_set_accelerator(tts, unknown), -1);
+                assert_eq!(last_error(), "bokbok: unknown accelerator");
+                assert_eq!(bb_tts_get_accelerator(tts), 0, "unchanged");
             }
             let text = c_string(&"One more sentence about the kitten and the moon. ".repeat(40));
-            assert_eq!(kt_tts_start(tts, text.as_ptr(), ptr::null(), 1.0), 0);
+            assert_eq!(bb_tts_start(tts, text.as_ptr(), ptr::null(), 1.0), 0);
             let (mut samples, mut count, mut pieces) = (ptr::null(), 0, 0);
             loop {
                 let wanted = [1, 0, 1, 1][pieces % 4];
-                let in_use = kt_tts_set_accelerator(tts, wanted);
+                let in_use = bb_tts_set_accelerator(tts, wanted);
                 assert!(in_use == wanted || !required && in_use == 0 && !last_error().is_empty(), "{}", last_error());
-                assert_eq!(kt_tts_get_accelerator(tts), in_use);
-                match kt_tts_next(tts, &mut samples, &mut count) {
+                assert_eq!(bb_tts_get_accelerator(tts), in_use);
+                match bb_tts_next(tts, &mut samples, &mut count) {
                     1 => assert!(count > 24_000),
                     end => break assert_eq!(end, 0, "{}", last_error()),
                 }
-                assert_eq!(kt_tts_get_accelerator(tts), in_use, "failed on the way");
+                assert_eq!(bb_tts_get_accelerator(tts), in_use, "failed on the way");
                 pieces += 1;
             }
             assert!(pieces >= 4, "{pieces} pieces");
-            kt_tts_free(tts);
+            bb_tts_free(tts);
         }
     }
 
     #[test]
     fn a_panic_becomes_an_error() {
         assert_eq!(guard(-1, || panic!("broken invariant")), -1);
-        assert_eq!(last_error(), "kitten: internal error: broken invariant");
-        assert_eq!(kt_last_error_kind(), 1);
+        assert_eq!(last_error(), "bokbok: internal error: broken invariant");
+        assert_eq!(bb_last_error_kind(), 1);
     }
 
-    /// The numbers of `kitten_tts.h`, which the packages for Swift and Kotlin rely on.
+    /// The numbers of `bokbok.h`, which the packages for Swift and Kotlin rely on.
     #[test]
     fn errors_have_a_kind() {
         let kind = |error| {
             assert_eq!(guard(-1, || Err(error)), -1);
-            kt_last_error_kind()
+            bb_last_error_kind()
         };
         let source = std::io::Error::from_raw_os_error(24);
         assert_eq!(kind(Error::File { path: "nano.ktw".into(), source }), 2);
@@ -947,7 +947,7 @@ mod tests {
         assert_eq!(kind(Error::TooLong), 6);
         assert_eq!(kind(Error::new("null argument")), 1);
         assert_eq!(guard(-1, || Ok(3)), 3);
-        assert_eq!(kt_last_error_kind(), 0);
+        assert_eq!(bb_last_error_kind(), 0);
     }
 
     #[test]
@@ -956,32 +956,32 @@ mod tests {
         let path = CString::new(models.join("pico_en.ktv").to_str().unwrap()).unwrap();
         // SAFETY: the voices are alive, and `out` has room for a style.
         unsafe {
-            let voices = kt_voices_load(path.as_ptr());
+            let voices = bb_voices_load(path.as_ptr());
             let style = |name: &CStr| {
                 let mut out = [0.0; STYLE_LEN];
-                (kt_voices_style(voices, name.as_ptr(), 9, out.as_mut_ptr()) == 0).then_some(out)
+                (bb_voices_style(voices, name.as_ptr(), 9, out.as_mut_ptr()) == 0).then_some(out)
             };
             let (otis, eleanor) = (style(c"otis").unwrap(), style(c"eleanor").unwrap());
             let mean: [f32; STYLE_LEN] = std::array::from_fn(|i| (otis[i] + eleanor[i]) / 2.0);
             assert_eq!(style(c"Otis+Eleanor"), Some(mean));
             assert_eq!(style(c"otis+nobody"), None);
-            assert_eq!(kt_last_error_kind(), 4);
-            kt_voices_free(voices);
+            assert_eq!(bb_last_error_kind(), 4);
+            bb_voices_free(voices);
         }
     }
 
     #[test]
     fn a_callback_can_read_audio_but_not_reenter() {
         unsafe extern "C" fn on_audio(ctx: *mut c_void, _chunk: c_int) -> c_int {
-            let ctx = ctx.cast::<KtCtx>();
+            let ctx = ctx.cast::<BbCtx>();
             let mut samples = 0i64;
             // SAFETY: the context is alive; these calls are what is being tested.
             unsafe {
-                assert!(!kt_wav(ctx, &mut samples).is_null() && samples > 0);
-                assert_eq!(kt_ctx_get_precision(ctx), -1);
-                assert_eq!(kt_synthesize(ctx, ptr::null(), 0, ptr::null(), 1.0), -1);
+                assert!(!bb_wav(ctx, &mut samples).is_null() && samples > 0);
+                assert_eq!(bb_ctx_get_precision(ctx), -1);
+                assert_eq!(bb_synthesize(ctx, ptr::null(), 0, ptr::null(), 1.0), -1);
                 // The refused call must not have cleared the audio.
-                assert!(!kt_wav(ctx, &mut samples).is_null());
+                assert!(!bb_wav(ctx, &mut samples).is_null());
             }
             1
         }
@@ -991,10 +991,10 @@ mod tests {
         let tokens = [0, 50, 83, 54, 156, 31, 4, 10, 0];
         let voice = voices.voice(voices.names().next().unwrap()).unwrap();
         let style = voice.style(tokens.len());
-        let model = into_handle(KtModel(Arc::new(model)));
+        let model = into_handle(BbModel(Arc::new(model)));
         // SAFETY: all handles are alive and all arrays have the lengths given.
         unsafe {
-            let ctx = kt_ctx_new(model, 2);
+            let ctx = bb_ctx_new(model, 2);
             for mode in 0..3 {
                 let in_effect = match mode {
                     _ if crate::kernels::uses_accelerate() => 0,
@@ -1002,15 +1002,15 @@ mod tests {
                     1 | 2 if cpu::has_fp16() => 1,
                     _ => 0,
                 };
-                assert_eq!((kt_ctx_set_precision(ctx, mode), kt_ctx_get_precision(ctx)), (in_effect, in_effect));
+                assert_eq!((bb_ctx_set_precision(ctx, mode), bb_ctx_get_precision(ctx)), (in_effect, in_effect));
             }
-            assert_eq!(kt_ctx_set_precision(ctx, 3), -1);
-            assert_eq!(kt_ctx_set_precision(ctx, 0), 0);
+            assert_eq!(bb_ctx_set_precision(ctx, 3), -1);
+            assert_eq!(bb_ctx_set_precision(ctx, 0), 0);
             let (tokens, count, style) = (tokens.as_ptr(), tokens.len() as c_int, style.as_ptr());
-            assert_eq!(kt_synthesize_batch(ctx, 1, &tokens, &count, &style, 1.0, Some(on_audio), ctx.cast()), 1);
-            assert_eq!(kt_ctx_get_precision(ctx), 0, "usable again after the batch");
-            kt_ctx_free(ctx);
-            kt_model_free(model);
+            assert_eq!(bb_synthesize_batch(ctx, 1, &tokens, &count, &style, 1.0, Some(on_audio), ctx.cast()), 1);
+            assert_eq!(bb_ctx_get_precision(ctx), 0, "usable again after the batch");
+            bb_ctx_free(ctx);
+            bb_model_free(model);
         }
     }
 }

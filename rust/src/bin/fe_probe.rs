@@ -1,11 +1,11 @@
 //! `fe_probe <en_frontend.ktf> [--stages | --kokoro]`: reads NUL-separated texts on stdin and prints one JSON object
 //! per line. With `--stages` it holds every stage that `engine/tests/fe/test_frontend.py` compares with the
 //! Python reference. With `--kokoro` it reads like Kokoro's own package. Timings go to stderr.
-use kitten_oxide::error::Result;
-use kitten_oxide::fe::probe::unicode::{decode_utf8, trim_start};
-use kitten_oxide::fe::probe::{G2p, Tagger, Tokenizer, TtsNorm};
-use kitten_oxide::fe::{FallbackWord, FeResult, Frontend};
-use kitten_oxide::weights::Weights;
+use bokbok::error::Result;
+use bokbok::fe::probe::unicode::{decode_utf8, trim_start};
+use bokbok::fe::probe::{G2p, Tagger, Tokenizer, TtsNorm};
+use bokbok::fe::{FallbackWord, FeResult, Frontend};
+use bokbok::weights::Weights;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::time::{Duration, Instant};

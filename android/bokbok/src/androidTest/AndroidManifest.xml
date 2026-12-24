@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name="io.github.whyisitworking.bokbok.TestActivity" />
+        <provider
+            android:name="io.github.whyisitworking.bokbok.OtherProcess"
+            android:authorities="io.github.whyisitworking.bokbok.test.other"
+            android:exported="false"
+            android:process=":other" />
+    </application>
+</manifest>

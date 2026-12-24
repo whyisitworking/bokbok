@@ -8,7 +8,7 @@
 
 #include "common.h"
 
-namespace kt {
+namespace bb {
 
 // A conv / linear weight packed for the micro-kernel: [ceil(Cout/8)][K][Cin][8].
 struct ConvW {
@@ -51,4 +51,4 @@ class Weights {
   std::unordered_map<std::string, TensorRec> recs_;
 };
 
-}  // namespace kt
+}  // namespace bb

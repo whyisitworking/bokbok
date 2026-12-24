@@ -53,7 +53,7 @@ revision, also correct the link to it in [the app guide](apps.md#downloading).
    ```
 
    Then push. Until the release is out, push nothing else to main except a correction that the release needs.
-4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CKittenOxide.xcframework.zip` and
+4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CBokbok.xcframework.zip` and
    nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make sure
    that it names the new commit.
 5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish

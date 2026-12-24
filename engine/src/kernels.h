@@ -6,7 +6,7 @@
 
 #include <vector>
 
-namespace kt {
+namespace bb {
 
 // y = (conv(x) + b + res) * scale     or, with divide, (conv(x) + b + res) / scale
 // (res optional; y may alias res, never x)
@@ -26,7 +26,7 @@ void sums_pass(const Act& y, double* out);
 void stats_to_norm(const double* sums, int C, int L, float eps, float* mean, float* rstd);
 void conv1d(ThreadPool& tp, const ConvW& w, const Act& x, const Act& y, int dil, int pad, const Epilogue& e = {});
 
-// Apple builds: conv1d goes through Accelerate (the CPU's matrix unit) unless KT_ACCELERATE=0.
+// Apple builds: conv1d goes through Accelerate (the CPU's matrix unit) unless BB_ACCELERATE=0.
 bool accelerate_enabled();
 
 // Which micro-kernel variant this CPU uses ("lane" or "dup"; decided on the first conv1d call).
@@ -101,4 +101,4 @@ void matvec(const float* W, const float* b, const float* v, int N, int K, float*
 // `ih` is the fused input projection [8H, In] (b_ih + b_hh folded in), hhT is [2][H][4H].
 void bilstm(ThreadPool& tp, Scratch& s, const ConvW& ih, const float* hhT, int H, const Act& x, const Act& y);
 
-}  // namespace kt
+}  // namespace bb

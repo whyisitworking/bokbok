@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace kt::fe {
+namespace bb::fe {
 
 using U32 = std::u32string;
 using U32V = std::u32string_view;
@@ -59,4 +59,4 @@ U32 strip(U32V s, U32V chars); // str.strip(chars)
 U32 lstrip(U32V s);
 U32 rstrip(U32V s, U32V chars);
 }  // namespace uni
-}  // namespace kt::fe
+}  // namespace bb::fe

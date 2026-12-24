@@ -1,7 +1,7 @@
 #include "kernels.h"
 
 #include <unordered_map>
-#if defined(KT_ACCELERATE) && KT_ACCELERATE
+#if defined(BB_ACCELERATE) && BB_ACCELERATE
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 #endif
@@ -22,10 +22,10 @@
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
-#define KT_NEON 1
+#define BB_NEON 1
 #endif
 
-namespace kt {
+namespace bb {
 
 static constexpr int MR = 8;   // output channels per micro-tile
 static constexpr int NR = 12;  // time steps per micro-tile
@@ -37,7 +37,7 @@ namespace {
 
 // acc[r][j] (r = 0..7 output channel, j = 0..11 time) = sum_k sum_ci wblk[k][ci][r] * x[ci][t + k*dil]
 // x points at (ci = 0, time = t0 - pad).
-#if KT_NEON
+#if BB_NEON
 // Two micro-kernel variants, chosen per CPU at first use (see pick_variant):
 //  * Dup:  weights broadcast with ld1r, plain vector FMLA. By-element FMLA runs at about half rate on
 //          Qualcomm Oryon (Snapdragon 8 Elite), so this wins there.
@@ -52,24 +52,24 @@ inline void tile(const float* wblk, const float* x, int ld, int Cin, int K, int 
       const float* xr = xk + (size_t)ci * ld;
       float32x4_t x0 = vld1q_f32(xr), x1 = vld1q_f32(xr + 4), x2 = vld1q_f32(xr + 8);
       if (DUP) {
-#define KT_ROW(r)                                          \
+#define BB_ROW(r)                                          \
   {                                                        \
     float32x4_t w = vld1q_dup_f32(wp + (r));               \
     acc[(r) * 3 + 0] = vfmaq_f32(acc[(r) * 3 + 0], x0, w); \
     acc[(r) * 3 + 1] = vfmaq_f32(acc[(r) * 3 + 1], x1, w); \
     acc[(r) * 3 + 2] = vfmaq_f32(acc[(r) * 3 + 2], x2, w); \
   }
-        KT_ROW(0) KT_ROW(1) KT_ROW(2) KT_ROW(3) KT_ROW(4) KT_ROW(5) KT_ROW(6) KT_ROW(7)
-#undef KT_ROW
+        BB_ROW(0) BB_ROW(1) BB_ROW(2) BB_ROW(3) BB_ROW(4) BB_ROW(5) BB_ROW(6) BB_ROW(7)
+#undef BB_ROW
       } else {
         float32x4_t w0 = vld1q_f32(wp), w1 = vld1q_f32(wp + 4);
-#define KT_ROW(r, wv, l)                                                 \
+#define BB_ROW(r, wv, l)                                                 \
   acc[(r) * 3 + 0] = vfmaq_laneq_f32(acc[(r) * 3 + 0], x0, wv, l); \
   acc[(r) * 3 + 1] = vfmaq_laneq_f32(acc[(r) * 3 + 1], x1, wv, l); \
   acc[(r) * 3 + 2] = vfmaq_laneq_f32(acc[(r) * 3 + 2], x2, wv, l);
-        KT_ROW(0, w0, 0) KT_ROW(1, w0, 1) KT_ROW(2, w0, 2) KT_ROW(3, w0, 3)
-        KT_ROW(4, w1, 0) KT_ROW(5, w1, 1) KT_ROW(6, w1, 2) KT_ROW(7, w1, 3)
-#undef KT_ROW
+        BB_ROW(0, w0, 0) BB_ROW(1, w0, 1) BB_ROW(2, w0, 2) BB_ROW(3, w0, 3)
+        BB_ROW(4, w1, 0) BB_ROW(5, w1, 1) BB_ROW(6, w1, 2) BB_ROW(7, w1, 3)
+#undef BB_ROW
       }
       wp += 8;
     }
@@ -126,7 +126,7 @@ void conv_tile(const ConvW& w, const Act& x, const Act& y, int dil, int pad, con
   const float* wblk = w.w + (size_t)cb * MR * w.K * w.Cin;
   const float* xp = x.p + t0 - pad;
   float accs[MR][NR];
-#if KT_NEON
+#if BB_NEON
   float32x4_t acc[24];
   if (g_dup) tile<true>(wblk, xp, x.ld, w.Cin, w.K, dil, acc);
   else tile<false>(wblk, xp, x.ld, w.Cin, w.K, dil, acc);
@@ -142,8 +142,8 @@ void conv_tile(const ConvW& w, const Act& x, const Act& y, int dil, int pad, con
 
 // Time both micro-kernel variants once on a generator-like shape and keep the faster one.
 static void pick_variant() {
-#if KT_NEON
-  if (const char* v = std::getenv("KT_KERNEL")) {
+#if BB_NEON
+  if (const char* v = std::getenv("BB_KERNEL")) {
     g_dup = std::string(v) == "dup";
     return;
   }
@@ -188,14 +188,14 @@ void stats_to_norm(const double* sums, int C, int L, float eps, float* mean, flo
   }
 }
 
-#if KT_ACCELERATE
+#if BB_ACCELERATE
 // ---- Apple: route convolutions through Accelerate (cblas_sgemm runs on the CPU's matrix unit) ----
 // Measured on the M5: 575-840 GMAC/s on ALBERT's projections and 190-630 on the vocoder convs, against
 // about 63 for the NEON micro-kernel. A conv is a sum of per-tap GEMMs over shifted rows of the input
 // (row-major [Cin][ld] with zero halos), so no im2col is needed. fp32 throughout.
 bool accelerate_enabled() {
   static const bool on = [] {
-    const char* e = std::getenv("KT_ACCELERATE");
+    const char* e = std::getenv("BB_ACCELERATE");
     return !e || std::atoi(e) != 0;
   }();
   return on;
@@ -243,10 +243,10 @@ bool accelerate_enabled() { return false; }
 #endif
 
 void conv1d(ThreadPool& tp, const ConvW& w, const Act& x, const Act& y, int dil, int pad, const Epilogue& e) {
-#if KT_ACCELERATE
+#if BB_ACCELERATE
   if (accelerate_enabled()) {
-    KT_CHECK(x.C == w.Cin && y.C == w.Cout && y.p != x.p, "conv1d: shape / aliasing");
-    KT_CHECK(pad <= PAD && y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d: halo too small");
+    BB_CHECK(x.C == w.Cin && y.C == w.Cout && y.p != x.p, "conv1d: shape / aliasing");
+    BB_CHECK(pad <= PAD && y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d: halo too small");
     conv1d_accel(w, x, y, dil, pad, e);
     if (e.stats) sums_pass(y, e.stats);
     return;
@@ -254,10 +254,10 @@ void conv1d(ThreadPool& tp, const ConvW& w, const Act& x, const Act& y, int dil,
 #endif
   static std::once_flag once;
   std::call_once(once, pick_variant);
-  KT_CHECK(x.C == w.Cin && y.C == w.Cout, "conv1d: channel mismatch");
-  KT_CHECK(pad <= PAD && (w.K - 1) * dil - pad + NR <= PAD, "conv1d: halo too small for this kernel");
-  KT_CHECK(y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d: output reads past the input halo");
-  KT_CHECK(y.p != x.p, "conv1d: output aliases input");
+  BB_CHECK(x.C == w.Cin && y.C == w.Cout, "conv1d: channel mismatch");
+  BB_CHECK(pad <= PAD && (w.K - 1) * dil - pad + NR <= PAD, "conv1d: halo too small for this kernel");
+  BB_CHECK(y.L - 1 + (w.K - 1) * dil - pad < x.L + PAD, "conv1d: output reads past the input halo");
+  BB_CHECK(y.p != x.p, "conv1d: output aliases input");
   const int nCB = (w.Cout + MR - 1) / MR;
   const int nTT = (y.L + NR - 1) / NR;
   // Task = (group of co-blocks) x (span of time tiles). Aim for >= 4 tasks per thread.
@@ -317,7 +317,7 @@ static void row_sums(const float* r, int L, double& s, double& s2) {
   s = 0;
   s2 = 0;
   int t = 0;
-#if KT_NEON
+#if BB_NEON
   float64x2_t a0 = vdupq_n_f64(0), a1 = a0, a2 = a0, a3 = a0, q0 = a0, q1 = a0, q2 = a0, q3 = a0;
   for (; t + 8 <= L; t += 8) {
     float32x4_t u = vld1q_f32(r + t), w = vld1q_f32(r + t + 4);
@@ -349,7 +349,7 @@ void channel_stats(ThreadPool& tp, const Act& x, float eps, float* mean, float* 
 
 void affine_act(ThreadPool& tp, const Act& x, const Act& y, const float* A, const float* B, Act1 act, float slope,
                 const float* alpha) {
-  KT_CHECK(x.C == y.C && x.L == y.L, "affine_act shape");
+  BB_CHECK(x.C == y.C && x.L == y.L, "affine_act shape");
   for_channels(tp, x.C, x.L, [&](int c) {
     const float* xr = x.row(c);
     float* yr = y.row(c);
@@ -367,7 +367,7 @@ void affine_act(ThreadPool& tp, const Act& x, const Act& y, const float* A, cons
       case Act1::Snake: {
         const float al = alpha[c], inv = 1.f / al;
         int t0 = 0;
-#if KT_NEON
+#if BB_NEON
         const float32x4_t va = vdupq_n_f32(a), vb = vdupq_n_f32(b), val = vdupq_n_f32(al), vinv = vdupq_n_f32(inv);
         for (; t0 + 4 <= x.L; t0 += 4) {
           float32x4_t v = vaddq_f32(vmulq_f32(vld1q_f32(xr + t0), va), vb);
@@ -450,14 +450,14 @@ void to_f16(const float* src, uint16_t* dst, size_t n) {
 
 void affine_act_f16(ThreadPool& tp, const Act& x, const Act16& y, const float* A, const float* B, Act1 act, float slope,
                     const float* alpha) {
-  KT_CHECK(x.C == y.C && x.L == y.L, "affine_act_f16 shape");
+  BB_CHECK(x.C == y.C && x.L == y.L, "affine_act_f16 shape");
   for_channels(tp, x.C, x.L, [&](int c) {
     const float* xr = x.row(c);
     uint16_t* yr = y.row(c);
     const float a = A[c], b = B[c];
     const float al = alpha ? alpha[c] : 1.f, inv = 1.f / al;
     int t = 0;
-#if KT_NEON
+#if BB_NEON
     const float32x4_t va = vdupq_n_f32(a), vb = vdupq_n_f32(b), val = vdupq_n_f32(al), vinv = vdupq_n_f32(inv),
                       vs = vdupq_n_f32(slope), zero = vdupq_n_f32(0.f);
     for (; t + 4 <= x.L; t += 4) {
@@ -530,7 +530,7 @@ void layernorm_c(ThreadPool& tp, const Act& x, const Act& y, const float* g, con
 void gelu_new(float* p, int n) {
   const float k0 = (float)std::sqrt(2.0 / M_PI);
   int i = 0;
-#if KT_NEON
+#if BB_NEON
   const float32x4_t vk = vdupq_n_f32(k0), vc = vdupq_n_f32(0.044715f), half = vdupq_n_f32(0.5f), one = vdupq_n_f32(1.f);
   for (; i + 4 <= n; i += 4) {
     float32x4_t x = vld1q_f32(p + i);
@@ -550,7 +550,7 @@ void softmax_scaled(float* p, int n, float scale) {
   for (int j = 0; j < n; ++j) { p[j] *= scale; mx = std::max(mx, p[j]); }
   int j = 0;
   float sum = 0.f;
-#if KT_NEON
+#if BB_NEON
   float32x4_t vs = vdupq_n_f32(0.f), vm = vdupq_n_f32(mx);
   for (; j + 4 <= n; j += 4) {
     float32x4_t e = vexp(vsubq_f32(vld1q_f32(p + j), vm));
@@ -567,7 +567,7 @@ void softmax_scaled(float* p, int n, float scale) {
 float dot(const float* a, const float* b, int n) {
   int i = 0;
   float acc = 0.f;
-#if KT_NEON
+#if BB_NEON
   float32x4_t s0 = vdupq_n_f32(0.f), s1 = s0, s2 = s0, s3 = s0;
   for (; i + 16 <= n; i += 16) {
     s0 = vfmaq_f32(s0, vld1q_f32(a + i), vld1q_f32(b + i));
@@ -597,7 +597,7 @@ void matvec(const float* W, const float* b, const float* v, int N, int K, float*
 static inline float sigmoidf(float x) { return 1.f / (1.f + std::exp(-x)); }
 
 void bilstm(ThreadPool& tp, Scratch& s, const ConvW& ih, const float* hhT, int H, const Act& x, const Act& y) {
-  KT_CHECK(ih.Cout == 8 * H && ih.Cin == x.C && y.C == 2 * H && y.L == x.L, "bilstm shapes");
+  BB_CHECK(ih.Cout == 8 * H && ih.Cin == x.C && y.C == 2 * H && y.L == x.L, "bilstm shapes");
   const int T = x.L, G = 4 * H;
   Tensor gx(s, 8 * H, T);
   conv1d(tp, ih, x, gx.a(), 1, 0);
@@ -632,4 +632,4 @@ void bilstm(ThreadPool& tp, Scratch& s, const ConvW& ih, const float* hhT, int H
   else { dir(0); dir(1); }
 }
 
-}  // namespace kt
+}  // namespace bb

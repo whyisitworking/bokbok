@@ -40,10 +40,10 @@ noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' engine/T
 crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
 and run scripts/make-licences.sh. Or build with Rust $noticed"
 
-# Without KT_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
-export KT_MODELS="$root/engine/models" KT_REQUIRE_MODELS=1
+# Without BB_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
+export BB_MODELS="$root/engine/models" BB_REQUIRE_MODELS=1
 for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
-    [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
+    [ -f "$BB_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
@@ -55,7 +55,7 @@ mkdir dist
 # The Android packages. These tests need no device; those that do are in the androidTest folders.
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
-ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/kitten-oxide/build.gradle.kts)
+ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/bokbok/build.gradle.kts)
 GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" rust/src/accel/vulkan/shaders/build.sh --check ||
     fail "the compiled shaders for the GPU do not match their sources, or NDK $ndk is not installed"
 (cd android && ./gradlew testDebugUnitTest)
@@ -66,18 +66,18 @@ scripts/make-maven.sh "$version"
 scripts/build-xcframework.sh
 
 cargo test --release --locked --manifest-path rust/Cargo.toml
-KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
-KT_REQUIRE_GPU=1 cargo test --release --locked --features metal --manifest-path rust/Cargo.toml # needs macOS 26
+BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+BB_REQUIRE_GPU=1 cargo test --release --locked --features metal --manifest-path rust/Cargo.toml # needs macOS 26
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
-xcodebuild test -quiet -scheme KittenOxide -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios
-xcodebuild build -quiet -scheme KittenOxide -destination generic/platform=iOS -derivedDataPath .build/ios \
+xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios
+xcodebuild build -quiet -scheme Bokbok -destination generic/platform=iOS -derivedDataPath .build/ios \
     CODE_SIGNING_ALLOWED=NO
 
-zip=dist/CKittenOxide.xcframework.zip
-ditto -c -k --norsrc --noextattr --keepParent swift/Artifacts/CKittenOxide.xcframework "$zip"
+zip=dist/CBokbok.xcframework.zip
+ditto -c -k --norsrc --noextattr --keepParent swift/Artifacts/CBokbok.xcframework "$zip"
 
-url="https://github.com/whyisitworking/kitten-oxide/releases/download/$version/${zip##*/}"
+url="https://github.com/whyisitworking/bokbok/releases/download/$version/${zip##*/}"
 checksum=$(swift package compute-checksum "$zip")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A kitten's head -->
+<!-- A myna's head -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#D9622B"
-        android:pathData="M33,32 L46,42 Q54,39 62,42 L75,32 L76,56 Q76,76 54,76 Q32,76 32,56 Z" />
-    <path android:fillColor="#FFF1E0"
-        android:pathData="M42,55 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 M59,55 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 M51,63 h6 l-3,4 z" />
+    <group android:scaleX="0.26" android:scaleY="0.26" android:translateX="21" android:translateY="24">
+        <path android:fillColor="#E8622A"
+            android:pathData="M150,74C186,70 212,84 228,106C200,107 180,111 160,120ZM160,128C184,132 202,143 210,163C188,163 170,158 154,150Z" />
+        <path android:fillColor="#22262B"
+            android:pathData="M10,330C38,196 34,160 34,124C34,78 62,48 102,48C142,48 170,78 170,118C170,160 172,200 190,330Z" />
+        <path android:strokeColor="#E8622A" android:strokeWidth="18" android:strokeLineCap="round"
+            android:pathData="M136,128C118,148 86,146 64,122" />
+        <path android:fillColor="#FFFFFF" android:pathData="M112,94a14,14 0 1,0 28,0a14,14 0 1,0 -28,0" />
+    </group>
 </vector>

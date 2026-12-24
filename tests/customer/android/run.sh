@@ -21,9 +21,9 @@ device() { "$ANDROID_HOME/platform-tools/adb" -s "$ANDROID_SERIAL" "$@"; }
 [ "$(device shell getprop sys.boot_completed)" = 1 ] || fail "$ANDROID_SERIAL is not running"
 
 files="$root/dist/maven"
-version=$(ls "$files/io/github/whyisitworking/kitten-oxide" 2> /dev/null | grep -v '^maven-metadata') ||
+version=$(ls "$files/io/github/whyisitworking/bokbok" 2> /dev/null | grep -v '^maven-metadata') ||
     fail "there is nothing in $files. Run: scripts/release.sh <version>"
-models=${KT_MODELS:-$root/engine/models}
+models=${BB_MODELS:-$root/engine/models}
 for file in pico.ktw pico_en.ktv en_frontend.ktf; do
     [ -f "$models/$file" ] || fail "the app's assets need $models/$file. docs/apps.md says where to get it"
 done
@@ -38,12 +38,12 @@ finish() {
 }
 trap finish EXIT
 
-mkdir -p "$work/gradle" "$work/src/main/assets/kitten"
+mkdir -p "$work/gradle" "$work/src/main/assets/bokbok"
 cp "$here"/*.kts "$work/"
 cp -R "$here/src" "$work/"
 cp "$root/android/gradlew" "$work/"
 cp -R "$root/android/gradle/wrapper" "$work/gradle/"
-cp "$models/pico.ktw" "$models/pico_en.ktv" "$models/en_frontend.ktf" "$work/src/main/assets/kitten/"
+cp "$models/pico.ktw" "$models/pico_en.ktv" "$models/en_frontend.ktf" "$work/src/main/assets/bokbok/"
 (cd "$work" && ./gradlew assembleRelease "-Prelease.files=$files" "-Prelease.version=$version")
 
 device uninstall "$app" > /dev/null 2>&1 || true # a model from an earlier run would skip the download

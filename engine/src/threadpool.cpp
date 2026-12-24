@@ -5,7 +5,7 @@
 #include <sched.h>
 #endif
 
-namespace kt {
+namespace bb {
 
 static bool pin_self(int cpu) {
 #if defined(__linux__) || defined(__ANDROID__)
@@ -124,4 +124,4 @@ void ThreadPool::parallel_for(int n, const std::function<void(int)>& fn) {
   if (error_) std::rethrow_exception(error_);
 }
 
-}  // namespace kt
+}  // namespace bb

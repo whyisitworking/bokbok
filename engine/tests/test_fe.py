@@ -13,8 +13,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 ENG = ROOT / "engine"
-# The probes to test: the C++ ones, or e.g. KT_PROBES=rust/target/release
-BUILD = Path(os.environ.get("KT_PROBES", ENG / "build" / "mac")).resolve()
+# The probes to test: the C++ ones, or e.g. BB_PROBES=rust/target/release
+BUILD = Path(os.environ.get("BB_PROBES", ENG / "build" / "mac")).resolve()
 PY = sys.executable
 KTF = ENG / "models" / "en_frontend.ktf"
 

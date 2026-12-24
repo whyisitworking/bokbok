@@ -11,7 +11,7 @@
 #include "regex.h"
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 struct SpToken {
   U32 text;          // orth
@@ -65,4 +65,4 @@ class SpacyTagger {
 
 U32 word_shape(U32V s);  // spacy.lang.lex_attrs.word_shape
 
-}  // namespace kt::fe
+}  // namespace bb::fe

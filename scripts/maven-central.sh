@@ -31,7 +31,7 @@ that it is not for io.github.whyisitworking. Make a new one at $portal/account a
 
 case $1 in
     free)
-        for name in kitten-oxide kitten-oxide-download; do
+        for name in bokbok bokbok-download; do
             answer=$(ask --retry 3 \
                 "$portal/api/v1/publisher/published?namespace=io.github.whyisitworking&name=$name&version=$2") || refused
             published=$(printf '%s' "$answer" | jq -r .published) || published=
@@ -45,7 +45,7 @@ case $1 in
         # may not say yet what is in it; then its name counts, which the Gradle plugin makes from group and version.
         answer=$(ask --retry 3 "$portal/api/v1/publisher/deployments?namespace=io.github.whyisitworking&size=100") || refused
         earlier=$(printf '%s' "$answer" | jq -rn --arg version "$2" '
-            input | ["kitten-oxide", "kitten-oxide-download"] as $ours
+            input | ["bokbok", "bokbok-download"] as $ours
             | (.deployments | if type == "array" then .[] else error("no list of deployments") end)
             | select(.deploymentState != "FAILED")
             | [(.deploymentComponents // [])[].purl | strings | split("?")[0]] as $purls

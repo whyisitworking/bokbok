@@ -20,7 +20,7 @@ library from this repository, and looks for the SDK in both places. Then open `e
 press Run.
 
 The app contains no model. Choosing one, of 55 to 364 MB, downloads it from
-[Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
+[Hugging Face](https://huggingface.co/gareeeb/bokbok). After that it works offline.
 
 To measure speed, use the release build, which is 2.9 MB and shrunk by R8:
 
@@ -39,9 +39,9 @@ this repository.
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.kt`](app/src/main/java/com/example/kittendemo/SpeechModel.kt) | Downloads and opens a model, speaks, pauses and stops |
-| [`ModelList.kt`](app/src/main/java/com/example/kittendemo/ModelList.kt) | The list of models, and the download |
-| [`SpeechScreen.kt`](app/src/main/java/com/example/kittendemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
+| [`SpeechModel.kt`](app/src/main/java/com/example/bokbokdemo/SpeechModel.kt) | Downloads and opens a model, speaks, pauses and stops |
+| [`ModelList.kt`](app/src/main/java/com/example/bokbokdemo/ModelList.kt) | The list of models, and the download |
+| [`SpeechScreen.kt`](app/src/main/java/com/example/bokbokdemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 
 Fast mode and Vulkan are chosen when the model is opened, so changing one closes the engine and opens another. If Vulkan
 cannot be used, the CPU speaks and the app says why. If Vulkan fails in the middle of a text, the CPU takes over and no

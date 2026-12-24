@@ -7,7 +7,7 @@
 #include "data.h"
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 class Bart {
  public:
@@ -32,4 +32,4 @@ class Bart {
   Lin enc_fc1_, enc_fc2_, dec_fc1_, dec_fc2_;
 };
 
-}  // namespace kt::fe
+}  // namespace bb::fe

@@ -4,8 +4,8 @@
 #include "model.h"
 #include "vmath.h"
 
-#include "../include/kitten_tts.h"
-#if KT_ACCELERATE
+#include "../include/bokbok.h"
+#if BB_ACCELERATE
 #define ACCELERATE_NEW_LAPACK
 #include <Accelerate/Accelerate.h>
 #endif
@@ -18,7 +18,7 @@
 #include <exception>
 #include <thread>
 
-namespace kt {
+namespace bb {
 
 namespace {
 constexpr float kPiF = 3.14159265358979323846f;
@@ -55,9 +55,9 @@ const float* gauss_table() {
 
 Model::Model(const std::string& path) : w(path) {
   auto v = w.i32("config");
-  KT_CHECK(v.size() == 15, "config record");
+  BB_CHECK(v.size() == 15, "config record");
   cfg = Config{v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14]};
-  KT_CHECK(cfg.style == 128 && cfg.n_fft == 20 && cfg.hop == 5, "unsupported model geometry");
+  BB_CHECK(cfg.style == 128 && cfg.n_fft == 20 && cfg.hop == 5, "unsupported model geometry");
   if (fp16_supported()) {
     // generator resblock + noise_res convs: the bulk of the vocoder's MACs
     for (const std::string& blk : {"gen.nres0", "gen.nres1", "gen.rb0", "gen.rb1", "gen.rb2", "gen.rb3"})
@@ -80,7 +80,7 @@ Model::Model(const std::string& path) : w(path) {
       w16_[name] = std::move(h);
     }
   }
-  KT_CHECK(cfg.alb_heads > 0 && cfg.alb_hidden % cfg.alb_heads == 0 && cfg.alb_ffn % 64 == 0 &&
+  BB_CHECK(cfg.alb_heads > 0 && cfg.alb_hidden % cfg.alb_heads == 0 && cfg.alb_ffn % 64 == 0 &&
                cfg.hidden % 2 == 0 && cfg.dec_ch % 4 == 0 && cfg.n_layer > 0 && cfg.n_layer <= 8,
            "unsupported model geometry");
 }
@@ -98,24 +98,24 @@ void Model::ensure_albert_i8() const {
 LinearI8 Model::linear8(const std::string& name) const {
   ConvW f = w.conv(name);
   auto it = w8_.find(name);
-  KT_CHECK(it != w8_.end(), "no int8 copy of " + name);
+  BB_CHECK(it != w8_.end(), "no int8 copy of " + name);
   return LinearI8{it->second.q.data(), it->second.s.data(), f.b, f.Cout, f.Cin};
 }
 
 ConvW16 Model::conv16(const std::string& name, int Cout, int Cin, int K, bool bias) const {
   ConvW f = w.conv(name, Cout, Cin, K, bias);
   auto it = w16_.find(name);
-  KT_CHECK(it != w16_.end(), "no fp16 copy of " + name);
+  BB_CHECK(it != w16_.end(), "no fp16 copy of " + name);
   return ConvW16{it->second.data(), f.b, f.Cout, f.Cin, f.K};
 }
 
 Context::Context(const Model& m, int threads) : m_(m), c_(m.cfg), tp_(threads) {
-  prof_on_ = std::getenv("KT_PROFILE") != nullptr;
-  if (const char* p = std::getenv("KT_PRECISION")) {
+  prof_on_ = std::getenv("BB_PROFILE") != nullptr;
+  if (const char* p = std::getenv("BB_PRECISION")) {
     if (std::string(p) == "fp16") set_precision(Precision::FP16_VOCODER);
     if (std::string(p) == "fast") set_precision(Precision::FAST);
   }
-  if (const char* f = std::getenv("KT_F16_FLUSH")) set_f16_flush(std::atoi(f));
+  if (const char* f = std::getenv("BB_F16_FLUSH")) set_f16_flush(std::atoi(f));
 }
 
 void Context::set_precision(Precision p) {
@@ -195,7 +195,7 @@ Tensor Context::text_encoder(const int32_t* tok, int T) {
 // ---------------------------------------------------------------------------------------------------------
 Tensor Context::albert(const int32_t* tok, int T) {
   const int E = c_.alb_emb, D = c_.alb_hidden, NH = c_.alb_heads, DH = D / NH, FF = c_.alb_ffn;
-  KT_CHECK(T <= c_.alb_maxpos, "too many tokens for ALBERT positions");
+  BB_CHECK(T <= c_.alb_maxpos, "too many tokens for ALBERT positions");
   const float* word = m_.w.f32("bert.word", (size_t)c_.n_token * E);
   const float* pos = m_.w.f32("bert.pos", (size_t)c_.alb_maxpos * E);
   const float* typ = m_.w.f32("bert.type", (size_t)2 * E);
@@ -226,7 +226,7 @@ Tensor Context::albert(const int32_t* tok, int T) {
     Tensor qkv(s_, 3 * D, T);
     lin("bert.qkv", qkvW, h, qkv, {});
     Tensor ctx(s_, D, T);
-#if KT_ACCELERATE
+#if BB_ACCELERATE
     if (accelerate_enabled()) {
       // per head on the matrix unit: S = Q_h^T K_h, softmax rows, ctx_h = V_h P^T
       for (int hd = 0; hd < NH; ++hd) {
@@ -386,7 +386,7 @@ Tensor Context::adain_res(const Act& x, const std::string& pre, int dout, bool u
     conv1d(tp_, m_.w.conv(pre + ".sc", dout, C, 1, false), *sca, sc, 1, 0);
     sca = &sc.a();
   }
-  KT_CHECK(sca->C == dout, "adain_res shortcut channels");
+  BB_CHECK(sca->C == dout, "adain_res shortcut channels");
   Tensor out(s_, dout, L2);
   Epilogue ep;
   ep.res = sca;
@@ -459,7 +459,7 @@ void Context::source(const float* F0, int nF0, std::vector<float>& hs, Tensor& h
   const int NH = 9;
   const float* lw = m_.w.f32("gen.src.w", NH);
   const float lb = m_.w.f32("gen.src.b", 1)[0];
-  if (has_noise_) KT_CHECK((int64_t)noise_.size() == S * NH, "noise length does not match 600 * sum(durations) * 9");
+  if (has_noise_) BB_CHECK((int64_t)noise_.size() == S * NH, "noise length does not match 600 * sum(durations) * 9");
 
   // Per-harmonic phase at frame rate: rad = (f0 * h / 24000) % 1, cumsum (double accumulation, as torch's
   // CPU cumsum), then * 2 * pi, * upsample_scale.
@@ -510,7 +510,7 @@ void Context::source(const float* F0, int nF0, std::vector<float>& hs, Tensor& h
       // sin of phases up to ~1e6 rad: correctly rounded vector sin where available, libm otherwise
       for (int h = 0; h < NH; ++h) {
         int k = 0;
-#if KT_VMATH_NEON
+#if BB_VMATH_NEON
         for (; k + 4 <= nb; k += 4) vst1q_f32(&sn_b[h][k], vsin_accurate(vld1q_f32(&ph_b[h][k])));
 #endif
         for (; k < nb; ++k) sn_b[h][k] = std::sin(ph_b[h][k]);
@@ -534,7 +534,7 @@ void Context::source(const float* F0, int nF0, std::vector<float>& hs, Tensor& h
         pre[k] = acc + lb;
       }
       int k = 0;
-#if KT_VMATH_NEON
+#if BB_VMATH_NEON
       for (; k + 4 <= nb; k += 4) vst1q_f32(&hs[(size_t)(b0 + k)], vtanh(vld1q_f32(&pre[k])));
 #endif
       for (; k < nb; ++k) hs[(size_t)(b0 + k)] = std::tanh(pre[k]);
@@ -684,7 +684,7 @@ void Context::generator(Tensor& x, const float* sa, const float* F0, int nF0, co
     // x = ups[i](x) (polyphase ConvTranspose), [reflection pad (1, 0) on the last stage], x = x + x_source
     const bool last = i == 1;
     const int Lx = Lup + (last ? 1 : 0);
-    KT_CHECK(xs.L() == Lx, "generator: source / upsample length mismatch");
+    BB_CHECK(xs.L() == Lx, "generator: source / upsample length mismatch");
     Tensor y(s_, Cout, Lx);
     Tensor phase(s_, Cout, Lin + 1);
     const float* ub = m_.w.f32("gen.ups" + std::to_string(i) + ".b", Cout);
@@ -733,18 +733,18 @@ void Context::generator(Tensor& x, const float* sa, const float* F0, int nF0, co
 // ---------------------------------------------------------------------------------------------------------
 // synthesize
 // ---------------------------------------------------------------------------------------------------------
-// Longest utterance one call accepts, in duration frames (40 per second of audio): KT_MAX_FRAMES = 75 s.
+// Longest utterance one call accepts, in duration frames (40 per second of audio): BB_MAX_FRAMES = 75 s.
 // The generator holds whole-utterance tensors (about 98 KB of scratch per frame at peak for nano), so the
 // limit keeps one call around 300 MB; callers chunk text by sentence anyway (typical chunks: 2-25 s).
-static constexpr int64_t kMaxFrames = KT_MAX_FRAMES;
+static constexpr int64_t kMaxFrames = BB_MAX_FRAMES;
 
 // Everything up to the prosody (text encoder, ALBERT, durations, F0/N): the "front" half. The result is what
 // the decoder needs, as plain vectors, so another context can run the back half (see synthesize_batch).
 Prosody Context::front(const int32_t* tok, int T, const float* style, float speed) {
   profile.clear();
-  KT_CHECK(T >= 2 && T <= c_.alb_maxpos, "token count out of range");
-  KT_CHECK(speed >= 0.1f && speed <= 10.f, "speed must be in [0.1, 10]");
-  for (int i = 0; i < T; ++i) KT_CHECK(tok[i] >= 0 && tok[i] < c_.n_token, "token id out of range");
+  BB_CHECK(T >= 2 && T <= c_.alb_maxpos, "token count out of range");
+  BB_CHECK(speed >= 0.1f && speed <= 10.f, "speed must be in [0.1, 10]");
+  for (int i = 0; i < T; ++i) BB_CHECK(tok[i] >= 0 && tok[i] < c_.n_token, "token id out of range");
   const int H = c_.hidden;
   const float* sa = style;          // decoder (timbre)
   const float* sp = style + 128;    // prosody predictor
@@ -787,7 +787,7 @@ Prosody Context::front(const int32_t* tok, int T, const float* style, float spee
   logits.release();
   mark("duration_head");
   dump_vec("dur_raw", raw.data(), {T});
-  KT_CHECK(F <= kMaxFrames, "utterance too long for one call (split the text into shorter chunks)");
+  BB_CHECK(F <= kMaxFrames, "utterance too long for one call (split the text into shorter chunks)");
 
   // alignment: repeat each token's column durations[t] times
   Tensor en(s_, H + c_.style, (int)F), asr(s_, H, (int)F);
@@ -939,13 +939,13 @@ int64_t Context::synthesize(const int32_t* tok, int T, const float* style, float
 // seed (outputs do not depend on thread counts).
 int Context::synthesize_batch(int n, const int32_t* const* tok, const int* T, const float* const* style, float speed,
                               const std::function<bool(int)>& on_audio) {
-  KT_CHECK(n >= 0, "negative chunk count");
+  BB_CHECK(n >= 0, "negative chunk count");
   if (n == 0) return 0;
   const int total = tp_.size();
   // Overlap pays only when one pool scales poorly: measured 1.78x on the Snapdragon 8 Elite at 8 threads,
   // 0.7-0.8x at 2-4 threads on phone and Mac (splitting cores costs more than the overlap gains).
   bool pipeline = total >= 6;
-  if (const char* e = std::getenv("KT_PIPELINE")) pipeline = std::atoi(e) != 0 && total >= 2;
+  if (const char* e = std::getenv("BB_PIPELINE")) pipeline = std::atoi(e) != 0 && total >= 2;
   if (n == 1 || !pipeline) {  // one chunk at a time on the whole pool
     for (int i = 0; i < n; ++i) {
       synthesize(tok[i], T[i], style[i], speed);
@@ -1010,4 +1010,4 @@ int Context::synthesize_batch(int n, const int32_t* const* tok, const int* T, co
   return delivered;
 }
 
-}  // namespace kt
+}  // namespace bb

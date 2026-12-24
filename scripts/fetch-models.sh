@@ -3,7 +3,7 @@
 # checks them. Files that are there already and right are kept.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-source="$root/android/kitten-oxide-download/src/main/java/io/github/whyisitworking/kittenoxide/download/Download.kt"
+source="$root/android/bokbok-download/src/main/java/io/github/whyisitworking/bokbok/download/Download.kt"
 
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
@@ -19,7 +19,7 @@ while read -r sum file; do
     if [ -f "$file" ] && echo "$sum  $file" | shasum -a 256 --check --status; then continue; fi
     # Under another name first: one that is there may be a link to a file elsewhere.
     curl --fail --silent --show-error --location --retry 3 --output "$file.part" \
-        "https://huggingface.co/gareeeb/kitten-oxide/resolve/$revision/tts/$file"
+        "https://huggingface.co/gareeeb/bokbok/resolve/$revision/tts/$file"
     mv -f "$file.part" "$file"
 done < "$list"
 shasum -a 256 --check "$list"

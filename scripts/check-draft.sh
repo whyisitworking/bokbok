@@ -12,7 +12,7 @@ fail() {
 
 [ $# -eq 1 ] || { echo "usage: $0 <version>, such as 0.1.0" >&2; exit 2; }
 version=$1
-file=CKittenOxide.xcframework.zip
+file=CBokbok.xcframework.zip
 
 grep -qF "/releases/download/$version/$file\"" Package.swift ||
     fail "Package.swift does not name the library of $version. Commit what scripts/release.sh wrote"

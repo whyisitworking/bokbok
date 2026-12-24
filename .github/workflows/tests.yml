@@ -40,10 +40,10 @@ jobs:
         run: scripts/fetch-models.sh
       - name: Tests
         env:
-          KT_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
+          BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
           cargo test --release --locked --manifest-path rust/Cargo.toml
-          KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+          BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
       - name: Notices
         run: scripts/make-licences.sh --check
 
@@ -63,10 +63,10 @@ jobs:
           scripts/build-xcframework.sh
       - name: Tests
         env:
-          KT_NO_SOUND: 1 # skips the tests that need a sound output
-        run: KT_MODELS="$PWD/engine/models" swift test
+          BB_NO_SOUND: 1 # skips the tests that need a sound output
+        run: BB_MODELS="$PWD/engine/models" swift test
       - name: Build for iPhones
-        run: xcodebuild build -scheme KittenOxide -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+        run: xcodebuild build -scheme Bokbok -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 
   android:
     name: Android, without a device

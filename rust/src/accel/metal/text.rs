@@ -344,7 +344,7 @@ mod tests {
         for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let Ok(gpu) = Gpu::open() else {
-                assert!(std::env::var_os("KT_REQUIRE_GPU").is_none());
+                assert!(std::env::var_os("BB_REQUIRE_GPU").is_none());
                 return;
             };
             let text = TextModel::new(&gpu, model.text_model()).unwrap();

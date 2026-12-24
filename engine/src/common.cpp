@@ -2,9 +2,9 @@
 
 #include <algorithm>
 
-namespace kt {
+namespace bb {
 
-void fail(const std::string& msg) { throw std::runtime_error("kitten: " + msg); }
+void fail(const std::string& msg) { throw std::runtime_error("bokbok: " + msg); }
 
 float* Scratch::alloc(size_t n) {
   n = (n + 15) / 16 * 16;
@@ -94,4 +94,4 @@ void Tensor16::reset(Scratch& s, int C, int L) {
   std::memset(a_.row(C) - PAD, 0, 2 * PAD * sizeof(uint16_t));
 }
 
-}  // namespace kt
+}  // namespace bb

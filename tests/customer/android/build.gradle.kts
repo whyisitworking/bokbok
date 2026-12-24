@@ -32,5 +32,5 @@ kotlin {
 }
 
 dependencies {
-    implementation("io.github.whyisitworking:kitten-oxide-download:" + providers.gradleProperty("release.version").get())
+    implementation("io.github.whyisitworking:bokbok-download:" + providers.gradleProperty("release.version").get())
 }

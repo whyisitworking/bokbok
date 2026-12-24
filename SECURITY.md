@@ -1,7 +1,7 @@
 # Security
 
 Please report a security problem privately: on GitHub, open the
-[Security tab](https://github.com/whyisitworking/kitten-oxide/security) of this repository and choose "Report a vulnerability".
+[Security tab](https://github.com/whyisitworking/bokbok/security) of this repository and choose "Report a vulnerability".
 Do not open a public issue for it.
 
 Tell us the version, the platform, and how to trigger the problem. A text or model file that does it helps most.

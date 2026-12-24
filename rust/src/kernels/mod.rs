@@ -33,11 +33,11 @@ pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
 pub(crate) use norm::layer_norm;
 
-/// Whether convolutions run on Apple's matrix unit. `KT_ACCELERATE=0` turns it off, to test the NEON path.
+/// Whether convolutions run on Apple's matrix unit. `BB_ACCELERATE=0` turns it off, to test the NEON path.
 pub(crate) fn uses_accelerate() -> bool {
     use std::sync::OnceLock;
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    cfg!(target_vendor = "apple") && *ENABLED.get_or_init(|| std::env::var("KT_ACCELERATE").as_deref() != Ok("0"))
+    cfg!(target_vendor = "apple") && *ENABLED.get_or_init(|| std::env::var("BB_ACCELERATE").as_deref() != Ok("0"))
 }
 
 /// `matrix * vector + bias`, with one row of `matrix` per output.

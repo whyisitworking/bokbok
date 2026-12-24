@@ -1,4 +1,0 @@
-{
-  global: kt_*;
-  local: *;
-};

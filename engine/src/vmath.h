@@ -8,12 +8,12 @@
 
 #if defined(__ARM_NEON) || defined(__aarch64__)
 #include <arm_neon.h>
-#define KT_VMATH_NEON 1
+#define BB_VMATH_NEON 1
 #endif
 
-namespace kt {
+namespace bb {
 
-#if KT_VMATH_NEON
+#if BB_VMATH_NEON
 inline float32x4_t vsin(float32x4_t x) {
   const float32x4_t two_over_pi = vdupq_n_f32(0.63661977236758134f);
   // j = round(x * 2/pi); r = x - j * pi/2 (three-part Cody-Waite)
@@ -105,4 +105,4 @@ inline float32x4_t vsin_accurate(float32x4_t x) {
 }
 #endif
 
-}  // namespace kt
+}  // namespace bb

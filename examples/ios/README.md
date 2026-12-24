@@ -11,13 +11,13 @@ took to compute the speech.
 You need a Mac with Apple silicon and Xcode 16 or later (tested with 27.3). Open the project:
 
 ```bash
-open examples/ios/KittenDemo.xcodeproj
+open examples/ios/BokbokDemo.xcodeproj
 ```
 
 Pick a simulator and press Run. The app contains no model. Choosing one, of 55 to 364 MB, downloads it from
-[Hugging Face](https://huggingface.co/gareeeb/kitten-oxide). After that it works offline.
+[Hugging Face](https://huggingface.co/gareeeb/bokbok). After that it works offline.
 
-For an iPhone, choose your team under Signing & Capabilities and change the bundle identifier `com.example.KittenDemo`
+For an iPhone, choose your team under Signing & Capabilities and change the bundle identifier `com.example.BokbokDemo`
 to one of your own. The scheme runs the Release build, which is the one to measure.
 
 ### With your own build of the library
@@ -39,8 +39,8 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 | File | Contents |
 |---|---|
-| [`SpeechModel.swift`](KittenDemo/SpeechModel.swift) | Downloads and opens a model, speaks, pauses and stops |
-| [`ContentView.swift`](KittenDemo/ContentView.swift) | The screen, and the licences that an app has to show |
+| [`SpeechModel.swift`](BokbokDemo/SpeechModel.swift) | Downloads and opens a model, speaks, pauses and stops |
+| [`ContentView.swift`](BokbokDemo/ContentView.swift) | The screen, and the licences that an app has to show |
 
 ## Status
 

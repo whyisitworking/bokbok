@@ -1,4 +1,4 @@
-"""C++ kt::fe::n2w vs num2words 0.5.14 (English) as a black box.
+"""C++ bb::fe::n2w vs num2words 0.5.14 (English) as a black box.
 
 Usage: python test_num2words.py <path to n2w_probe binary>
 Generates cases, runs the probe once, compares with num2words, prints counts and mismatches,

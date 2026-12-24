@@ -70,13 +70,13 @@ pub(crate) struct Piece {
 /// The English front end.
 ///
 /// ```no_run
-/// use kitten_oxide::fe::Frontend;
+/// use bokbok::fe::Frontend;
 /// let mut frontend = Frontend::load("en_frontend.ktf")?;
 /// let result = frontend.run("Hello, world!".as_bytes())?;
 /// for (chunk, tokens) in result.chunks.iter().zip(&result.tokens) {
 ///     println!("{chunk}: {} tokens", tokens.len());
 /// }
-/// # Ok::<(), kitten_oxide::error::Error>(())
+/// # Ok::<(), bokbok::error::Error>(())
 /// ```
 pub struct Frontend {
     norm: TtsNorm,

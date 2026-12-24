@@ -132,10 +132,10 @@ jobs:
         run: scripts/fetch-models.sh
       - name: Rust
         env:
-          KT_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
+          BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
           cargo test --release --locked --manifest-path rust/Cargo.toml
-          KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
+          BB_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
       - name: Android, without a device
         working-directory: android
         run: ./gradlew testDebugUnitTest
@@ -168,7 +168,7 @@ jobs:
         run: |
           rm -rf build/signed
           ./gradlew --no-daemon --no-configuration-cache publishAllPublicationsToSignedRepository \
-            -x :kitten-oxide:buildRustLibrary
+            -x :bokbok:buildRustLibrary
           GNUPGHOME=$(mktemp -d)
           export GNUPGHOME
           trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
@@ -198,7 +198,7 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_KEY }}
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
-          if ! ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :kitten-oxide:buildRustLibrary |
+          if ! ./gradlew --no-daemon --no-configuration-cache publishToMavenCentral -x :bokbok:buildRustLibrary |
             tee "$RUNNER_TEMP/upload.log"; then
             echo "::error::The upload failed. If https://central.sonatype.com/publishing/deployments shows it, drop it there. Then re-run the failed jobs"
             exit 1

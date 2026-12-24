@@ -22,7 +22,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace kt::fe {
+namespace bb::fe {
 
 namespace {
 
@@ -2205,4 +2205,4 @@ std::vector<U32> Regex::split(U32V s, int maxsplit, std::vector<bool>* unset) co
   return out;
 }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

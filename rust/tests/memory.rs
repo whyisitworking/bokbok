@@ -1,7 +1,7 @@
 //! What repeated opening and closing leaves behind. In a process of its own, since the system counts for all of it.
 //! Needs the converted models, see `testing.rs`.
 #![cfg(target_os = "macos")]
-use kitten_oxide::{Accelerator, KittenTts, Precision};
+use bokbok::{Accelerator, BokbokTts, Precision};
 use std::ffi::c_int;
 use testing::models_with;
 
@@ -34,7 +34,7 @@ fn levels_off_with(name: &str) {
     let Some(models) = models_with(&files) else { return };
     let model = models.join(name);
     let levels_off = |precision, accelerator| {
-        let builder = || KittenTts::builder().precision(precision).accelerator(accelerator);
+        let builder = || BokbokTts::builder().precision(precision).accelerator(accelerator);
         let footprint_after = |rounds| {
             (0..rounds).for_each(|_| drop(builder().open(&model).unwrap().synthesize("Hello there.").unwrap()));
             footprint()
@@ -43,7 +43,7 @@ fn levels_off_with(name: &str) {
         assert!(late < early + 80, "{name}, {accelerator:?}: {early} MB after 5 engines, {late} MB after 40");
     };
     levels_off(Precision::Exact, Accelerator::Cpu);
-    let tts = KittenTts::builder().accelerator(Accelerator::Gpu).open(&model).unwrap();
+    let tts = BokbokTts::builder().accelerator(Accelerator::Gpu).open(&model).unwrap();
     if tts.accelerator() == Accelerator::Gpu {
         levels_off(Precision::Fastest, Accelerator::Gpu);
     }

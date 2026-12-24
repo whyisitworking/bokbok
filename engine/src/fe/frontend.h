@@ -10,7 +10,7 @@
 
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 struct FeResult {
   U32 text;                                              // after tts_norm: what the G2P saw
@@ -38,4 +38,4 @@ class Frontend {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace kt::fe
+}  // namespace bb::fe

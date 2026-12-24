@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only permission is INTERNET, which kitten-oxide-download adds. -->
+<!-- The only permission is INTERNET, which bokbok-download adds. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.KittenDemo">
+        android:theme="@style/Theme.BokbokDemo">
         <activity
             android:name=".MainActivity"
             android:exported="true"

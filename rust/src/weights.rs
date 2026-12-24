@@ -267,7 +267,7 @@ mod tests {
         file.resize(192, 0);
         [1.5f32, -2.0].iter().for_each(|x| file.extend(x.to_le_bytes()));
         mutate(&mut file);
-        let path = std::env::temp_dir().join(format!("kitten-weights-{}-{test}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("bokbok-weights-{}-{test}", std::process::id()));
         std::fs::write(&path, file).unwrap();
         let weights = Weights::open(&path);
         std::fs::remove_file(path).unwrap();

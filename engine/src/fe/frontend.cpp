@@ -15,7 +15,7 @@
 #include "regex.h"
 #include "tts_norm.h"
 
-namespace kt::fe {
+namespace bb::fe {
 namespace {
 constexpr size_t MAX_PHON = 350;
 // Input limits (not in the Python, which has the same costs): misaki's search over a word written without
@@ -55,7 +55,7 @@ struct Frontend::Impl {
   std::optional<int> vocab_id(char32_t c) const {
     auto v = vocab.get(to_utf8(U32(1, c)));
     if (!v) return std::nullopt;
-    KT_CHECK(v->size() == 4, "bad vocab entry");
+    BB_CHECK(v->size() == 4, "bad vocab entry");
     uint32_t id;
     std::memcpy(&id, v->data(), 4);
     return (int)id;
@@ -103,7 +103,7 @@ struct Frontend::Impl {
   }
 
   FeResult run(U32V text_in) {
-    KT_CHECK(text_in.size() <= MAX_CHARS,
+    BB_CHECK(text_in.size() <= MAX_CHARS,
              "text longer than " + std::to_string(MAX_CHARS) + " characters: split it (e.g. by paragraph)");
     FeResult res;
     G2PRes whole = g2p(text_in, true);
@@ -161,4 +161,4 @@ FeResult Frontend::operator()(U32V text) { return impl_->run(text); }
 FeResult Frontend::operator()(std::string_view utf8) { return impl_->run(from_utf8(utf8)); }
 U32 Frontend::normalize(U32V text) const { return impl_->norm(text); }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

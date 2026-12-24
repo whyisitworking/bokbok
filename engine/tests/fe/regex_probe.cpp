@@ -21,7 +21,7 @@
 #include "../../src/fe/regex.h"
 #include "../../src/fe/unicode.h"
 
-using namespace kt::fe;
+using namespace bb::fe;
 
 static std::string unhex(const std::string& h) {
   if (h == "-") return "";

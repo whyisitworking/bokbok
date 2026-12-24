@@ -1,9 +1,9 @@
 //! Speech with the GPU against speech without, through the public API.
 //!
 //! Whether or not there is a GPU, asking for one must never break anything, so most of this runs everywhere. Set
-//! `KT_REQUIRE_GPU` to make a missing one an error. For the models, see `testing.rs`.
-use kitten_oxide::fe::Frontend;
-use kitten_oxide::{Accelerator, Audio, Chunk, KittenTts, Model, Precision, Synthesizer, Utterance, Voice, Voices};
+//! `BB_REQUIRE_GPU` to make a missing one an error. For the models, see `testing.rs`.
+use bokbok::fe::Frontend;
+use bokbok::{Accelerator, Audio, BokbokTts, Chunk, Model, Precision, Synthesizer, Utterance, Voice, Voices};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use testing::models_with;
@@ -12,15 +12,15 @@ use testing::models_with;
 mod testing;
 
 fn gpu_required() -> bool {
-    std::env::var_os("KT_REQUIRE_GPU").is_some()
+    std::env::var_os("BB_REQUIRE_GPU").is_some()
 }
 
 fn models() -> Option<PathBuf> {
     models_with(&["pico.ktw", "nano.ktw", "pico_en.ktv", "nano_en.ktv", "en_frontend.ktf"])
 }
 
-fn open(name: &str, threads: usize, accelerator: Accelerator) -> Option<KittenTts> {
-    let tts = KittenTts::builder().threads(threads).accelerator(accelerator).open(models()?.join(name)).unwrap();
+fn open(name: &str, threads: usize, accelerator: Accelerator) -> Option<BokbokTts> {
+    let tts = BokbokTts::builder().threads(threads).accelerator(accelerator).open(models()?.join(name)).unwrap();
     if accelerator == Accelerator::Gpu {
         assert_on_gpu(tts.accelerator());
     }
@@ -33,7 +33,7 @@ fn assert_on_gpu(in_use: Accelerator) {
     static EXPECTED: OnceLock<Accelerator> = OnceLock::new();
     let expected = *EXPECTED.get_or_init(|| {
         let Some(models) = models() else { return Accelerator::Cpu };
-        let tts = KittenTts::builder().accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap();
+        let tts = BokbokTts::builder().accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap();
         assert!(!gpu_required() || tts.accelerator() == Accelerator::Gpu, "no GPU");
         tts.accelerator()
     });
@@ -123,7 +123,7 @@ fn an_abandoned_stream_leaves_no_trace() {
     let text = "Other words entirely, but many of them. ".repeat(30);
     // In the fastest precision, nano's text model is on the GPU too.
     for (name, precision) in [("pico", Precision::Exact), ("nano", Precision::Fastest)] {
-        let builder = KittenTts::builder().threads(2).precision(precision).accelerator(Accelerator::Gpu);
+        let builder = BokbokTts::builder().threads(2).precision(precision).accelerator(Accelerator::Gpu);
         let open = || builder.clone().open(models.join(name)).unwrap();
         let after =
             "Hello again, and this time it is one sentence that is so long, with so many more words than it needs, \
@@ -249,7 +249,7 @@ fn a_text_that_is_too_long_fails_and_the_next_one_works() {
     synthesizer.set_precision(Precision::Fastest);
     let _ = synthesizer.set_accelerator(Accelerator::Gpu);
     let longest = *parts.chunks().iter().max_by_key(|chunk| chunk.tokens.len()).unwrap();
-    assert!(matches!(synthesizer.synthesize(longest, 0.1), Err(kitten_oxide::Error::TooLong)));
+    assert!(matches!(synthesizer.synthesize(longest, 0.1), Err(bokbok::Error::TooLong)));
     // Third in line, a bad chunk is found out while the second is on the GPU.
     for bad in [&[][..], &[0, 9999, 0]] {
         let good = parts.chunks()[0];
@@ -301,7 +301,7 @@ fn the_fastest_precision_sounds_the_same_in_pieces_and_with_any_number_of_thread
     let Some(models) = models() else { return };
     let text = long_text();
     let open = |threads| {
-        let builder = KittenTts::builder().threads(threads).precision(Precision::Fastest);
+        let builder = BokbokTts::builder().threads(threads).precision(Precision::Fastest);
         builder.accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap()
     };
     let mut first = open(2);

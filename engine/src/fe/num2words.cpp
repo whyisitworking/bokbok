@@ -8,7 +8,7 @@
 #include <cstring>
 #include <vector>
 
-namespace kt::fe::n2w {
+namespace bb::fe::n2w {
 namespace {
 
 // ------------------------------------------------------------------ words
@@ -531,4 +531,4 @@ bool cardinal_float(std::string_view s, std::string* out) {
     return true;
 }
 
-}  // namespace kt::fe::n2w
+}  // namespace bb::fe::n2w

@@ -12,7 +12,7 @@
 #include "threadpool.h"
 #include "weights.h"
 
-namespace kt {
+namespace bb {
 
 struct Config {
   int hidden, style, n_token, max_dur, n_layer, te_kernel, dec_ch;
@@ -73,7 +73,7 @@ class Context {
   void set_f16_flush(int n) { f16_flush_ = n < 1 ? 1 : n; }
 
   std::vector<float> wav;
-  // per-stage wall time of the last synthesize (ms), filled when KT_PROFILE is set in the environment
+  // per-stage wall time of the last synthesize (ms), filled when BB_PROFILE is set in the environment
   std::vector<std::pair<std::string, double>> profile;
   std::vector<int32_t> durations;
   size_t peak_bytes = 0;
@@ -117,4 +117,4 @@ class Context {
   int f16_flush_ = 16;
 };
 
-}  // namespace kt
+}  // namespace bb

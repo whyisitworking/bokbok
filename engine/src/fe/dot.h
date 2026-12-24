@@ -3,7 +3,7 @@
 #pragma once
 #include <cstddef>
 
-namespace kt::fe {
+namespace bb::fe {
 inline float dot(const float* a, const float* b, size_t n) {
   float s[8] = {0, 0, 0, 0, 0, 0, 0, 0};
   size_t i = 0;
@@ -35,4 +35,4 @@ inline void matvec_rows(const float* W, const float* b, size_t rows, size_t n, c
   if (b)
     for (size_t k = 0; k < rows; ++k) out[k] += b[k];
 }
-}  // namespace kt::fe
+}  // namespace bb::fe

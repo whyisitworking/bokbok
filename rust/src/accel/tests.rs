@@ -1,7 +1,7 @@
 //! Backends against the CPU, on made-up inputs of every awkward size; and what happens when one fails.
 //!
 //! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the converted
-//! models, see `testing.rs`. Without a GPU, tests pass without testing anything, unless `KT_REQUIRE_GPU` is set.
+//! models, see `testing.rs`. Without a GPU, tests pass without testing anything, unless `BB_REQUIRE_GPU` is set.
 use super::*;
 use crate::model::{Model, STYLE_LEN};
 use crate::testing::models_with;
@@ -581,7 +581,7 @@ mod gpu {
         match super::super::open(Accelerator::Gpu, core) {
             Ok(backend) => backend,
             Err(error) => {
-                assert!(std::env::var_os("KT_REQUIRE_GPU").is_none(), "{error}");
+                assert!(std::env::var_os("BB_REQUIRE_GPU").is_none(), "{error}");
                 eprintln!("skipped: {error}");
                 None
             }
@@ -1053,7 +1053,7 @@ mod gpu {
     /// Two engines in one app, or in two: a short sentence has to wait until the GPU is done with the other's long one.
     #[test]
     fn a_short_text_waits_for_the_longest_of_another_engine() {
-        /// The most that [`KittenTts`](crate::KittenTts) speaks in one piece, 31 s.
+        /// The most that [`BokbokTts`](crate::BokbokTts) speaks in one piece, 31 s.
         const LONG: usize = 1240;
         let _alone = GPU.write().unwrap_or_else(PoisonError::into_inner);
         let Some(model) = model("mini.ktw") else { return };

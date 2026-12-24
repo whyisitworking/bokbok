@@ -1,4 +1,4 @@
 <resources>
-    <style name="Theme.KittenDemo" parent="@android:style/Theme.Material.NoActionBar" />
-    <color name="icon_background">#FFF1E0</color>
+    <style name="Theme.BokbokDemo" parent="@android:style/Theme.Material.NoActionBar" />
+    <color name="icon_background">#F1ECE3</color>
 </resources>

@@ -2,8 +2,8 @@
 //! `engine/tests/test_engine.py`, which needs its reference outputs.
 //!
 //! The tests need the converted model files, see `testing.rs`.
-use kitten_oxide::error::Result;
-use kitten_oxide::{Audio, Chunk, Model, Precision, Synthesizer, Voice, Voices, SAMPLES_PER_FRAME};
+use bokbok::error::Result;
+use bokbok::{Audio, Chunk, Model, Precision, Synthesizer, Voice, Voices, SAMPLES_PER_FRAME};
 use std::sync::{Arc, LazyLock};
 use testing::models_with;
 
@@ -55,8 +55,8 @@ fn every_precision_works_and_ignores_the_thread_count() {
         let speak = |threads| {
             let mut synthesizer = files.synthesizer(threads);
             synthesizer.set_precision(precision);
-            // On Apple devices this holds only with KT_ACCELERATE=0; everything runs exact otherwise.
-            if std::env::var("KT_ACCELERATE").as_deref() == Ok("0") && cfg!(target_vendor = "apple") {
+            // On Apple devices this holds only with BB_ACCELERATE=0; everything runs exact otherwise.
+            if std::env::var("BB_ACCELERATE").as_deref() == Ok("0") && cfg!(target_vendor = "apple") {
                 assert_eq!(synthesizer.precision(), precision, "needs an M2 or later");
             }
             synthesizer.synthesize(files.chunk(&HELLO), 1.0).unwrap()

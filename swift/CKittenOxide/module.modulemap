@@ -1,4 +1,0 @@
-module CKittenOxide {
-    header "kitten_tts.h"
-    export *
-}

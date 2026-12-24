@@ -5,7 +5,7 @@
 #include <iterator>
 #include <string>
 #include "../../src/fe/unicode.h"
-using namespace kt::fe;
+using namespace bb::fe;
 int main() {
   std::string all((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
   size_t p = 0;

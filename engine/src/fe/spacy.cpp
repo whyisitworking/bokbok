@@ -20,7 +20,7 @@
 #include "../common.h"
 #include "dot.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 uint64_t murmur64a(const void* key, size_t len, uint64_t seed) {
   const uint64_t m = 0xc6a4a7935bd1e995ULL;
@@ -129,7 +129,7 @@ SpacyTokenizer::SpacyTokenizer(const FeData& d) {
       if (q == std::string_view::npos) q = v.size();
       std::string_view tok = v.substr(p, q - p);
       size_t f = tok.find('\x1f');
-      KT_CHECK(f != std::string_view::npos, "bad tokenizer rule");
+      BB_CHECK(f != std::string_view::npos, "bad tokenizer rule");
       SpToken t;
       t.text = from_utf8(tok.substr(0, f));
       t.norm = from_utf8(tok.substr(f + 1));
@@ -350,11 +350,11 @@ SpacyTagger::SpacyTagger(const FeData& d) {
   norms_ = d.table("spacy.norm");
   base_norms_ = d.table("spacy.base_norms");
   std::string_view seeds = w.raw("t2v.seeds");
-  KT_CHECK(seeds.size() == 24, "bad tok2vec seeds");
+  BB_CHECK(seeds.size() == 24, "bad tok2vec seeds");
   for (int i = 0; i < 6; ++i) {
     std::memcpy(&seed_[i], seeds.data() + 4 * i, 4);
     const TensorRec& r = w.rec("t2v.embed" + std::to_string(i));
-    KT_CHECK(r.kind == 0 && r.ndim == 2 && r.shape[1] == 96 && r.shape[0] > 0, "bad tok2vec embedding");
+    BB_CHECK(r.kind == 0 && r.ndim == 2 && r.shape[1] == 96 && r.shape[0] > 0, "bad tok2vec embedding");
     nV_[i] = r.shape[0];
     E_[i] = w.f32("t2v.embed" + std::to_string(i), (size_t)r.shape[0] * 96);
   }
@@ -374,7 +374,7 @@ SpacyTagger::SpacyTagger(const FeData& d) {
     labels_.emplace_back(lab.substr(p, q - p));
     p = q + 1;
   }
-  KT_CHECK(labels_.size() == 50, "unexpected tagger labels");
+  BB_CHECK(labels_.size() == 50, "unexpected tagger labels");
   tW_ = w.f32("tagger.W", 50 * 96);
   tb_ = w.f32("tagger.b", 50);
 }
@@ -383,7 +383,7 @@ uint64_t SpacyTagger::string_id(U32V s) const {
   if (s.empty()) return 0;
   std::string u = to_utf8(s);
   if (auto v = symbols_.get(u)) {
-    KT_CHECK(v->size() == 8, "bad symbol table entry");
+    BB_CHECK(v->size() == 8, "bad symbol table entry");
     uint64_t id;
     std::memcpy(&id, v->data(), 8);
     return id;
@@ -504,4 +504,4 @@ std::vector<std::string> SpacyTagger::operator()(const std::vector<SpToken>& tok
   return tags;
 }
 
-}  // namespace kt::fe
+}  // namespace bb::fe

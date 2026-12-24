@@ -7,20 +7,20 @@
 #include <string>
 #include <vector>
 
-#include "kitten_tts_test.h"
+#include "bokbok_test.h"
 #include "model.h"
 #include "fe/frontend.h"
 
-struct kt_model {
-  std::unique_ptr<kt::Model> m;
+struct bb_model {
+  std::unique_ptr<bb::Model> m;
 };
-struct kt_ctx {
-  std::unique_ptr<kt::Context> c;
+struct bb_ctx {
+  std::unique_ptr<bb::Context> c;
   mutable std::string prof;
-  kt_dump_fn dump = nullptr;
+  bb_dump_fn dump = nullptr;
   void* user = nullptr;
 };
-struct kt_voices {
+struct bb_voices {
   std::vector<std::string> names;
   std::vector<std::vector<float>> packs;  // [rows * 256]
 };
@@ -49,61 +49,61 @@ static int set_err(const char* msg) {
 
 extern "C" {
 
-const char* kt_last_error(void) { return g_err.c_str(); }
+const char* bb_last_error(void) { return g_err.c_str(); }
 
-kt_model* kt_model_load(const char* path) {
-  return guard([&]() -> kt_model* {
-    KT_CHECK(path, "null path");
-    auto m = std::make_unique<kt_model>();
-    m->m = std::make_unique<kt::Model>(path);
+bb_model* bb_model_load(const char* path) {
+  return guard([&]() -> bb_model* {
+    BB_CHECK(path, "null path");
+    auto m = std::make_unique<bb_model>();
+    m->m = std::make_unique<bb::Model>(path);
     return m.release();
   }, nullptr);
 }
-void kt_model_free(kt_model* m) { delete m; }
+void bb_model_free(bb_model* m) { delete m; }
 
-kt_ctx* kt_ctx_new(kt_model* m, int n_threads) {
-  return guard([&]() -> kt_ctx* {
-    KT_CHECK(m, "null model");
+bb_ctx* bb_ctx_new(bb_model* m, int n_threads) {
+  return guard([&]() -> bb_ctx* {
+    BB_CHECK(m, "null model");
     if (n_threads <= 0) n_threads = 4;
-    KT_CHECK(n_threads <= 64, "n_threads must be at most 64");
-    auto c = std::make_unique<kt_ctx>();
-    c->c = std::make_unique<kt::Context>(*m->m, n_threads);
+    BB_CHECK(n_threads <= 64, "n_threads must be at most 64");
+    auto c = std::make_unique<bb_ctx>();
+    c->c = std::make_unique<bb::Context>(*m->m, n_threads);
     return c.release();
   }, nullptr);
 }
-void kt_ctx_free(kt_ctx* c) { delete c; }
+void bb_ctx_free(bb_ctx* c) { delete c; }
 
-int kt_ctx_pin(kt_ctx* c, const int* cpus, int n) {
-  if (!c || (n > 0 && !cpus) || n < 0) return set_err("kt_ctx_pin: bad argument");
+int bb_ctx_pin(bb_ctx* c, const int* cpus, int n) {
+  if (!c || (n > 0 && !cpus) || n < 0) return set_err("bb_ctx_pin: bad argument");
   return guard([&]() -> int { return c->c->pin(std::vector<int>(cpus, cpus + n)) ? 0 : -1; }, -1);
 }
 
-int64_t kt_synthesize(kt_ctx* c, const int32_t* tokens, int n_tokens, const float* style, float speed) {
+int64_t bb_synthesize(bb_ctx* c, const int32_t* tokens, int n_tokens, const float* style, float speed) {
   return guard([&]() -> int64_t {
-    KT_CHECK(c && tokens && style, "null argument");
+    BB_CHECK(c && tokens && style, "null argument");
     return c->c->synthesize(tokens, n_tokens, style, speed);
   }, (int64_t)-1);
 }
 
-int kt_synthesize_batch(kt_ctx* c, int n, const int32_t* const* tokens, const int* n_tokens, const float* const* styles,
-                        float speed, kt_audio_fn on_audio, void* user) {
+int bb_synthesize_batch(bb_ctx* c, int n, const int32_t* const* tokens, const int* n_tokens, const float* const* styles,
+                        float speed, bb_audio_fn on_audio, void* user) {
   return guard([&]() -> int {
-    KT_CHECK(c && on_audio && (n == 0 || (tokens && n_tokens && styles)), "null argument");
-    for (int i = 0; i < n; ++i) KT_CHECK(tokens[i] && styles[i], "null chunk");
+    BB_CHECK(c && on_audio && (n == 0 || (tokens && n_tokens && styles)), "null argument");
+    for (int i = 0; i < n; ++i) BB_CHECK(tokens[i] && styles[i], "null chunk");
     return c->c->synthesize_batch(n, tokens, n_tokens, styles, speed, [&](int i) { return on_audio(user, i) != 0; });
   }, -1);
 }
 
-const float* kt_wav(const kt_ctx* c, int64_t* n) {
+const float* bb_wav(const bb_ctx* c, int64_t* n) {
   if (n) *n = c ? (int64_t)c->c->wav.size() : 0;
   return c ? c->c->wav.data() : nullptr;
 }
-const int32_t* kt_durations(const kt_ctx* c, int* n) {
+const int32_t* bb_durations(const bb_ctx* c, int* n) {
   if (n) *n = c ? (int)c->c->durations.size() : 0;
   return c ? c->c->durations.data() : nullptr;
 }
 
-int64_t kt_postprocess(const float* wav, int64_t n, const int32_t* dur, int nt, int keep_start, float* out) {
+int64_t bb_postprocess(const float* wav, int64_t n, const int32_t* dur, int nt, int keep_start, float* out) {
   // = KittenTTS2Tiny._chunk after the network (phase0/kitten_ref/reference.py Reference.postprocess)
   if (!wav || !out || !dur || n <= 0 || nt <= 0) return 0;
   int64_t total = 0;
@@ -135,11 +135,11 @@ int64_t kt_postprocess(const float* wav, int64_t n, const int32_t* dur, int nt, 
   return m;
 }
 
-size_t kt_peak_scratch_bytes(const kt_ctx* c) { return c ? c->c->peak_bytes : 0; }
-void kt_ctx_trim(kt_ctx* c) {
+size_t bb_peak_scratch_bytes(const bb_ctx* c) { return c ? c->c->peak_bytes : 0; }
+void bb_ctx_trim(bb_ctx* c) {
   if (c) c->c->trim();
 }
-const char* kt_profile(const kt_ctx* c) {
+const char* bb_profile(const bb_ctx* c) {
   if (!c) return "";
   c->prof.clear();
   char buf[96];
@@ -149,24 +149,24 @@ const char* kt_profile(const kt_ctx* c) {
   }
   return c->prof.c_str();
 }
-int kt_ctx_set_precision(kt_ctx* c, int mode) {
-  if (!c || mode < KT_PRECISION_FP32 || mode > KT_PRECISION_FAST) return set_err("kt_ctx_set_precision: bad argument");
-  return guard([&]() -> int { c->c->set_precision((kt::Precision)mode); return (int)c->c->precision(); }, -1);
+int bb_ctx_set_precision(bb_ctx* c, int mode) {
+  if (!c || mode < BB_PRECISION_FP32 || mode > BB_PRECISION_FAST) return set_err("bb_ctx_set_precision: bad argument");
+  return guard([&]() -> int { c->c->set_precision((bb::Precision)mode); return (int)c->c->precision(); }, -1);
 }
-int kt_ctx_get_precision(const kt_ctx* c) { return c ? (int)c->c->precision() : -1; }
-int kt_fp16_supported(void) { return kt::fp16_supported() ? 1 : 0; }
-int kt_i8mm_supported(void) { return kt::i8mm_supported() ? 1 : 0; }
-void kt_set_seed(kt_ctx* c, uint64_t seed) {
+int bb_ctx_get_precision(const bb_ctx* c) { return c ? (int)c->c->precision() : -1; }
+int bb_fp16_supported(void) { return bb::fp16_supported() ? 1 : 0; }
+int bb_i8mm_supported(void) { return bb::i8mm_supported() ? 1 : 0; }
+void bb_set_seed(bb_ctx* c, uint64_t seed) {
   if (c) c->c->set_seed(seed);
 }
 
-int kt_set_noise(kt_ctx* c, const float* p, int64_t n) {
-  if (!c || !p || n <= 0) return set_err("kt_set_noise: bad argument");
+int bb_set_noise(bb_ctx* c, const float* p, int64_t n) {
+  if (!c || !p || n <= 0) return set_err("bb_set_noise: bad argument");
   return guard([&]() -> int { c->c->set_noise(p, n); return 0; }, -1);
 }
 
-int kt_set_dump(kt_ctx* c, kt_dump_fn fn, void* user) {
-  if (!c) return set_err("kt_set_dump: null context");
+int bb_set_dump(bb_ctx* c, bb_dump_fn fn, void* user) {
+  if (!c) return set_err("bb_set_dump: null context");
   c->dump = fn;
   c->user = user;
   if (!fn) {
@@ -177,19 +177,19 @@ int kt_set_dump(kt_ctx* c, kt_dump_fn fn, void* user) {
   return 0;
 }
 
-kt_voices* kt_voices_load(const char* path) {
-  return guard([&]() -> kt_voices* {
-    KT_CHECK(path, "null path");
+bb_voices* bb_voices_load(const char* path) {
+  return guard([&]() -> bb_voices* {
+    BB_CHECK(path, "null path");
     std::ifstream f(path, std::ios::binary);
-    KT_CHECK(f.good(), std::string("cannot open voices ") + path);
+    BB_CHECK(f.good(), std::string("cannot open voices ") + path);
     std::vector<char> buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     const size_t size = buf.size();
-    KT_CHECK(size >= 16 && std::memcmp(buf.data(), "KTV1", 4) == 0, "not a .ktv file");
+    BB_CHECK(size >= 16 && std::memcmp(buf.data(), "KTV1", 4) == 0, "not a .ktv file");
     uint32_t n, dim;
     std::memcpy(&n, buf.data() + 4, 4);
     std::memcpy(&dim, buf.data() + 8, 4);
-    KT_CHECK(dim == 256 && n <= (size - 16) / 48, "bad voices header");
-    auto v = std::make_unique<kt_voices>();
+    BB_CHECK(dim == 256 && n <= (size - 16) / 48, "bad voices header");
+    auto v = std::make_unique<bb_voices>();
     for (uint32_t i = 0; i < n; ++i) {
       const char* r = buf.data() + 16 + (size_t)i * 48;
       char name[33] = {0};
@@ -199,7 +199,7 @@ kt_voices* kt_voices_load(const char* path) {
       std::memcpy(&rows, r + 32, 4);
       std::memcpy(&off, r + 40, 8);
       const size_t row_bytes = 256 * sizeof(float);
-      KT_CHECK(rows > 0 && off <= size && rows <= (size - off) / row_bytes, "truncated or corrupt voices file");
+      BB_CHECK(rows > 0 && off <= size && rows <= (size - off) / row_bytes, "truncated or corrupt voices file");
       v->names.emplace_back(name);
       v->packs.emplace_back((size_t)rows * 256);
       std::memcpy(v->packs.back().data(), buf.data() + off, (size_t)rows * row_bytes);
@@ -207,17 +207,17 @@ kt_voices* kt_voices_load(const char* path) {
     return v.release();
   }, nullptr);
 }
-void kt_voices_free(kt_voices* v) { delete v; }
-int kt_voices_count(const kt_voices* v) { return v ? (int)v->names.size() : 0; }
-const char* kt_voices_name(const kt_voices* v, int i) {
+void bb_voices_free(bb_voices* v) { delete v; }
+int bb_voices_count(const bb_voices* v) { return v ? (int)v->names.size() : 0; }
+const char* bb_voices_name(const bb_voices* v, int i) {
   if (!v || i < 0 || i >= (int)v->names.size()) {
-    set_err("kt_voices_name: index out of range");
+    set_err("bb_voices_name: index out of range");
     return nullptr;
   }
   return v->names[(size_t)i].c_str();
 }
-int kt_voices_style(const kt_voices* v, const char* name, int n_tokens, float* out) {
-  if (!v || !name || !out) return set_err("kt_voices_style: null argument");
+int bb_voices_style(const bb_voices* v, const char* name, int n_tokens, float* out) {
+  if (!v || !name || !out) return set_err("bb_voices_style: null argument");
   for (size_t i = 0; i < v->names.size(); ++i)
     if (v->names[i] == name) {
       int rows = (int)(v->packs[i].size() / 256);
@@ -233,41 +233,41 @@ int kt_voices_style(const kt_voices* v, const char* name, int n_tokens, float* o
 }  // extern "C"
 
 // ---- English front end -------------------------------------------------------------------------
-struct kt_frontend {
-  std::unique_ptr<kt::fe::Frontend> fe;
+struct bb_frontend {
+  std::unique_ptr<bb::fe::Frontend> fe;
   std::vector<std::vector<int32_t>> tokens;
   std::vector<std::string> phonemes;
   std::string text;
 };
 
-kt_frontend* kt_frontend_load(const char* path) {
-  return guard([&]() -> kt_frontend* {
-    KT_CHECK(path, "null path");
-    auto f = std::make_unique<kt_frontend>();
-    f->fe = std::make_unique<kt::fe::Frontend>(path);
+bb_frontend* bb_frontend_load(const char* path) {
+  return guard([&]() -> bb_frontend* {
+    BB_CHECK(path, "null path");
+    auto f = std::make_unique<bb_frontend>();
+    f->fe = std::make_unique<bb::fe::Frontend>(path);
     return f.release();
   }, nullptr);
 }
 
-void kt_frontend_free(kt_frontend* f) { delete f; }
+void bb_frontend_free(bb_frontend* f) { delete f; }
 
-int kt_frontend_run(kt_frontend* f, const char* utf8) {
+int bb_frontend_run(bb_frontend* f, const char* utf8) {
   return guard([&]() -> int {
-    KT_CHECK(f && utf8, "null argument");
+    BB_CHECK(f && utf8, "null argument");
     f->tokens.clear();
     f->phonemes.clear();
     f->text.clear();
-    kt::fe::FeResult r = (*f->fe)(std::string_view(utf8));
-    f->text = kt::fe::to_utf8(r.text);
+    bb::fe::FeResult r = (*f->fe)(std::string_view(utf8));
+    f->text = bb::fe::to_utf8(r.text);
     for (size_t i = 0; i < r.chunks.size(); ++i) {
-      f->phonemes.push_back(kt::fe::to_utf8(r.chunks[i]));
+      f->phonemes.push_back(bb::fe::to_utf8(r.chunks[i]));
       f->tokens.emplace_back(r.tokens[i].begin(), r.tokens[i].end());
     }
     return (int)f->tokens.size();
   }, -1);
 }
 
-const int32_t* kt_frontend_tokens(const kt_frontend* f, int chunk, int* n_tokens) {
+const int32_t* bb_frontend_tokens(const bb_frontend* f, int chunk, int* n_tokens) {
   if (!f || chunk < 0 || chunk >= (int)f->tokens.size()) {
     if (n_tokens) *n_tokens = 0;
     return nullptr;
@@ -276,10 +276,10 @@ const int32_t* kt_frontend_tokens(const kt_frontend* f, int chunk, int* n_tokens
   return f->tokens[chunk].data();
 }
 
-const char* kt_frontend_phonemes(const kt_frontend* f, int chunk) {
+const char* bb_frontend_phonemes(const bb_frontend* f, int chunk) {
   if (!f || chunk < 0 || chunk >= (int)f->phonemes.size()) return nullptr;
   return f->phonemes[chunk].c_str();
 }
 
-const char* kt_frontend_text(const kt_frontend* f) { return f ? f->text.c_str() : nullptr; }
+const char* bb_frontend_text(const bb_frontend* f) { return f ? f->text.c_str() : nullptr; }
 

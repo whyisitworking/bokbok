@@ -12,7 +12,7 @@
 
 #include "unicode.h"
 
-namespace kt::fe {
+namespace bb::fe {
 
 struct Match {
   bool ok = false;
@@ -62,4 +62,4 @@ class Regex {
   std::shared_ptr<const Prog> prog_;
 };
 
-}  // namespace kt::fe
+}  // namespace bb::fe

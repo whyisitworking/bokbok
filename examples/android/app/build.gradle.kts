@@ -4,13 +4,13 @@ plugins {
 }
 
 android {
-    namespace = "com.example.kittendemo"
+    namespace = "com.example.bokbokdemo"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.example.kittendemo"
+        applicationId = "com.example.bokbokdemo"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
@@ -39,6 +39,6 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.kitten.oxide)
-    implementation(libs.kitten.oxide.download)
+    implementation(libs.bokbok)
+    implementation(libs.bokbok.download)
 }
