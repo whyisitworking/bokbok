@@ -1,23 +1,24 @@
 import KittenOxide
 import SwiftUI
 
-/// Gets nano onto the device, and speaks with it.
+/// Gets a model onto the device, and speaks with it.
 @MainActor
 final class SpeechModel: ObservableObject {
     enum State {
-        case notDownloaded
+        case noModel
         /// Without a progress until the first bytes.
         case downloading(DownloadProgress?)
+        case opening
+        case ready
         case failed(String)
         /// The files are of no use, and have to be downloaded again.
         case damaged(String)
-        case loading
-        case ready
     }
 
-    let nano = KittenModel.nano
-
-    @Published private(set) var state: State
+    @Published private(set) var state = State.noModel
+    /// The model that speaks, or that is on its way.
+    @Published private(set) var model: KittenModel?
+    @Published private(set) var downloaded: Set<KittenModel> = []
     @Published var text = "Hello there. This is Kitten, speaking from an iPhone."
     @Published var voice = ""
     @Published var speed: Float = 1
@@ -31,42 +32,53 @@ final class SpeechModel: ObservableObject {
     private var tts: KittenTTS?
     private var setup: Task<Void, Never>?
 
-    var canSpeak: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isReady: Bool { if case .ready = state { true } else { false } }
+    var canSpeak: Bool { isReady && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// Not while another one is on its way.
+    var canChoose: Bool {
+        switch state {
+        case .downloading, .opening: false
+        default: !isSpeaking
+        }
+    }
 
     init() {
-        state = .notDownloaded
-        // Open at once if the model is there; if not, the user decides about the large download.
-        if nano.isDownloaded() {
-            state = .loading
-            open()
-        }
+        findDownloaded()
+        // Open the latest one at once if it is still there; if not, the user decides about the large download.
+        let latest = UserDefaults.standard.string(forKey: "model").flatMap(KittenModel.init)
+        if let latest, downloaded.contains(latest) { choose(latest) }
     }
 
     // MARK: Getting ready
 
-    /// Goes on where an earlier download stopped.
-    func download() {
-        state = .downloading(nil)
-        open()
-    }
-
-    func cancelDownload() { setup?.cancel() }
-
-    private func open() {
+    /// Opens the model, and downloads it before if necessary. Goes on where an earlier download stopped.
+    func choose(_ chosen: KittenModel) {
+        guard canChoose, !(isReady && chosen == model) else { return }
+        // Can still speak if the download is cancelled.
+        let previous = isReady ? model : nil
+        model = chosen
+        state = downloaded.contains(chosen) ? .opening : .downloading(nil)
         setup = Task {
             do {
                 // Returns at once if the files are there.
-                let files = try await nano.download { progress in
+                let files = try await chosen.download { progress in
                     Task { @MainActor in self.show(progress) }
                 }
-                state = .loading
+                state = .opening
+                tts?.close() // before the next one, which needs the memory
+                tts = nil
+                result = nil
+                error = nil
                 let tts = try await KittenTTS(files)
                 self.tts = tts
                 voices = tts.voices
                 voice = tts.voices[0]
                 state = .ready
+                UserDefaults.standard.set(chosen.rawValue, forKey: "model")
             } catch is CancellationError {
-                state = .notDownloaded
+                model = previous
+                state = previous == nil ? .noModel : .ready
             } catch {
                 if case KittenError.modelDamaged = error {
                     await dropDamaged(error)
@@ -74,14 +86,20 @@ final class SpeechModel: ObservableObject {
                     state = .failed(error.localizedDescription)
                 }
             }
+            findDownloaded()
         }
     }
+
+    func cancelDownload() { setup?.cancel() }
+
+    private func findDownloaded() { downloaded = Set(KittenModel.allCases.filter { $0.isDownloaded() }) }
 
     /// Some damage shows when the model is opened, and some only when it speaks.
     private func dropDamaged(_ error: any Error) async {
         tts = nil
         // Otherwise the next download would find these files, and return them again.
-        try? await nano.deleteDownload()
+        try? await model?.deleteDownload()
+        findDownloaded()
         state = .damaged(error.localizedDescription)
     }
 

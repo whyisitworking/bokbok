@@ -11,7 +11,8 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             Form {
-                if case .ready = model.state { speech } else { SetupSection(model: model) }
+                ModelSection(model: model)
+                speech.disabled(!model.isReady)
             }
             .navigationTitle("Kitten")
             .scrollDismissesKeyboard(.interactively)
@@ -26,13 +27,15 @@ struct ContentView: View {
         Section("Text") {
             // Not a TextField with a line limit: in a form, that grows to fit a long text when it loses focus.
             TextEditor(text: $model.text)
-                .frame(height: 160)
+                .frame(height: 100)
+                .foregroundStyle(model.isReady ? .primary : .tertiary) // it does not show that it is disabled
                 .focused($isEditing)
                 .accessibilityLabel("Something to say")
         }
         Section {
             Picker("Voice", selection: $model.voice) {
-                ForEach(model.voices, id: \.self) { Text($0.capitalized).tag($0) }
+                // Kokoro's are codes, such as af_heart.
+                ForEach(model.voices, id: \.self) { Text($0.contains("_") ? $0 : $0.capitalized).tag($0) }
             }
             LabeledContent("Speed") {
                 HStack {
@@ -56,8 +59,8 @@ struct ContentView: View {
             if model.isSpeaking { LabeledContent("Word", value: model.word) }
         }
         // Nothing was said if it was stopped before the first sound.
-        if let result = model.result, result.audio > .zero {
-            TimingSection(result: result)
+        if let result = model.result, result.audio > .zero, let name = model.model?.rawValue {
+            TimingSection(result: result, model: name)
         }
         if let error = model.error {
             Section { ErrorLabel(error) }
@@ -65,46 +68,78 @@ struct ContentView: View {
     }
 }
 
-/// Everything before the first word: the download, and opening the model.
-private struct SetupSection: View {
+/// The models there are, and how far the chosen one is.
+private struct ModelSection: View {
     @ObservedObject var model: SpeechModel
 
-    private var size: String { megabytes(model.nano.downloadSize) }
+    private let models: [(model: KittenModel, name: String, voices: Int)] = [
+        (.nano, "KittenTTS nano", 10),
+        (.pico, "KittenTTS pico", 4),
+        (.mini, "KittenTTS mini", 11),
+        (.kokoro, "Kokoro", 28),
+    ]
 
     var body: some View {
-        switch model.state {
-        case .notDownloaded:
-            Section {
-                Button("Download (\(size))", systemImage: "arrow.down.circle") { model.download() }
-            } footer: {
-                Text("The voices are downloaded once, from Hugging Face. After that, the app works offline.")
-            }
-        case .downloading(let progress):
-            Section {
-                ProgressView(value: progress?.fraction ?? 0) {
-                    Text("Downloading")
-                } currentValueLabel: {
-                    Text("\(megabytes(progress?.received ?? 0)) of \(size)").monospacedDigit()
-                }
-                Button("Cancel", role: .cancel) { model.cancelDownload() }
-            } footer: {
-                Text("Keep the app open. What has arrived is kept if you cancel.")
-            }
-        case .failed(let message):
-            Section {
-                ErrorLabel(message)
-                Button("Retry", systemImage: "arrow.clockwise") { model.download() }
-            }
-        case .damaged(let message):
-            Section {
-                ErrorLabel(message)
-                Button("Download again (\(size))", systemImage: "arrow.down.circle") { model.download() }
-            }
-        case .loading:
-            Section { ProgressView("Opening the voices").frame(maxWidth: .infinity) }
-        case .ready:
-            EmptyView()
+        Section {
+            ForEach(models, id: \.model) { row($0.model, $0.name, voices: $0.voices) }
+            progress
+        } header: {
+            Text("Model")
+        } footer: {
+            Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
         }
+    }
+
+    private func row(_ choice: KittenModel, _ name: String, voices: Int) -> some View {
+        Button { model.choose(choice) } label: {
+            HStack {
+                VStack(alignment: .leading) {
+                    Text(name)
+                    Text("\(voices) voices, \(megabytes(choice.downloadSize))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                if choice == model.model {
+                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                } else if !model.downloaded.contains(choice) {
+                    Image(systemName: "arrow.down.circle").foregroundStyle(.tint).accessibilityLabel("Download")
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(choice == model.model ? .isSelected : [])
+        .disabled(!model.canChoose)
+    }
+
+    @ViewBuilder private var progress: some View {
+        switch model.state {
+        case .noModel, .ready:
+            EmptyView()
+        case .downloading(let progress):
+            ProgressView(value: progress?.fraction ?? 0) {
+                Text("Downloading. Keep the app open.")
+            } currentValueLabel: {
+                Text("\(megabytes(progress?.received ?? 0)) of \(size)").monospacedDigit()
+            }
+            // What has arrived is kept.
+            Button("Cancel", role: .cancel) { model.cancelDownload() }
+        case .opening:
+            ProgressView("Opening the voices").frame(maxWidth: .infinity)
+        case .failed(let message):
+            ErrorLabel(message)
+            again("Retry", systemImage: "arrow.clockwise")
+        case .damaged(let message):
+            ErrorLabel(message)
+            again("Download again (\(size))", systemImage: "arrow.down.circle")
+        }
+    }
+
+    private var size: String { megabytes(model.model?.downloadSize ?? 0) }
+
+    @ViewBuilder private func again(_ title: String, systemImage: String) -> some View {
+        if let choice = model.model { Button(title, systemImage: systemImage) { model.choose(choice) } }
     }
 
     private func megabytes(_ bytes: Int64) -> String {
@@ -124,6 +159,7 @@ private struct ErrorLabel: View {
 
 private struct TimingSection: View {
     let result: SpeechResult
+    let model: String
 
     var body: some View {
         Section {
@@ -135,8 +171,8 @@ private struct TimingSection: View {
             Text("Timing")
         } footer: {
             Text("""
-                nano on two threads. Shown once the speech has been heard; after Stop, for the part that was ready. \
-                A simulator uses the Mac's processor, so only a real iPhone gives iPhone numbers.
+                \(model) on two threads. Shown once the speech has been heard; after Stop, for the part that was \
+                ready. A simulator uses the Mac's processor, so only a real iPhone gives iPhone numbers.
                 """)
         }
     }
