@@ -52,6 +52,11 @@ impl G2p {
         })
     }
 
+    /// Whether to read digits within unknown words, such as "10km", as whole numbers.
+    pub fn say_whole_numbers(&mut self, whole: bool) {
+        self.fallback.say_whole_numbers(whole);
+    }
+
     /// Pronounces `text`.
     pub fn pronounce(&mut self, text: &[char]) -> Pronunciation {
         let Plain { text, hints, .. } = take_hints(unicode::trim_start(text));

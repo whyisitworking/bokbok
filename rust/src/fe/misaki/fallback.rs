@@ -1,10 +1,10 @@
 //! What pronounces the words misaki's lexicon does not know: CMUdict for the whole word, else for its
-//! hyphenated parts, else the [`Bart`] model. Digits are read one by one.
+//! hyphenated parts, else the [`Bart`] model. Digits are read one by one, or as whole numbers for Kokoro.
 use super::phonology::{respell_taps, with_s};
 use crate::error::Result;
 use crate::fe::bart::Bart;
 use crate::fe::data::{text, StrTable};
-use crate::fe::num2words::digit_name;
+use crate::fe::num2words::{cardinal, digit_name};
 use crate::fe::unicode;
 use crate::weights::Weights;
 use std::collections::HashMap;
@@ -68,6 +68,8 @@ pub struct Fallback {
     bart: Bart,
     /// What the model said before; it is slow compared with everything else.
     memo: HashMap<String, String>,
+    /// Whether "10km" is "ten km" and not "one zero km".
+    says_whole_numbers: bool,
 }
 
 /// The pronunciation of a word or a piece of one.
@@ -115,6 +117,53 @@ fn pieces<'w>(word: &'w [char], graphemes: &[char]) -> Vec<Piece<'w>> {
     pieces
 }
 
+/// Writes out the numbers in a word: "1.5kg" becomes " one point five kg". Digits after a zero are left, as in codes.
+fn write_out_numbers(word: &[char]) -> Vec<char> {
+    let digits = |s: &[char]| s.iter().take_while(|&&c| unicode::is_decimal(c)).count();
+    let ascii =
+        |s: &[char]| -> String { s.iter().filter_map(|&c| char::from_digit(unicode::digit_value(c)?, 10)).collect() };
+    let mut out = Vec::with_capacity(word.len());
+    let mut rest = word;
+    while let Some(&first) = rest.first() {
+        let mut len = digits(rest);
+        if len == 0 {
+            out.push(first);
+            rest = &rest[1..];
+            continue;
+        }
+        // thousands, as in "1,000"
+        while rest.get(len) == Some(&',') && digits(&rest[len + 1..]) == 3 {
+            len += 4;
+        }
+        let whole = ascii(&rest[..len]);
+        let mut fraction = match &rest[len..] {
+            ['.', after @ ..] => &after[..digits(after)],
+            _ => &[],
+        };
+        // "1.2.3" is a version, and not a number
+        let after = &rest[len..][if fraction.is_empty() { 0 } else { 1 + fraction.len() }..];
+        let follows_point = out.last() == Some(&'.');
+        if follows_point || matches!(after, ['.', c, ..] if unicode::is_decimal(*c)) {
+            fraction = &[];
+        }
+        match cardinal(&whole).filter(|_| whole == "0" || !whole.starts_with('0')) {
+            Some(name) => {
+                let mut words = vec![name.replace(" and ", " ").replace(',', "")];
+                if !fraction.is_empty() {
+                    words.push("point".to_string());
+                    let names = fraction.iter().filter_map(|&c| digit_name(unicode::digit_value(c)?));
+                    words.extend(names.map(str::to_string));
+                    len += 1 + fraction.len();
+                }
+                out.extend(format!(" {} ", words.join(" ")).chars());
+            }
+            None => out.extend(&rest[..len]),
+        }
+        rest = &rest[len..];
+    }
+    out
+}
+
 /// The plain Latin spelling of letters that do not decompose into a letter and an accent.
 fn transliterate(word: &str) -> String {
     let mut out = String::with_capacity(word.len());
@@ -141,13 +190,26 @@ fn transliterate(word: &str) -> String {
 impl Fallback {
     /// Loads CMUdict and the model from the front end's data file.
     pub fn load(weights: &Weights) -> Result<Self> {
-        Ok(Fallback { cmu_dict: StrTable::open(weights, "lex.cmu")?, bart: Bart::load(weights)?, memo: HashMap::new() })
+        Ok(Fallback {
+            cmu_dict: StrTable::open(weights, "lex.cmu")?,
+            bart: Bart::load(weights)?,
+            memo: HashMap::new(),
+            says_whole_numbers: false,
+        })
+    }
+
+    /// Whether to read digits within words as whole numbers.
+    pub fn say_whole_numbers(&mut self, whole: bool) {
+        self.says_whole_numbers = whole;
     }
 
     /// Pronounces a word.
     pub fn pronounce(&mut self, word: &str) -> Answer {
         let mut unaccented = unicode::nfkd(transliterate(word).chars());
         unaccented.retain(|&c| unicode::combining_class(c) == 0);
+        if self.says_whole_numbers {
+            unaccented = write_out_numbers(&unaccented);
+        }
         let mut spoken: Vec<Spoken> = Vec::new();
         let mut skipped = Vec::new();
         for piece in pieces(&unaccented, self.bart.graphemes()) {
@@ -227,5 +289,43 @@ mod tests {
         let expected =
             [Piece::Letters(&['a', 'b']), Piece::Digits(&['1', '2']), Piece::Other('€'), Piece::Letters(&['b'])];
         assert_eq!(pieces(&word, &['a', 'b']), expected);
+    }
+
+    #[test]
+    fn numbers_in_words_are_written_out() {
+        for (word, expected) in [
+            ("10km", "ten km"),
+            ("25°C", "twenty-five °C"),
+            ("1.5kg", "one point five kg"),
+            ("0.05mg", "zero point zero five mg"),
+            ("1,000km", "one thousand km"),
+            ("2,500.5km", "two thousand five hundred point five km"),
+            ("1,23x", "one , twenty-three x"),
+            ("10:30", "ten : thirty"),
+            ("10:05", "ten :05"),
+            ("x007", "x007"),
+            ("v1.2.3b", "v one . two . three b"),
+            ("5.", "five ."),
+            ("٢٥km", "twenty-five km"),
+            ("km", "km"),
+        ] {
+            let written: String = write_out_numbers(&word.chars().collect::<Vec<_>>()).iter().collect();
+            assert_eq!(written.split_whitespace().collect::<Vec<_>>().join(" "), expected, "{word}");
+        }
+        let long: Vec<char> = "9".repeat(400).chars().collect();
+        assert_eq!(write_out_numbers(&long), long);
+    }
+
+    #[test]
+    fn whole_numbers_are_said_only_if_asked_for() {
+        let Some(weights) = crate::fe::test_data() else { return };
+        let mut fallback = Fallback::load(&weights).unwrap();
+        let mut say = |word: &str, whole| {
+            fallback.say_whole_numbers(whole);
+            fallback.pronounce(word).word.unwrap().phonemes
+        };
+        assert_eq!(say("10km", false), "wˈʌn zˈɪɹO kˈAm");
+        assert_eq!(say("10km", true), "tˈɛn kˈAm");
+        assert_eq!(say("km", true), say("km", false));
     }
 }

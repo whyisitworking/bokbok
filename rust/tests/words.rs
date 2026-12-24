@@ -53,6 +53,17 @@ fn words_point_to_the_text_they_were_written_as() {
 }
 
 #[test]
+fn kokoro_says_whole_numbers_before_a_unit() {
+    for model in models().into_iter().filter(|model| model.ends_with("kokoro")) {
+        // Opened anew, because the noise in the voice goes on from one text to the next.
+        let speak = |text: &str| KittenTts::open(&model).unwrap().synthesize(text).unwrap();
+        let speech = speak("10km");
+        assert_eq!(captions(speech.words(), "10km"), [("10km", "10km")]);
+        assert!(speech.samples() == speak("ten km").samples());
+    }
+}
+
+#[test]
 fn line_breaks_and_tabs_separate_words() {
     let Some(model) = models().into_iter().next() else { return };
     let mut tts = KittenTts::open(&model).unwrap();

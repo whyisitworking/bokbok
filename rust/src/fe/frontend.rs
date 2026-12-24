@@ -128,9 +128,12 @@ impl Frontend {
     /// Reads for this model from now on. A new front end reads like KittenTTS; Kokoro has its own ways.
     pub fn set_model(&mut self, model: &Model) {
         self.symbols.framing = model.framing();
+        // Where the package asks espeak, KittenTTS' fallback would spell "10km" as "one zero km".
+        self.g2p.say_whole_numbers(self.symbols.framing.reading == Reading::Kokoro);
     }
 
-    /// Reads like Kokoro's package, with chunks as long as there, for the comparison with it.
+    /// Reads like Kokoro's package, with chunks as long as there, for the comparison with it. Numbers in unknown
+    /// words are read digit by digit, like on the side of the Python.
     #[doc(hidden)]
     pub fn read_like_kokoro(&mut self) {
         self.symbols.framing = Framing::KOKORO;
