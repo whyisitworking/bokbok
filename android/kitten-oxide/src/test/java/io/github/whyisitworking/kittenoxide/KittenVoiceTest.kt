@@ -1,0 +1,51 @@
+package io.github.whyisitworking.kittenoxide
+
+import io.github.whyisitworking.kittenoxide.KittenVoice.Accent
+import io.github.whyisitworking.kittenoxide.KittenVoice.Gender
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+class KittenVoiceTest {
+    /** As in the voice files, whose order the engine keeps. The tests on a device ask the engine itself. */
+    @Test fun sameVoicesAsTheFiles() {
+        val folder = File(System.getenv("KT_MODELS") ?: "../../engine/models")
+        val present = KittenModel.entries.filter { File(folder, "${it.name.lowercase()}_en.ktv").exists() }
+        assumeTrue("no models in $folder", present.isNotEmpty())
+        for (model in present) {
+            val names = voiceNames(File(folder, "${model.name.lowercase()}_en.ktv"))
+            assertEquals(names, model.voices.map { it.name })
+        }
+    }
+
+    @Test fun details() {
+        fun count(model: KittenModel, gender: Gender, accent: Accent?) =
+            model.voices.count { it.gender == gender && it.accent == accent }
+        for ((model, female, male) in listOf(
+            Triple(KittenModel.NANO, 6, 4), Triple(KittenModel.PICO, 2, 2), Triple(KittenModel.MINI, 7, 4),
+        )) {
+            assertEquals(female, count(model, Gender.FEMALE, null))
+            assertEquals(male, count(model, Gender.MALE, null))
+            assertEquals(female + male, model.voices.size)
+        }
+        assertEquals(11, count(KittenModel.KOKORO, Gender.FEMALE, Accent.AMERICAN))
+        assertEquals(9, count(KittenModel.KOKORO, Gender.MALE, Accent.AMERICAN))
+        assertEquals(4, count(KittenModel.KOKORO, Gender.FEMALE, Accent.BRITISH))
+        assertEquals(4, count(KittenModel.KOKORO, Gender.MALE, Accent.BRITISH))
+        assertEquals(28, KittenModel.KOKORO.voices.size)
+        for (model in KittenModel.entries) assertTrue(model.voices.distinctBy { it.name } == model.voices)
+    }
+
+    /** The layout is in rust/src/voices.rs. */
+    private fun voiceNames(file: File): List<String> = file.inputStream().use { input ->
+        val header = ByteArray(16).also { assertEquals(it.size, input.read(it)) }
+        List(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(4)) {
+            val record = ByteArray(48).also { assertEquals(it.size, input.read(it)) }
+            record.takeWhile { it != 0.toByte() }.toByteArray().decodeToString()
+        }
+    }
+}

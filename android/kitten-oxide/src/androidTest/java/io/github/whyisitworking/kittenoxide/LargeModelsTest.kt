@@ -9,9 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** mini and Kokoro from their real files, on the CPU. */
+/** nano, mini and Kokoro from their real files, on the CPU. */
 class LargeModelsTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test fun nano() = speaks(KittenModel.NANO, voices = 10)
 
     @Test fun mini() = speaks(KittenModel.MINI, voices = 11)
 
@@ -21,6 +23,7 @@ class LargeModelsTest {
         KittenTts.open(context, large(model)).use { tts ->
             Log.i("KittenTest", "$model: ${tts.voices}")
             assertEquals(voices, tts.voices.size)
+            assertEquals(tts.voices, model.voices.map { it.name })
             val piece = tts.stream("Hello there.").toList().single()
             val samples = piece.samples
             assertEquals(listOf("Hello", "there."), piece.words.map { it.text })

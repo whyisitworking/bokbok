@@ -34,11 +34,11 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
 
 /** [PIECES] pieces. */
-private const val TEXT = "A long text."
+internal const val TEXT = "A long text."
 
 /** One piece. */
-private const val SENTENCE = "Hello there."
-private const val PIECES = 6
+internal const val SENTENCE = "Hello there."
+internal const val PIECES = 6
 
 /** Two in each piece, one right after another. */
 private val ALL_WORDS = List(2 * PIECES) { "word $it" }
@@ -459,11 +459,6 @@ class SpeakTest {
 
     private enum class Moment { COMPUTING, FULL, FINISHING }
 
-    /** Fails rather than hangs. */
-    private fun test(body: suspend Setup.() -> Unit) = runBlocking(Dispatchers.Default) {
-        withTimeout(60.seconds) { supervisorScope { Setup(this).use { it.body() } } }
-    }
-
     /** For a speech that computes, one whose output has enough for now, and one that waits for the end of the sound. */
     private fun atEveryMoment(
         onWord: ((SpokenWord) -> Unit)? = null, body: suspend Setup.(FakeOutput, Deferred<SpeechResult>) -> Unit,
@@ -488,7 +483,12 @@ class SpeakTest {
     }
 }
 
-private class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoCloseable {
+/** Fails rather than hangs. */
+internal fun test(body: suspend Setup.() -> Unit) = runBlocking(Dispatchers.Default) {
+    withTimeout(60.seconds) { supervisorScope { Setup(this).use { it.body() } } }
+}
+
+internal class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoCloseable {
     val model = FakeModel()
     val outputs = CopyOnWriteArrayList<FakeOutput>()
 
@@ -508,11 +508,12 @@ private class Setup(scope: CoroutineScope) : CoroutineScope by scope, AutoClosea
     }
 }
 
-/** Gives pieces of silence, with two words in each. */
-private class FakeModel : SpeechModel {
+/** Gives pieces of [sample], with two words in each. */
+internal class FakeModel : SpeechModel {
     /** The pieces that the GPU computes. */
     @Volatile var gpuPieces = IntRange.EMPTY
     @Volatile var failAt: Int? = null
+    @Volatile var sample = 0f
     val computed = AtomicInteger()
 
     /** Whether it has come to the piece of [holdAt]. */
@@ -549,7 +550,7 @@ private class FakeModel : SpeechModel {
             val word = start + it * PIECE / 2
             SpokenWord(ALL_WORDS[2 * (next - 1) + it], 0..0, word, word + PIECE / 2)
         }
-        return SpeechPiece(FloatArray(PIECE), words)
+        return SpeechPiece(FloatArray(PIECE) { sample }, words)
     }
 
     override fun free() = Unit
@@ -560,7 +561,7 @@ private class FakeModel : SpeechModel {
 }
 
 /** Plays everything at once, or keeps it. [heard] is its clock: how many samples have been heard. */
-private class FakeOutput(
+internal class FakeOutput(
     private val consumes: Boolean = true,
     private val holdsFinish: Boolean = false,
     private val startError: Exception? = null,
@@ -625,7 +626,7 @@ private val OUTPUT_THREAD = Executors.newSingleThreadExecutor { work ->
     Thread(work, "output").apply { isDaemon = true }
 }.asCoroutineDispatcher()
 
-private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
+internal suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
     try {
         body()
     } catch (e: Throwable) {

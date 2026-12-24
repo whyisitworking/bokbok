@@ -135,6 +135,19 @@ internal class Engine(
         owner.waiting?.resume(null)
     }
 
+    /**
+     * Ends a request after [next] has returned null. Throws if that was not the end of the text, or if something else
+     * has ended the request since then: a `CancellationException` after [endCurrent].
+     */
+    fun finish(request: Request) {
+        synchronized(lock) {
+            if (closed) throw KittenException.Closed()
+            if (request.stopped) throw CancellationException("The speech was stopped.")
+            if (request !== newest) throw KittenException.Replaced()
+        }
+        end(request)
+    }
+
     /** Ends the newest request, whichever it is. Its [next] returns null from now on, also after a newer request. */
     fun endCurrent() {
         val owner = synchronized(lock) {
