@@ -141,8 +141,8 @@ internal class Engine(
      */
     fun finish(request: Request) {
         synchronized(lock) {
+            if (request.stopped) throw CancellationException("The speech was stopped.") // also if closed after that
             if (closed) throw KittenException.Closed()
-            if (request.stopped) throw CancellationException("The speech was stopped.")
             if (request !== newest) throw KittenException.Replaced()
         }
         end(request)
@@ -191,8 +191,8 @@ internal class Engine(
         suspendCancellableCoroutine { call ->
             val refusal = synchronized(lock) {
                 when {
-                    closed -> Result.failure(KittenException.Closed())
                     request.stopped -> Result.success(null)
+                    closed -> Result.failure(KittenException.Closed())
                     request !== newest -> Result.failure(KittenException.Replaced())
                     over -> Result.success(null)
                     else -> {

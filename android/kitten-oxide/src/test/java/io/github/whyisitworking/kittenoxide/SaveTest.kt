@@ -1,6 +1,7 @@
 package io.github.whyisitworking.kittenoxide
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
@@ -52,6 +53,46 @@ class SaveTest {
     @Test fun stopThrowsCancellation() = whileSaving { saving ->
         tts.stop()
         assertThrows<CancellationException> { saving.await() }
+    }
+
+    /** As when an app calls both one right after the other, on the main thread. */
+    @Test fun stopRightAfterTheCall() = test {
+        repeat(200) {
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { tts.save(TEXT, target) }
+            tts.stop()
+            assertThrows<CancellationException> { saving.await() }
+            assertUnchanged()
+        }
+    }
+
+    @Test fun newerSpeechRightAfterTheCall() = test {
+        repeat(200) {
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { tts.save(TEXT, target) }
+            val speech = async(start = CoroutineStart.UNDISPATCHED) { tts.speak(SENTENCE) }
+            assertThrows<KittenException.Replaced> { saving.await() }
+            assertTrue(speech.await().audio > Duration.ZERO)
+            assertUnchanged()
+        }
+    }
+
+    /** At once, and while it writes a piece. */
+    @Test fun stopAndThenCloseThrowsCancellation() {
+        whileSaving { saving ->
+            tts.stop()
+            tts.close()
+            assertThrows<CancellationException> { saving.await() }
+        }
+        repeat(100) { i ->
+            test {
+                val saving = async(start = CoroutineStart.UNDISPATCHED) { runCatching { tts.save(TEXT, target) } }
+                waitFor(10.microseconds * i)
+                tts.stop()
+                tts.close()
+                val result = saving.await()
+                assertTrue("$result", result.isSuccess || result.exceptionOrNull() is CancellationException)
+            }
+            target.writeText("old")
+        }
     }
 
     @Test fun cancelThrowsCancellation() = whileSaving { saving ->
@@ -141,6 +182,7 @@ class SaveTest {
             val error = assertThrows<KittenException.Storage> { tts.save(SENTENCE, wrong) }
             assertTrue(error.message!!, error.message!!.startsWith("A file could not be written or deleted: "))
         }
+        assertEquals(0, model.computed.get()) // at once, and not at the end
         assertTrue(aFolder.isDirectory)
         aFolder.delete()
         assertUnchanged()
@@ -161,7 +203,7 @@ class SaveTest {
         val saving = async { tts.save(TEXT, target) }
         model.held.await()
         assertEquals("old", target.readText())
-        assertEquals(2, folder.root.list()!!.size)
+        assertTrue(folder.root.list()!!.single { it != target.name }.startsWith("."))
         end(saving)
         saving.join()
         assertUnchanged()

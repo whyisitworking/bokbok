@@ -103,7 +103,7 @@ val adb = androidComponents.sdkComponents.adb.get().asFile.path
 val largeModels = "/data/local/tmp/kitten-oxide-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
-    description = "Puts nano, mini and Kokoro onto the device. In the tests, their 740 MB would be there several times."
+    description = "Puts nano, mini and Kokoro onto the device. In the tests, their 765 MB would be there several times."
     val models = listOf(
         "nano.ktw", "nano_en.ktv", "mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf",
     )

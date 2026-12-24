@@ -9,6 +9,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import kotlin.math.nextDown
 import kotlin.math.nextUp
 
@@ -66,6 +67,25 @@ class WavFileTest {
         WavFile(target).use { it.write(FloatArray(10)) }
         assertEquals("old", target.readText())
         assertEquals(listOf(target), folder.root.listFiles()!!.toList())
+    }
+
+    /** As when the disk is full from the beginning. */
+    @Test fun leavesNothingBehindIfItCannotBegin() {
+        var isClosed = false
+        assertThrows(IOException::class.java) {
+            WavFile(target, open = { file ->
+                object : RandomAccessFile(file, "rw") {
+                    override fun write(bytes: ByteArray) = throw IOException("full")
+
+                    override fun close() {
+                        isClosed = true
+                        super.close()
+                    }
+                }
+            })
+        }
+        assertTrue(isClosed)
+        assertEquals(emptyList<File>(), folder.root.listFiles()!!.toList())
     }
 
     @Test fun moreThanTheFormatCanHold() {

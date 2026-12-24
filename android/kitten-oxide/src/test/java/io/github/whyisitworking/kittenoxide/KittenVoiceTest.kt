@@ -3,6 +3,7 @@ package io.github.whyisitworking.kittenoxide
 import io.github.whyisitworking.kittenoxide.KittenVoice.Accent
 import io.github.whyisitworking.kittenoxide.KittenVoice.Gender
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -38,6 +39,18 @@ class KittenVoiceTest {
         assertEquals(4, count(KittenModel.KOKORO, Gender.MALE, Accent.BRITISH))
         assertEquals(28, KittenModel.KOKORO.voices.size)
         for (model in KittenModel.entries) assertTrue(model.voices.distinctBy { it.name } == model.voices)
+    }
+
+    @Test fun equality() {
+        val voice = KittenVoice("one", Gender.FEMALE, Accent.BRITISH)
+        assertEquals(voice, KittenVoice("one", Gender.FEMALE, Accent.BRITISH))
+        assertEquals(voice.hashCode(), KittenVoice("one", Gender.FEMALE, Accent.BRITISH).hashCode())
+        for (other in listOf(
+            KittenVoice("two", Gender.FEMALE, Accent.BRITISH), KittenVoice("one", Gender.MALE, Accent.BRITISH),
+            KittenVoice("one", Gender.FEMALE, null), "one",
+        )) {
+            assertNotEquals(voice, other)
+        }
     }
 
     /** The layout is in rust/src/voices.rs. */

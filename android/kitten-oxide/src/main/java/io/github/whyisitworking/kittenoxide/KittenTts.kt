@@ -167,14 +167,15 @@ public class KittenTts internal constructor(
      *
      * The file appears only when it is complete, and then replaces the one that was there. If this throws, also after
      * [stop], nothing has changed. Until then, the speech is in a temporary file in the same folder, whose name begins
-     * with `kitten-oxide-` and ends with `.part`. It stays there only if the app is killed.
+     * with `.kitten-oxide-` and ends with `.part`. It stays there only if the app is killed.
      *
      * Throws `CancellationException` after [stop], since the file is not there then, and when cancelled;
      * [KittenException.UnknownVoice] and [KittenException.SpeedOutOfRange], which do not end the current speech;
      * [KittenException.Storage] when the file cannot be written, or would be larger than the 4 GB that the format can
      * hold, about 24 hours; [KittenException.Replaced] when a newer text takes over; [KittenException.Closed] after
      * [close]; [KittenException.ModelDamaged] when the model makes no valid sound; [KittenException.Engine] when the
-     * engine fails otherwise, for example for lack of memory.
+     * engine fails otherwise, for example for lack of memory. A file that cannot be written has already ended the
+     * current speech.
      *
      * @param text What to say. If there is nothing to say, the file has no samples, or silence.
      * @param file The file to write. Its folder has to exist.
@@ -184,43 +185,41 @@ public class KittenTts internal constructor(
      */
     public suspend fun save(text: String, file: File, voice: String? = null, speed: Float = 1f): SpeechResult {
         val called = TimeSource.Monotonic.markNow()
+        val request = engine.begin(text, voice, speed) // before another thread, so that calls keep their order
         var result: SpeechResult? = null
         try {
             withContext(Dispatchers.IO) {
-                val request = engine.begin(text, voice, speed)
-                try {
-                    WavFile(file).use { wav ->
-                        var samples = 0L
-                        var computing = Duration.ZERO
-                        var firstAudio: Duration? = null
-                        var accelerator: Accelerator? = null
-                        while (true) {
-                            val piece = engine.next(request) ?: break
-                            if (firstAudio == null) firstAudio = called.elapsedNow()
-                            samples += piece.speech.samples.size
-                            computing += piece.computing
-                            accelerator =
-                                piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
-                            wav.write(piece.speech.samples)
-                        }
-                        wav.finish()
-                        ensureActive()
-                        engine.finish(request) // nothing can end it any more
-                        wav.moveToTarget()
-                        result = SpeechResult(
-                            audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
-                            accelerator ?: Accelerator.CPU,
-                        )
+                WavFile(file).use { wav ->
+                    var samples = 0L
+                    var computing = Duration.ZERO
+                    var firstAudio: Duration? = null
+                    var accelerator: Accelerator? = null
+                    while (true) {
+                        val piece = engine.next(request) ?: break
+                        if (firstAudio == null) firstAudio = called.elapsedNow()
+                        samples += piece.speech.samples.size
+                        computing += piece.computing
+                        accelerator =
+                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
+                        wav.write(piece.speech.samples)
                     }
-                } catch (e: IOException) {
-                    throw KittenException.Storage(e.toString(), e)
-                } finally {
-                    engine.end(request)
+                    wav.finish()
+                    ensureActive()
+                    engine.finish(request) // nothing can end it any more
+                    wav.moveToTarget()
+                    result = SpeechResult(
+                        audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
+                        accelerator ?: Accelerator.CPU,
+                    )
                 }
             }
+        } catch (e: IOException) {
+            throw KittenException.Storage(e.toString(), e)
         } catch (e: CancellationException) {
             // If cancelled on the way back, the file is there already, so this has not failed.
             if (result == null) throw e
+        } finally {
+            engine.end(request)
         }
         return result!!
     }

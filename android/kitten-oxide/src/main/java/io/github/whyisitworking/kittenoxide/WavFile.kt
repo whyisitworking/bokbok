@@ -17,12 +17,26 @@ import kotlin.math.floor
  * Until [moveToTarget], all goes to a temporary file in the same folder, which [close] deletes. All functions block,
  * and throw an [IOException] if something goes wrong.
  */
-internal class WavFile(private val target: File, private val maxSize: Long = MAX_SIZE) : AutoCloseable {
-    private val temporary = File(target.absoluteFile.parentFile, "kitten-oxide-${UUID.randomUUID()}.part")
-    private val output = RandomAccessFile(temporary, "rw").apply { write(header(0)) }
+internal class WavFile(
+    private val target: File, private val maxSize: Long = MAX_SIZE,
+    open: (File) -> RandomAccessFile = { RandomAccessFile(it, "rw") },
+) : AutoCloseable {
+    private val temporary = File(target.absoluteFile.parentFile, ".kitten-oxide-${UUID.randomUUID()}.part")
+    private val output: RandomAccessFile
 
     /** Of the samples, in bytes. */
     private var size = 0L
+
+    init {
+        if (target.isDirectory) throw IOException("$target is a folder.")
+        output = open(temporary)
+        try {
+            output.write(header(0))
+        } catch (e: IOException) {
+            close()
+            throw e
+        }
+    }
 
     fun write(samples: FloatArray) {
         val bytes = ByteBuffer.allocate(BYTES_PER_SAMPLE * samples.size).order(ByteOrder.LITTLE_ENDIAN)
