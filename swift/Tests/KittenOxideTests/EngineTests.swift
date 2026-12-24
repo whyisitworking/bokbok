@@ -202,27 +202,36 @@ extension AllTests { @Suite struct EngineTests {
         }
     }
 
-    /// The weights are no numbers, which nobody sees before the first piece. The library says what kind of error it is.
-    @Test func aModelWithoutValidSound() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        for name in ["pico_en.ktv", "en_frontend.ktf"] {
-            try FileManager.default.createSymbolicLink(
-                at: folder.appendingPathComponent(name), withDestinationURL: models().appendingPathComponent(name))
+    /// As after a disk error. The model opens, and the damage shows only with the first piece.
+    @Test func damageThatShowsOnlyInSpeech() async throws {
+        let files = try damagedPico("pico.ktw") { data in
+            let half = data.count / 2
+            data.replaceSubrange(half..., with: Data(count: data.count - half))
         }
-        var data = try Data(contentsOf: models().appendingPathComponent("pico.ktw"))
-        let half = data.count / 2
-        data.replaceSubrange(half..<data.count, with: Data(repeating: 0xFF, count: data.count - half))
-        try data.write(to: folder.appendingPathComponent("pico.ktw"))
-        let files = KittenModelFiles(url: folder.appendingPathComponent("pico"))
+        defer { try? FileManager.default.removeItem(at: files.url.deletingLastPathComponent()) }
+        let damaged = KittenError.modelDamaged("pico.ktw: the model made no valid sound")
+        let tts = try await KittenTTS(files)
+        var stream = tts.stream("Hello there.").makeAsyncIterator()
+        await #expect(throws: damaged) { try await stream.next() }
+        #expect(try await stream.next() == nil)
+        await #expect(throws: damaged) { try await tts.speak("Hello there.") }
+        // For the user, and true of speaking as well as of opening.
+        #expect(damaged.localizedDescription
+            == "The model is damaged: pico.ktw: the model made no valid sound")
+    }
 
-        let native = try #require(kt_tts_open(files.url.path, 2))
-        defer { kt_tts_free(native) }
-        try #require(kt_tts_start(native, "Hello there.", nil, 1) == 0)
-        try #require(kt_tts_next(native, nil, nil) < 0)
-        let expected = files.error(String(cString: kt_last_error()), kind: kt_last_error_kind())
-        await #expect(throws: expected) { try await pieces(KittenTTS(files).stream("Hello there.")) }
+    /// The numbers at the end are none.
+    @Test func damagedVoices() async throws {
+        let files = try damagedPico("pico_en.ktv") {
+            $0.replaceSubrange(($0.count - 4)..., with: Data(repeating: 0xFF, count: 4))
+        }
+        defer { try? FileManager.default.removeItem(at: files.url.deletingLastPathComponent()) }
+        await #expect {
+            try await KittenTTS(files)
+        } throws: { error in
+            guard case .modelDamaged(let message)? = error as? KittenError else { return false }
+            return message.hasPrefix("pico_en.ktv: ")
+        }
     }
 
     @Test func emptyFilesAreDamaged() async throws {
@@ -380,6 +389,20 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     // MARK: Helpers
+
+    /// Pico in a folder of its own, with changes in one file.
+    private func damagedPico(_ name: String, _ change: (inout Data) -> Void) throws -> KittenModelFiles {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for other in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] where other != name {
+            try FileManager.default.createSymbolicLink(
+                at: folder.appendingPathComponent(other), withDestinationURL: models().appendingPathComponent(other))
+        }
+        var data = try Data(contentsOf: models().appendingPathComponent(name))
+        change(&data)
+        try data.write(to: folder.appendingPathComponent(name))
+        return KittenModelFiles(url: folder.appendingPathComponent("pico"))
+    }
 
     /// A task that reads `slowText`, has its first piece and is computing the second.
     private func computing(_ tts: KittenTTS) async throws -> Task<Void, any Error> {

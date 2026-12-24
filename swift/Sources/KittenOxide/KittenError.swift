@@ -35,7 +35,7 @@ public enum KittenError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .modelMissing(let file): "The model file \(file) is missing."
-        case .modelDamaged(let message): "The model cannot be opened: \(message)"
+        case .modelDamaged(let message): "The model is damaged: \(message)"
         case .unknownVoice(let name): "There is no voice “\(name)”."
         case .speedOutOfRange(let speed): "The speed \(speed) is not between 0.5 and 4."
         case .interrupted: "The speech was interrupted."
