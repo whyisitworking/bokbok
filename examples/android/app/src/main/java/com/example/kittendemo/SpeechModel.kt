@@ -1,6 +1,8 @@
 package com.example.kittendemo
 
 import android.app.Application
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -187,6 +189,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         val request = request
         val inUse = tts.accelerator // the CPU if there is no GPU
         speech = viewModelScope.launch {
+            val session = mediaSession()
             try {
                 val result = tts.speak(request.text, request.voice, request.speed) { word ->
                     spoken = request.text to word
@@ -205,11 +208,28 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             } catch (e: KittenException) {
                 error = e.message
             } finally {
+                session.release()
                 reportGpuFailure(tts)
                 spoken = null
                 isSpeaking = false
             }
         }
+    }
+
+    /**
+     * Gets the buttons of headphones while the app speaks. Some headphones press pause when they are taken out of the
+     * ears: they stay connected, so the library does not notice.
+     */
+    private fun mediaSession() = MediaSession(app, "KittenDemo").apply {
+        setCallback(object : MediaSession.Callback() {
+            override fun onPause() = stop()
+            override fun onStop() = stop()
+        })
+        val actions = PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP
+        setPlaybackState(
+            PlaybackState.Builder().setActions(actions).setState(PlaybackState.STATE_PLAYING, 0, 1f).build()
+        )
+        isActive = true
     }
 
     /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
