@@ -15,13 +15,16 @@ extension AllTests { @Suite struct SaveTests {
         // In two parts, and 1.5 steps are rounded away from zero.
         try await file.append([0, 1, -1, 2, -2, 0.5])
         try await file.append([1.5 / 32767, -1.5 / 32767, .nan, .infinity, -.infinity])
-        #expect(folder.names("") != ["speech.wav"])
-        try await file.finish()
+        let temporary = try #require(temporaryFile())
+        try await file.complete()
+        #expect(folder.names("") == [])
+        try await file.replaceTarget()
         #expect(try Data(contentsOf: target) == header(dataSize: 22) + Data([
             0x00, 0x00, 0xFF, 0x7F, 0x01, 0x80, 0xFF, 0x7F, 0x00, 0x80, 0x00, 0x40,
             0x02, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0xFF, 0x7F, 0x00, 0x80,
         ]))
         #expect(folder.names("") == ["speech.wav"])
+        expectGone(temporary)
     }
 
     @Test func tooLongForTheFormat() async throws {
@@ -30,8 +33,10 @@ extension AllTests { @Suite struct SaveTests {
         let file = try await WAVFile(replacing: target, mostBytes: 5)
         try await file.append([0, 0])
         await expectStorageError("4 GB") { try await file.append([0]) }
+        let temporary = try #require(temporaryFile())
         await file.discard()
         #expect(folder.names("") == [])
+        expectGone(temporary)
     }
 
     // MARK: Saving
@@ -76,8 +81,10 @@ extension AllTests { @Suite struct SaveTests {
         try folder.write(Data("old".utf8), "speech.wav")
         let tts = try await openSlow()
         let saving = Task { [target] in try await tts.save(slowText, to: target) }
-        try await wait { folder.names("").contains { $0 != "speech.wav" && folder.size($0) ?? 0 > 44 } }
+        try await wait { try temporaryFile().map { try Data(contentsOf: $0).count > 44 } ?? false }
+        let temporary = try #require(temporaryFile())
         try await Task.sleep(for: .milliseconds(20))
+        #expect(folder.names("") == ["speech.wav"])
         #expect(folder.size("speech.wav") == 3)
 
         let start = ContinuousClock.now
@@ -95,6 +102,7 @@ extension AllTests { @Suite struct SaveTests {
         }
         #expect(ContinuousClock.now - start < atOnce)
         #expect(folder.names("") == ["speech.wav"])
+        expectGone(temporary)
         #expect(try Data(contentsOf: target) == Data("old".utf8))
         try await next?.value
     }
@@ -160,6 +168,10 @@ extension AllTests { @Suite struct SaveTests {
         await expectStorageError("not a file URL") { try await tts.save("Hi.", to: web) }
         #expect(folder.names("") == ["folder"])
         #expect(folder.names("folder") == ["file"])
+        // Before anything is computed.
+        await expectStorageError {
+            try await WAVFile(replacing: folder.url.appendingPathComponent("missing/speech.wav"))
+        }
 
         let path = folder.url.appendingPathComponent("folder").path
         try #require(chmod(path, 0o500) == 0)
@@ -167,6 +179,7 @@ extension AllTests { @Suite struct SaveTests {
         await expectStorageError {
             try await tts.save("Hi.", to: folder.url.appendingPathComponent("folder/speech.wav"))
         }
+        #expect(temporaryFile() == nil)
         // The engine is free again.
         try await tts.save("Hi.", to: target)
     }
@@ -177,6 +190,21 @@ extension AllTests { @Suite struct SaveTests {
     }
 
     // MARK: Helpers
+
+    /// The temporary file that this process has open. The system does not let anyone list the folder that it is in.
+    private func temporaryFile() -> URL? {
+        (0..<1024).lazy.compactMap { (descriptor: Int32) -> URL? in
+            var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+            guard fcntl(descriptor, F_GETPATH, &path) == 0 else { return nil }
+            let url = URL(fileURLWithPath: String(decoding: path.prefix { $0 != 0 }, as: UTF8.self))
+            return url.lastPathComponent == "speech.wav" ? url : nil
+        }.first
+    }
+
+    /// Neither the file nor its folder.
+    private func expectGone(_ file: URL) {
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
+    }
 
     private func makeFolder() throws {
         try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)

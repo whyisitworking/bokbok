@@ -181,15 +181,18 @@ public final class KittenTTS: Sendable {
 
     /// Speaks a text of any length into a WAV file, 24 kHz mono with 16 bits, instead of aloud. An hour takes 173 MB.
     ///
-    /// Like ``stream(_:voice:speed:)``, it ends the current speech, and a newer text ends it. It plays nothing and does
+    /// Like ``stream(_:voice:speed:)``, it ends the current speech, even if it then cannot write the file, and a newer
+    /// text ends it. It plays nothing and does
     /// not touch the audio session. Every piece is written once it is computed, so a long text takes no more memory
     /// than a short one.
     ///
-    /// The file appears at `url` only when it is complete, and then replaces the one that was there. Until then, it has
-    /// another name in the same folder. When this throws, that one is gone, and what was at `url` is unchanged.
+    /// The file appears at `url` only when it is complete, and then replaces the one that was there. Until then, it is
+    /// in a temporary folder on the same volume. When this throws, nothing of it is left, and what was at `url` is
+    /// unchanged. In the very last instant, when the file is put in its place, ``stop()`` and a cancellation come too
+    /// late: the file is there, and this returns normally.
     ///
     /// - Parameters:
-    ///   - text: What to say. If there is nothing to say, the file has no samples.
+    ///   - text: What to say. If there is nothing to say, the file has no samples, or silence.
     ///   - url: The file, in a folder that exists.
     ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
     ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
@@ -218,9 +221,11 @@ public final class KittenTTS: Sendable {
                 samples += piece.samples.count
                 try await file.append(piece.samples)
             }
-            // `next` returns nil after `stop` too.
+            try await file.complete()
+            // `next` returns nil after `stop` too. This is as late as possible: what ends the speech from here on has
+            // no effect any more.
             try engine.complete(request)
-            try await file.finish()
+            try await file.replaceTarget()
             return SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
         } catch {
             await file.discard()

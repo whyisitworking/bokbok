@@ -85,14 +85,14 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 - An engine says one text at a time. A new one ends the current one, whose `speak`, `stream` or `save` throws `replaced`
   (Kotlin: `Replaced`). To queue texts, wait for each call.
 - `save` writes 24 kHz mono with 16 bits, 173 MB for an hour, and takes no more memory for a long text. The file appears
-  only when it is complete. After an error, or if you cancel it, what was there before is unchanged. After `stop` too, so
+  only when it is complete, and replaces the one that was there. After an error, or if you cancel it, what was there before is unchanged. After `stop` too, so
   `save` then throws the cancellation error of the language. If the file cannot be written, it throws `storage` (Kotlin:
   `Storage`).
 - On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`). It does not
   resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
   engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
 - All errors are a `KittenError` (Kotlin: `KittenException`), apart from cancellation. Minor versions may add errors,
-  models and options: give a `switch` an `@unknown default`, and a `when` an `else`. Only the
+  models, options, genders and accents: give a `switch` an `@unknown default`, and a `when` an `else`. Only the
   Swift 6 language mode insists on it; in Swift 5 mode there is a warning, and none from compilers before 6.2.3.
 
 ## Models
@@ -122,9 +122,10 @@ first voice of each model is the default.
 | Kokoro, American | `af_heart`, `af_alloy`, `af_aoede`, `af_bella`, `af_jessica`, `af_kore`, `af_nicole`, `af_nova`, `af_river`, `af_sarah`, `af_sky` | `am_adam`, `am_echo`, `am_eric`, `am_fenrir`, `am_liam`, `am_michael`, `am_onyx`, `am_puck`, `am_santa` |
 | Kokoro, British | `bf_alice`, `bf_emma`, `bf_isabella`, `bf_lily` | `bm_daniel`, `bm_fable`, `bm_george`, `bm_lewis` |
 
-This is what [KittenML](https://huggingface.co/KittenML/kitten-tts-2-nano) and
-[hexgrad](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) state. KittenML names no accents, so `accent` is
-empty for nano, pico and mini. The British voices [read American pronunciations](#limits).
+This is what KittenML states for [nano](https://huggingface.co/KittenML/kitten-tts-2-nano),
+[pico](https://huggingface.co/KittenML/kitten-tts-2-pico) and [mini](https://huggingface.co/KittenML/kitten-tts-2-mini),
+and hexgrad for [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md). KittenML names no accents, so
+`accent` is empty for its models. The British voices [read American pronunciations](#limits).
 
 ### Downloading
 
