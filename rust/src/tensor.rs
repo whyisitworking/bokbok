@@ -535,12 +535,14 @@ mod tests {
     fn resident_bytes(slab: &Slab) -> usize {
         extern "C" {
             fn mincore(at: *mut std::ffi::c_void, len: usize, resident: *mut u8) -> c_int;
+            fn getpagesize() -> c_int;
         }
         // Enough entries for the smallest page size, 4 KB. The system fills one per page, whatever their size.
         let mut pages = vec![0_u8; slab.lines * LINE / 4096];
         // SAFETY: the slab is mapped, and `pages` has an entry for each of its pages.
         assert_eq!(unsafe { mincore(slab.ptr.as_ptr().cast(), slab.lines * LINE, pages.as_mut_ptr()) }, 0);
-        let page_size = if cfg!(target_vendor = "apple") { 16_384 } else { 4096 };
+        // SAFETY: only returns a number. It is 16 KB on Apple devices and some of Android's.
+        let page_size = unsafe { getpagesize() } as usize;
         pages.iter().filter(|&page| page & 1 != 0).count() * page_size
     }
 
