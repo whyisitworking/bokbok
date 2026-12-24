@@ -124,7 +124,8 @@ In Kotlin, import each of these from `io.github.whyisitworking.kittenoxide.downl
   can call it and keep the process alive.
 - **If opening or speaking throws `modelDamaged`** (Kotlin: `ModelDamaged`), close the engine, call `deleteDownload` and
   offer the download again. Otherwise `download` finds the same files and returns them. If the damaged file is the one that
-  all models share, the others need a short download too. After any other error, keep the files.
+  all models share, the others need a short download too: opening them then throws `modelMissing` (`ModelMissing`). After
+  any other error, keep the files.
 
 **Privacy and your own server:** the files come from [Hugging Face](https://huggingface.co/gareeeb/kitten-oxide), which
 sees the user's IP address. To avoid that, put the files of
@@ -301,6 +302,7 @@ val tts = KittenTts.open(context, files, precision = Precision.FAST, accelerator
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** With nano it was [1.8 times as fast](results.md#gpu) as the CPU on a Snapdragon 8 Elite, the
   only phone tested. Short texts gain little or nothing, it takes more memory, and battery use has not been measured.
+- **Emulators** usually have no real GPU, so the CPU does the work there. Try the GPU on a phone.
 
 iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be
 [built for the GPU](../rust/README.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs
