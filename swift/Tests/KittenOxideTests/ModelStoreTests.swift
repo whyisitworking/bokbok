@@ -459,6 +459,19 @@ extension AllTests { @Suite struct ModelStoreTests {
         try expectWhole(pico + [shared])
     }
 
+    /// The app can end at any moment. Once the model has gone, nobody would ask to delete the damaged file.
+    @Test func damagedSharedFileGoesFirst() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        for model in [KittenModel.nano, .pico] { _ = try await store.download(model, from: server.url) }
+        try folder.write(Data(count: shared.data.count), "r1/en_frontend.ktf")
+        let path = folder.url.appendingPathComponent("r1/nano.ktw").path
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: path) }
+        await #expect(throws: KittenError.self) { try await store.deleteDownload(.nano) }
+        #expect(folder.names("r1").contains("nano.ktw"))
+        #expect(!folder.names("r1").contains("en_frontend.ktf"))
+    }
+
     /// The download has found the shared file there, and is on its way with the others when that goes.
     @Test func sharedFileGoesDuringADownload() async throws {
         let (store, server) = (makeStore(), try await serve())

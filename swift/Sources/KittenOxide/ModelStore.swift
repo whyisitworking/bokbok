@@ -294,8 +294,10 @@ struct ModelStore: Sendable {
     private static func store(_ url: URL) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        // Not every file system has it.
-        if fcntl(handle.fileDescriptor, F_BARRIERFSYNC) == -1 { try handle.synchronize() }
+        if fcntl(handle.fileDescriptor, F_BARRIERFSYNC) != -1 { return }
+        // Not every file system has it. Any other error is one of the disk, which may not be reported a second time.
+        guard [ENOTSUP, ENOTTY, EINVAL].contains(errno) else { throw POSIXError.last }
+        try handle.synchronize()
     }
 
     private static func sha256(of url: URL, isCancelled: () -> Bool) throws -> String {
@@ -323,6 +325,8 @@ struct ModelStore: Sendable {
 
     private func delete(_ model: KittenModel) throws {
         dispatchPrecondition(condition: .onQueue(Self.disk)) // never the caller's thread: it may be the main one
+        // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
+        do { try removeDamaged(split(model).shared) } catch { throw KittenError.storage(error.localizedDescription) }
         while true {
             let running = work.withLock { work in
                 work.calls.values.filter { $0.model == model && !$0.task.isCancelled }.map(\.task)
@@ -337,10 +341,7 @@ struct ModelStore: Sendable {
             }
             guard let done else { continue }
             done.abandoned.forEach { $0.end() }
-            do {
-                try done.result.get()
-                return try removeDamaged(split(model).shared)
-            } catch { throw KittenError.storage(error.localizedDescription) }
+            do { return try done.result.get() } catch { throw KittenError.storage(error.localizedDescription) }
         }
     }
 
@@ -351,8 +352,8 @@ struct ModelStore: Sendable {
         return othersNeedShared ? own : own + shared
     }
 
-    /// Removes shared files that were kept for another model, but are of no use to it either: whoever deletes a damaged
-    /// model has to get a good one with the next download. Only the hash tells, since the size is right.
+    /// Removes shared files that would be kept for another model, but are of no use to it either: whoever deletes a
+    /// damaged model has to get a good one with the next download. Only the hash tells, since the size is right.
     private func removeDamaged(_ files: [ModelFile]) throws {
         for file in files where isPresent(file) {
             let checked = number(of: url(file))
