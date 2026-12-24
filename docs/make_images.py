@@ -18,9 +18,9 @@ SPEECH_S = 10
 THREADS = 2
 BARS = (  # name, then runtime, mode, device and whether pieces overlap. These runs still have the old name
     ("ONNX Runtime, int8 model", ("onnxruntime-1.32.0", "int8 model", "cpu", False)),
-    ("Bokbok, standard", ("kitten-oxide", "fp32", "cpu", False)),
-    ("Bokbok, fast", ("kitten-oxide", "fast", "cpu", False)),
-    ("Bokbok, fast on the GPU", ("kitten-oxide", "fast", "gpu", False)),
+    ("BokBok, standard", ("kitten-oxide", "fp32", "cpu", False)),
+    ("BokBok, fast", ("kitten-oxide", "fast", "cpu", False)),
+    ("BokBok, fast on the GPU", ("kitten-oxide", "fast", "gpu", False)),
 )
 
 THEMES = {  # orange, ink, quiet text, the other runtime's bars
