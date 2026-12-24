@@ -18,8 +18,8 @@ For Swift, Kotlin, Rust and C.
 [![Models on Hugging Face](https://img.shields.io/badge/models-Hugging%20Face-c44a1c)](https://huggingface.co/gareeeb/bokbok)
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-c44a1c)](LICENSE)
 
-[Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust) · [Features](#what-you-can-do) · [Speed](#speed) ·
-[Inside](#how-it-works) · [App guide](docs/apps.md)
+[Speed](#speed) · [Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust) · [Features](#what-you-can-do) · [Models](#models) ·
+[App guide](docs/apps.md)
 
 </div>
 
@@ -27,67 +27,84 @@ https://github.com/user-attachments/assets/1f6f3213-b68e-46d6-aa35-44c0dd20f425
 
 <p align="center"><i>All four models, spoken by Bokbok. Turn the sound on.</i></p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
-</picture>
+## Speed
 
-<p align="center"><i>Time to make 10 seconds of speech with KittenTTS nano on a Snapdragon 8 Elite, with two threads.</i></p>
+On the same OnePlus 13:
 
-With nano, a OnePlus 13 makes a minute of speech in less than a second:
+| | ONNX Runtime | Bokbok | |
+|---|---|---|---|
+| **nano** | 11× | **74×** | **6.7 times as fast** |
+| **mini** | 2× | **19×** | **9.5 times as fast** |
 
-| A minute of speech takes | nano | Kokoro |
+<sup>Times faster than real time. ONNX Runtime on the CPU with KittenML's int8 models, Bokbok on the GPU.</sup>
+
+A minute of speech takes:
+
+| | nano | Kokoro |
 |---|---|---|
 | OnePlus 13, GPU | **0.8 s** | **3.1 s** |
 | iPhone 14 Pro, CPU | **1.3 s** | **6.5 s** |
 | Mac with an M5, GPU (Rust and C) | **0.2 s** | **0.6 s** |
 
-For long texts on a cool phone, with the GPU in `fast` mode, and without working out the pronunciation.
-[More on speed](#speed)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
+  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
+</picture>
 
-- Four models: [KittenTTS 2](https://github.com/KittenML/KittenTTS) nano, pico and mini, and
-  [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), with 4 to 28 English voices each.
-- Faster than ONNX Runtime on the same phone: 1.6 times with nano on the CPU, in less than half the memory. With the
-  GPU, up to 6.7 times with nano and 9.5 times with mini.
-- Offline. The network is used only if your app downloads a model.
-- Small. It adds 1.6 MB of native code to an Android app, plus the model.
-- Written in Rust, with its own [matrix kernels and shaders](#how-it-works) and no inference framework.
-- Tested against the original Python models, [sound by sound](#how-we-know-it-is-right).
+<p align="center"><i>Time to make 10 seconds of speech with nano on the OnePlus, with two threads.</i></p>
 
-## Models
+| Times faster than real time | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| Snapdragon 8 Elite, GPU, long texts in overlapping pieces | **74×** | **118×** | **19×** | **20×** |
+| Snapdragon 8 Elite, GPU | 53× | 93× | 16× | 17× |
+| Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
+| Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
+| iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
+| Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
 
-| Model | English voices | Files | For |
-|---|---|---|---|
-| KittenTTS 2 nano | 10 | 95 MB | Most apps |
-| KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
-| KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
-| Kokoro-82M | 28 | 364 MB | The widest choice of voices |
+<details>
+<summary><b>Kokoro from 28.9 to 3.1 seconds, and how all this was measured</b></summary>
 
-mini and Kokoro need about eight times the computing of nano. On Android, use them with the GPU. The CPU of an iPhone 14
-Pro is enough for them.
+<br>
 
-The weights are kept in full precision, so the files are larger than KittenML's int8 ones: 65 MB against 17 MB for
-nano. The rest is voices and pronunciation data.
+A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 
-## Quick start
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kokoro-dark.svg">
+  <img src="docs/images/kokoro-light.svg" width="100%" alt="Time to make a minute of speech with Kokoro. CPU, standard: 28.9 s. CPU, fast: 18.5 s. GPU, fast: 3.6 s. The same, overlapping: 3.1 s.">
+</picture>
 
-To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
-Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
+- All with two threads. The phones were cool; a warm one is slower. No other device has been measured.
+- Working out the pronunciation of the text is not included.
+- The two tables at the top show Bokbok's best: on a GPU, that is `fast` mode with overlapping pieces, which only long
+  texts have. That mode can shift the length of a sound by 25 ms.
+- The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on Macs from Rust and C only. The Swift
+  package uses the CPU.
 
-```bash
-git clone https://github.com/whyisitworking/bokbok
-cd bokbok
-curl -fL --create-dirs --output-dir engine/models --remote-name-all \
-  "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
-```
+[Method, memory, accuracy and raw data](docs/results.md)
 
-Then build it and let it speak:
+</details>
 
-```bash
-cargo build --release --manifest-path rust/Cargo.toml
-rust/target/release/bokbok-say engine/models/nano "Hello there." hello.wav
-afplay hello.wav
-```
+## Why Bokbok
+
+- **13 ms** to compute "Hello there." with pico on the phone's GPU. nano takes 27 ms, and 214 ms in ONNX Runtime
+- **118×** real time with pico, the smallest model: a minute of speech in half a second
+- **Less than half the memory** of ONNX Runtime with nano on the CPU
+- **1.6 MB** of native code in an Android app, plus the model
+- **No ML framework.** Its own engine in Rust, down to the [matrix kernels and shaders](#how-it-works)
+- **Offline.** The words never have to leave the phone
+- **4 models, up to 28 voices,** and you can [mix your own](#what-you-can-do)
+- **15,111 of 15,111** test texts read [exactly like the original](#how-it-is-tested)
+- **42 hours of speech** in 40 minutes of endurance tests on a Mac, without a crash
+
+<p align="center">
+  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
+  &nbsp;&nbsp;
+  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
+</p>
+
+<p align="center"><i>The demo apps for <a href="examples/ios/README.md">iOS</a> and
+<a href="examples/android/README.md">Android</a>.</i></p>
 
 ## Use it in an app
 
@@ -175,43 +192,50 @@ try await tts.speak("Nobody else sounds like this.", voice: "eleanor:70+otis:30"
 tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
 ```
 
-<p align="center">
-  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro, with nano downloaded and the other three models to choose from">
-  &nbsp;&nbsp;
-  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while Kokoro speaks: the word being heard is highlighted">
-</p>
-
-<p align="center"><i>The demo apps for <a href="examples/ios/README.md">iOS</a> and
-<a href="examples/android/README.md">Android</a>.</i></p>
-
 **Read a whole book.** Text can be any length, and the first piece plays while the next ones are computed. The
 [app guide](docs/apps.md#long-texts) shows what an app needs to go on in the background.
 
-## Speed
+## Models
 
-| Times faster than real time | nano | pico | mini | Kokoro |
-|---|---|---|---|---|
-| Snapdragon 8 Elite, GPU, long texts in overlapping pieces | **74×** | **118×** | **19×** | **20×** |
-| Snapdragon 8 Elite, GPU | 53× | 93× | 16× | 17× |
-| Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
-| Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
-| iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
-| Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
+| Model | English voices | Files | For |
+|---|---|---|---|
+| KittenTTS 2 nano | 10 | 95 MB | Most apps |
+| KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
+| KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
+| Kokoro-82M | 28 | 364 MB | The widest choice of voices |
 
-All with two threads. The phones were cool; a warm one is slower. No other device has been measured. Working out the
-pronunciation of the text is not included in any of these times.
+<details>
+<summary>Which one, and why the files are this large</summary>
 
-The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on Macs from Rust and C only. The Swift
-package uses the CPU. The GPU rows are in `fast` mode, which can shift the length of a sound by 25 ms.
+<br>
 
-Kokoro gains most from the GPU. A minute of its speech, on the same Snapdragon:
+mini and Kokoro need about eight times the computing of nano. On Android, use them with the GPU. The CPU of an iPhone 14
+Pro is enough for them.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kokoro-dark.svg">
-  <img src="docs/images/kokoro-light.svg" width="100%" alt="Time to make a minute of speech with Kokoro. CPU, standard: 28.9 s. CPU, fast: 18.5 s. GPU, fast: 3.6 s. The same, overlapping: 3.1 s.">
-</picture>
+The weights are kept in full precision, so the files are larger than KittenML's int8 ones: 65 MB against 17 MB for
+nano. The rest is voices and pronunciation data.
 
-[How all this was measured, with memory and accuracy](docs/results.md)
+</details>
+
+## Quick start
+
+To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
+Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
+
+```bash
+git clone https://github.com/whyisitworking/bokbok
+cd bokbok
+curl -fL --create-dirs --output-dir engine/models --remote-name-all \
+  "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
+```
+
+Then build it and let it speak:
+
+```bash
+cargo build --release --manifest-path rust/Cargo.toml
+rust/target/release/bokbok-say engine/models/nano "Hello there." hello.wav
+afplay hello.wav
+```
 
 ## How it works
 
@@ -219,6 +243,11 @@ Kokoro gains most from the GPU. A minute of its speech, on the same Snapdragon:
 flowchart LR
   A[Your text] --> B[Pronunciation] --> C[Text model] --> D[Decoder] --> E[Vocoder] --> F[24 kHz sound]
 ```
+
+<details>
+<summary>What runs where, and what happens if the GPU fails</summary>
+
+<br>
 
 The code for every step is in this repository: about 23,500 lines of Rust, tests included, and some shaders. The
 dictionaries and the networks' weights come with the model files.
@@ -233,7 +262,16 @@ dictionaries and the networks' weights come with the model files.
 
 There is no dependency for the CPU, and with the GPU only the bindings to Vulkan or Metal.
 
-## How we know it is right
+</details>
+
+## How it is tested
+
+Against the original Python models: how 15,111 texts are read, and what the speech sounds like.
+
+<details>
+<summary>What was compared, and what was not</summary>
+
+<br>
 
 - **15,111 of 15,111 texts** come out of the text processing exactly as from KittenTTS' own Python code, at every step.
   For Kokoro, 15,123 of 15,124 match its package, [leaving aside](docs/results.md#accuracy) how unknown words are
@@ -243,6 +281,8 @@ There is no dependency for the CPU, and with the GPU only the bindings to Vulkan
   and Kokoro on the Android phone. `fast` mode passes a looser one.
 - **42 hours of speech in 40 minutes,** without a crash: [11,730 random texts](engine/baselines/endurance_mac_m5_2026-12-24.txt)
   on a Mac, with all four models, on the CPU and the GPU.
+
+</details>
 
 ## Platforms
 
