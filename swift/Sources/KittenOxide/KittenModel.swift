@@ -141,7 +141,8 @@ extension KittenModel {
     /// A download of this model that is under way ends with `CancellationError`. An engine that has the model open can
     /// go on speaking. Cancelling the task that calls this does not stop it.
     ///
-    /// - Throws: ``KittenError/storage(_:)`` if a file cannot be deleted.
+    /// - Throws: ``KittenError/storage(_:)`` if a file cannot be deleted. If it is a damaged file that all models use,
+    ///   nothing else has been deleted or cancelled then.
     public func deleteDownload() async throws { try await ModelStore.standard.deleteDownload(self) }
 }
 

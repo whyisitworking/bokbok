@@ -294,10 +294,12 @@ struct ModelStore: Sendable {
     private static func store(_ url: URL) throws {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        if fcntl(handle.fileDescriptor, F_BARRIERFSYNC) != -1 { return }
-        // Not every file system has it. Any other error is one of the disk, which may not be reported a second time.
-        guard [ENOTSUP, ENOTTY, EINVAL].contains(errno) else { throw POSIXError.last }
-        try handle.synchronize()
+        while fcntl(handle.fileDescriptor, F_BARRIERFSYNC) == -1 {
+            if errno == EINTR { continue }
+            // Not every file system has it. Any other error is one of the disk, which may not be reported a second time.
+            guard [ENOTSUP, ENOTTY, EINVAL].contains(errno) else { throw POSIXError.last }
+            return try handle.synchronize()
+        }
     }
 
     private static func sha256(of url: URL, isCancelled: () -> Bool) throws -> String {

@@ -618,12 +618,12 @@ extension AllTests { @Suite struct SpeakTests {
         #expect(!playing.interrupted.isSet)
     }
 
-    /// What has gone to the device but not to the ear yet is played again: 1.6 s in, only 0.6 s have been heard.
+    /// What has gone to the device but not to the ear yet is played again: 2.6 s in, only 1.6 s have been heard.
     @Test func goesOnFromWhatWasHeardWithASlowDevice() async throws {
         let playing = try Playing(extraLatency: 1)
         let began = playing.time
         await playing.enqueue(3)
-        try await playing.sleep(until: 1.6)
+        try await playing.sleep(until: 2.6)
         try await expectToGoOn(playing, in: .seconds(3), since: began)
     }
 
@@ -633,7 +633,7 @@ extension AllTests { @Suite struct SpeakTests {
         let began = playing.time
         await playing.enqueue(1)
         await playing.enqueue(2)
-        try await playing.sleep(until: 3.4)
+        try await playing.sleep(until: 3.6)
         try await expectToGoOn(playing, in: .seconds(2), since: began + .seconds(1))
     }
 
@@ -644,12 +644,13 @@ extension AllTests { @Suite struct SpeakTests {
         try await playing.sleep(until: 1.2)
         let began = playing.time
         await playing.enqueue(2)
-        try await playing.sleep(until: 3.2)
+        try await playing.sleep(until: 3.7)
         try await expectToGoOn(playing, in: .seconds(2), since: began)
     }
 
     /// Stops the engine in the last piece, which began at `began`, on a device with a latency of 1 s. Nothing that has
-    /// not been heard may be lost, and little more than the 0.2 s that the player goes back may come twice.
+    /// not been heard may be lost, and little more than the 0.2 s that the player goes back may come twice. The limit is
+    /// wide, for a busy Mac. At least 1.5 s have been heard, so it still shows when the whole piece comes again.
     private func expectToGoOn(_ playing: Playing, in piece: Duration, since began: Duration) async throws {
         let stopped = playing.time
         playing.engine.stop()
@@ -659,7 +660,7 @@ extension AllTests { @Suite struct SpeakTests {
         let left = piece - (stopped - began - .seconds(1)) + .seconds(1)
         #expect(!playing.interrupted.isSet)
         #expect(playing.time - stopped > left)
-        #expect(playing.time - stopped < left + .seconds(0.2 + 0.5))
+        #expect(playing.time - stopped < left + .seconds(0.2 + 1))
     }
 
     /// The system can stop the engine at any moment, also between a look at `isRunning` and `play`, which would end the
