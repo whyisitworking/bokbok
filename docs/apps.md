@@ -134,7 +134,8 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
 [about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
-not chosen by itself: the CPU could barely keep up there. On an iPhone, their speed has not been measured, so try it first.
+not chosen by itself: the CPU could barely keep up there. On an iPhone 14 Pro, the CPU made both 7 to 9 times faster
+than real time. Older iPhones have not been measured.
 
 ### Voices
 
@@ -310,8 +311,8 @@ actor Reader {
 }
 ```
 
-An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro. This one has been compiled,
-but not tried on an iPhone yet.
+An earlier version, which stopped the speech instead of pausing it, worked on an iPhone 14 Pro when earphones were taken out.
+This one has been compiled, but not tried on an iPhone yet.
 
 **Android** sends the buttons of headphones to
 [the last app that played sound and has an active `MediaSession`](https://developer.android.com/media/legacy/media-buttons).

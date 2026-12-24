@@ -44,7 +44,8 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 ## Status
 
-The release build ran on an iPhone 14 Pro on 2026-12-23, with nano. It made short speech 41 to 51 times faster than real
-time (17 times on the very first run) and 67 s of speech about 45 times; a download cancelled at 20 MB went on from the same
-byte, and Stop silenced it at once. Not tried: Pause, a call, headphones that disconnect, and music from another
-app. The picture is from the version before it.
+The package that this demo uses ran on an iPhone 14 Pro on 2026-12-24, in a test app, with all four models. Pause and
+Resume worked, speech went on with the screen locked, and a call paused it. A download that was cancelled went on
+where it had stopped. Not tried: headphones that disconnect, and music from another app. The picture is from an earlier
+version, when the library was still called kitten-oxide.
+[How fast it was](../../docs/results.md#iphone)
