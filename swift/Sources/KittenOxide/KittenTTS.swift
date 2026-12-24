@@ -38,7 +38,7 @@ public final class KittenTTS: Sendable {
         return text
     }()
 
-    /// The names of the voices. The first is the default.
+    /// The names of the voices. The first is the default. ``KittenModel/voices`` tells more about them.
     public let voices: [String]
 
     let engine: Engine
@@ -155,8 +155,9 @@ public final class KittenTTS: Sendable {
         }
     }
 
-    /// Ends the current speech and silences it at once: ``speak(_:voice:speed:onWord:)`` returns, and an open stream
-    /// ends without an error. A call of `onWord` that is under way or just beginning can still finish.
+    /// Ends the current speech and silences it at once: ``speak(_:voice:speed:onWord:)`` returns, an open stream
+    /// ends without an error, and ``save(_:to:voice:speed:)`` throws `CancellationError`. A call of `onWord` that is
+    /// under way or just beginning can still finish.
     public func stop() {
         engine.endCurrent()
     }
@@ -178,6 +179,55 @@ public final class KittenTTS: Sendable {
         SpeechStream(engine: engine, text: text, voice: voice, speed: speed)
     }
 
+    /// Speaks a text of any length into a WAV file, 24 kHz mono with 16 bits, instead of aloud. An hour takes 173 MB.
+    ///
+    /// Like ``stream(_:voice:speed:)``, it ends the current speech, and a newer text ends it. It plays nothing and does
+    /// not touch the audio session. Every piece is written once it is computed, so a long text takes no more memory
+    /// than a short one.
+    ///
+    /// The file appears at `url` only when it is complete, and then replaces the one that was there. Until then, it has
+    /// another name in the same folder. When this throws, that one is gone, and what was at `url` is unchanged.
+    ///
+    /// - Parameters:
+    ///   - text: What to say. If there is nothing to say, the file has no samples.
+    ///   - url: The file, in a folder that exists.
+    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
+    ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
+    /// - Returns: How long it is and how fast it was computed. `firstAudio` is the time until the first piece was
+    ///   computed.
+    /// - Throws: `CancellationError` when the task is cancelled and also after ``stop()``, since there is no file then;
+    ///   ``KittenError/storage(_:)`` when the file cannot be written, or would be larger than the 4 GB of the format,
+    ///   which are 24 hours; ``KittenError`` for a voice or speed that does not exist, which does not end the current
+    ///   speech; ``KittenError/replaced`` when a newer text takes over; ``KittenError/closed`` after ``close()``;
+    ///   ``KittenError/modelDamaged(_:)`` when the damage shows only now; and ``KittenError/engine(_:)`` for anything
+    ///   else that goes wrong while it computes.
+    @discardableResult
+    public func save(
+        _ text: String, to url: URL, voice: String? = nil, speed: Float = 1
+    ) async throws -> SpeechResult {
+        let called = ContinuousClock.now
+        let request = try await engine.begin(text: text, voice: voice, speed: speed)
+        defer { engine.end(request) }
+        let file = try await WAVFile(replacing: url)
+        do {
+            var (samples, computing) = (0, Duration.zero)
+            var firstAudio: Duration?
+            while let piece = try await engine.next(request) {
+                firstAudio = firstAudio ?? ContinuousClock.now - called
+                computing += piece.computing
+                samples += piece.samples.count
+                try await file.append(piece.samples)
+            }
+            // `next` returns nil after `stop` too.
+            try engine.complete(request)
+            try await file.finish()
+            return SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
+        } catch {
+            await file.discard()
+            throw error
+        }
+    }
+
     /// Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the
     /// background. Without this, the same happens once neither the engine nor a stream of it is in use.
     public func close() {
@@ -185,13 +235,14 @@ public final class KittenTTS: Sendable {
     }
 }
 
-/// What ``KittenTTS/speak(_:voice:speed:onWord:)`` did.
+/// What ``KittenTTS/speak(_:voice:speed:onWord:)`` or ``KittenTTS/save(_:to:voice:speed:)`` did.
 public struct SpeechResult: Sendable, Equatable {
     /// The length of the speech. After ``KittenTTS/stop()``, of the part that was ready to be played.
     public let audio: Duration
     /// How long it took to compute.
     public let computing: Duration
-    /// The time from the call until the first sound was ready to be played.
+    /// The time from the call until the first sound was ready to be played, or, when saving, until the first piece was
+    /// computed. Zero if there was nothing to say.
     public let firstAudio: Duration
 }
 

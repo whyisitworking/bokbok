@@ -1,7 +1,7 @@
 # Using the library in an app
 
-There is a package for Swift and one for Kotlin. They speak a text aloud or return its samples, and download the voice
-model if you ask them to. The speech is made on the device, in English only.
+There is a package for Swift and one for Kotlin. They speak a text aloud, save it as a WAV file or return its samples,
+and download the voice model if you ask them to. The speech is made on the device, in English only.
 
 [Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
 [Captions](#captions) · [GPU](#gpu) · [C](#c) · [Limits](#limits)
@@ -73,16 +73,21 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 | | Swift | Kotlin |
 |---|---|---|
 | Voice and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
-| Names of the voices | `tts.voices` | `tts.voices` |
+| Names of the [voices](#voices) | `tts.voices` | `tts.voices` |
 | Silence | `tts.stop()` | `tts.stop()` |
 | Each word as it is heard, for [captions](#captions) | `try await tts.speak("Hi.") { word in }` | `tts.speak("Hi.") { word -> }` |
 | Samples instead of sound, 24 kHz mono | `for try await piece in tts.stream("Hi.") { piece.samples }` | `tts.stream("Hi.").collect { piece -> piece.samples }` |
+| A WAV file instead of sound | `try await tts.save("Hi.", to: url)` | `tts.save("Hi.", file)` |
 | Free the memory | `tts.close()`, or let go of it | `tts.close()`, always |
 | Licences, which the app has to show | `KittenTTS.licences` | `KittenTts.licences(context)` |
 
 - `speak` returns when the last sound has been heard, or after `stop`. Text can be any length.
-- An engine says one text at a time. A new one ends the current one, whose `speak` or `stream` throws `replaced` (Kotlin:
-  `Replaced`). To queue texts, wait for each call.
+- An engine says one text at a time. A new one ends the current one, whose `speak`, `stream` or `save` throws `replaced`
+  (Kotlin: `Replaced`). To queue texts, wait for each call.
+- `save` writes 24 kHz mono with 16 bits, 173 MB for an hour, and takes no more memory for a long text. The file appears
+  only when it is complete. After an error, or if you cancel it, what was there before is unchanged. After `stop` too, so
+  `save` then throws the cancellation error of the language. If the file cannot be written, it throws `storage` (Kotlin:
+  `Storage`).
 - On a phone, an incoming call or unplugged headphones end `speak` with `interrupted` (Kotlin: `Interrupted`). It does not
   resume by itself. Other apps' music gets quieter while it speaks. If your app plays or records sound itself, open the
   engine with `managesAudioSession: false` (Kotlin: `managesAudioFocus = false`) and manage this yourself.
@@ -102,6 +107,24 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 nano sounds better than pico, which is smaller and [about twice as fast](results.md#speed). mini and Kokoro need
 [about eight times the computing](results.md#mini-and-kokoro) of nano. On Android, open them with the [GPU](#gpu), which is
 not chosen by itself: the CPU could barely keep up there. On an iPhone, their speed has not been measured, so try it first.
+
+### Voices
+
+`KittenModel.nano.voices` (Kotlin: `KittenModel.NANO.voices`) lists the voices of a model without a download, for example to
+let the user choose one. Each has a `name`, and a `gender` and an `accent` if the authors of the model state them. The
+first voice of each model is the default.
+
+| Model | Female | Male |
+|---|---|---|
+| nano | `eleanor`, `martha`, `serena`, `iris`, `grace`, `edith` | `otis`, `vincent`, `max`, `danny` |
+| pico | `eleanor`, `edith` | `otis`, `frank` |
+| mini | `eleanor`, `martha`, `serena`, `iris`, `grace`, `edith`, `diana` | `otis`, `vincent`, `max`, `danny` |
+| Kokoro, American | `af_heart`, `af_alloy`, `af_aoede`, `af_bella`, `af_jessica`, `af_kore`, `af_nicole`, `af_nova`, `af_river`, `af_sarah`, `af_sky` | `am_adam`, `am_echo`, `am_eric`, `am_fenrir`, `am_liam`, `am_michael`, `am_onyx`, `am_puck`, `am_santa` |
+| Kokoro, British | `bf_alice`, `bf_emma`, `bf_isabella`, `bf_lily` | `bm_daniel`, `bm_fable`, `bm_george`, `bm_lewis` |
+
+This is what [KittenML](https://huggingface.co/KittenML/kitten-tts-2-nano) and
+[hexgrad](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md) state. KittenML names no accents, so `accent` is
+empty for nano, pico and mini. The British voices [read American pronunciations](#limits).
 
 ### Downloading
 

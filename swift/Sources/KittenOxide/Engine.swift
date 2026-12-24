@@ -180,6 +180,18 @@ final class Engine: Sendable {
         owner?.waiting?.resume(returning: nil)
     }
 
+    /// Ends a request that has been read to the end. Throws if anything else has ended it before, `CancellationError`
+    /// also after `endCurrent`; from here on, nothing else can.
+    func complete(_ request: Request) throws {
+        try state.withLock { state in
+            if request.stopped || Task.isCancelled { throw CancellationError() }
+            if state.closed { throw KittenError.closed }
+            if state.newest !== request { throw KittenError.replaced }
+            state.over = true
+            state.onEnd = nil
+        }
+    }
+
     /// Ends the newest request, whichever it is. Its `next` returns nil from now on, also after a newer request.
     func endCurrent() {
         let owner = state.withLock { state in
