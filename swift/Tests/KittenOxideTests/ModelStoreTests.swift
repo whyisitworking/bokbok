@@ -472,6 +472,18 @@ extension AllTests { @Suite struct ModelStoreTests {
         #expect(!folder.names("r1").contains("en_frontend.ktf"))
     }
 
+    /// The storage may be faulty there. A new file gets another place.
+    @Test func sharedFileCannotBeRead() async throws {
+        let (store, server) = (makeStore(), try await serve())
+        for model in [KittenModel.nano, .pico] { _ = try await store.download(model, from: server.url) }
+        try #require(chmod(folder.url.appendingPathComponent("r1/en_frontend.ktf").path, 0) == 0)
+        try await store.deleteDownload(.nano)
+        #expect(folder.names("r1") == ["pico.ktw", "pico_en.ktv"])
+        #expect(!store.isDownloaded(.pico))
+        _ = try await store.download(.pico, from: server.url)
+        #expect(store.isDownloaded(.pico))
+    }
+
     /// The download has found the shared file there, and is on its way with the others when that goes.
     @Test func sharedFileGoesDuringADownload() async throws {
         let (store, server) = (makeStore(), try await serve())
