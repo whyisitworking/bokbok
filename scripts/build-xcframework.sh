@@ -31,7 +31,7 @@ slice() {
     if ! rustup target list --installed | grep -qx "$1"; then
         echo "error: Rust target missing. Run: rustup target add $1" >&2; exit 1
     fi
-    cargo rustc --release --lib --crate-type staticlib --target "$1" --manifest-path "$root/rust/Cargo.toml" \
+    cargo rustc --release --locked --lib --crate-type staticlib --target "$1" --manifest-path "$root/rust/Cargo.toml" \
         --target-dir "$target_dir" -- --remap-path-prefix "$HOME=/build" # keeps the builder's name out of messages
     mkdir "$work/$1"
     # Links the library with the parts of Rust that it needs into one object that shows the C API only. Otherwise an app

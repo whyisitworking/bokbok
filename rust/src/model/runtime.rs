@@ -1,4 +1,5 @@
 //! What a network needs to run besides its weights: threads, memory and options.
+use super::MAX_FRAMES;
 use crate::error::Result;
 use crate::pool::ThreadPool;
 use crate::tensor::{Scratch, Tensor};
@@ -15,6 +16,8 @@ pub(crate) struct Runtime {
     pub half_vocoder: bool,
     /// Run the text model's linear layers in int8.
     pub int8_text: bool,
+    /// The longest speech to make at once, in frames.
+    pub max_frames: usize,
     pub observer: Option<Observer>,
     profile: Option<Profile>,
 }
@@ -31,6 +34,7 @@ impl Runtime {
             scratch: Scratch::new(),
             half_vocoder: false,
             int8_text: false,
+            max_frames: MAX_FRAMES,
             observer: None,
             profile: None,
         })

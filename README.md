@@ -21,7 +21,7 @@ Written in Rust, with a C API.
   less than half the memory. In `fast` mode on the GPU it is 4 times as fast with about half.
 - **True to the original:** in standard mode on the CPU of both phones, the audio passes our strictest comparison with
   KittenTTS' own PyTorch code. `fast` mode passes a looser one.
-- **Small:** the library in the Android package is 1.5 MB, with GPU support. nano's files add 95 MB, pico's 55 MB.
+- **Small:** the library in the Android package is 1.6 MB, with GPU support. nano's files add 95 MB, pico's 55 MB.
 - **Ready for captions:** your app is told [when each word is heard](docs/apps.md#captions), and where it is in your text.
 - **Private:** everything is computed on the device. The network is used only if your app downloads a model.
 
@@ -91,7 +91,7 @@ your dependencies:
 ```rust
 use kitten_oxide::{KittenTts, Utterance};
 
-let mut tts = KittenTts::open("engine/models/nano")?;
+let mut tts = KittenTts::open("../kitten-oxide/engine/models/nano")?; // from the quick start
 tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
 tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
 ```

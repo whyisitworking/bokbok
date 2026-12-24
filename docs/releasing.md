@@ -15,7 +15,8 @@ Set four secrets in this repository, under Settings > Secrets and variables > Ac
 
 ## Each release
 
-The Mac needs Xcode, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
+The Mac needs macOS 26 or later and a GPU with Metal 4, which the tests of the GPU ask for. It needs Xcode with an iPhone
+simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
 that `engine/THIRD_PARTY_NOTICES.md` names, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` and `aarch64-apple-darwin`.
 

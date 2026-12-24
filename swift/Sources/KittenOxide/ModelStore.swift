@@ -100,26 +100,31 @@ struct ModelStore: Sendable {
                 try makeFolder()
                 for file in files where !isPresent(file) { try await reuse(file) }
             }
-            meter.set(files.map { ($0.name, isPresent($0) ? $0.size : partialSize($0)) })
-            let missing = files.filter { !isPresent($0) }
-            if !missing.isEmpty {
-                guard ["http", "https"].contains(source.scheme?.lowercased()) else {
-                    throw KittenError.download("The address \(source.absoluteString) is not one of http or https.")
+            while true {
+                meter.set(files.map { ($0.name, isPresent($0) ? $0.size : partialSize($0)) })
+                let missing = files.filter { !isPresent($0) }
+                if !missing.isEmpty {
+                    guard ["http", "https"].contains(source.scheme?.lowercased()) else {
+                        throw KittenError.download("The address \(source.absoluteString) is not one of http or https.")
+                    }
+                    try checkSpace(for: missing)
                 }
-                try checkSpace(for: missing)
+                for file in missing {
+                    try await fetch(file, from: source, for: id, meter)
+                    meter.set([(file.name, file.size)])
+                }
+                let isWhole = try work.withLock { work in
+                    try Task.checkCancellation()
+                    // The shared file can have gone since, if it was damaged.
+                    guard isDownloaded(model) else { return false }
+                    // From here on, `deleteDownload` finds a complete model and no call.
+                    work.calls[id] = nil
+                    // It costs space only, and the next call tries again.
+                    try? removeOldRevisions(of: model)
+                    return true
+                }
+                if isWhole { return KittenModelFiles(url: folder.appendingPathComponent(model.rawValue)) }
             }
-            for file in missing {
-                try await fetch(file, from: source, for: id, meter)
-                meter.set([(file.name, file.size)])
-            }
-            try work.withLock { work in
-                // From here on, `deleteDownload` finds a complete model and no call.
-                try Task.checkCancellation()
-                work.calls[id] = nil
-                // It costs space only, and the next call tries again.
-                try? removeOldRevisions(of: model)
-            }
-            return KittenModelFiles(url: folder.appendingPathComponent(model.rawValue))
         } catch {
             work.withLock { $0.calls[id] = nil }
             if Task.isCancelled { throw CancellationError() }
@@ -135,6 +140,16 @@ struct ModelStore: Sendable {
         values.isExcludedFromBackup = true
         var root = root
         try root.setResourceValues(values)
+    }
+
+    /// Lets the app open the file while the iPhone is locked, from the first time that it was unlocked. That is the
+    /// default, but an app can have a stricter one for its files. A model is no secret.
+    private func allowWhileLocked(_ file: URL) {
+        #if os(iOS)
+        // If this fails, the file is as good as before.
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
+        #endif
     }
 
     private func checkSpace(for missing: [ModelFile]) throws {
@@ -213,6 +228,7 @@ struct ModelStore: Sendable {
                 return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             }
             defer { try? handle.close() }
+            allowWhileLocked(partial)
             let connection = Connection(file: file, offset: offset, handle: handle) {
                 report($0, of: file, transfer)
             }
@@ -230,7 +246,7 @@ struct ModelStore: Sendable {
     /// keeps that one, since renaming replaces the file and does not write to it.
     private func install(_ transfer: Transfer, _ file: ModelFile) async throws {
         let (partial, final) = (partial(file), url(file))
-        guard try await sha256(of: partial) == file.sha256 else {
+        guard try await sha256(of: partial, storing: true) == file.sha256 else {
             try? remove(partial)
             throw KittenError.download("\(file.name) is not the expected file: its checksum differs.")
         }
@@ -256,13 +272,15 @@ struct ModelStore: Sendable {
     /// For work that takes a while, and so must not hold up the threads that all Swift tasks share.
     private static let disk = DispatchQueue(label: "KittenOxide.disk", attributes: .concurrent)
 
-    private func sha256(of url: URL) async throws -> String {
+    /// `storing` is for a file that is about to get its final name.
+    private func sha256(of url: URL, storing: Bool = false) async throws -> String {
         let isCancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 Self.disk.async {
                     continuation.resume(with: Result {
-                        try Self.sha256(of: url) { isCancelled.withLock { $0 } }
+                        if storing { try Self.store(url) }
+                        return try Self.sha256(of: url) { isCancelled.withLock { $0 } }
                     })
                 }
             }
@@ -271,11 +289,22 @@ struct ModelStore: Sendable {
         }
     }
 
+    /// Brings the contents to the disk before anything that is written later. Otherwise the new name could survive a
+    /// power failure, and the contents not. The order is enough: a file that is lost with its name is downloaded again.
+    private static func store(_ url: URL) throws {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        while fcntl(handle.fileDescriptor, F_BARRIERFSYNC) == -1 {
+            if errno == EINTR { continue }
+            // Not every file system has it. Any other error is one of the disk, which may not be reported a second time.
+            guard [ENOTSUP, ENOTTY, EINVAL].contains(errno) else { throw POSIXError.last }
+            return try handle.synchronize()
+        }
+    }
+
     private static func sha256(of url: URL, isCancelled: () -> Bool) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        // Otherwise the new name could survive a power failure, and the contents not.
-        try handle.synchronize()
         var hash = SHA256()
         while try autoreleasepool(invoking: {
             guard let block = try handle.read(upToCount: 1 << 20), !block.isEmpty else { return false }
@@ -298,6 +327,8 @@ struct ModelStore: Sendable {
 
     private func delete(_ model: KittenModel) throws {
         dispatchPrecondition(condition: .onQueue(Self.disk)) // never the caller's thread: it may be the main one
+        // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
+        do { try removeDamaged(split(model).shared) } catch { throw KittenError.storage(error.localizedDescription) }
         while true {
             let running = work.withLock { work in
                 work.calls.values.filter { $0.model == model && !$0.task.isCancelled }.map(\.task)
@@ -321,6 +352,24 @@ struct ModelStore: Sendable {
         let othersNeedShared = files.keys.contains { $0 != model && isDownloaded($0) }
             || work.calls.values.contains { $0.model != model && !$0.task.isCancelled }
         return othersNeedShared ? own : own + shared
+    }
+
+    /// Removes shared files that would be kept for another model, but are of no use to it either: whoever deletes a
+    /// damaged model has to get a good one with the next download. Only the hash tells, since the size is right.
+    private func removeDamaged(_ files: [ModelFile]) throws {
+        for file in files where isPresent(file) {
+            let checked = number(of: url(file))
+            // Not under the lock, since it takes a while. A file that cannot be read may be good.
+            guard let hash = try? Self.sha256(of: url(file), isCancelled: { false }), hash != file.sha256
+            else { continue }
+            // Unless a download has replaced it since.
+            try work.withLock { _ in if number(of: url(file)) == checked { try remove(url(file)) } }
+        }
+    }
+
+    /// The file system's own number of a file.
+    private func number(of url: URL) -> Int? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
     }
 
     private func remove(_ files: [ModelFile], of model: KittenModel) throws {
@@ -363,6 +412,7 @@ struct ModelStore: Sendable {
                 try remove(url(file))
                 // Fails if another call has just removed the old one. Then there is a download instead.
                 guard link(old.path, url(file).path) == 0 else { return false }
+                allowWhileLocked(url(file))
                 if work.transfers[file.name] == nil { try remove(partial(file)) }
                 return true
             }

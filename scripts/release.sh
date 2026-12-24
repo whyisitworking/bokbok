@@ -46,6 +46,9 @@ for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokor
     [ -f "$KT_MODELS/$file" ] || fail "the tests need engine/models/$file. docs/apps.md says where to get it"
 done
 
+simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
+[ -n "$simulator" ] || fail "the tests for iOS need an iPhone simulator. Add one in Xcode > Settings > Components"
+
 rm -rf dist # from here on, a failure leaves no files of an earlier run
 mkdir dist
 
@@ -66,6 +69,10 @@ cargo test --release --locked --manifest-path rust/Cargo.toml
 KT_ACCELERATE=0 cargo test --release --locked --manifest-path rust/Cargo.toml # the kernels that phones use
 KT_REQUIRE_GPU=1 cargo test --release --locked --features metal --manifest-path rust/Cargo.toml # needs macOS 26
 swift test
+# What is for iOS only is neither compiled nor tested on the Mac.
+xcodebuild test -quiet -scheme KittenOxide -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios
+xcodebuild build -quiet -scheme KittenOxide -destination generic/platform=iOS -derivedDataPath .build/ios \
+    CODE_SIGNING_ALLOWED=NO
 
 zip=dist/CKittenOxide.xcframework.zip
 ditto -c -k --norsrc --noextattr --keepParent swift/Artifacts/CKittenOxide.xcframework "$zip"

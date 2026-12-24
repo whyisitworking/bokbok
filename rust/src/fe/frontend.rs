@@ -55,6 +55,8 @@ pub struct FeResult {
 pub(crate) struct Piece {
     pub tokens: Vec<i32>,
     pub words: Vec<ChunkWord>,
+    /// Whether it begins, and ends, where [`Frontend::split`] cut a sentence in two.
+    pub is_cut: [bool; 2],
 }
 
 /// The English front end.
@@ -129,25 +131,46 @@ impl Frontend {
         Ok(FeResult { tokens, words, ..result })
     }
 
-    /// Splits a chunk in two, at the space nearest to its middle if it has one. `None` if it is too short to.
+    /// Splits a chunk in two, without the space between them. In its middle third, the end of a sentence is best, then
+    /// that of a clause; else it is the space nearest to the middle, if there is one. `None` if it is too short to.
     pub(crate) fn split(&self, piece: &Piece) -> Option<[Piece; 2]> {
         let end = self.symbols.framing.end_tokens;
         let phonemes = piece.tokens.strip_prefix(&[START_TOKEN])?.strip_suffix(end)?;
         let middle = phonemes.len() / 2;
-        let space = self.symbols.ids.get(&' ');
-        let spaces = (1..phonemes.len()).filter(|&i| Some(&phonemes[i]) == space);
-        let cut = spaces.min_by_key(|i| i.abs_diff(middle)).unwrap_or(middle);
-        let (first, second) = phonemes.split_at(cut);
-        let chunk = |phonemes: &[i32], offset: usize| {
+        let is_any = |token: i32, symbols: &str| symbols.chars().any(|s| self.symbols.ids.get(&s) == Some(&token));
+        let rank = |cut: usize| {
+            let last = phonemes[..cut].iter().rfind(|&&token| !is_any(token, "\"”)"));
+            match last {
+                Some(&last) if cut.abs_diff(middle) <= phonemes.len() / 6 => {
+                    if is_any(last, ".!?…") {
+                        0
+                    } else if is_any(last, ",;:—") {
+                        1
+                    } else {
+                        2
+                    }
+                }
+                _ => 2,
+            }
+        };
+        let spaces = (1..phonemes.len().saturating_sub(1)).filter(|&i| is_any(phonemes[i], " "));
+        let space = spaces.min_by_key(|&i| (rank(i), i.abs_diff(middle)));
+        let (first, second) = phonemes.split_at(space.unwrap_or(middle));
+        // Like other chunks, the new one does not begin with the space.
+        let second = &second[usize::from(space.is_some())..];
+        let cut = phonemes.len() - second.len();
+        let is_cut = space.is_none_or(|space| rank(space) > 0);
+        let [starts_cut, ends_cut] = piece.is_cut;
+        let chunk = |phonemes: &[i32], offset: usize, is_cut: [bool; 2]| {
             let own = 1 + offset..1 + offset + phonemes.len();
             let words = piece.words.iter().filter_map(|word| {
                 let tokens = word.tokens.start.max(own.start)..word.tokens.end.min(own.end);
                 let tokens = (!tokens.is_empty()).then(|| tokens.start - offset..tokens.end - offset)?;
                 Some(ChunkWord { tokens, ..word.clone() })
             });
-            Piece { words: words.collect(), tokens: [&[START_TOKEN], phonemes, end].concat() }
+            Piece { words: words.collect(), tokens: [&[START_TOKEN], phonemes, end].concat(), is_cut }
         };
-        (!first.is_empty()).then(|| [chunk(first, 0), chunk(second, cut)])
+        (!first.is_empty()).then(|| [chunk(first, 0, [starts_cut, is_cut]), chunk(second, cut, [is_cut, ends_cut])])
     }
 
     fn phonemize_sentences(&mut self, text: String, normalized: &[char]) -> (FeResult, Vec<SpokenWord>) {
@@ -325,11 +348,19 @@ mod tests {
             };
             let words = text.split(' ').map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word));
             let words = words.filter(|(_, letters)| !letters.is_empty()).map(word).collect();
-            Piece { tokens: frontend.symbols.tokens(text), words }
+            Piece { tokens: frontend.symbols.tokens(text), words, is_cut: [false; 2] }
         };
         let split = |text| frontend.split(&piece(text));
-        let expected = |halves: [&str; 2]| Some(halves.map(piece));
-        assert_eq!(split("a bit of it"), expected(["a bit", " of it"]));
+        let expected = |[first, second]: [&str; 2]| {
+            let is_cut = !first.ends_with('.');
+            let first = Piece { is_cut: [false, is_cut], ..piece(first) };
+            Some([first, Piece { is_cut: [is_cut, false], ..piece(second) }])
+        };
+        assert_eq!(split("a bit of it"), expected(["a bit", "of it"]));
+        assert_eq!(split("a, bit it. of a bit"), expected(["a, bit it.", "of a bit"]));
+        assert_eq!(split("a bit of, it a bit"), expected(["a bit of,", "it a bit"]));
+        assert_eq!(split("a. bit of it a bit"), expected(["a. bit of", "it a bit"]));
+        assert_eq!(split("abcd "), expected(["ab", "cd "]));
         assert_eq!(split("abcd"), expected(["ab", "cd"]));
         assert_eq!(split("a"), None);
         assert_eq!(split(""), None);

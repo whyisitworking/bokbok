@@ -18,6 +18,7 @@ final class Engine: Sendable {
     /// The first is the default.
     let voices: [String]
 
+    private let files: KittenModelFiles
     private let handle: Handle
     private let queue: DispatchQueue
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -74,7 +75,8 @@ final class Engine: Sendable {
         let tts: OpaquePointer
     }
 
-    private init(handle: Handle, voices: [String], queue: DispatchQueue) {
+    private init(files: KittenModelFiles, handle: Handle, voices: [String], queue: DispatchQueue) {
+        self.files = files
         self.handle = handle
         self.voices = voices
         self.queue = queue
@@ -92,13 +94,13 @@ final class Engine: Sendable {
                     try files.check()
                     // More than 64 would be an error.
                     guard let tts = kt_tts_open(files.url.path, Int32(min(max(threads, 1), 64))) else {
-                        throw files.openingError(lastError(), kind: kt_last_error_kind())
+                        throw files.error(lastError(), kind: kt_last_error_kind())
                     }
                     let voices = (0..<kt_tts_voice_count(tts)).compactMap { i in
                         kt_tts_voice_name(tts, i).map { String(cString: $0) }
                     }
                     // From here on, the engine frees the handle.
-                    let engine = Engine(handle: Handle(tts: tts), voices: voices, queue: queue)
+                    let engine = Engine(files: files, handle: Handle(tts: tts), voices: voices, queue: queue)
                     guard kt_tts_set_precision(tts, precision.native) >= 0 else {
                         throw KittenError.engine(lastError())
                     }
@@ -150,12 +152,13 @@ final class Engine: Sendable {
 
     /// Computes the next piece of a request, or returns nil at the end. One call at a time.
     func next(_ request: Request) async throws -> Piece? {
-        let piece = try await onQueue(for: request) { tts in
+        let piece = try await onQueue(for: request) { [files] tts in
             var samples: UnsafePointer<Float>?
             var count: Int64 = 0
             let start = ContinuousClock.now
             let status = kt_tts_next(tts, &samples, &count)
-            guard status >= 0 else { throw KittenError.engine(lastError()) }
+            // Some damage shows only now.
+            guard status >= 0 else { throw files.error(lastError(), kind: kt_last_error_kind()) }
             guard status > 0 else { return nil }
             let computing = ContinuousClock.now - start
             return Piece(
