@@ -73,7 +73,7 @@ Keep the engine open as long as you need it. Every call can be made from the mai
 
 | | Swift | Kotlin |
 |---|---|---|
-| Voice and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
+| Voice, or a [mix](#voices), and speed (0.7 to 4) | `try await tts.speak("Hi.", voice: "otis", speed: 1.2)` | `tts.speak("Hi.", voice = "otis", speed = 1.2f)` |
 | Names of the [voices](#voices) | `tts.voices` | `tts.voices` |
 | End it | `tts.stop()` | `tts.stop()` |
 | [Pause](#pause-and-resume) and go on | `tts.pause()`, `await tts.resume()` | `tts.pause()`, `tts.resume()` |
@@ -154,6 +154,17 @@ This is what KittenML states for [nano](https://huggingface.co/KittenML/kitten-t
 [pico](https://huggingface.co/KittenML/kitten-tts-2-pico) and [mini](https://huggingface.co/KittenML/kitten-tts-2-mini),
 and hexgrad for [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M/blob/main/VOICES.md). KittenML names no accents, so
 `accent` is empty for its models. The British voices [read American pronunciations](#limits).
+
+**Mixing voices:** wherever a voice is asked for, you can also mix voices of the same model into a new one:
+
+| `voice` | |
+|---|---|
+| `"af_heart+am_adam"` | Equal parts |
+| `"af_heart:70+am_adam:30"` | 70 to 30. Each voice needs a number from 0.001 to 1000; only their ratio counts |
+
+More than two work too. Equal parts give what Kokoro's Python package makes of `af_heart,am_adam`. KittenTTS has no such
+option, but its voices mix in the same way. Listen to a mix before you use it: nobody has checked them all. A mistake in it
+throws the same error as an unknown voice.
 
 ### Downloading
 

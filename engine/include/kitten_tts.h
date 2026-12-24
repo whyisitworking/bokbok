@@ -42,7 +42,7 @@ KT_API int kt_last_error_kind(void);
 #define KT_ERROR_OTHER 1         /* anything else, such as a bad argument or a lack of memory */
 #define KT_ERROR_FILE 2          /* the system could not open or read a file; its contents may be good */
 #define KT_ERROR_DAMAGED_FILE 3  /* a file is damaged, or not of the right kind */
-#define KT_ERROR_UNKNOWN_VOICE 4 /* the model has no voice of this name */
+#define KT_ERROR_UNKNOWN_VOICE 4 /* the model has no voice of this name, or the mix is wrong */
 #define KT_ERROR_SPEED 5         /* the speed is out of range */
 #define KT_ERROR_TOO_LONG 6      /* more than KT_MAX_FRAMES in one kt_synthesize: use shorter chunks */
 
@@ -74,7 +74,8 @@ KT_API int kt_tts_get_accelerator(const kt_tts* t);
 /* The voices. The first is the default. The name is NULL if i is out of range. */
 KT_API int kt_tts_voice_count(const kt_tts* t);
 KT_API const char* kt_tts_voice_name(const kt_tts* t, int i);
-/* Begins a text (UTF-8, any length), replacing the current one. voice: a name, or NULL for the default. speed:
+/* Begins a text (UTF-8, any length), replacing the current one. voice: a name, or NULL for the default, or
+ * a mix: "otis+eleanor" in equal parts, or "otis:70+eleanor:30" with a proportion from 0.001 to 1000 for each. speed:
  * 0.7 to 4, 1 is normal; below that, the voices no longer pronounce clearly. Returns 0, or -1, for example if there is
  * no such voice; then the current text goes on. */
 KT_API int kt_tts_start(kt_tts* t, const char* utf8_text, const char* voice, float speed);
@@ -218,7 +219,7 @@ KT_API void kt_voices_free(kt_voices* v);
 KT_API int kt_voices_count(const kt_voices* v);
 /* NULL if i is out of range. */
 KT_API const char* kt_voices_name(const kt_voices* v, int i);
-/* Copies the style row for a chunk of n_tokens tokens into out[256]. Returns 0, or -1 if no such voice. */
+/* Copies the style row for a chunk of n_tokens tokens into out[256]. name can be a mix. Returns 0, or -1 if no such voice. */
 KT_API int kt_voices_style(const kt_voices* v, const char* name, int n_tokens, float* out);
 
 #ifdef __cplusplus

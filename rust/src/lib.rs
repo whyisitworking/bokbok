@@ -13,7 +13,7 @@
 //! # Ok::<(), kitten_oxide::Error>(())
 //! ```
 //!
-//! [`KittenTts`] is all most apps need. The parts it is made of are public too, for blended voices or pinned
+//! [`KittenTts`] is all most apps need. The parts it is made of are public too, for tokens of your own or pinned
 //! threads: a [`Frontend`](fe::Frontend) turns text into tokens, [`Voices`] has a style for them, a [`Synthesizer`]
 //! speaks them, and [`audio::postprocess`] makes the result fit to play.
 //!
@@ -70,4 +70,4 @@ pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};
 pub use synthesizer::{Audio, Chunk, Precision, Synthesizer, MAX_THREADS};
 pub use tts::{Builder, KittenTts, Speech, Stream, Utterance, Word, SPEEDS};
-pub use voices::Voices;
+pub use voices::{Voice, Voices};

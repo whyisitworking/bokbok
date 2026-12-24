@@ -84,10 +84,7 @@ internal class Engine(
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw KittenException.Closed()
         if (speed !in 0.7f..4f) throw KittenException.SpeedOutOfRange(speed)
-        // By the library's own spelling, so that it cannot disagree about the name.
-        val known = voice?.let {
-            voices.firstOrNull { name -> name.equals(it, ignoreCase = true) } ?: throw KittenException.UnknownVoice(it)
-        }
+        val known = voice?.let { checkedVoice(it, voices) }
 
         val request = Request(speech)
         val old = synchronized(lock) {
@@ -340,3 +337,20 @@ private val Accelerator.native
     }
 
 private fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU
+
+/**
+ * A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them. It would find the
+ * same mistakes, but only after the request before has ended.
+ */
+internal fun checkedVoice(voice: String, voices: List<String>): String {
+    fun find(name: String) = voices.firstOrNull { it.equals(name, ignoreCase = true) }
+    fun known(name: String) = find(name) ?: throw KittenException.UnknownVoice(name)
+    find(voice)?.let { return it }
+    if (':' !in voice) return voice.split('+').joinToString("+") { known(it.trim()) }
+    return voice.split('+').joinToString("+") { part ->
+        val text = part.substringAfter(':', "").trim()
+        val share = text.takeIf { it.all { c -> c in "0123456789." } }?.toDoubleOrNull()
+        if (share == null || share !in 0.001..1000.0) throw KittenException.UnknownVoice(voice)
+        "${known(part.substringBefore(':').trim())}:$share"
+    }
+}

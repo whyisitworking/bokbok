@@ -4,6 +4,7 @@ import io.github.whyisitworking.kittenoxide.KittenVoice.Accent
 import io.github.whyisitworking.kittenoxide.KittenVoice.Gender
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -39,6 +40,27 @@ class KittenVoiceTest {
         assertEquals(4, count(KittenModel.KOKORO, Gender.MALE, Accent.BRITISH))
         assertEquals(28, KittenModel.KOKORO.voices.size)
         for (model in KittenModel.entries) assertTrue(model.voices.distinctBy { it.name } == model.voices)
+    }
+
+    @Test fun mixes() {
+        val voices = listOf("Eleanor", "otis")
+        for ((mix, sent) in listOf(
+            "eleanor" to "Eleanor", "OTIS+eleanor" to "otis+Eleanor", " otis + otis " to "otis+otis",
+            "otis:70+eleanor:30" to "otis:70.0+Eleanor:30.0", "otis: .5 + eleanor :1000" to "otis:0.5+Eleanor:1000.0",
+        )) {
+            assertEquals(sent, checkedVoice(mix, voices))
+        }
+        fun blamed(mix: String) =
+            assertThrows(KittenException.UnknownVoice::class.java) { checkedVoice(mix, voices) }.voice
+        for ((mix, blamed) in listOf(
+            "otis+nobody" to "nobody", "nobody:1+otis:1" to "nobody", "otis+" to "", "" to "",
+        )) {
+            assertEquals(blamed, blamed(mix))
+        }
+        val shares = listOf("", "0", "-1", "1001", "1e2", "NaN", "0x10", "7f", "1:2", "1,5")
+        for (mix in shares.map { "otis:1+eleanor:$it" } + "otis:70+eleanor" + "otis+eleanor:30") {
+            assertEquals(mix, blamed(mix))
+        }
     }
 
     @Test fun equality() {

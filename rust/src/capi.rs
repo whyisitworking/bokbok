@@ -670,9 +670,9 @@ pub unsafe extern "C" fn kt_voices_style(
         let (voices, name) = unsafe { (voices.as_ref().ok_or_else(null)?, text(name)?) };
         check!(!out.is_null(), "null argument");
         let tokens = usize::try_from(n_tokens).unwrap_or(0);
-        let style = voices.voices.style(&name.to_string_lossy(), tokens)?;
+        let voice = voices.voices.voice(&name.to_string_lossy())?;
         // SAFETY: not null, and room for STYLE_LEN floats by the header's contract.
-        unsafe { out.cast::<[f32; STYLE_LEN]>().write(*style) };
+        unsafe { out.cast::<[f32; STYLE_LEN]>().write(*voice.style(tokens)) };
         Ok(0)
     })
 }

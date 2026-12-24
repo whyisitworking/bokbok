@@ -92,12 +92,27 @@ fn a_clone_speaks_like_the_original_at_the_same_time() {
 }
 
 #[test]
+fn a_mix_of_voices_is_a_voice_of_its_own() {
+    let Some(models) = models() else { return };
+    let speak = |voice: &str| {
+        let mut tts = KittenTts::open(models.join("pico")).unwrap();
+        tts.synthesize(Utterance::new("Who is speaking now?").voice(voice)).unwrap().samples().to_vec()
+    };
+    let mix = speak("otis+eleanor");
+    assert_eq!(mix, speak("Eleanor:20 + Otis:20"));
+    let others = [speak("otis"), speak("eleanor"), speak("otis:70+eleanor:30")];
+    assert!(others.iter().all(|other| *other != mix));
+    assert_eq!(others[0], speak("otis:3"));
+}
+
+#[test]
 fn mistakes_are_told_apart_before_anything_is_spoken() {
     let Some(models) = models() else { return };
     let mut tts = KittenTts::open(models.join("pico")).unwrap();
     assert!(
         matches!(tts.stream(Utterance::new("Hi.").voice("ottis")), Err(Error::UnknownVoice(name)) if name == "ottis")
     );
+    assert!(tts.stream(Utterance::new("Hi.").voice("otis:0+eleanor:1")).is_err());
     for speed in [0.0, 0.69, 4.1, f32::NAN, f32::INFINITY] {
         assert!(matches!(tts.stream(Utterance::new("Hi.").speed(speed)), Err(Error::InvalidSpeed(_))));
     }

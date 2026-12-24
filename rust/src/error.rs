@@ -24,7 +24,7 @@ pub enum Error {
         /// What is wrong with it.
         reason: String,
     },
-    /// The model has no voice of this name.
+    /// The model has no voice of this name, or a mix is wrong, see [`Voices::voice`](crate::Voices::voice).
     UnknownVoice(String),
     /// A speed outside the range that was allowed.
     InvalidSpeed(f32),
@@ -70,6 +70,9 @@ impl fmt::Display for Error {
         match self {
             Self::File { path, source } => write!(f, "{}: {source}", path.display()),
             Self::InvalidFile { path, reason } => write!(f, "{}: {reason}", path.display()),
+            Self::UnknownVoice(mix) if mix.contains([':', '+']) => {
+                write!(f, "wrong mix of voices {mix:?}: it should look like \"a+b\" or \"a:70+b:30\"")
+            }
             Self::UnknownVoice(name) => write!(f, "no voice {name:?}"),
             Self::InvalidSpeed(speed) => write!(f, "speed {speed} is out of range"),
             Self::TooLong => f.write_str("speech too long for one call: split the text into shorter chunks"),

@@ -165,6 +165,7 @@ class SpeakTest {
         val speech = async { tts.speak(SENTENCE) }
         output.finishing.await()
         assertThrows<KittenException.UnknownVoice> { tts.speak(SENTENCE, voice = "nobody") }
+        assertThrows<KittenException.UnknownVoice> { tts.speak(SENTENCE, voice = "nobody:1+nobody:1") }
         assertThrows<KittenException.SpeedOutOfRange> { tts.speak(SENTENCE, speed = 5f) }
         assertFalse(output.stopped)
         output.releaseAll()

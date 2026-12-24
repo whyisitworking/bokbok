@@ -5,7 +5,7 @@ use crate::error::{Error, Result};
 use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
 use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
-use crate::voices::Voices;
+use crate::voices::{Voice, Voices};
 use crate::weights::Weights;
 use std::collections::VecDeque;
 use std::iter::FusedIterator;
@@ -265,7 +265,8 @@ impl Utterance {
         Self { text: text.into(), voice: None, speed: 1.0 }
     }
 
-    /// Selects a voice by name, in upper or lower case. The default is the first of [`KittenTts::voices`].
+    /// Selects a voice by name, in upper or lower case, or a mix like `"otis:70+eleanor:30"`, see [`Voices::voice`].
+    /// The default is the first of [`KittenTts::voices`].
     pub fn voice(mut self, name: impl Into<String>) -> Self {
         self.voice = Some(name.into());
         self
@@ -442,7 +443,7 @@ impl FusedIterator for Stream<'_> {}
 /// How far an utterance has been read. Apart from the engine, so that the C API can keep the two side by side.
 pub(crate) struct Reading {
     utterance: Utterance,
-    voice: String,
+    voice: Voice,
     /// Bytes of the text that the front end has read.
     read: usize,
     /// The pieces still to speak, each with the byte of the text that its words count from.
@@ -464,8 +465,7 @@ impl Reading {
         if !SPEEDS.contains(&utterance.speed) {
             return Err(Error::InvalidSpeed(utterance.speed));
         }
-        let voice = utterance.voice.as_deref().or_else(|| voices.names().next()).unwrap_or_default().to_owned();
-        voices.style(&voice, 0)?;
+        let voice = voices.voice(utterance.voice.as_deref().or_else(|| voices.names().next()).unwrap_or_default())?;
         Ok(Self { utterance, voice, read: 0, pieces: VecDeque::new(), ready: None, spoken: 0 })
     }
 
@@ -520,15 +520,14 @@ impl Reading {
     /// speed, or with many pauses.
     fn synthesize(&mut self, tts: &mut KittenTts) -> Result<Option<(Audio, Piece, usize)>> {
         while let Some((piece, base)) = self.pieces.pop_front() {
-            let voices = &tts.voices;
-            let chunk = |tokens| -> Result<_> { Ok(Chunk { tokens, style: voices.style(&self.voice, tokens.len())? }) };
+            let chunk = |tokens| Chunk { tokens, style: self.voice.style(<[i32]>::len(tokens)) };
             // An accelerated synthesis would let the first sound wait for the second piece's prosody.
             let waiting = self.spoken == 0 && tts.synthesizer.accelerator() != Accelerator::Cpu;
-            let next = self.pieces.front().filter(|_| !waiting).map(|(piece, _)| chunk(&piece.tokens)).transpose()?;
+            let next = self.pieces.front().filter(|_| !waiting).map(|(piece, _)| chunk(&piece.tokens));
             let speed = self.utterance.speed;
             let ready = self.ready.take().transpose();
             let result =
-                ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&piece.tokens)?, ready, next, speed));
+                ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&piece.tokens), ready, next, speed));
             match result {
                 Ok((audio, ready)) => {
                     self.ready = ready;

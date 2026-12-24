@@ -128,6 +128,9 @@ extension AllTests { @Suite struct SpeakTests {
     @Test func badInputDoesNotEndTheCurrentSpeech() async throws {
         let (tts, output, speech) = try await speaking(at: .finishing)
         await #expect(throws: KittenError.unknownVoice("nobody")) { try await tts.speak(sentence, voice: "nobody") }
+        for mix in ["nobody:1+nobody:1", "nobody+nobody"] {
+            await #expect(throws: KittenError.unknownVoice("nobody")) { try await tts.speak(sentence, voice: mix) }
+        }
         await #expect(throws: KittenError.speedOutOfRange(5)) { try await tts.speak(sentence, speed: 5) }
         #expect(!output.stopped)
         output.releaseAll()

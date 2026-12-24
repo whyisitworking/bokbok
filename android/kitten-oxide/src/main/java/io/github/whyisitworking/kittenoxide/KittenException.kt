@@ -26,7 +26,7 @@ public abstract class KittenException internal constructor(message: String, caus
     public class ModelDamaged internal constructor(message: String) :
         KittenException("The model is damaged: $message")
 
-    /** The model has no voice of the name [voice]. */
+    /** The model has no voice of the name [voice], or this is not how to write a mix of voices. */
     public class UnknownVoice internal constructor(public val voice: String) :
         KittenException("There is no voice “$voice”.")
 

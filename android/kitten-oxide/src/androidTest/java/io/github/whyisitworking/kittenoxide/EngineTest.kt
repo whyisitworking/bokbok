@@ -22,6 +22,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -289,6 +290,14 @@ class EngineTest {
         for (speed in listOf(0.7f, 4f)) {
             assertTrue(tts.stream("Hello there.", voice = "ELEANOR", speed = speed).toList().isNotEmpty())
         }
+    }
+
+    @Test fun aMixIsAVoiceOfItsOwn() = test {
+        suspend fun speak(voice: String) =
+            open().use { tts -> tts.stream("Who is speaking now?", voice).toList().flatMap { it.samples.toList() } }
+        val mix = speak("otis+eleanor")
+        assertEquals(mix, speak("Otis:5 + Eleanor:5"))
+        for (other in listOf("otis", "eleanor", "otis:70+eleanor:30")) assertNotEquals(mix, speak(other))
     }
 
     @Test fun badInputDoesNotEndTheSpeech() = test {

@@ -146,7 +146,8 @@ public class KittenTts internal constructor(
      * fails otherwise, for example for lack of memory.
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
-     * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param voice One of [voices], in upper or lower case, or null for the first. Or a mix: `"otis+eleanor"` in equal
+     * parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      * @param onWord Is called when a word begins to be heard, by the clock of the sound output: for each word once, in
      * order, and for all of them before this returns. None comes during a pause, or after the speech has ended in
@@ -272,7 +273,8 @@ public class KittenTts internal constructor(
      *
      * @param text What to say. If there is nothing to say, the file has no samples, or silence.
      * @param file The file to write. Its folder has to exist.
-     * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param voice One of [voices], in upper or lower case, or null for the first. Or a mix: `"otis+eleanor"` in equal
+     * parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      * @return How long it is and how fast it was computed.
      */
@@ -338,7 +340,8 @@ public class KittenTts internal constructor(
      * fails otherwise, for example for lack of memory.
      *
      * @param text What to say. Text with nothing to say gives no pieces, or silence.
-     * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param voice One of [voices], in upper or lower case, or null for the first. Or a mix: `"otis+eleanor"` in equal
+     * parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      */
     public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> = flow {

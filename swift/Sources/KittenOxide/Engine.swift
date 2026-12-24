@@ -122,13 +122,7 @@ final class Engine: Sendable {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw KittenError.closed }
         guard (0.7...4).contains(speed) else { throw KittenError.speedOutOfRange(speed) }
-        // By the library's own spelling, so that it cannot disagree about the name.
-        let known = try voice.map { voice in
-            guard let known = voices.first(where: { $0.lowercased() == voice.lowercased() }) else {
-                throw KittenError.unknownVoice(voice)
-            }
-            return known
-        }
+        let known = try voice.map { try checkedVoice($0, among: voices) }
         let text = SentText(text)
         let request = Request(text: text)
         let old = try state.withLock { state in
@@ -289,4 +283,26 @@ private extension KittenTTS.Precision {
         case .fast: KT_PRECISION_FAST
         }
     }
+}
+
+/// A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them. It would find the
+/// same mistakes, but only after the request before has ended.
+func checkedVoice(_ voice: String, among voices: [String]) throws -> String {
+    func known(_ name: String) throws -> String {
+        guard let known = voices.first(where: { $0.lowercased() == name.lowercased() }) else {
+            throw KittenError.unknownVoice(name)
+        }
+        return known
+    }
+    if let single = try? known(voice) { return single }
+    let hasShares = voice.contains(":")
+    return try voice.split(separator: "+", omittingEmptySubsequences: false).map { part in
+        let sides = part.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard hasShares else { return try known(sides[0]) }
+        guard sides.count == 2, sides[1].allSatisfy("0123456789.".contains), let share = Double(sides[1]),
+            (0.001...1000).contains(share)
+        else { throw KittenError.unknownVoice(voice) }
+        return try "\(known(sides[0])):\(share)"
+    }.joined(separator: "+")
 }

@@ -13,7 +13,7 @@ public enum KittenError: LocalizedError, Equatable {
     /// ``KittenModel/deleteDownload()``, and download it again. Usually opening the model throws this, but some damage
     /// shows only when it speaks.
     case modelDamaged(String)
-    /// The model has no voice of this name.
+    /// The model has no voice of this name, or this is not how to write a mix of voices.
     case unknownVoice(String)
     /// The speed is not in 0.7 to 4.
     case speedOutOfRange(Float)

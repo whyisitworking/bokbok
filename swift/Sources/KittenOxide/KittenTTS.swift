@@ -108,7 +108,8 @@ public final class KittenTTS: Sendable {
     ///
     /// - Parameters:
     ///   - text: What to say. If there is nothing to say, this returns without an error.
-    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
+    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first. Or a mix: `"otis+eleanor"` in equal
+    ///     parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
     ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
     ///   - onWord: Is called when a word begins to be heard, for example to highlight it. The words come in order, each
     ///     once; one that is too long for one piece comes with each of its parts. It is called one at a time, on a
@@ -230,7 +231,8 @@ public final class KittenTTS: Sendable {
     ///
     /// - Parameters:
     ///   - text: What to say. Text with nothing to say gives no pieces, or silence.
-    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
+    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first. Or a mix: `"otis+eleanor"` in equal
+    ///     parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
     ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
     public func stream(_ text: String, voice: String? = nil, speed: Float = 1) -> SpeechStream {
         SpeechStream(engine: engine, text: text, voice: voice, speed: speed)
@@ -251,7 +253,8 @@ public final class KittenTTS: Sendable {
     /// - Parameters:
     ///   - text: What to say. If there is nothing to say, the file has no samples, or silence.
     ///   - url: The file, in a folder that exists.
-    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first.
+    ///   - voice: One of ``voices``, in upper or lower case, or nil for the first. Or a mix: `"otis+eleanor"` in equal
+    ///     parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
     ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
     /// - Returns: How long it is and how fast it was computed. `firstAudio` is the time until the first piece was
     ///   computed.
