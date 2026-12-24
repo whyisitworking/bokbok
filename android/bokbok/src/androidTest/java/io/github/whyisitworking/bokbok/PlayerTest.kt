@@ -839,16 +839,21 @@ class PlayerTest {
         return BokbokTts(engine, interruptions) { player }.also { opened += it }
     }
 
-    /** What the system does during a call, and to an app that cannot be seen. */
+    /**
+     * What the system does during a call, and to an app that cannot be seen. Skips the test where the shell may not
+     * change this, as on a OnePlus.
+     */
     private suspend fun refusingFocus(body: suspend () -> Unit) {
-        fun set(mode: String) = InstrumentationRegistry.getInstrumentation().uiAutomation
-            .executeShellCommand("cmd appops set ${context.packageName} TAKE_AUDIO_FOCUS $mode")
-            .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { output -> output.readBytes() } }
-        set("ignore")
+        fun appops(command: String) = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("cmd appops $command")
+            .let { ParcelFileDescriptor.AutoCloseInputStream(it).use { output -> output.readBytes() } }.decodeToString()
+        val focus = "${context.packageName} TAKE_AUDIO_FOCUS"
+        appops("set $focus ignore")
         try {
+            assumeTrue("the shell may not refuse the focus", "ignore" in appops("get $focus"))
             body()
         } finally {
-            set("allow")
+            appops("set $focus allow")
         }
     }
 
