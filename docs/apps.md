@@ -386,7 +386,7 @@ Kokoro alone, fetch `nano` too.
 - A few things are read wrongly, as KittenTTS itself does: "$5 million" becomes "five dollars million", and "½" is not read as
   "half". Write them out if you can.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these models.
-- Speech is computed in pieces that usually last up to 20 seconds, longer at low speed or with many pauses, but at most 76.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31.
   On the CPU, memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro.
 
 ## Related projects
