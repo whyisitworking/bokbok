@@ -333,7 +333,8 @@ extension AllTests { @Suite struct SpeakTests {
         let first = try #require(try await words(of: sentence).first)
         var best = Duration.seconds(1)
         for _ in 0..<10 where best > .milliseconds(15) {
-            let output = FakeOutput(runsFrom: Int((first.start / .samples(1)).rounded()) - 240)
+            // Once it has finished, every word counts as heard, and nobody looks at the clock.
+            let output = FakeOutput(holdsFinish: true, runsFrom: Int((first.start / .samples(1)).rounded()) - 240)
             let (tts, log) = (try await BokbokTTS(pico()) { output }, WordLog())
             let speech = Task { try await tts.speak(sentence, onWord: log.add) }
             try await wait { !log.all.isEmpty }
