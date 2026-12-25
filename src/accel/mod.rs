@@ -6,6 +6,8 @@
 //! each: about 0.4 MB each way for every second of speech, and up to 1 MB in and 1.5 MB out for the text.
 #[cfg(gpu)]
 mod common;
+#[cfg(gpu)]
+mod job;
 #[cfg(metal)]
 mod metal;
 mod offload;
@@ -16,11 +18,12 @@ mod vulkan;
 use crate::error::{Error, Result};
 use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
 use crate::tensor::Tensor;
-#[cfg(metal)]
-use metal::MetalBackend as GpuBackend;
 pub(crate) use offload::Offload;
+
+#[cfg(metal)]
+type GpuBackend = job::GpuBackend<metal::MetalVocoder>;
 #[cfg(vulkan)]
-use vulkan::VulkanBackend as GpuBackend;
+type GpuBackend = job::GpuBackend<vulkan::VulkanVocoder>;
 
 /// What computes the heaviest parts of the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

@@ -1040,6 +1040,21 @@ mod gpu {
     }
 
     #[test]
+    fn no_input_is_an_error() {
+        let _shared = share_gpu();
+        let Some(model) = model("pico.ktw") else { return };
+        let core = model.vocoder_core();
+        let Some(mut backend) = open_both(&model) else { return };
+        let rt = &mut Runtime::new(1).unwrap();
+        let mut inputs = made_up_inputs(rt, core, 1, 3);
+        inputs.decoder.front = Tensor::new(&rt.scratch, inputs.decoder.front.channels(), 0);
+        assert!(backend.start(rt, core, &inputs, &STYLE).is_err() && backend.finish(rt).is_err());
+        let x = Tensor::new(&rt.scratch, model.text_model().config.bert_hidden, 0);
+        let text = backend.text().unwrap();
+        assert!(text.start_text(rt, model.text_model(), &x).is_err() && text.finish_text(rt).is_err());
+    }
+
+    #[test]
     fn extreme_inputs_give_the_cpus_result_or_an_error() {
         let _shared = share_gpu();
         let Some(model) = model("pico.ktw") else { return };

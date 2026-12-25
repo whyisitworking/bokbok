@@ -14,9 +14,9 @@ mod lost_work;
 mod text;
 
 use super::common::{
-    big_convs, blocks, layers, patience, residual_blocks, residual_convs, KEEP_STEPS, RESIDUAL_SCALE, STEPS_PER_SECOND,
+    big_convs, blocks, layers, patience, residual_blocks, residual_convs, RESIDUAL_SCALE, STEPS_PER_SECOND,
 };
-use super::{Backend, TextBackend};
+use super::job::{Job, Memory, VocoderJob};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::{half, Affine};
@@ -55,7 +55,7 @@ struct Kernels {
     conv: Kernel,
 }
 
-pub(super) struct VulkanBackend {
+pub(super) struct VulkanVocoder {
     gpu: Arc<Gpu>,
     kernels: Kernels,
     decoder: GpuDecoder,
@@ -66,13 +66,9 @@ pub(super) struct VulkanBackend {
     /// Bias, alpha, gain and offset of every snake convolution, and of every normalisation in the decoder, which has no
     /// use for the first two. The last two depend on the style.
     params: Buffer,
-    work: Option<Work>,
-    /// Time steps of the text that the GPU is working on.
-    started: Option<usize>,
-    text: Option<TextModel>,
 }
 
-/// A small convolution in single precision. Ranges are bytes in [`VulkanBackend::singles`].
+/// A small convolution in single precision. Ranges are bytes in [`VulkanVocoder::singles`].
 struct GpuConv {
     weights: Range<usize>,
     bias: Range<usize>,
@@ -85,14 +81,14 @@ struct GpuConv {
 struct GpuDecoder {
     /// Each hands its result to the next. The last doubles the time axis.
     blocks: Vec<GpuResidualBlock>,
-    /// Gains of one and offsets of zero, in bytes of [`VulkanBackend::singles`].
+    /// Gains of one and offsets of zero, in bytes of [`VulkanVocoder::singles`].
     identity: Range<usize>,
     /// Weights with which [`Kernels::leaky_double`] repeats every step.
     repeat: Range<usize>,
 }
 
-/// See [`ResidualBlock`]. Ranges are bytes in [`VulkanBackend::singles`], or for the norms in
-/// [`VulkanBackend::params`].
+/// See [`ResidualBlock`]. Ranges are bytes in [`VulkanVocoder::singles`], or for the norms in
+/// [`VulkanVocoder::params`].
 struct GpuResidualBlock {
     /// Groups of four channels.
     inputs: usize,
@@ -111,7 +107,7 @@ struct GpuBigConv {
     /// Which of [`Kernels::big_convs`].
     conv: usize,
     weights: Texels,
-    /// Bytes in [`VulkanBackend::singles`].
+    /// Bytes in [`VulkanVocoder::singles`].
     bias: Range<usize>,
     taps: usize,
 }
@@ -141,15 +137,13 @@ struct GpuBlock {
 
 struct GpuLayer {
     weights: Texels,
-    /// Bytes in [`VulkanBackend::params`].
+    /// Bytes in [`VulkanVocoder::params`].
     params: Range<usize>,
     dilation: usize,
 }
 
-/// Buffers sized for the longest text so far.
-struct Work {
-    /// Time steps of the last stage that fit.
-    steps: usize,
+/// Working memory.
+pub struct Work {
     /// The input of the decoder's first block.
     front: Buffer,
     /// What the decoder's blocks hand on, in turn, each followed by the channels that join it.
@@ -170,8 +164,55 @@ struct Work {
     spectrum: Buffer,
 }
 
-impl VulkanBackend {
-    pub fn new(core: &VocoderCore) -> Result<Self> {
+impl Job for VulkanVocoder {
+    type Input = CoreInputs;
+    type Memory = Work;
+
+    fn wait(&self) -> Result<()> {
+        self.gpu.wait()
+    }
+
+    fn allocate(&self, inputs: &CoreInputs) -> Result<(usize, Work)> {
+        let work = Work::new(&self.gpu, &self.decoder, &self.stages, &self.spectrum, inputs)?;
+        Ok((inputs.excitation.len(), work))
+    }
+
+    fn submit(&self, rt: &mut Runtime, work: &mut Work, inputs: &CoreInputs) -> Result<()> {
+        let steps = inputs.excitation.len();
+        write(rt, &inputs.decoder.front, &mut work.front, 0);
+        for buffer in &mut work.relay {
+            write(rt, &inputs.decoder.skip, buffer, self.decoder.blocks[0].outputs);
+        }
+        write(rt, &inputs.coarse, &mut work.coarse, 0);
+        write(rt, &inputs.excitation, &mut work.excitation, 0);
+        work.spectrum.invalidate(4 * self.spectrum.outputs * stride(steps));
+
+        let mut recorder = Recorder { core: self, work, steps: Vec::new() };
+        let frames = inputs.decoder.front.len();
+        recorder.decoder(frames);
+        let len = 2 * frames * self.stages[0].rate;
+        let features = vec![&work.features; work.streams.len()];
+        let from = (2 * frames, &features[..]);
+        recorder.stage(&self.stages[0], from, (&work.coarse, inputs.coarse.len()), len, false);
+        let streams: Vec<_> = work.streams.iter().collect();
+        let from = (len, &streams[..]);
+        recorder.stage(&self.stages[1], from, (&work.excitation, steps), steps, true);
+        recorder.output(steps);
+        self.gpu.submit(&recorder.steps, patience(steps))
+    }
+
+    fn read(&self, rt: &mut Runtime, work: &mut Work, len: usize) -> Tensor {
+        let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, len);
+        read(rt, &mut work.spectrum, &mut spectrum);
+        spectrum
+    }
+}
+
+impl VocoderJob for VulkanVocoder {
+    type Text = TextModel;
+    const MIN_TOKENS: usize = text::MIN_TOKENS;
+
+    fn new(core: &VocoderCore) -> Result<Self> {
         let gpu = Gpu::open()?;
         let decoded = residual_blocks(core).flat_map(residual_convs);
         let mut halves = Packed::with_room_for(decoded.chain(core.stages.iter().flat_map(big_convs)));
@@ -201,14 +242,19 @@ impl VulkanBackend {
             spectrum,
             singles: singles.upload(&gpu)?,
             params: params.upload(&gpu)?,
-            work: None,
-            started: None,
-            text: None,
             gpu,
         })
     }
 
-    /// Writes the part of the parameters that depends on the style.
+    fn text(&self, bert: &Bert) -> Result<TextModel> {
+        TextModel::new(&self.gpu, bert)
+    }
+
+    fn fits(&self, inputs: &CoreInputs) -> bool {
+        let (frames, steps) = (inputs.decoder.front.len(), inputs.excitation.len());
+        can_hold(&self.gpu, most_elements(&self.decoder, &self.stages, frames, steps))
+    }
+
     fn set_style(&mut self, core: &VocoderCore, style: &[f32]) {
         let params = self.params.singles_mut();
         let mut write = |own: &Range<usize>, norm: &AdaIn| {
@@ -232,104 +278,9 @@ impl VulkanBackend {
     }
 }
 
-impl Backend for VulkanBackend {
-    fn fits(&self, inputs: &CoreInputs) -> bool {
-        let (frames, steps) = (inputs.decoder.front.len(), inputs.excitation.len());
-        can_hold(&self.gpu, most_elements(&self.decoder, &self.stages, frames, steps))
-    }
-
-    fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
-        self.started = None;
-        // The GPU does one thing at a time, and whoever wants the text later should not have to wait for this.
-        if let Some(text) = &mut self.text {
-            text.collect(rt);
-        }
-        self.gpu.wait()?;
-        self.set_style(core, style);
-        let steps = inputs.excitation.len();
-        let mut work = match self.work.take().filter(|work| work.steps >= steps) {
-            Some(work) => work,
-            None => Work::new(&self.gpu, &self.decoder, &self.stages, &self.spectrum, inputs)?,
-        };
-        write(rt, &inputs.decoder.front, &mut work.front, 0);
-        for buffer in &mut work.relay {
-            write(rt, &inputs.decoder.skip, buffer, self.decoder.blocks[0].outputs);
-        }
-        write(rt, &inputs.coarse, &mut work.coarse, 0);
-        write(rt, &inputs.excitation, &mut work.excitation, 0);
-        work.spectrum.invalidate(4 * self.spectrum.outputs * stride(steps));
-
-        let mut recorder = Recorder { core: self, work: &work, steps: Vec::new() };
-        let frames = inputs.decoder.front.len();
-        recorder.decoder(frames);
-        let len = 2 * frames * self.stages[0].rate;
-        let features = vec![&work.features; work.streams.len()];
-        let from = (2 * frames, &features[..]);
-        recorder.stage(&self.stages[0], from, (&work.coarse, inputs.coarse.len()), len, false);
-        let streams: Vec<_> = work.streams.iter().collect();
-        let from = (len, &streams[..]);
-        recorder.stage(&self.stages[1], from, (&work.excitation, steps), steps, true);
-        recorder.output(steps);
-        self.gpu.submit(&recorder.steps, patience(steps))?;
-        self.work = Some(work);
-        self.started = Some(steps);
-        Ok(())
-    }
-
-    fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        let (Some(steps), Some(work)) = (self.started.take(), &mut self.work) else {
-            return Err(Error::new("nothing was started on the GPU"));
-        };
-        self.gpu.wait()?;
-        let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, steps);
-        read(rt, &mut work.spectrum, &mut spectrum);
-        self.work.take_if(|work| work.steps > KEEP_STEPS);
-        // Also if the GPU did not get to the end, see `Buffer::invalidate`.
-        check!(spectrum.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
-        Ok(spectrum)
-    }
-
-    fn text(&mut self) -> Option<&mut dyn TextBackend> {
-        Some(self)
-    }
-
-    fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
-    }
-
-    fn trim(&mut self) {
-        self.started = None;
-        self.work = None;
-        if let Some(text) = &mut self.text {
-            text.trim();
-        }
-    }
-}
-
-impl TextBackend for VulkanBackend {
-    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
-        self.text = None;
-        self.gpu.wait()?;
-        self.text = bert.map(|bert| TextModel::new(&self.gpu, bert)).transpose()?;
-        Ok(())
-    }
-
-    fn takes_text(&self, tokens: usize) -> bool {
-        self.text.is_some() && tokens >= text::MIN_TOKENS
-    }
-
-    fn start_text(&mut self, rt: &mut Runtime, _bert: &Bert, x: &Tensor) -> Result<()> {
-        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.start(rt, x)
-    }
-
-    fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.finish(rt)
-    }
-}
-
 /// Lists the steps of one run.
 struct Recorder<'a> {
-    core: &'a VulkanBackend,
+    core: &'a VulkanVocoder,
     work: &'a Work,
     steps: Vec<Dispatch<'a>>,
 }
@@ -417,7 +368,7 @@ impl<'a> Recorder<'a> {
         });
     }
 
-    /// Folds [`Work::moments`] into [`Work::affine`]. `params` are bytes in [`VulkanBackend::params`].
+    /// Folds [`Work::moments`] into [`Work::affine`]. `params` are bytes in [`VulkanVocoder::params`].
     fn affine(&mut self, params: &Range<usize>, channels: usize, len: usize) {
         self.steps.push(Dispatch {
             kernel: &self.core.kernels.affine,
@@ -958,7 +909,6 @@ impl Work {
         let moments = either(&|stage, len| stage.channels * len.div_ceil(GROUP_STEPS));
         let moments = moments.max(decoder.channels() * (2 * frames).div_ceil(GROUP_STEPS));
         Ok(Self {
-            steps,
             front: singles(elements(decoder.blocks[0].inputs, frames), Placement::Upload)?,
             relay: [relay()?, relay()?],
             features: singles(features, Placement::Device)?,
@@ -975,7 +925,7 @@ impl Work {
     }
 }
 
-impl Work {
+impl Memory for Work {
     fn bytes(&self) -> usize {
         let inputs = [&self.features, &self.coarse, &self.excitation, &self.activated_features, &self.activated];
         let rest = [&self.front, &self.middle, &self.moments, &self.affine, &self.spectrum];

@@ -11,8 +11,8 @@
 mod device;
 mod text;
 
-use super::common::{big_convs, blocks, layers, patience, residual_blocks, residual_convs, KEEP_STEPS, RESIDUAL_SCALE};
-use super::{Backend, TextBackend};
+use super::common::{big_convs, blocks, layers, patience, residual_blocks, residual_convs, RESIDUAL_SCALE};
+use super::job::{Job, Memory, VocoderJob};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::model::{
@@ -57,7 +57,7 @@ struct Shape {
     taps: usize,
 }
 
-pub(super) struct MetalBackend {
+pub(super) struct MetalVocoder {
     gpu: Arc<Gpu>,
     kernels: Kernels,
     plan: Plan,
@@ -67,10 +67,6 @@ pub(super) struct MetalBackend {
     /// for every normalisation in the decoder, which has no use for the first two. One row for every other
     /// convolution: the bias. Then [`GpuDecoder::identity`], and the weights that double the time axis.
     params: Buffer,
-    text: Option<TextModel>,
-    work: Option<Work>,
-    /// Time steps of the text that the GPU is working on.
-    started: Option<usize>,
 }
 
 /// The steps of the model, and where their weights are.
@@ -80,7 +76,7 @@ struct Plan {
     spectrum: GpuConv,
 }
 
-/// Offsets are in bytes, in [`MetalBackend::params`].
+/// Offsets are in bytes, in [`MetalVocoder::params`].
 struct GpuDecoder {
     /// Each hands its result to the next. The last doubles the time axis.
     blocks: Vec<GpuResidualBlock>,
@@ -90,7 +86,7 @@ struct GpuDecoder {
     repeat: usize,
 }
 
-/// See [`ResidualBlock`]. Offsets are in bytes, in [`MetalBackend::params`].
+/// See [`ResidualBlock`]. Offsets are in bytes, in [`MetalVocoder::params`].
 struct GpuResidualBlock {
     norm1: usize,
     upsample: Option<usize>,
@@ -105,9 +101,9 @@ struct GpuConv {
     /// Which of [`Kernels::convs`].
     kernel: usize,
     shape: Shape,
-    /// In bytes, in [`MetalBackend::weights`].
+    /// In bytes, in [`MetalVocoder::weights`].
     weights: usize,
-    /// In bytes, in [`MetalBackend::params`].
+    /// In bytes, in [`MetalVocoder::params`].
     params: usize,
 }
 
@@ -126,10 +122,8 @@ struct GpuBlock {
     layers: Vec<(GpuConv, usize)>,
 }
 
-/// Buffers sized for the longest text so far.
-struct Work {
-    /// Time steps of the last stage that fit.
-    steps: usize,
+/// Working memory.
+pub struct Work {
     /// The input of the decoder's first block.
     front: Buffer,
     /// What the decoder's blocks hand on, in turn, next to the channels that join it.
@@ -154,8 +148,43 @@ struct Lane {
     affine: Buffer,
 }
 
-impl MetalBackend {
-    pub fn new(core: &VocoderCore) -> Result<Self> {
+impl Job for MetalVocoder {
+    type Input = CoreInputs;
+    type Memory = Work;
+
+    fn wait(&self) -> Result<()> {
+        self.gpu.wait()
+    }
+
+    fn allocate(&self, inputs: &CoreInputs) -> Result<(usize, Work)> {
+        Ok((inputs.excitation.len(), Work::new(&self.gpu, &Sizes::new(&self.plan, inputs))?))
+    }
+
+    fn submit(&self, rt: &mut Runtime, work: &mut Work, inputs: &CoreInputs) -> Result<()> {
+        let steps = inputs.excitation.len();
+        write(rt, &inputs.decoder.front, &mut work.front);
+        let first = &self.plan.decoder.blocks[0];
+        for buffer in &mut work.relay {
+            write_behind(rt, first.conv2.shape.outputs, &inputs.decoder.skip, buffer);
+        }
+        write(rt, &inputs.coarse, &mut work.coarse);
+        write(rt, &inputs.excitation, &mut work.excitation);
+
+        self.gpu.submit(&Recorder::record(self, work, inputs), patience(steps))
+    }
+
+    fn read(&self, rt: &mut Runtime, work: &mut Work, len: usize) -> Tensor {
+        let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, len);
+        read(rt, &mut work.spectrum, &mut spectrum);
+        spectrum
+    }
+}
+
+impl VocoderJob for MetalVocoder {
+    type Text = TextModel;
+    const MIN_TOKENS: usize = 0;
+
+    fn new(core: &VocoderCore) -> Result<Self> {
         let streams = core.stages[0].blocks.len();
         check!(matches!(streams, 2 | 3) && core.stages[1].blocks.len() == streams, "no kernels for this vocoder");
         let gpu = Gpu::open()?;
@@ -169,10 +198,17 @@ impl MetalBackend {
         let (weights, params) = packer.upload(&gpu)?;
         let kernels = Kernels::new(&gpu, &packer.shapes, streams)?;
         let plan = Plan { decoder, stages, spectrum };
-        Ok(Self { gpu, kernels, plan, weights, params, text: None, work: None, started: None })
+        Ok(Self { gpu, kernels, plan, weights, params })
     }
 
-    /// Writes the part of the parameters that depends on the style.
+    fn text(&self, bert: &Bert) -> Result<TextModel> {
+        TextModel::new(&self.gpu, bert)
+    }
+
+    fn fits(&self, inputs: &CoreInputs) -> bool {
+        self.gpu.fits(Sizes::new(&self.plan, inputs).largest())
+    }
+
     fn set_style(&mut self, core: &VocoderCore, style: &[f32]) {
         let params = self.params.singles_mut();
         let mut write = |at: usize, channels: usize, norm: &AdaIn| {
@@ -193,105 +229,17 @@ impl MetalBackend {
             }
         }
     }
-
-    /// Bytes of the largest buffer that these inputs need.
-    fn largest(&self, inputs: &CoreInputs) -> usize {
-        Sizes::new(&self.plan, inputs).largest()
-    }
-}
-
-impl Backend for MetalBackend {
-    fn fits(&self, inputs: &CoreInputs) -> bool {
-        self.gpu.fits(self.largest(inputs))
-    }
-
-    fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
-        self.started = None;
-        check!(inputs.decoder.front.len() > 0, "nothing to compute");
-        // The GPU does one thing at a time, and whoever wants the text later should not have to wait for this.
-        if let Some(text) = &mut self.text {
-            text.collect(rt);
-        }
-        self.gpu.wait()?;
-        self.set_style(core, style);
-        let steps = inputs.excitation.len();
-        let mut work = match self.work.take().filter(|work| work.steps >= steps) {
-            Some(work) => work,
-            None => Work::new(&self.gpu, &Sizes::new(&self.plan, inputs), steps)?,
-        };
-        write(rt, &inputs.decoder.front, &mut work.front);
-        let first = &self.plan.decoder.blocks[0];
-        for buffer in &mut work.relay {
-            write_behind(rt, first.conv2.shape.outputs, &inputs.decoder.skip, buffer);
-        }
-        write(rt, &inputs.coarse, &mut work.coarse);
-        write(rt, &inputs.excitation, &mut work.excitation);
-
-        self.gpu.submit(&Recorder::record(self, &work, inputs), patience(steps))?;
-        self.work = Some(work);
-        self.started = Some(steps);
-        Ok(())
-    }
-
-    fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        let (Some(steps), Some(work)) = (self.started.take(), &mut self.work) else {
-            return Err(Error::new("nothing was started on the GPU"));
-        };
-        self.gpu.wait()?;
-        let mut spectrum = Tensor::new(&rt.scratch, 2 * BINS, steps);
-        read(rt, &mut work.spectrum, &mut spectrum);
-        self.work.take_if(|work| work.steps > KEEP_STEPS);
-        check!(spectrum.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
-        Ok(spectrum)
-    }
-
-    fn text(&mut self) -> Option<&mut dyn TextBackend> {
-        Some(self)
-    }
-
-    fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
-    }
-
-    fn trim(&mut self) {
-        self.started = None;
-        self.work = None;
-        if let Some(text) = &mut self.text {
-            text.trim();
-        }
-    }
-}
-
-impl TextBackend for MetalBackend {
-    fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
-        self.text = None;
-        self.gpu.wait()?;
-        self.text = bert.map(|bert| TextModel::new(&self.gpu, bert)).transpose()?;
-        Ok(())
-    }
-
-    fn takes_text(&self, _tokens: usize) -> bool {
-        self.text.is_some()
-    }
-
-    fn start_text(&mut self, rt: &mut Runtime, _bert: &Bert, x: &Tensor) -> Result<()> {
-        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.start(rt, x)
-    }
-
-    fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.finish(rt)
-    }
 }
 
 /// Lists the steps of one run. The dispatches of a step run at the same time.
 struct Recorder<'a> {
-    core: &'a MetalBackend,
+    core: &'a MetalVocoder,
     work: &'a Work,
     steps: Vec<Vec<Dispatch<'a>>>,
 }
 
 impl<'a> Recorder<'a> {
-    fn record(core: &'a MetalBackend, work: &'a Work, inputs: &CoreInputs) -> Vec<Vec<Dispatch<'a>>> {
+    fn record(core: &'a MetalVocoder, work: &'a Work, inputs: &CoreInputs) -> Vec<Vec<Dispatch<'a>>> {
         let mut recorder = Self { core, work, steps: Vec::new() };
         let [first, second] = &core.plan.stages;
         let (frames, steps) = (inputs.decoder.front.len(), inputs.excitation.len());
@@ -844,7 +792,7 @@ impl Sizes {
 }
 
 impl Work {
-    fn new(gpu: &Arc<Gpu>, sizes: &Sizes, steps: usize) -> Result<Self> {
+    fn new(gpu: &Arc<Gpu>, sizes: &Sizes) -> Result<Self> {
         let lane = || -> Result<Lane> {
             Ok(Lane {
                 stream: gpu.buffer(sizes.signal)?,
@@ -855,7 +803,6 @@ impl Work {
             })
         };
         Ok(Self {
-            steps,
             front: gpu.buffer(sizes.front)?,
             relay: [gpu.buffer(sizes.relay)?, gpu.buffer(sizes.relay)?],
             features: gpu.buffer(sizes.features)?,
@@ -865,7 +812,9 @@ impl Work {
             spectrum: gpu.buffer(sizes.spectrum)?,
         })
     }
+}
 
+impl Memory for Work {
     fn bytes(&self) -> usize {
         let lanes = self.lanes.iter().flat_map(|Lane { stream, middle, activated, moments, affine }| {
             [stream, middle, activated, moments, affine]
@@ -954,7 +903,7 @@ mod tests {
 
     /// The bytes of its first buffers that a dispatch reads, and those of the next ones that it writes, both from the
     /// offset it binds them at. Says the same as the kernels, because Metal's own checks miss the matrix products.
-    fn extents(backend: &MetalBackend, dispatch: &Dispatch) -> (Vec<usize>, Vec<usize>) {
+    fn extents(backend: &MetalVocoder, dispatch: &Dispatch) -> (Vec<usize>, Vec<usize>) {
         let kernels = &backend.kernels;
         let push = dispatch.push;
         let row = |t: i32| usize::try_from(HALO as i32 + t).expect("a step before the halo");
@@ -1040,7 +989,7 @@ mod tests {
         for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let core = model.vocoder_core();
-            let Ok(backend) = MetalBackend::new(core) else {
+            let Ok(backend) = MetalVocoder::new(core) else {
                 assert!(std::env::var_os("BB_REQUIRE_GPU").is_none());
                 return;
             };
@@ -1048,7 +997,7 @@ mod tests {
             for frames in (1..=70).chain([127, 128, 129, 700]) {
                 let inputs = made_up_inputs(rt, core, frames, 3);
                 let sizes = Sizes::new(&backend.plan, &inputs);
-                let work = Work::new(&backend.gpu, &sizes, inputs.excitation.len()).unwrap();
+                let work = Work::new(&backend.gpu, &sizes).unwrap();
                 let steps = Recorder::record(&backend, &work, &inputs);
                 assert_steps_are_sound(&steps, |d| extents(&backend, d), &format!("{name}, {frames} frames"));
             }
@@ -1095,7 +1044,7 @@ mod tests {
     fn a_decoder_that_widens_at_the_end_gets_large_enough_buffers() {
         let Some(model) = model("pico.ktw") else { return };
         let core = model.vocoder_core();
-        let Ok(mut backend) = MetalBackend::new(core) else { return };
+        let Ok(mut backend) = MetalVocoder::new(core) else { return };
         let rt = &mut Runtime::new(1).unwrap();
         backend.plan.decoder.blocks = chain(258, &[64, 64, 64, 64, 1024]);
         for frames in [1, 4, 129] {
@@ -1104,16 +1053,5 @@ mod tests {
             assert!(sizes.affine >= 8 * 1024 && sizes.moments >= 8 * 1024 * (2 * frames).div_ceil(ROWS));
             assert!(sizes.signal >= 4 * 1024 * rows(2 * frames) && sizes.activated >= 2 * 1024 * rows(2 * frames));
         }
-    }
-
-    #[test]
-    fn no_input_is_an_error() {
-        let Some(model) = model("pico.ktw") else { return };
-        let core = model.vocoder_core();
-        let Ok(mut backend) = MetalBackend::new(core) else { return };
-        let rt = &mut Runtime::new(1).unwrap();
-        let mut inputs = made_up_inputs(rt, core, 1, 3);
-        inputs.decoder.front = Tensor::new(&rt.scratch, inputs.decoder.front.channels(), 0);
-        assert!(backend.start(rt, core, &inputs, &[]).is_err() && backend.finish(rt).is_err());
     }
 }

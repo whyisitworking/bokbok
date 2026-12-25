@@ -7,8 +7,9 @@
 use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push};
 use super::{compile, instantiate, GpuConv, Packer};
 use crate::accel::common::text_patience;
+use crate::accel::job::{Job, Memory};
 use crate::check;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::kernels::half;
 use crate::model::{Bert, Runtime};
 use crate::tensor::Tensor;
@@ -29,7 +30,7 @@ struct Kernels {
     norm_single: Kernel,
 }
 
-pub(super) struct TextModel {
+pub struct TextModel {
     gpu: Arc<Gpu>,
     kernels: Kernels,
     projections: GpuConv,
@@ -43,8 +44,6 @@ pub(super) struct TextModel {
     /// Biases and normalisations.
     params: Buffer,
     size: Size,
-    work: Option<Work>,
-    pending: Option<Pending>,
 }
 
 #[derive(Clone, Copy)]
@@ -63,17 +62,8 @@ struct Norm {
     offset: usize,
 }
 
-enum Pending {
-    /// The GPU is at work on this many tokens.
-    Started(usize),
-    /// Read out early, to free the GPU for something else.
-    Done(Result<Tensor>),
-}
-
-/// Buffers sized for the longest text so far.
-struct Work {
-    /// Tokens that fit.
-    tokens: usize,
+/// Working memory.
+pub struct Work {
     input: Buffer,
     /// What goes from layer to layer.
     hidden: Buffer,
@@ -130,63 +120,7 @@ impl TextModel {
             weights,
             params,
             size,
-            work: None,
-            pending: None,
         })
-    }
-
-    /// Starts to do what [`Bert::layers`] does.
-    pub fn start(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
-        self.pending = None;
-        // The buffers cannot be written before.
-        self.gpu.wait()?;
-        let tokens = x.len().next_multiple_of(KEYS);
-        check!((1..=self.size.tokens).contains(&tokens), "a text of a length that the GPU cannot do");
-        let mut work = match self.work.take().filter(|work| work.tokens >= tokens) {
-            Some(work) => work,
-            None => Work::new(&self.gpu, self.size, tokens)?,
-        };
-        write(rt, x, &mut work.input);
-        self.gpu.submit(&self.steps(&work, x.len()), text_patience(x.len()))?;
-        self.work = Some(work);
-        self.pending = Some(Pending::Started(x.len()));
-        Ok(())
-    }
-
-    /// Reads the result as soon as it is there, if one is being computed. Does not use the GPU after that.
-    pub fn collect(&mut self, rt: &mut Runtime) {
-        if let Some(Pending::Started(len)) = self.pending {
-            self.pending = Some(Pending::Done(self.read(rt, len)));
-        }
-    }
-
-    pub fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        self.collect(rt);
-        match self.pending.take() {
-            Some(Pending::Done(result)) => result,
-            _ => Err(Error::new("no text was started on the GPU")),
-        }
-    }
-
-    fn read(&mut self, rt: &mut Runtime, len: usize) -> Result<Tensor> {
-        self.gpu.wait()?;
-        let work = self.work.as_mut().ok_or_else(|| Error::new("no text was started on the GPU"))?;
-        let mut hidden = Tensor::new(&rt.scratch, self.size.hidden, len);
-        let from = work.output.singles();
-        rt.pool.for_each_row(&mut hidden, |c, row| {
-            row.iter_mut().zip(from[c..].iter().step_by(self.size.hidden)).for_each(|(to, from)| *to = *from);
-        });
-        check!(hidden.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
-        Ok(hidden)
-    }
-
-    pub fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes)
-    }
-
-    pub fn trim(&mut self) {
-        self.pending = None;
-        self.work = None;
     }
 
     /// See `Bert::layer`. One dispatch after another.
@@ -229,6 +163,35 @@ impl TextModel {
     }
 }
 
+impl Job for TextModel {
+    type Input = Tensor;
+    type Memory = Work;
+
+    fn wait(&self) -> Result<()> {
+        self.gpu.wait()
+    }
+
+    fn allocate(&self, x: &Tensor) -> Result<(usize, Work)> {
+        let tokens = x.len().next_multiple_of(KEYS);
+        check!(tokens <= self.size.tokens, "a text too long for the GPU");
+        Ok((tokens, Work::new(&self.gpu, self.size, tokens)?))
+    }
+
+    fn submit(&self, rt: &mut Runtime, work: &mut Work, x: &Tensor) -> Result<()> {
+        write(rt, x, &mut work.input);
+        self.gpu.submit(&self.steps(work, x.len()), text_patience(x.len()))
+    }
+
+    fn read(&self, rt: &mut Runtime, work: &mut Work, len: usize) -> Tensor {
+        let mut hidden = Tensor::new(&rt.scratch, self.size.hidden, len);
+        let from = work.output.singles();
+        rt.pool.for_each_row(&mut hidden, |c, row| {
+            row.iter_mut().zip(from[c..].iter().step_by(self.size.hidden)).for_each(|(to, from)| *to = *from);
+        });
+        hidden
+    }
+}
+
 impl Kernels {
     /// `layers` are the projections, the attention's output, and the two of the feed-forward network.
     fn new(gpu: &Gpu, size: Size, layers: [&GpuConv; 4]) -> Result<Self> {
@@ -265,7 +228,6 @@ impl Work {
         let halves = |channels: usize| gpu.buffer(2 * channels * tokens);
         let singles = |channels: usize| gpu.buffer(4 * channels * tokens);
         Ok(Self {
-            tokens,
             input: halves(hidden)?,
             hidden: halves(hidden)?,
             projected: halves(3 * hidden)?,
@@ -277,9 +239,11 @@ impl Work {
             output: singles(hidden)?,
         })
     }
+}
 
+impl Memory for Work {
     fn bytes(&self) -> usize {
-        let Self { tokens: _, input, hidden, projected, scores, context, attended, inner, sum, output } = self;
+        let Self { input, hidden, projected, scores, context, attended, inner, sum, output } = self;
         let all = [input, hidden, projected, scores, context, attended, inner, sum, output];
         all.into_iter().map(Buffer::size).sum()
     }
@@ -304,6 +268,7 @@ mod tests {
     use super::super::device::tests::hang;
     use super::super::tests::assert_steps_are_sound;
     use super::*;
+    use crate::accel::job::Running;
     use crate::accel::tests::model;
 
     /// Like its namesake for the vocoder.
@@ -359,14 +324,14 @@ mod tests {
     }
 
     #[test]
-    fn lengths_out_of_range_are_errors() {
+    fn a_text_that_is_too_long_is_an_error() {
         let Some(model) = model("pico.ktw") else { return };
         let Ok(gpu) = Gpu::open() else { return };
-        let mut text = TextModel::new(&gpu, model.text_model()).unwrap();
+        let mut text = Running::new(TextModel::new(&gpu, model.text_model()).unwrap());
         let rt = &mut Runtime::new(1).unwrap();
-        for len in [0, 513, 2000] {
-            let x = Tensor::new(&rt.scratch, text.size.hidden, len);
-            assert!(text.start(rt, &x).is_err() && text.finish(rt).is_err(), "{len}");
+        for len in [513, 2000] {
+            let x = Tensor::new(&rt.scratch, text.job.size.hidden, len);
+            assert!(text.start(rt, &x, len).is_err() && text.finish(rt).is_err(), "{len}");
         }
     }
 
@@ -375,12 +340,12 @@ mod tests {
         let _shared = crate::accel::tests::share_gpu();
         let Some(model) = model("pico.ktw") else { return };
         let Ok(gpu) = Gpu::open() else { return };
-        let mut text = TextModel::new(&gpu, model.text_model()).unwrap();
+        let mut text = Running::new(TextModel::new(&gpu, model.text_model()).unwrap());
         let rt = &mut Runtime::new(1).unwrap();
-        let x = Tensor::new(&rt.scratch, text.size.hidden, 20);
-        text.start(rt, &x).unwrap();
+        let x = Tensor::new(&rt.scratch, text.job.size.hidden, 20);
+        text.start(rt, &x, 20).unwrap();
         gpu.wait().unwrap();
         let _never = hang(&gpu, std::time::Duration::from_millis(200));
-        assert!(text.start(rt, &x).is_err() && text.finish(rt).is_err());
+        assert!(text.start(rt, &x, 20).is_err() && text.finish(rt).is_err());
     }
 }

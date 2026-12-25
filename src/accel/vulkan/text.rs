@@ -5,6 +5,7 @@
 use super::device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, MAX_DISPATCHES};
 use super::{interleaved, Packed, WORKGROUP};
 use crate::accel::common::text_patience;
+use crate::accel::job::{Job, Memory};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::half;
@@ -38,7 +39,7 @@ struct Kernels {
     norm_single: Kernel,
 }
 
-pub(super) struct TextModel {
+pub struct TextModel {
     gpu: Arc<Gpu>,
     kernels: Kernels,
     projections: Linear,
@@ -50,8 +51,6 @@ pub(super) struct TextModel {
     /// Biases and normalisations.
     singles: Buffer,
     size: Size,
-    work: Option<Work>,
-    pending: Option<Pending>,
 }
 
 /// Groups of four channels where nothing else is said.
@@ -77,16 +76,8 @@ struct Norm {
     offset: Range<usize>,
 }
 
-enum Pending {
-    /// The GPU is at work on this many tokens.
-    Started(usize),
-    /// Read out early, to free the GPU for something else.
-    Done(Result<Tensor>),
-}
-
-/// Buffers sized for the longest text so far.
-struct Work {
-    stride: usize,
+/// Working memory.
+pub struct Work {
     input: Buffer,
     /// What goes from layer to layer.
     hidden: Buffer,
@@ -141,64 +132,8 @@ impl TextModel {
             ffn_norm: norm((&bert.ffn_norm.0, &bert.ffn_norm.1)),
             singles: singles.upload(gpu)?,
             size,
-            work: None,
-            pending: None,
             gpu: Arc::clone(gpu),
         })
-    }
-
-    /// Starts to do what [`Bert::layers`] does.
-    pub fn start(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
-        self.pending = None;
-        let stride = x.len().next_multiple_of(TOKEN_GROUP);
-        let mut work = match self.work.take().filter(|work| work.stride >= stride) {
-            Some(work) => work,
-            None => Work::new(&self.gpu, self.size, stride)?,
-        };
-        write(rt, x, stride, &mut work.input);
-        work.output.invalidate(4 * self.size.hidden * stride);
-        self.gpu.submit(&self.steps(&work, x.len(), stride), text_patience(x.len()))?;
-        self.work = Some(work);
-        self.pending = Some(Pending::Started(x.len()));
-        Ok(())
-    }
-
-    /// Reads the result as soon as it is there, if one is being computed. Does not use the GPU after that.
-    pub fn collect(&mut self, rt: &mut Runtime) {
-        if let Some(Pending::Started(tokens)) = self.pending {
-            self.pending = Some(Pending::Done(self.read(rt, tokens)));
-        }
-    }
-
-    pub fn finish(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-        self.collect(rt);
-        match self.pending.take() {
-            Some(Pending::Done(result)) => result,
-            _ => Err(Error::new("no text was started on the GPU")),
-        }
-    }
-
-    fn read(&mut self, rt: &mut Runtime, tokens: usize) -> Result<Tensor> {
-        self.gpu.wait()?;
-        let work = self.work.as_mut().ok_or_else(|| Error::new("no text was started on the GPU"))?;
-        let mut hidden = Tensor::new(&rt.scratch, 4 * self.size.hidden, tokens);
-        let (from, stride) = (work.output.singles(), tokens.next_multiple_of(TOKEN_GROUP));
-        rt.pool.for_each_row(&mut hidden, |c, row| {
-            let group = from[4 * (c / 4 * stride)..].as_chunks::<4>().0;
-            row.iter_mut().zip(group).for_each(|(x, group)| *x = group[c % 4]);
-        });
-        // Also if the GPU did not get to the end, see `Buffer::invalidate`.
-        check!(hidden.rows().flatten().all(|x| x.is_finite()), "the GPU's result is not finite");
-        Ok(hidden)
-    }
-
-    pub fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes)
-    }
-
-    pub fn trim(&mut self) {
-        self.pending = None;
-        self.work = None;
     }
 
     /// See `Bert::layer`.
@@ -261,6 +196,37 @@ impl TextModel {
         let steps: Vec<_> = (0..layers).flat_map(layer).collect();
         debug_assert_eq!(steps.len(), layers * STEPS_PER_LAYER);
         steps
+    }
+}
+
+impl Job for TextModel {
+    type Input = Tensor;
+    type Memory = Work;
+
+    fn wait(&self) -> Result<()> {
+        self.gpu.wait()
+    }
+
+    fn allocate(&self, x: &Tensor) -> Result<(usize, Work)> {
+        let stride = x.len().next_multiple_of(TOKEN_GROUP);
+        Ok((stride, Work::new(&self.gpu, self.size, stride)?))
+    }
+
+    fn submit(&self, rt: &mut Runtime, work: &mut Work, x: &Tensor) -> Result<()> {
+        let stride = x.len().next_multiple_of(TOKEN_GROUP);
+        write(rt, x, stride, &mut work.input);
+        work.output.invalidate(4 * self.size.hidden * stride);
+        self.gpu.submit(&self.steps(work, x.len(), stride), text_patience(x.len()))
+    }
+
+    fn read(&self, rt: &mut Runtime, work: &mut Work, len: usize) -> Tensor {
+        let mut hidden = Tensor::new(&rt.scratch, 4 * self.size.hidden, len);
+        let (from, stride) = (work.output.singles(), len.next_multiple_of(TOKEN_GROUP));
+        rt.pool.for_each_row(&mut hidden, |c, row| {
+            let group = from[4 * (c / 4 * stride)..].as_chunks::<4>().0;
+            row.iter_mut().zip(group).for_each(|(x, group)| *x = group[c % 4]);
+        });
+        hidden
     }
 }
 
@@ -328,7 +294,6 @@ impl Work {
         let halves = |channels: usize, placement| gpu.buffer(8 * channels * stride, placement, true);
         let singles = |channels: usize, placement| gpu.buffer(16 * channels * stride, placement, false);
         Ok(Self {
-            stride,
             input: halves(hidden, Placement::Upload)?,
             hidden: halves(hidden, Placement::Device)?,
             projected: halves(3 * hidden, Placement::Device)?,
@@ -341,7 +306,9 @@ impl Work {
             output: singles(hidden, Placement::Readback)?,
         })
     }
+}
 
+impl Memory for Work {
     fn bytes(&self) -> usize {
         let all = [
             &self.input,

@@ -1,12 +1,15 @@
 //! What happens when the GPU does not do all that it says it has done. On an Adreno 830, long work came back as
 //! finished with nothing written; we assume that the driver had cancelled it.
 use super::*;
+use crate::accel::job::GpuBackend;
 use crate::accel::self_test::made_up_inputs;
 use crate::accel::tests::{alone_on_gpu, model, share_gpu};
-use crate::accel::{open_text, self_test};
+use crate::accel::{open_text, self_test, Backend, TextBackend};
 use crate::model::{Model, STYLE_LEN};
 use crate::{Accelerator, Audio, Chunk, Precision, Synthesizer};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+type VulkanBackend = GpuBackend<VulkanVocoder>;
 
 const STYLE: [f32; STYLE_LEN / 2] = [0.1; STYLE_LEN / 2];
 /// Steps lost at the end of a submission: the last one only, many, or all.
@@ -20,7 +23,7 @@ fn open(model: &Model) -> Option<VulkanBackend> {
 
 /// Has the next submission leave out this many of its last steps, and yet succeed.
 fn lose(backend: &VulkanBackend, steps: usize) {
-    backend.gpu.lost_steps.store(steps, Ordering::Relaxed);
+    backend.vocoder.job.gpu.lost_steps.store(steps, Ordering::Relaxed);
 }
 
 fn copy(rt: &Runtime, x: &Tensor) -> Tensor {
@@ -107,13 +110,13 @@ fn parts_change_nothing_unless_one_is_lost() {
         let tokens: Vec<_> = (0..200).map(|i| (1 + 7 * i) % bert.config.vocabulary).collect();
         // `lost` are the parts to lose of the sound and of the text, counted from 1.
         let mut run = |backend: &mut VulkanBackend, limit, lost: [usize; 2]| {
-            backend.gpu.part.store(limit, Ordering::Relaxed);
-            backend.gpu.lost_part.store(lost[0], Ordering::Relaxed);
+            backend.vocoder.job.gpu.part.store(limit, Ordering::Relaxed);
+            backend.vocoder.job.gpu.lost_part.store(lost[0], Ordering::Relaxed);
             let inputs = made_up_inputs(rt, core, 130, 1);
             backend.start(rt, core, &inputs, &STYLE)?;
             let sound = backend.finish(rt)?;
             let x = bert.embed(rt, &tokens);
-            backend.gpu.lost_part.store(lost[1], Ordering::Relaxed);
+            backend.vocoder.job.gpu.lost_part.store(lost[1], Ordering::Relaxed);
             backend.start_text(rt, bert, &x)?;
             Ok::<_, Error>((sound, backend.finish_text(rt)?))
         };
@@ -144,7 +147,7 @@ fn short_parts_get_to_the_end() {
     let Some(model) = model("kokoro.ktw") else { return };
     let core = model.vocoder_core();
     let Some(mut backend) = open(&model) else { return };
-    let usual = backend.gpu.part.load(Ordering::Relaxed);
+    let usual = backend.vocoder.job.gpu.part.load(Ordering::Relaxed);
     let rt = &mut Runtime::new(2).unwrap();
     let mut expected = None;
     for i in 0..repeat.unwrap_or(1) {
@@ -152,7 +155,7 @@ fn short_parts_get_to_the_end() {
         for frames in if repeat.is_some() { vec![3000, 1300] } else { vec![1300] } {
             for limit in if repeat.is_some() { vec![usual, u64::MAX] } else { vec![usual] } {
                 let inputs = made_up_inputs(rt, core, frames, 5);
-                backend.gpu.part.store(limit, Ordering::Relaxed);
+                backend.vocoder.job.gpu.part.store(limit, Ordering::Relaxed);
                 let start = std::time::Instant::now();
                 let result = backend.start(rt, core, &inputs, &STYLE).and_then(|()| backend.finish(rt));
                 let kind = if limit == usual { "short parts" } else { "one part" };
@@ -229,7 +232,7 @@ impl TextBackend for Forgetful {
 
     fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
         // The self-test is shorter than any text that comes here otherwise.
-        if x.len() >= text::MIN_TOKENS && self.text == Some(self.texts.fetch_add(1, Ordering::Relaxed)) {
+        if x.len() >= VulkanVocoder::MIN_TOKENS && self.text == Some(self.texts.fetch_add(1, Ordering::Relaxed)) {
             lose(&self.gpu, 1);
         }
         self.gpu.start_text(rt, bert, x)
