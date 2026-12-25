@@ -69,13 +69,17 @@ JNI(jint, start)(JNIEnv *env, UNUSED jobject self, jlong tts, jbyteArray utf8, j
     return result;
 }
 
-JNI(jfloatArray, next)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+/* The samples go into the first place of `piece`, so that the status can be returned. */
+JNI(jint, next)(JNIEnv *env, UNUSED jobject self, jlong tts, jobjectArray piece) {
     const float *samples;
     int64_t count;
-    if (bb_tts_next((bb_tts *)tts, &samples, &count) <= 0) return NULL;
-    jfloatArray piece = (*env)->NewFloatArray(env, (jsize)count);
-    if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
-    return piece;
+    int status = bb_tts_next((bb_tts *)tts, &samples, &count);
+    if (status <= 0) return status;
+    jfloatArray copied = (*env)->NewFloatArray(env, (jsize)count);
+    if (!copied) return -1; /* with an exception pending */
+    (*env)->SetFloatArrayRegion(env, copied, 0, (jsize)count, samples);
+    (*env)->SetObjectArrayElement(env, piece, 0, copied);
+    return status;
 }
 
 /* The words cross as two arrays and not as objects, so that no number of them needs more than one local reference. */

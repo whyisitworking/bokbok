@@ -289,12 +289,10 @@ private class NativeModel(private val tts: Long, private val files: BokbokModelF
     }
 
     override fun next(): SpeechPiece? {
-        val samples = Native.next(tts)
-        if (samples == null) {
-            lastError().let { if (it.isNotEmpty()) throw files.modelError(it, Native.lastErrorKind()) }
-            return null
-        }
-        return SpeechPiece(samples, words())
+        val piece = arrayOfNulls<FloatArray>(1)
+        val status = Native.next(tts, piece)
+        if (status < 0) throw files.modelError(lastError(), Native.lastErrorKind())
+        return if (status == 0) null else SpeechPiece(piece[0]!!, words())
     }
 
     /** Those of the latest piece. The library forgets them with the next one. */
