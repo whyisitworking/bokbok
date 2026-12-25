@@ -122,7 +122,7 @@ impl<'a> Recorder<'a> {
         }
     }
 
-    /// See [`Stage`]. `from` has as many buffers as there are streams, and the input is their average.
+    /// See [`Stage`](crate::model::Stage). `from` has as many buffers as there are streams, and the input is their average.
     fn stage(
         &mut self,
         stage: &'a GpuStage,
@@ -191,7 +191,7 @@ impl<'a> Recorder<'a> {
         self.steps.push(vec![self.conv(conv, activated, &work.spectrum, push)]);
     }
 
-    /// See [`SnakeBlock`]. Works in place, on all the given blocks at the same time.
+    /// See [`SnakeBlock`](crate::model::SnakeBlock). Works in place, on all the given blocks at the same time.
     fn blocks(&mut self, blocks: &[(&'a GpuBlock, Resources<'a>)], channels: usize, len: usize) {
         let kernels = &self.core.kernels;
         let push = push(len);

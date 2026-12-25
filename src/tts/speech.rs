@@ -35,7 +35,7 @@ impl Word {
         &self.text
     }
 
-    /// The bytes of the [`Utterance`]'s text that the word stands for. Words that were written as one, like those of
+    /// The bytes of the [`Utterance`](super::Utterance)'s text that the word stands for. Words that were written as one, like those of
     /// "$5", all have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".
     pub fn source(&self) -> Range<usize> {
         self.source.clone()

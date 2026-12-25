@@ -88,7 +88,7 @@ struct GpuDecoder {
     repeat: usize,
 }
 
-/// See [`ResidualBlock`]. Offsets are in bytes, in [`MetalVocoder::params`].
+/// See [`ResidualBlock`](crate::model::ResidualBlock). Offsets are in bytes, in [`MetalVocoder::params`].
 struct GpuResidualBlock {
     norm1: usize,
     upsample: Option<usize>,

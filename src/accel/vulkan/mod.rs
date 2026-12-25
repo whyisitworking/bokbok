@@ -85,7 +85,7 @@ struct GpuDecoder {
     repeat: Range<usize>,
 }
 
-/// See [`ResidualBlock`]. Ranges are bytes in [`VulkanVocoder::singles`], or for the norms in
+/// See [`ResidualBlock`](crate::model::ResidualBlock). Ranges are bytes in [`VulkanVocoder::singles`], or for the norms in
 /// [`VulkanVocoder::params`].
 struct GpuResidualBlock {
     /// Groups of four channels.
@@ -297,7 +297,7 @@ fn stride(len: usize) -> usize {
 }
 
 impl Kernels {
-    /// Of a big convolution, see [`Dispatch::products`].
+    /// Of a big convolution, see `Dispatch::products`.
     fn products(&self, big_conv: usize) -> usize {
         self.big_convs[big_conv].0.iter().product()
     }
@@ -414,7 +414,7 @@ fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer, first: usize) {
     });
 }
 
-/// The reverse of [`write`].
+/// The reverse of `write`.
 fn read(rt: &mut Runtime, buffer: &mut Buffer, x: &mut Tensor) {
     let (from, len) = (buffer.singles(), x.len());
     rt.pool.for_each_row(x, |c, row| {

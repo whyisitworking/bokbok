@@ -272,9 +272,9 @@ fn speak(synthesizer: &mut Synthesizer, texts: &[Vec<i32>], way: Way) -> Vec<Aud
             let mut ready = None;
             for (i, &chunk) in chunks.iter().enumerate() {
                 let next = chunks.get(i + 1).copied();
-                let (audio, next) = synthesizer.synthesize_ahead(chunk, ready.take(), next, 1.0).unwrap();
+                let keep = |audio| spoken.push(audio);
+                let ((), next) = synthesizer.synthesize_ahead(chunk, ready.take(), next, 1.0, keep).unwrap();
                 ready = next.transpose().unwrap();
-                spoken.push(audio);
             }
         }
     }

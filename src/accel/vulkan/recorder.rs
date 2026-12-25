@@ -111,7 +111,7 @@ impl<'a> Recorder<'a> {
         });
     }
 
-    /// See [`Stage`]. `from` is the length of the input and as many buffers as there are streams, whose average it is.
+    /// See [`Stage`](crate::model::Stage). `from` is the length of the input and as many buffers as there are streams, whose average it is.
     pub fn stage(
         &mut self,
         stage: &'a GpuStage,
@@ -167,7 +167,7 @@ impl<'a> Recorder<'a> {
         self.conv(conv, (&work.middle, len), &work.spectrum, len, conv.taps / 2);
     }
 
-    /// See [`SnakeBlock`]. Works in place.
+    /// See [`SnakeBlock`](crate::model::SnakeBlock). Works in place.
     fn block(&mut self, block: &'a GpuBlock, stream: &'a Buffer, channels: usize, len: usize) {
         let (work, kernels) = (self.work, &self.core.kernels);
         let groups = len.div_ceil(GROUP_STEPS);

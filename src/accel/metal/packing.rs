@@ -133,7 +133,7 @@ impl GpuDecoder {
     }
 }
 
-/// Whether these blocks can be run as [`Recorder::decoder`] does it.
+/// Whether these blocks can be run as `Recorder::decoder` does it.
 fn is_chain(blocks: &[GpuResidualBlock]) -> bool {
     let leaves_room = |pair: &[GpuResidualBlock]| {
         let [own, next] = [&pair[0].conv2.shape, &pair[1].conv1.shape];
@@ -189,7 +189,7 @@ impl GpuStage {
         })
     }
 
-    /// In the same order as [`blocks`].
+    /// In the same order as `blocks`.
     pub fn blocks(&self) -> impl Iterator<Item = &GpuBlock> {
         [&self.excitation_block].into_iter().chain(&self.blocks)
     }
