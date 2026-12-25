@@ -116,8 +116,8 @@ jobs:
         env:
           BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
-          cargo test --release --locked
-          BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
+          cargo test --release --locked --no-fail-fast
+          BB_ACCELERATE=0 cargo test --release --locked --no-fail-fast # the kernels that phones use
       - name: Android, without a device
         working-directory: android
         run: ./gradlew testDebugUnitTest

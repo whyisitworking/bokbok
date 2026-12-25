@@ -41,7 +41,8 @@ slice() {
         -exported_symbols_list "$work/api" -u _bb_last_error "$target_dir/$1/release/libbokbok.a" -o "$work/$1/bokbok.o"
     xcrun libtool -static -o "$work/$1/libbokbok.a" "$work/$1/bokbok.o"
 
-    symbols=$(xcrun nm -gU "$work/$1/libbokbok.a" | awk 'NF == 3 { print $3 }' | LC_ALL=C sort)
+    # Without the bitcode in Rust's standard library, which can be too new for this Xcode's nm. The linker ignores it.
+    symbols=$(xcrun nm --no-llvm-bc -gU "$work/$1/libbokbok.a" | awk 'NF == 3 { print $3 }' | LC_ALL=C sort)
     [ -n "$symbols" ] && [ "$symbols" = "$api" ] || {
         echo "error: the library for $1 should show the functions of bokbok.h and nothing else, and shows:
 $symbols" >&2; exit 1

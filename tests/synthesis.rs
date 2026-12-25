@@ -57,7 +57,12 @@ fn every_precision_works_and_ignores_the_thread_count() {
             synthesizer.set_precision(precision);
             // On Apple devices this holds only with BB_ACCELERATE=0; everything runs exact otherwise.
             if std::env::var("BB_ACCELERATE").as_deref() == Ok("0") && cfg!(target_vendor = "apple") {
-                assert_eq!(synthesizer.precision(), precision, "needs an M2 or later");
+                // The fastest needs instructions that an M1 has not got.
+                let expected = match precision {
+                    Precision::Fastest if !std::arch::is_aarch64_feature_detected!("i8mm") => Precision::HalfVocoder,
+                    _ => precision,
+                };
+                assert_eq!(synthesizer.precision(), expected);
             }
             synthesizer.synthesize(files.chunk(&HELLO), 1.0).unwrap()
         };
