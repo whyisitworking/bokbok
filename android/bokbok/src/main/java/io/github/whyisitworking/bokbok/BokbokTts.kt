@@ -129,7 +129,7 @@ public class BokbokTts internal constructor(
     public suspend fun speak(
         text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
     ): SpeechResult = coroutineScope {
-        val called = TimeSource.Monotonic.markNow()
+        val tally = Tally()
         val speech = Speech(makeOutput(), interruptions, ::updateState, engine::end)
         // Runs within the call that cancels, even if the thread of this coroutine is busy. Undispatched, so that it has
         // begun, and will end the speech, whatever happens next.
@@ -150,24 +150,14 @@ public class BokbokTts internal constructor(
         }
         val words = onWord?.let { Words(speech, it) { engine.end(request) } }
         val reporting = words?.let { launch { it.report() } }
-        var samples = 0L
-        var computing = Duration.ZERO
-        var firstAudio: Duration? = null
-        var accelerator: Accelerator? = null
         try {
             // Not on the caller's thread, which `onWord` or something else may keep busy: the sound has to go on.
             withContext(Dispatchers.Default) {
                 try {
                     while (true) {
                         val piece = engine.next(request) ?: break
-                        if (firstAudio == null) {
-                            speech.start()
-                            firstAudio = called.elapsedNow()
-                        }
-                        samples += piece.speech.samples.size
-                        computing += piece.computing
-                        accelerator =
-                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
+                        if (tally.isEmpty) speech.start()
+                        tally.add(piece)
                         words?.add(piece.speech.words) // first, since the output may be full for long
                         speech.output.enqueue(piece.speech.samples)
                     }
@@ -187,10 +177,7 @@ public class BokbokTts internal constructor(
         cancelling.cancel()
         words?.failure?.let { throw it } // also if `onWord` has called `stop` before
         ending.getOrThrow()
-        SpeechResult(
-            audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
-            accelerator ?: Accelerator.CPU,
-        )
+        tally.result()
     }
 
     /**
@@ -245,33 +232,22 @@ public class BokbokTts internal constructor(
      * @return How long it is and how fast it was computed.
      */
     public suspend fun save(text: String, file: File, voice: String? = null, speed: Float = 1f): SpeechResult {
-        val called = TimeSource.Monotonic.markNow()
+        val tally = Tally()
         val request = engine.begin(text, voice, speed) // before another thread, so that calls keep their order
         var result: SpeechResult? = null
         try {
             withContext(Dispatchers.IO) {
                 WavFile(file).use { wav ->
-                    var samples = 0L
-                    var computing = Duration.ZERO
-                    var firstAudio: Duration? = null
-                    var accelerator: Accelerator? = null
                     while (true) {
                         val piece = engine.next(request) ?: break
-                        if (firstAudio == null) firstAudio = called.elapsedNow()
-                        samples += piece.speech.samples.size
-                        computing += piece.computing
-                        accelerator =
-                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
+                        tally.add(piece)
                         wav.write(piece.speech.samples)
                     }
                     wav.finish()
                     ensureActive()
                     engine.finish(request) // nothing can end it any more
                     wav.moveToTarget()
-                    result = SpeechResult(
-                        audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
-                        accelerator ?: Accelerator.CPU,
-                    )
+                    result = tally.result()
                 }
             }
         } catch (e: IOException) {
@@ -392,3 +368,25 @@ public class BokbokTts internal constructor(
 public data class SpeechResult internal constructor(
     val audio: Duration, val computing: Duration, val firstAudio: Duration, val accelerator: Accelerator,
 )
+
+/** Adds up the pieces of a speech for its [SpeechResult]. To be made when the call begins. */
+private class Tally {
+    private val called = TimeSource.Monotonic.markNow()
+    private var samples = 0L
+    private var computing = Duration.ZERO
+    private var firstAudio: Duration? = null
+    private var accelerator: Accelerator? = null
+
+    val isEmpty get() = firstAudio == null
+
+    /** To be called as soon as the piece can be played. */
+    fun add(piece: Piece) {
+        if (firstAudio == null) firstAudio = called.elapsedNow()
+        samples += piece.speech.samples.size
+        computing += piece.computing
+        accelerator = piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
+    }
+
+    fun result() =
+        SpeechResult(duration(samples), computing, firstAudio ?: Duration.ZERO, accelerator ?: Accelerator.CPU)
+}
