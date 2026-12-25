@@ -1,89 +1,208 @@
 package io.github.whyisitworking.bokbok
 
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.EmptyCoroutineContext
 
-/**
- * A piece of speech, from [BokbokTts.stream].
- *
- * @property samples 24 kHz mono, in -1 to 1.
- * @property words The words that are heard in it, in order. What makes no sound, like a dash, is not among them. A word
- * too long for one piece is in each that has a part of it.
- */
-public class SpeechPiece internal constructor(public val samples: FloatArray, public val words: List<SpokenWord>)
+/** What becomes of a text spoken with [BokbokTts.speak]. Minor versions may add some, so a `when` needs an `else`. */
+public enum class SpeechState {
+    /** Nothing is spoken aloud. [BokbokTts.stream] and [BokbokTts.save] do not count. */
+    IDLE,
 
-/**
- * A word and when it is heard, for captions and highlighting.
- *
- * The times come from the lengths that the model plans for its sounds. After pauses, sounds began within about 0.05 s
- * of them in most measurements.
- *
- * @property text The word as it is spoken, with its punctuation: "$5" makes the words "five" and "dollars".
- * Kokoro reports it as one word, "$5".
- * @property source Where it is in the text that was given, so that `text.substring(source)` is what was written. That
- * may include silent characters next to it, such as a dash or an emoji. Words that were written as one, like those of
- * "$5", all have the same, and so do all words of a longer stretch that is spelled out, like "3 + 4 = 7".
- */
-public class SpokenWord internal constructor(
-    public val text: String, public val source: IntRange, internal val firstSample: Long, private val endSample: Long,
-) {
-    /** When it begins, counted from the start of the whole speech. */
-    public val start: Duration get() = duration(firstSample)
+    /** Also while the first piece is still being computed. */
+    SPEAKING,
 
-    /** When it ends, counted from the start of the whole speech. */
-    public val end: Duration get() = duration(endSample)
-
-    override fun toString(): String = "$text ($start to $end)"
+    /** By [BokbokTts.pause], or by the system with [InterruptionBehavior.PAUSE]. [BokbokTts.resume] goes on. */
+    PAUSED,
 }
 
-/** How long this many samples last. */
-internal fun duration(samples: Long): Duration = (samples.toDouble() / BokbokTts.SAMPLE_RATE).seconds
+/**
+ * What an incoming call, another app that takes the sound, unplugged headphones or a sound output that stops working do
+ * to [BokbokTts.speak]. If the app manages the audio focus itself, as [BokbokTts.open] lets it, only the last of these
+ * does anything.
+ *
+ * Minor versions may add some, so a `when` needs an `else`.
+ */
+public enum class InterruptionBehavior {
+    /** End the speech: [BokbokTts.speak] throws [BokbokException.Interrupted]. */
+    STOP,
 
-/** A text as the library gets it, and the way back from its bytes to the places in [text]. */
-internal class SentText(private val text: String) {
-    /** C would take a zero for the end, so there is none. Half a surrogate pair becomes a question mark. */
-    val utf8: ByteArray = text.replace("\u0000", "").toByteArray()
+    /**
+     * The same as [BokbokTts.pause]. The app sees it in [BokbokTts.state], and nothing resumes by itself. Only if the
+     * sound output fails again before half a second was played, [BokbokTts.speak] throws [BokbokException.AudioOutput].
+     */
+    PAUSE,
+}
 
-    /** The place where the latest source begins. Usually the next one is not far. */
-    private var index = 0
-    private var offset = 0
+/**
+ * A running `speak`: its output, whether it is paused, and how it ended. The first ending counts, and stops the output.
+ *
+ * [onChange] is called after [state] may have changed, never under a lock, nor on the output's thread. [onFailure] is
+ * called when the output has ended the speech.
+ */
+internal class Speech(
+    val output: AudioOutput, private val interruptions: InterruptionBehavior, val onChange: () -> Unit,
+    private val onFailure: (Speech) -> Unit,
+) {
+    // These change under the lock. The output is paused and resumed under it too, so that it gets the same order.
+    private var ending: Result<Unit>? = null
+    private val paused = MutableStateFlow(false)
 
-    /** Where the bytes from [start] until [end] come from. */
-    fun source(start: Int, end: Int): IntRange {
-        if (start < offset) {
-            index = 0
-            offset = 0
-        }
-        index = walk(start)
-        while (index < text.length && text[index] == '\u0000') index++
-        offset = start
-        return index until walk(end)
+    /** How often it has been paused. So a [resume] finds out that a newer pause has overtaken it. */
+    private var pauses = 0
+
+    private var started = false
+
+    init {
+        output.onInterruption = ::interrupted // also before `start`, since `resume` can take the focus by then
     }
 
-    /** The place in the text at which the byte [target] begins, looking from [index] on. */
-    private fun walk(target: Int): Int {
-        var i = index
-        var bytes = offset
-        while (bytes < target && i < text.length) {
-            val char = text[i++]
-            bytes += when {
-                char == '\u0000' -> 0
-                char < '\u0080' -> 1
-                char < '\u0800' -> 2
-                !char.isSurrogate() -> 3
-                else -> {
-                    // The other half may come after zeros, which were not sent.
-                    var next = i
-                    while (next < text.length && text[next] == '\u0000') next++
-                    if (char.isHighSurrogate() && next < text.length && text[next].isLowSurrogate()) {
-                        i = next + 1
-                        4
-                    } else {
-                        1
-                    }
-                }
+    val hasEnded get() = synchronized(this) { ending != null }
+    val isPaused get() = paused.value
+
+    val state
+        get() = synchronized(this) {
+            if (ending != null) SpeechState.IDLE else if (isPaused) SpeechState.PAUSED else SpeechState.SPEAKING
+        }
+
+    suspend fun start() {
+        started = true
+        try {
+            output.start()
+        } catch (e: BokbokException) {
+            if (e !is BokbokException.Interrupted || interruptions != InterruptionBehavior.PAUSE) throw e
+            pause()
+        } catch (e: Exception) {
+            throw outputError(e)
+        }
+    }
+
+    /** Returns when all has been heard, or the speech has ended. By then the audio focus is free again. */
+    suspend fun finish() {
+        if (!started) output.stop() // nothing comes any more
+        output.finish()
+    }
+
+    fun pause() {
+        if (hold()) onChange()
+    }
+
+    /** Returns whether it is paused now. */
+    private fun hold(): Boolean = synchronized(this) {
+        if (ending != null) return false
+        pauses++
+        paused.value = true
+        output.pause()
+        true
+    }
+
+    suspend fun resume(): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        synchronized(this) {
+            if (!isPaused) return false
+            val before = pauses
+            output.resume { result -> resumed(result, before, answer) }
+        }
+        // Comes back from a thread of its own, as in `Words.report`.
+        return withContext(Dispatchers.Default) { answer.await() }
+    }
+
+    /** On the output's thread, or at once. */
+    private fun resumed(result: Result<Boolean>, pausesBefore: Int, answer: CompletableDeferred<Boolean>) {
+        result.onFailure { fail(outputError(it)) }
+        val goesOn = synchronized(this) {
+            val isPlaying = result.getOrDefault(false)
+            (isPlaying && ending == null && pauses == pausesBefore).also { if (it) paused.value = false }
+        }
+        elsewhere {
+            onChange()
+            answer.complete(goesOn)
+        }
+    }
+
+    /** Returns when it goes on, or has ended. */
+    suspend fun waitWhilePaused() {
+        paused.first { !it }
+    }
+
+    /** On the output's thread. */
+    private fun interrupted(error: Exception?) {
+        if (error != null) {
+            fail(outputError(error))
+        } else if (interruptions == InterruptionBehavior.PAUSE) {
+            if (hold()) elsewhere(onChange)
+        } else {
+            fail(BokbokException.Interrupted())
+        }
+    }
+
+    /** On the output's thread, or at once. */
+    private fun fail(error: BokbokException) {
+        if (setEnding(Result.failure(error)) == null) elsewhere(onChange)
+        onFailure(this)
+    }
+
+    /** Not on the output's thread: whoever watches the state may do so there, and then wait for the output. */
+    private fun elsewhere(work: () -> Unit) = Dispatchers.Default.dispatch(EmptyCoroutineContext, Runnable(work))
+
+    private fun outputError(e: Throwable) = BokbokException.AudioOutput(e.message ?: e.toString(), e)
+
+    /** Returns the ending that counts. */
+    fun end(new: Result<Unit>): Result<Unit> {
+        setEnding(new)?.let { return it }
+        onChange()
+        return new
+    }
+
+    /** Returns the earlier ending, if there is one. Otherwise the output stops. */
+    private fun setEnding(new: Result<Unit>): Result<Unit>? {
+        synchronized(this) {
+            ending?.let { return it }
+            ending = new
+            paused.value = false
+        }
+        output.stop()
+        return null
+    }
+}
+
+/** Calls [onWord] for the words of a speech, each when it begins to be heard, in the coroutine that calls [report]. */
+internal class Words(
+    private val speech: Speech, private val onWord: (SpokenWord) -> Unit, private val onFailure: () -> Unit,
+) {
+    private val coming = Channel<SpokenWord>(Channel.UNLIMITED)
+
+    /** What [onWord] has thrown. For use after [report] has ended. */
+    var failure: Throwable? = null
+        private set
+
+    fun add(words: List<SpokenWord>) = words.forEach { coming.trySend(it) }
+
+    /** There are no more than these. */
+    fun close() {
+        coming.close()
+    }
+
+    /** Returns after the last word, or after the first that came too late for the speech. */
+    suspend fun report() {
+        for (word in coming) {
+            // Comes back from a thread of its own: a dispatcher that has none would go on where the output resumes
+            // this, and that thread has to keep the sound going.
+            withContext(Dispatchers.Default) { speech.output.waitUntilHeard(word.firstSample) }
+            // Also if it was paused on the way back from there.
+            while (speech.isPaused) withContext(Dispatchers.Default) { speech.waitWhilePaused() }
+            if (speech.hasEnded) return
+            try {
+                onWord(word)
+            } catch (e: Throwable) {
+                failure = e
+                speech.end(Result.failure(e))
+                return onFailure()
             }
         }
-        return i
     }
 }

@@ -25,7 +25,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
@@ -220,7 +219,7 @@ internal class ModelStore(
      * most: the next request has no range.
      */
     private suspend fun request(transfer: Transfer, file: ModelFile, source: String, offset: Long) = coroutineScope {
-        val connection = URL("${source.trimEnd('/')}/${file.name}").openConnection() as HttpURLConnection
+        val connection = prepareConnection(file, source, offset, timeout)
         // Ends a read that is waiting. On another thread, since the one of this function is blocked by it.
         val watch = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -230,21 +229,13 @@ internal class ModelStore(
             }
         }
         try {
-            connection.connectTimeout = timeout.inWholeMilliseconds.toInt()
-            connection.readTimeout = timeout.inWholeMilliseconds.toInt()
-            connection.useCaches = false
-            // Sizes and ranges are those of the plain file. Android would ask for gzip.
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            // The system would keep the connection for a while. After a change of the network it may be dead.
-            connection.setRequestProperty("Connection", "close")
-            if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
             try {
                 connection.connect()
             } catch (e: IllegalArgumentException) { // as for a port that is too large
                 throw IOException("The address $source cannot be used: ${e.message}", e)
             }
             ensureActive() // before the connection was there, `watch` could not end it
-            val start = check(connection, file, offset)
+            val start = checkAnswer(connection, file, offset)
             if (start != null) {
                 receive(connection, transfer, file, start)
             } else {
@@ -255,31 +246,6 @@ internal class ModelStore(
             watch.cancel()
             connection.disconnect()
         }
-    }
-
-    /**
-     * Checks all that can be checked before there is a file. Returns where the answer begins, or null if the server has
-     * nothing after [offset].
-     */
-    private fun check(connection: HttpURLConnection, file: ModelFile, offset: Long): Long? {
-        val status = connection.responseCode
-        val start = when {
-            status == 200 -> 0
-            status == 206 && offset > 0 -> offset
-            status == 416 && offset > 0 -> return null
-            else -> throw BokbokException.Download("The server answered with status $status for ${file.name}.")
-        }
-        val range = connection.getHeaderField("Content-Range")
-        if (status == 206 && range?.startsWith("bytes $offset-") != true) {
-            throw BokbokException.Download("The server sent the wrong part of ${file.name}: $range.")
-        }
-        if (connection.contentType?.startsWith("text/html", ignoreCase = true) == true) {
-            throw BokbokException.Download(
-                "The server sent a web page instead of ${file.name}. Perhaps the network asks for a login.")
-        }
-        val length = connection.contentLengthLong
-        if (length >= 0 && length != file.size - start) throw wrongLength(file)
-        return start
     }
 
     /** Writes the answer to the `.part`, from [start] on. */
@@ -308,9 +274,6 @@ internal class ModelStore(
             throw wrongLength(file)
         }
     }
-
-    private fun wrongLength(file: ModelFile) =
-        BokbokException.Download("The server sent something else than ${file.name}: its length differs.")
 
     /**
      * Checks the whole `.part` and gives it its final name. An engine may have an older file of that name open: it
