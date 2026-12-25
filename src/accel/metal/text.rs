@@ -5,7 +5,8 @@
 //!
 //! Unlike the Adreno's, this GPU is sooner done than the CPU with texts of any length, even if it has to wake up first.
 use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push};
-use super::{compile, instantiate, GpuConv, Packer};
+use super::packing::Packer;
+use super::{compile, instantiate, GpuConv};
 use crate::accel::common::text_patience;
 use crate::accel::job::{Job, Memory};
 use crate::check;
@@ -266,7 +267,7 @@ fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer) {
 #[cfg(test)]
 mod tests {
     use super::super::device::tests::hang;
-    use super::super::tests::assert_steps_are_sound;
+    use super::super::recorder::tests::assert_steps_are_sound;
     use super::*;
     use crate::accel::job::Running;
     use crate::accel::tests::model;

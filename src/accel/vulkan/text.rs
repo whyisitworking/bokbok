@@ -3,7 +3,8 @@
 //! In half precision, except for the sums, the attention's scores and what goes into the normalisations. A text is
 //! one list with nine steps per layer. The memory layout is in `shaders/text.glsl`.
 use super::device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, MAX_DISPATCHES};
-use super::{interleaved, Packed, WORKGROUP};
+use super::packing::{interleaved, Packed};
+use super::WORKGROUP;
 use crate::accel::common::text_patience;
 use crate::accel::job::{Job, Memory};
 use crate::check;
