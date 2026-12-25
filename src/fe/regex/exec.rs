@@ -19,8 +19,6 @@ pub enum Accept {
     Any,
     /// Not the empty match at the start position
     NonEmpty,
-    /// Only a match that ends at the end of the text
-    WholeText,
 }
 
 /// The start and end positions of the groups.
@@ -313,7 +311,6 @@ impl<'r, 't> Matcher<'r, 't> {
             || match self.accept {
                 Accept::Any => true,
                 Accept::NonEmpty => thread.position != self.start,
-                Accept::WholeText => thread.position == self.text.len(),
             }
     }
 

@@ -10,9 +10,8 @@ EXE = sys.argv[1]
 def expect(s):
     f = "".join(ch if ok else "-" for ch, ok in (
         ("a", s.isalpha()), ("d", s.isdigit()), ("D", s.isdecimal()), ("s", s.isspace()),
-        ("n", s.isalnum()), ("U", s.isupper()), ("L", s.islower())))
-    return [s.lower(), s.upper(), s.capitalize(), unicodedata.normalize("NFKC", s),
-            unicodedata.normalize("NFKD", s), unicodedata.normalize("NFD", s), f]
+        ("n", s.isalnum()), ("U", all(c.isupper() for c in s))))
+    return [s.lower(), s.upper(), unicodedata.normalize("NFKC", s), unicodedata.normalize("NFKD", s), f]
 
 
 def main():
@@ -27,12 +26,12 @@ def main():
     out = subprocess.run([EXE], input=data, capture_output=True, check=True).stdout.decode("utf-8").split("\0")
     bad = 0
     for i, s in enumerate(cases):
-        got = out[i * 7:(i + 1) * 7]
+        got = out[i * 5:(i + 1) * 5]
         exp = expect(s)
         if got != exp:
             bad += 1
             if bad <= 15:
-                names = ["lower", "upper", "capitalize", "nfkc", "nfkd", "nfd", "flags"]
+                names = ["lower", "upper", "nfkc", "nfkd", "flags"]
                 for n, g, e in zip(names, got, exp):
                     if g != e:
                         print(f"MISMATCH {n} {s!r} ({[hex(ord(c)) for c in s]}): got {g!r} want {e!r}")

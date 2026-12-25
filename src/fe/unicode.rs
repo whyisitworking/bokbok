@@ -87,10 +87,6 @@ character_classes! {
     is_space = IS_SPACE;
     /// `str.isupper`
     is_upper = IS_UPPER;
-    /// `str.islower`
-    is_lower = IS_LOWER;
-    /// General category Lt
-    is_title = IS_TITLE;
     /// `\p{Lu}` in the `regex` module
     is_uppercase_letter = IS_P_LU;
     /// `\p{Ll}` in the `regex` module
@@ -161,22 +157,20 @@ fn is_final_sigma(before: &str, after: &str) -> bool {
     reaches_cased(before.chars().rev()) && !reaches_cased(after.chars())
 }
 
-fn push_lower(out: &mut String, s: &str, at: usize, c: char) {
-    match c {
-        _ if c.is_ascii() => out.push(c.to_ascii_lowercase()),
-        'Σ' if is_final_sigma(&s[..at], &s[at + c.len_utf8()..]) => out.push('ς'),
-        'Σ' => out.push('σ'),
-        _ => push_mapped(out, &LOWER, c),
-    }
-}
-
 /// `str.lower`, with full mappings and the final-sigma rule.
 pub fn lower(s: &str) -> String {
     if s.is_ascii() {
         return s.to_ascii_lowercase();
     }
     let mut out = String::with_capacity(s.len());
-    s.char_indices().for_each(|(at, c)| push_lower(&mut out, s, at, c));
+    for (at, c) in s.char_indices() {
+        match c {
+            _ if c.is_ascii() => out.push(c.to_ascii_lowercase()),
+            'Σ' if is_final_sigma(&s[..at], &s[at + c.len_utf8()..]) => out.push('ς'),
+            'Σ' => out.push('σ'),
+            _ => push_mapped(&mut out, &LOWER, c),
+        }
+    }
     out
 }
 
@@ -187,18 +181,6 @@ pub fn upper(s: &str) -> String {
     }
     let mut out = String::with_capacity(s.len());
     s.chars().for_each(|c| push_mapped(&mut out, &UPPER, c));
-    out
-}
-
-/// `str.capitalize`: the first character in title case, the rest in lower case.
-pub fn capitalize(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for (at, c) in s.char_indices() {
-        match at {
-            0 => push_mapped(&mut out, &TITLE, c),
-            _ => push_lower(&mut out, s, at, c),
-        }
-    }
     out
 }
 
@@ -259,12 +241,13 @@ mod hangul {
     }
 }
 
-fn decompose(s: impl IntoIterator<Item = char>, table: &[(char, u16, u16)]) -> Vec<char> {
+/// `unicodedata.normalize("NFKD", s)`
+pub fn nfkd(s: impl IntoIterator<Item = char>) -> Vec<char> {
     let mut out = Vec::new();
     for c in s {
         match hangul::decompose(c) {
             Some(parts) => out.extend(parts),
-            None => push_mapped(&mut out, table, c),
+            None => push_mapped(&mut out, &NFKD, c),
         }
     }
     // canonical ordering: each run of combining marks is sorted (stably) by combining class
@@ -304,19 +287,9 @@ fn compose(decomposed: Vec<char>) -> Vec<char> {
     out
 }
 
-/// `unicodedata.normalize("NFD", s)`
-pub fn nfd(s: impl IntoIterator<Item = char>) -> Vec<char> {
-    decompose(s, &NFD)
-}
-
-/// `unicodedata.normalize("NFKD", s)`
-pub fn nfkd(s: impl IntoIterator<Item = char>) -> Vec<char> {
-    decompose(s, &NFKD)
-}
-
 /// `unicodedata.normalize("NFKC", s)`
 pub fn nfkc(s: impl IntoIterator<Item = char>) -> Vec<char> {
-    compose(decompose(s, &NFKD))
+    compose(nfkd(s))
 }
 
 // ---- UTF-8 ----------------------------------------------------------------------------------------
@@ -367,7 +340,6 @@ mod tests {
     #[test]
     fn sigma_is_final_only_at_the_end_of_a_word() {
         assert_eq!(lower("ΟΔΟΣ ΣΟΦΟΣ."), "οδος σοφος.");
-        assert_eq!(capitalize("ΣΑΣ"), "Σας");
     }
 
     #[test]
@@ -381,7 +353,7 @@ mod tests {
         // the second acute has the class of the first, so only the first composes
         assert_eq!(nfkc("a\u{301}\u{301}".chars()), ['á', '\u{301}']);
         assert_eq!(nfkc("\u{1112}\u{1161}\u{11AB}".chars()), ['한']);
-        assert_eq!(nfd("한".chars()), ['\u{1112}', '\u{1161}', '\u{11AB}']);
+        assert_eq!(nfkd("한".chars()), ['\u{1112}', '\u{1161}', '\u{11AB}']);
     }
 
     #[test]

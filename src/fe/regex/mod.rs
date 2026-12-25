@@ -82,34 +82,19 @@ impl Regex {
         self.program.group_count
     }
 
-    /// `re.search(text)`: the span of the leftmost match. Cheaper than [`captures_at`](Self::captures_at).
+    /// `re.search(text)`: the span of the leftmost match.
     pub fn find(&self, text: &[char]) -> Option<Range<usize>> {
         Matcher::new(&self.program, text).search(0, Accept::Any)
     }
 
-    /// `re.search(text, start)`: the leftmost match from `start` on, with its groups.
-    pub fn captures_at<'t>(&self, text: &'t [char], start: usize) -> Option<Captures<'t>> {
-        let mut matcher = Matcher::new(&self.program, text);
-        let span = matcher.search(start.min(text.len()), Accept::Any)?;
-        Some(Captures::new(text, span, &matcher))
-    }
-
     /// `re.match(text, start)`: a match that begins exactly at `start`.
     pub fn match_at<'t>(&self, text: &'t [char], start: usize) -> Option<Captures<'t>> {
-        self.anchored(text, start.min(text.len()), Accept::Any)
-    }
-
-    /// `re.fullmatch(text)`
-    pub fn full_match<'t>(&self, text: &'t [char]) -> Option<Captures<'t>> {
-        self.anchored(text, 0, Accept::WholeText)
-    }
-
-    fn anchored<'t>(&self, text: &'t [char], start: usize, accept: Accept) -> Option<Captures<'t>> {
+        let start = start.min(text.len());
         if text.len() - start < self.program.min_width {
             return None;
         }
         let mut matcher = Matcher::new(&self.program, text);
-        let end = matcher.match_from(start, accept)?;
+        let end = matcher.match_from(start, Accept::Any)?;
         Some(Captures::new(text, start..end, &matcher))
     }
 
@@ -262,7 +247,7 @@ mod tests {
     fn groups_keep_the_last_iteration() {
         let regex = Regex::new("(?:(a)|(b))+").unwrap();
         let text = chars("ab");
-        let captures = regex.captures_at(&text, 0).unwrap();
+        let captures = regex.match_at(&text, 0).unwrap();
         assert_eq!((captures.group_span(1), captures.group_span(2)), (Some(0..1), Some(1..2)));
     }
 
