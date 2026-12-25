@@ -30,7 +30,7 @@ impl ConvWeights<'_> {
     }
 
     /// The weights from input `i` to the four outputs from `4 * group` at tap `k`. Zero for outputs past the last.
-    #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+    #[cfg(gpu)]
     pub fn four(&self, group: usize, i: usize, k: usize) -> &[f32; 4] {
         const GROUPS: usize = ROWS / 4;
         &self.packed.as_chunks().0

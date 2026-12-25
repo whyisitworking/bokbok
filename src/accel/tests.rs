@@ -8,21 +8,20 @@ use crate::testing::models_with;
 use crate::{Audio, Chunk, Precision, Synthesizer};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 use std::sync::{PoisonError, RwLock, RwLockReadGuard};
 
 /// Held by every test that uses the GPU. The longest text keeps it busy for so long that others would give up waiting,
 /// so its test takes the GPU for itself.
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 static GPU: RwLock<()> = RwLock::new(());
 
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 pub(crate) fn share_gpu() -> RwLockReadGuard<'static, ()> {
     GPU.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[cfg(feature = "vulkan")]
-#[cfg(not(all(feature = "metal", target_os = "macos")))]
+#[cfg(vulkan)]
 pub(crate) fn alone_on_gpu() -> std::sync::RwLockWriteGuard<'static, ()> {
     GPU.write().unwrap_or_else(PoisonError::into_inner)
 }
@@ -564,7 +563,7 @@ mod failures {
     }
 }
 
-#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
+#[cfg(not(gpu))]
 #[test]
 fn a_build_without_gpu_support_says_so() {
     let Some(model) = model("pico.ktw") else { return };
@@ -574,7 +573,7 @@ fn a_build_without_gpu_support_says_so() {
     assert_eq!(synthesizer.accelerator(), Accelerator::Cpu);
 }
 
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 mod gpu {
     use super::*;
     use crate::fe::Frontend;
@@ -663,7 +662,7 @@ mod gpu {
     fn short_texts_stay_on_the_cpu_if_that_is_faster() {
         let _shared = share_gpu();
         // Waking an Adreno up takes too long for them. A Mac's GPU always wins.
-        let shortest = if cfg!(all(feature = "metal", target_os = "macos")) { 0 } else { 100 };
+        let shortest = if cfg!(metal) { 0 } else { 100 };
         for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let Some(mut backend) = open(model.vocoder_core()) else { return };

@@ -4,17 +4,20 @@
 //! Everything around them stays on the CPU: the rest of the text and prosody networks, the LSTMs, the excitation
 //! signal, which needs double precision, and the Fourier transforms. That leaves one round trip per utterance for
 //! each: about 0.4 MB each way for every second of speech, and up to 1 MB in and 1.5 MB out for the text.
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 mod common;
-#[cfg(all(feature = "metal", target_os = "macos"))]
+#[cfg(metal)]
 mod metal;
-// Metal goes first where there is both.
-#[cfg(all(feature = "vulkan", not(all(feature = "metal", target_os = "macos"))))]
+#[cfg(vulkan)]
 mod vulkan;
 
 use crate::error::{Error, Result};
 use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
 use crate::tensor::Tensor;
+#[cfg(metal)]
+use metal::MetalBackend as GpuBackend;
+#[cfg(vulkan)]
+use vulkan::VulkanBackend as GpuBackend;
 
 /// What computes the heaviest parts of the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -89,16 +92,13 @@ pub(crate) trait Backend: Send {
 pub(crate) fn open(accelerator: Accelerator, core: &VocoderCore) -> Result<Option<Box<dyn Backend>>> {
     match accelerator {
         Accelerator::Cpu => Ok(None),
-        #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+        #[cfg(gpu)]
         Accelerator::Gpu => {
-            #[cfg(all(feature = "metal", target_os = "macos"))]
-            let mut backend = metal::MetalBackend::new(core)?;
-            #[cfg(not(all(feature = "metal", target_os = "macos")))]
-            let mut backend = vulkan::VulkanBackend::new(core)?;
+            let mut backend = GpuBackend::new(core)?;
             self_test(&mut backend, core)?;
             Ok(Some(Box::new(backend)))
         }
-        #[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
+        #[cfg(not(gpu))]
         Accelerator::Gpu => {
             let _ = core;
             Err(Error::new("this library was built without GPU support (crate feature `vulkan`, or `metal` for Macs)"))
@@ -133,7 +133,7 @@ fn self_test_text(backend: &mut dyn Backend, bert: &Bert) -> Result<()> {
 
 /// Compares a backend with the CPU on a tenth of a second of made-up speech. There are more kinds of GPUs and
 /// drivers than anyone can try, and some have bugs; better slow than noise.
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
+#[cfg(any(gpu, test))]
 fn self_test(backend: &mut dyn Backend, core: &VocoderCore) -> Result<()> {
     const FRAMES: usize = 4;
     /// In dB. Working GPUs reach 40 and more.
@@ -152,7 +152,7 @@ fn self_test(backend: &mut dyn Backend, core: &VocoderCore) -> Result<()> {
 }
 
 /// Noise with the shape and roughly the size of the real thing.
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
+#[cfg(any(gpu, test))]
 fn made_up_inputs(rt: &Runtime, core: &VocoderCore, frames: usize, seed: u32) -> CoreInputs {
     use crate::model::{DecoderInputs, BINS};
     let mut state = seed;

@@ -264,7 +264,7 @@ mod tests {
 
     #[test]
     fn the_accelerator_can_change_in_the_middle_of_a_text() {
-        #[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+        #[cfg(gpu)]
         let _shared = crate::accel::tests::share_gpu();
         let Some(models) = models_with(&PICO) else { return };
         let path = c_string(models.join("pico").to_str().unwrap());

@@ -20,16 +20,16 @@ mod spectral;
 mod text_encoder;
 
 pub(crate) use bert::Bert;
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
+#[cfg(any(gpu, test))]
 pub(crate) use decoder::DecoderInputs;
 pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 pub(crate) use layers::{AdaIn, ConvLayer, ResidualBlock};
 pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
+#[cfg(any(gpu, test))]
 pub(crate) use spectral::BINS;
 
 use crate::accel::Backend;
@@ -40,7 +40,7 @@ use crate::tensor::Tensor;
 use crate::weights::Weights;
 use decoder::Decoder;
 use generator::Generator;
-#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
+#[cfg(not(gpu))]
 use layers::ConvLayer;
 use layers::{HalfPower, Loader};
 use prosody::ProsodyPredictor;
