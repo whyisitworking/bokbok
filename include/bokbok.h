@@ -25,6 +25,9 @@ extern "C" {
 #endif
 
 #define BB_SAMPLE_RATE 24000
+/* The speeds that bb_tts_start accepts. 1 is normal; below the least, the voices no longer pronounce clearly. */
+#define BB_SPEED_MIN 0.7f
+#define BB_SPEED_MAX 4.0f
 #define BB_STYLE_DIM 256
 #define BB_MAX_FRAMES 3000 /* 75 s of audio per call; about 300 MB of scratch at the limit (nano), or 900 (mini, Kokoro) */
 
@@ -76,8 +79,8 @@ BB_API int bb_tts_voice_count(const bb_tts* t);
 BB_API const char* bb_tts_voice_name(const bb_tts* t, int i);
 /* Begins a text (UTF-8, any length), replacing the current one. voice: a name, or NULL for the default, or
  * a mix: "otis+eleanor" in equal parts, or "otis:70+eleanor:30" with a proportion from 0.001 to 1000 for each. speed:
- * 0.7 to 4, 1 is normal; below that, the voices no longer pronounce clearly. Returns 0, or -1, for example if there is
- * no such voice; then the current text goes on. */
+ * BB_SPEED_MIN to BB_SPEED_MAX. Returns 0, or -1, for example if there is no such voice; then the current text goes
+ * on. */
 BB_API int bb_tts_start(bb_tts* t, const char* utf8_text, const char* voice, float speed);
 /* Speaks the next piece: 24 kHz mono in [-1, 1], to be played right after the one before. Usually up to 20 s,
  * and never more than 31 s.
