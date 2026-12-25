@@ -371,7 +371,8 @@ extension AllTests { @Suite struct EngineTests {
             pieces += 1
         }
         #expect(pieces >= 4)
-        #expect(words.map { String(longText[$0.source]) } == longText.split(separator: " ").map(String.init))
+        let spoken = words.map { String(longText[$0.source]) }
+        #expect(spoken == longText.split(separator: " ").map(String.init))
         #expect(zip(words, words.dropFirst()).allSatisfy {
             $0.start < $1.start && $0.source.upperBound < $1.source.lowerBound
         })
