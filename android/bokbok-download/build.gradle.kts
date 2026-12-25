@@ -20,8 +20,9 @@ android {
     }
     sourceSets {
         // The HTTP client of a phone is not the one of the JDK, so the same tests run on both.
-        named("test") { kotlin.directories += "src/sharedTest/java" }
-        named("androidTest") { kotlin.directories += "src/sharedTest/java" }
+        val shared = listOf("src/sharedTest/java", "../bokbok/src/sharedTest/java")
+        named("test") { kotlin.directories += shared }
+        named("androidTest") { kotlin.directories += shared }
     }
     testOptions {
         unitTests.all {

@@ -6,6 +6,7 @@ import io.github.whyisitworking.bokbok.BokbokModel.KOKORO
 import io.github.whyisitworking.bokbok.BokbokModel.MINI
 import io.github.whyisitworking.bokbok.BokbokModel.NANO
 import io.github.whyisitworking.bokbok.BokbokModel.PICO
+import io.github.whyisitworking.bokbok.assertThrows
 import io.github.whyisitworking.bokbok.download.TestServer.Response
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +23,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.io.FileOutputStream
@@ -794,17 +794,6 @@ private fun test(body: suspend CoroutineScope.() -> Unit) =
 
 private suspend fun until(condition: () -> Boolean) = withTimeout(30.seconds) {
     while (!condition()) delay(1.milliseconds)
-}
-
-private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
-    try {
-        body()
-    } catch (e: Throwable) {
-        if (e is E) return e
-        throw e
-    }
-    fail("${E::class.simpleName} expected")
-    error("not reached")
 }
 
 /** Whether a thread is computing a checksum. */

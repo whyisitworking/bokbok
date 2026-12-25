@@ -36,7 +36,11 @@ android {
     }
     sourceSets {
         named("main") { jniLibs.directories += "${generated.get()}/jniLibs" }
-        named("androidTest") { assets.directories += "${generated.get()}/testAssets" }
+        named("test") { kotlin.directories += "src/sharedTest/java" }
+        named("androidTest") {
+            kotlin.directories += "src/sharedTest/java"
+            assets.directories += "${generated.get()}/testAssets"
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
