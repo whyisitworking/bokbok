@@ -526,8 +526,9 @@ impl Reading {
             let next = self.pieces.front().filter(|_| !waiting).map(|(piece, _)| chunk(&piece.tokens));
             let speed = self.utterance.speed;
             let ready = self.ready.take().transpose();
-            let result =
-                ready.and_then(|ready| tts.synthesizer.synthesize_ahead(chunk(&piece.tokens), ready, next, speed));
+            let result = ready.and_then(|ready| {
+                tts.synthesizer.synthesize_ahead(chunk(&piece.tokens), ready, next, speed, |audio| audio)
+            });
             match result {
                 Ok((audio, ready)) => {
                     self.ready = ready;

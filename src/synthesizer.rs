@@ -294,88 +294,44 @@ impl Synthesizer {
         speed: f32,
         mut on_audio: impl FnMut(usize, Audio) -> bool,
     ) -> Result<usize> {
-        if self.offload.is_active() && self.overlaps() {
-            return self.synthesize_staggered(chunks, speed, on_audio);
-        }
-        if self.overlaps() && chunks.len() > 1 {
-            let mut halves = self.take_halves()?;
-            let delivered = self.synthesize_overlapped(&mut halves, chunks, speed, on_audio);
-            self.halves = Some(halves);
-            return delivered;
-        }
-        for (i, &chunk) in chunks.iter().enumerate() {
-            let audio = self.synthesize(chunk, speed)?;
-            if !on_audio(i, audio) {
-                return Ok(i + 1);
-            }
-        }
-        Ok(chunks.len())
-    }
-
-    /// A batch whose chunks take turns between the CPU and an accelerator.
-    fn synthesize_staggered(
-        &mut self,
-        chunks: &[Chunk],
-        speed: f32,
-        mut on_audio: impl FnMut(usize, Audio) -> bool,
-    ) -> Result<usize> {
         let mut ready = None;
         for (i, &chunk) in chunks.iter().enumerate() {
-            // Nobody should wait longer for the first sound than for all of the first chunk.
-            let next = if i == 0 { None } else { chunks.get(i + 1).copied() };
-            let (audio, next) = self.synthesize_in_turn(chunk, ready.transpose()?, next, speed)?;
-            ready = next;
-            if !on_audio(i, audio) {
+            // With an accelerator, the first sound would wait for the second chunk's prosody.
+            let is_waiting = i == 0 && self.offload.is_active();
+            let next = chunks.get(i + 1).copied().filter(|_| !is_waiting);
+            let (go_on, next) = self.synthesize_ahead(chunk, ready, next, speed, |audio| on_audio(i, audio))?;
+            // Before looking at whether the next one failed: the caller may not want it.
+            if !go_on {
                 return Ok(i + 1);
             }
+            ready = next.transpose()?;
         }
         Ok(chunks.len())
     }
 
-    fn synthesize_overlapped(
-        &mut self,
-        halves: &mut [Runtime; 2],
-        chunks: &[Chunk],
-        speed: f32,
-        mut on_audio: impl FnMut(usize, Audio) -> bool,
-    ) -> Result<usize> {
-        let mut prosody = predict(&self.model, &mut halves[0], &chunks[0], speed)?;
-        for (i, chunk) in chunks.iter().enumerate() {
-            let next = chunks.get(i + 1);
-            let (go_on, next) = self.overlap(halves, chunk, prosody, next, speed, |audio| on_audio(i, audio))?;
-            // Whether there is more to do comes before whether it failed: the caller may not want it.
-            match next {
-                Some(next) if go_on => prosody = next?,
-                _ => return Ok(i + 1),
-            }
-        }
-        Ok(chunks.len())
-    }
-
-    /// Speaks one chunk of a series, and if [`Synthesizer::overlaps`] also works out the prosody of the `next` one,
-    /// to be passed back as `ready` with it. The audio is the same as from calling [`Synthesizer::synthesize`] for
-    /// each.
-    pub(crate) fn synthesize_ahead(
+    /// Speaks one chunk of a series and hands it to `deliver`. If [`Synthesizer::overlaps`], also works out the
+    /// prosody of the `next` one, to be passed back as `ready` with it. Returns what `deliver` did, and that prosody.
+    /// The audio is the same as from calling [`Synthesizer::synthesize`] for each.
+    pub(crate) fn synthesize_ahead<T>(
         &mut self,
         chunk: Chunk,
         ready: Option<Prosody>,
         next: Option<Chunk>,
         speed: f32,
-    ) -> Result<(Audio, Option<Result<Prosody>>)> {
-        let next = next.filter(|_| self.overlaps());
-        if self.offload.is_active() || next.is_none() {
-            return self.synthesize_in_turn(chunk, ready, next, speed);
+        deliver: impl FnOnce(Audio) -> T,
+    ) -> Result<(T, Option<Result<Prosody>>)> {
+        match next.filter(|_| self.overlaps()) {
+            Some(next) if !self.offload.is_active() => {
+                let mut halves = self.take_halves()?;
+                let result = self.synthesize_overlapped(&mut halves, chunk, ready, next, speed, deliver);
+                self.halves = Some(halves);
+                result
+            }
+            next => {
+                let (audio, next) = self.synthesize_in_turn(chunk, ready, next, speed)?;
+                Ok((deliver(audio), next))
+            }
         }
-        let mut halves = self.take_halves()?;
-        let mut audio = Audio::default();
-        let next = ready
-            .map_or_else(|| predict(&self.model, &mut halves[0], &chunk, speed), Ok)
-            .and_then(|prosody| {
-                self.overlap(&mut halves, &chunk, prosody, next.as_ref(), speed, |spoken| audio = spoken)
-            })
-            .map(|((), next)| next);
-        self.halves = Some(halves);
-        Ok((audio, next?))
     }
 
     /// Whether to work on two chunks at once.
@@ -387,23 +343,24 @@ impl Synthesizer {
         threads > 1 && self.overlap.unwrap_or(threads >= MIN_THREADS_TO_OVERLAP)
     }
 
-    /// Renders `chunk` and hands it to `deliver` while working out the prosody of `next`. Returns what `deliver`
-    /// returned, and that prosody.
-    fn overlap<T>(
+    /// Speaks one chunk on one half of the threads, and works out the prosody of the `next` one on the other.
+    fn synthesize_overlapped<T>(
         &mut self,
         [front, back]: &mut [Runtime; 2],
-        chunk: &Chunk,
-        prosody: Prosody,
-        next: Option<&Chunk>,
+        chunk: Chunk,
+        ready: Option<Prosody>,
+        next: Chunk,
         speed: f32,
         deliver: impl FnOnce(Audio) -> T,
     ) -> Result<(T, Option<Result<Prosody>>)> {
         let model = &*self.model;
+        let prosody = match ready {
+            Some(prosody) => prosody,
+            None => predict(model, front, &chunk, speed)?,
+        };
         let (delivered, next) = std::thread::scope(|scope| {
-            let next = next.map(|next| {
-                let thread = std::thread::Builder::new().name("bokbok-front".into());
-                thread.spawn_scoped(scope, || predict(model, front, next, speed))
-            });
+            let thread = std::thread::Builder::new().name("bokbok-front".into());
+            let thread = thread.spawn_scoped(scope, || predict(model, front, &next, speed));
             back.scratch.reset_peak();
             // Only the CPU gets here: with an accelerator, chunks take turns.
             let rendering = model.start_render(back, &mut self.offload, &prosody, chunk.style, Noise::Seed(self.seed));
@@ -411,15 +368,15 @@ impl Synthesizer {
             self.seed = Noise::next_seed(self.seed);
             self.peak_bytes = back.scratch.peak_bytes();
             back.scratch.end_round();
+            // Not after the next chunk's prosody: whoever plays this one should not wait for that.
             let delivered = samples.map(|samples| deliver(Audio { samples, durations: prosody.durations }));
-            let next = next.map(|thread| {
-                let thread = thread.map_err(|e| Error::new(format!("cannot start a thread: {e}")))?;
-                thread.join().unwrap_or_else(|panic| resume_unwind(panic))
-            });
+            let next = thread
+                .map_err(|e| Error::new(format!("cannot start a thread: {e}")))
+                .and_then(|thread| thread.join().unwrap_or_else(|panic| resume_unwind(panic)));
             (delivered, next)
         });
         self.peak_bytes += front.scratch.peak_bytes();
-        Ok((delivered?, next))
+        Ok((delivered?, Some(next)))
     }
 
     /// Runtimes for the two halves of the network, which together have as many threads as the main one.
