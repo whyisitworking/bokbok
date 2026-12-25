@@ -61,8 +61,6 @@ pub(super) struct VulkanBackend {
     decoder: GpuDecoder,
     stages: [GpuStage; 2],
     spectrum: GpuConv,
-    /// The half-precision weights, which the decoder and the stages have views of.
-    _halves: Buffer,
     /// Weights in single precision, and biases.
     singles: Buffer,
     /// Bias, alpha, gain and offset of every snake convolution, and of every normalisation in the decoder, which has no
@@ -184,10 +182,11 @@ impl VulkanBackend {
 
         let mut weights = gpu.buffer(2 * halves.data.len(), Placement::Upload, true)?;
         weights.halves_mut()[..halves.data.len()].copy_from_slice(&halves.data);
+        let weights = Arc::new(weights);
         let kernels = Kernels::new(&gpu, core)?;
-        let decoder = GpuDecoder::new(&gpu, &kernels, core, &decoder_plan, &weights, &mut singles, &mut params)?;
+        let decoder = GpuDecoder::new(&kernels, core, &decoder_plan, &weights, &mut singles, &mut params)?;
         let mut stage =
-            |i: usize| GpuStage::new(&gpu, &kernels, &core.stages[i], &plans[i], &weights, &mut singles, &mut params);
+            |i: usize| GpuStage::new(&kernels, &core.stages[i], &plans[i], &weights, &mut singles, &mut params);
         let stages = [stage(0)?, stage(1)?];
         let steps = MIN_SECONDS * STEPS_PER_SECOND;
         check!(
@@ -200,7 +199,6 @@ impl VulkanBackend {
             decoder,
             stages,
             spectrum,
-            _halves: weights,
             singles: singles.upload(&gpu)?,
             params: params.upload(&gpu)?,
             work: None,
@@ -717,17 +715,15 @@ impl ResidualPlan {
 
 impl GpuDecoder {
     fn new(
-        gpu: &Arc<Gpu>,
         kernels: &Kernels,
         core: &VocoderCore,
         plans: &[ResidualPlan],
-        weights: &Buffer,
+        weights: &Arc<Buffer>,
         singles: &mut Packed<f32>,
         params: &mut Packed<f32>,
     ) -> Result<Self> {
         let blocks = residual_blocks(core).zip(plans);
-        let blocks =
-            blocks.map(|(block, plan)| GpuResidualBlock::new(gpu, kernels, block, plan, weights, singles, params));
+        let blocks = blocks.map(|(block, plan)| GpuResidualBlock::new(kernels, block, plan, weights, singles, params));
         let blocks = blocks.collect::<Result<Vec<_>>>()?;
         // The channels that join each block are put behind the first one's outputs.
         let is_chain =
@@ -749,11 +745,10 @@ impl GpuDecoder {
 
 impl GpuResidualBlock {
     fn new(
-        gpu: &Arc<Gpu>,
         kernels: &Kernels,
         block: &ResidualBlock,
         plan: &ResidualPlan,
-        weights: &Buffer,
+        weights: &Arc<Buffer>,
         singles: &mut Packed<f32>,
         params: &mut Packed<f32>,
     ) -> Result<Self> {
@@ -766,7 +761,7 @@ impl GpuResidualBlock {
             let bias = conv.singles().bias.map_or(vec![0.0; outputs], |bias| bias.iter().map(|b| scale * b).collect());
             Ok::<_, Error>(GpuBigConv {
                 conv: kernels.big_conv(shape)?,
-                weights: gpu.texels(weights, plan.clone())?,
+                weights: weights.texels(plan.clone())?,
                 bias: singles.push_channels(&bias),
                 taps: shape[1],
             })
@@ -814,16 +809,15 @@ impl StagePlan {
 
 impl GpuStage {
     fn new(
-        gpu: &Arc<Gpu>,
         kernels: &Kernels,
         stage: &Stage,
         plan: &StagePlan,
-        weights: &Buffer,
+        weights: &Arc<Buffer>,
         singles: &mut Packed<f32>,
         params: &mut Packed<f32>,
     ) -> Result<Self> {
         let phase = stage.upsample.phases[0].singles();
-        let mut block = |i: usize, block| GpuBlock::new(gpu, kernels, block, &plan.blocks[i], weights, params);
+        let mut block = |i: usize, block| GpuBlock::new(kernels, block, &plan.blocks[i], weights, params);
         Ok(Self {
             channels: phase.out_channels.div_ceil(4),
             inputs: phase.in_channels.div_ceil(4),
@@ -831,7 +825,7 @@ impl GpuStage {
             excitation: GpuConv::new(&stage.excitation, singles),
             excitation_block: block(0, &stage.excitation_block)?,
             blocks: stage.blocks.iter().enumerate().map(|(i, snakes)| block(i + 1, snakes)).collect::<Result<_>>()?,
-            upsample: gpu.texels(weights, plan.upsample.clone())?,
+            upsample: weights.texels(plan.upsample.clone())?,
             upsample_bias: singles.push_channels(&stage.upsample.bias),
         })
     }
@@ -844,11 +838,10 @@ impl GpuStage {
 
 impl GpuBlock {
     fn new(
-        gpu: &Arc<Gpu>,
         kernels: &Kernels,
         block: &SnakeBlock,
         weights: &[Range<usize>],
-        buffer: &Buffer,
+        buffer: &Arc<Buffer>,
         params: &mut Packed<f32>,
     ) -> Result<Self> {
         let channels = block.rounds[0].plain.conv.singles().out_channels;
@@ -860,7 +853,7 @@ impl GpuBlock {
             let unset = vec![0.0; 2 * channels.next_multiple_of(4)];
             let params = params.push(padded(bias).chain(padded(&layer.alpha)).chain(unset));
             check!(params.len() == 16 * channels.next_multiple_of(4), "a convolution without a bias");
-            Ok(GpuLayer { weights: gpu.texels(buffer, weights.clone())?, params, dilation })
+            Ok(GpuLayer { weights: buffer.texels(weights.clone())?, params, dilation })
         });
         Ok(Self {
             layers: layers.collect::<Result<_>>()?,

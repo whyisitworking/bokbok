@@ -47,8 +47,6 @@ pub(super) struct TextModel {
     ffn_in: Linear,
     ffn_out: Linear,
     ffn_norm: Norm,
-    /// The half-precision weights, which the layers have views of.
-    _weights: Buffer,
     /// Biases and normalisations.
     singles: Buffer,
     size: Size,
@@ -126,7 +124,8 @@ impl TextModel {
         let parts = layers.map(|layer| halves.push(interleaved(layer).map(half::from_f32)));
         let mut weights = gpu.buffer(2 * halves.data.len(), Placement::Upload, true)?;
         weights.halves_mut()[..halves.data.len()].copy_from_slice(&halves.data);
-        let mut linear = |i: usize| Linear::new(gpu, layers[i], &weights, parts[i].clone(), &mut singles);
+        let weights = Arc::new(weights);
+        let mut linear = |i: usize| Linear::new(layers[i], &weights, parts[i].clone(), &mut singles);
         let (projections, attention_out, ffn_in, ffn_out) = (linear(0)?, linear(1)?, linear(2)?, linear(3)?);
         let mut norm = |(gain, offset): (&[f32], &[f32])| Norm {
             gain: singles.push_channels(gain),
@@ -140,7 +139,6 @@ impl TextModel {
             ffn_in,
             ffn_out,
             ffn_norm: norm((&bert.ffn_norm.0, &bert.ffn_norm.1)),
-            _weights: weights,
             singles: singles.upload(gpu)?,
             size,
             work: None,
@@ -274,16 +272,10 @@ impl Size {
 }
 
 impl Linear {
-    fn new(
-        gpu: &Arc<Gpu>,
-        layer: &ConvLayer,
-        weights: &Buffer,
-        part: Range<usize>,
-        singles: &mut Packed<f32>,
-    ) -> Result<Self> {
+    fn new(layer: &ConvLayer, weights: &Arc<Buffer>, part: Range<usize>, singles: &mut Packed<f32>) -> Result<Self> {
         let layer = layer.singles();
         Ok(Self {
-            weights: gpu.texels(weights, part)?,
+            weights: weights.texels(part)?,
             bias: singles.push_channels(layer.bias.unwrap_or(&vec![0.0; layer.out_channels])),
             outputs: layer.out_channels / 4,
             inputs: layer.in_channels / 4,

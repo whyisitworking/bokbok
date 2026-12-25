@@ -107,10 +107,13 @@ pub struct Buffer {
 
 // SAFETY: `host` is the only field that is not `Send` by itself, and it points to memory that this buffer owns.
 unsafe impl Send for Buffer {}
+// SAFETY: as above; a shared `Buffer` gives no access to the contents at all.
+unsafe impl Sync for Buffer {}
 
-/// Halves inside a [`Buffer`], for shaders to read as elements of four.
+/// Halves inside a [`Buffer`], for shaders to read as elements of four. Shares the buffer, so that this stays alive,
+/// and so that nobody can write to it any more.
 pub struct Texels {
-    gpu: Arc<Gpu>,
+    buffer: Arc<Buffer>,
     raw: vk::BufferView,
 }
 
@@ -344,13 +347,6 @@ impl Gpu {
             }
             Ok(buffer)
         }
-    }
-
-    /// Halves in part of a buffer, given in bytes. The buffer must outlive them, and not be written to while a
-    /// submission uses them.
-    pub fn texels(self: &Arc<Self>, buffer: &Buffer, part: Range<usize>) -> Result<Texels> {
-        check!(part.end <= buffer.size && buffer.texels.is_some(), "not a part of the texels");
-        Ok(Texels { gpu: Arc::clone(self), raw: self.view(buffer.raw, part)? })
     }
 
     fn view(&self, buffer: vk::Buffer, part: Range<usize>) -> Result<vk::BufferView> {
@@ -656,6 +652,12 @@ impl Buffer {
         self.size
     }
 
+    /// Halves in a part of it, given in bytes.
+    pub fn texels(self: &Arc<Self>, part: Range<usize>) -> Result<Texels> {
+        check!(part.end <= self.size && self.texels.is_some(), "not a part of the texels");
+        Ok(Texels { raw: self.gpu.view(self.raw, part)?, buffer: Arc::clone(self) })
+    }
+
     /// The contents as single-precision numbers, once the GPU is done with them. Empty if only the GPU can see them,
     /// or if it hangs. Borrows the buffer for writing, so that nobody can have the GPU use it meanwhile.
     pub fn singles(&mut self) -> &[f32] {
@@ -705,9 +707,10 @@ impl Drop for Buffer {
 
 impl Drop for Texels {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
+        let gpu = &self.buffer.gpu;
+        if gpu.may_free() {
             // SAFETY: the GPU is idle, and the view is this object's own.
-            unsafe { self.gpu.device.destroy_buffer_view(self.raw, None) };
+            unsafe { gpu.device.destroy_buffer_view(self.raw, None) };
         }
     }
 }
@@ -822,11 +825,11 @@ mod tests {
             assert!(gpu.fits_singles(most) && !gpu.fits_singles(most + 1));
             assert!(gpu.buffer(16 * (most + 1), placement, false).is_err());
         }
-        let plain = gpu.buffer(1024, Placement::Device, false).unwrap();
-        assert!(gpu.texels(&plain, 0..64).is_err(), "made without texels");
-        let texels = gpu.buffer(1024, Placement::Device, true).unwrap();
-        assert!(gpu.texels(&texels, 512..2048).is_err());
-        assert!(gpu.texels(&texels, 512..1024).is_ok());
+        let plain = Arc::new(gpu.buffer(1024, Placement::Device, false).unwrap());
+        assert!(plain.texels(0..64).is_err(), "made without texels");
+        let texels = Arc::new(gpu.buffer(1024, Placement::Device, true).unwrap());
+        assert!(texels.texels(512..2048).is_err());
+        assert!(texels.texels(512..1024).is_ok());
     }
 
     #[test]
@@ -930,13 +933,15 @@ mod tests {
         let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
-        let buffer = gpu.buffer(4096, Placement::Upload, true).unwrap();
-        let texels = gpu.texels(&buffer, 0..2048).unwrap();
+        let buffer = Arc::new(gpu.buffer(4096, Placement::Upload, true).unwrap());
+        let texels = buffer.texels(0..2048).unwrap();
         let storage = || Binding::AllStorage(&buffer);
         gpu.submit(&[step(&kernel, vec![storage(), storage(), storage(), storage()])], PATIENCE).unwrap();
-        let alive = Arc::downgrade(&gpu);
-        drop((gpu, kernel, buffer, texels));
-        assert_eq!(alive.strong_count(), 0);
+        let (alive, shared) = (Arc::downgrade(&gpu), Arc::downgrade(&buffer));
+        drop((gpu, kernel, buffer));
+        assert!(shared.strong_count() == 1 && alive.strong_count() == 1, "the texels need both");
+        drop(texels);
+        assert_eq!((shared.strong_count(), alive.strong_count()), (0, 0));
     }
 
     #[test]
