@@ -254,7 +254,8 @@ extension AllTests { @Suite struct SpeakTests {
         let log = WordLog()
         let result = try await tts.speak(text, onWord: log.add)
         #expect(result.audio > .seconds(60))
-        #expect(log.all.map { String(text[$0.source]) } == text.split(separator: " ").map(String.init))
+        let heard: [Substring] = log.all.map { text[$0.source] }
+        #expect(heard == text.split(separator: " "))
     }
 
     enum End: CaseIterable, Sendable { case stop, cancel, interrupt, close, newSpeak, newStream }

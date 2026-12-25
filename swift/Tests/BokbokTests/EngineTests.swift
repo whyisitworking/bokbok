@@ -286,7 +286,9 @@ extension AllTests { @Suite struct EngineTests {
         // Kokoro's own way to read text reports "$5," as one word.
         let price = model == .kokoro ? ["$5,"] : ["five", "dollars"]
         let sources = ["It", "cost"] + price.map { _ in "$5," } + ["and", "the", "cafe\u{301}", "was", "full."]
-        #expect(words.map { Array(text[$0.source].utf8) } == sources.map { Array($0.utf8) })
+        let read: [[UInt8]] = words.map { Array(text[$0.source].utf8) }
+        let wanted: [[UInt8]] = sources.map { Array($0.utf8) }
+        #expect(read == wanted)
         #expect(words.dropFirst(2).prefix(price.count).map(\.text) == price)
         #expect(words.allSatisfy { $0.start < $0.end && $0.end <= .samples(samples.count) })
         #expect(zip(words, words.dropFirst()).allSatisfy { $0.start < $1.start })
@@ -331,7 +333,9 @@ extension AllTests { @Suite struct EngineTests {
             // By their bytes, since an accent of its own is otherwise equal to a letter with one. The library counts
             // the dash and the family to the word before them.
             let expected = ["Hello", "cafe\u{301} — 👩‍👩‍👧", "it", "cost", "$5", "$5", "for", "“Zoë”", "and", "me."]
-            #expect(sources.map { Array($0.utf8) } == expected.map { Array($0.utf8) })
+            let read: [[UInt8]] = sources.map { Array($0.utf8) }
+            let wanted: [[UInt8]] = expected.map { Array($0.utf8) }
+            #expect(read == wanted)
             #expect(words.filter { text[$0.source].contains("$5") }.map(\.text) == ["five", "dollars"])
         }
     }
@@ -373,7 +377,8 @@ extension AllTests { @Suite struct EngineTests {
             pieces += 1
         }
         #expect(pieces >= 4)
-        #expect(words.map { String(text[$0.source]) } == text.split(separator: " ").map(String.init))
+        let read: [Substring] = words.map { text[$0.source] }
+        #expect(read == text.split(separator: " "))
         #expect(zip(words, words.dropFirst()).allSatisfy {
             $0.start < $1.start && $0.source.upperBound < $1.source.lowerBound
         })
