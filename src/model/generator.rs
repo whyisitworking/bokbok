@@ -5,7 +5,7 @@ use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
 use super::spectral::{Fourier, BINS, HOP};
 use super::{Config, Runtime};
-use crate::accel::Backend;
+use crate::accel::Offload;
 use crate::error::Result;
 use crate::kernels::{activate, activate_to_half, leaky_relu, Activation, Affine, Conv, Moments, Residual};
 use crate::tensor::Tensor;
@@ -43,7 +43,7 @@ pub(crate) struct CoreInputs {
 
 /// An utterance on its way through the [`Generator`].
 pub(crate) enum Rendering {
-    /// A backend is at work on the core. The inputs are kept in case it fails.
+    /// An accelerator is at work on the core. The inputs are kept in case it fails.
     Started { inputs: CoreInputs, style: Vec<f32> },
     /// The core is done, and this is what it returned.
     Spectrum(Tensor),
@@ -99,12 +99,11 @@ impl Generator {
         })
     }
 
-    /// The part before the core, and the core itself unless a `backend` has taken it on. One that fails is dropped,
-    /// and the CPU does the work, now and from then on.
+    /// The part before the core, and the core itself unless an accelerator has taken it on.
     pub fn start(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn Backend>>,
+        offload: &mut Offload,
         decoder: DecoderInputs,
         pitch: &[f32],
         style: &[f32],
@@ -117,27 +116,21 @@ impl Generator {
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
         rt.observe("har", &inputs.excitation);
 
-        if let Some(accelerator) = backend.as_mut().filter(|backend| backend.fits(&inputs)) {
-            if accelerator.start(rt, &self.core, &inputs, style).is_ok() {
-                rt.stage_done("accelerator_start");
-                return Ok(Rendering::Started { inputs, style: style.to_vec() });
-            }
-            *backend = None;
+        if offload.start(rt, &self.core, &inputs, style) {
+            rt.stage_done("accelerator_start");
+            return Ok(Rendering::Started { inputs, style: style.to_vec() });
         }
         Ok(Rendering::Spectrum(self.core.run(rt, inputs, style)))
     }
 
-    /// The part after the core. `backend` is the one that [`Generator::start`] had.
-    pub fn finish(&self, rt: &mut Runtime, backend: &mut Option<Box<dyn Backend>>, rendering: Rendering) -> Vec<f32> {
+    /// The part after the core. `offload` is the one that [`Generator::start`] had.
+    pub fn finish(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Vec<f32> {
         let spectrum = match rendering {
             Rendering::Spectrum(spectrum) => spectrum,
             Rendering::Started { inputs, style } => {
-                let accelerated = backend.as_mut().and_then(|backend| backend.finish(rt).ok());
+                let accelerated = offload.finish(rt);
                 rt.stage_done("accelerator_wait");
-                accelerated.unwrap_or_else(|| {
-                    *backend = None;
-                    self.core.run(rt, inputs, &style)
-                })
+                accelerated.unwrap_or_else(|| self.core.run(rt, inputs, &style))
             }
         };
         rt.observe("conv_post", &spectrum);

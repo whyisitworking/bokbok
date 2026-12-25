@@ -16,7 +16,7 @@ mod text;
 use super::common::{
     big_convs, blocks, layers, patience, residual_blocks, residual_convs, KEEP_STEPS, RESIDUAL_SCALE, STEPS_PER_SECOND,
 };
-use super::Backend;
+use super::{Backend, TextBackend};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::{half, Affine};
@@ -289,6 +289,24 @@ impl Backend for VulkanBackend {
         Ok(spectrum)
     }
 
+    fn text(&mut self) -> Option<&mut dyn TextBackend> {
+        Some(self)
+    }
+
+    fn working_bytes(&self) -> usize {
+        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
+    }
+
+    fn trim(&mut self) {
+        self.started = None;
+        self.work = None;
+        if let Some(text) = &mut self.text {
+            text.trim();
+        }
+    }
+}
+
+impl TextBackend for VulkanBackend {
     fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
         self.text = None;
         self.gpu.wait()?;
@@ -306,18 +324,6 @@ impl Backend for VulkanBackend {
 
     fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
         self.text.as_mut().ok_or_else(|| Error::new("the GPU has no text model"))?.finish(rt)
-    }
-
-    fn working_bytes(&self) -> usize {
-        self.work.as_ref().map_or(0, Work::bytes) + self.text.as_ref().map_or(0, TextModel::working_bytes)
-    }
-
-    fn trim(&mut self) {
-        self.started = None;
-        self.work = None;
-        if let Some(text) = &mut self.text {
-            text.trim();
-        }
     }
 }
 

@@ -1,8 +1,9 @@
 //! What happens when the GPU does not do all that it says it has done. On an Adreno 830, long work came back as
 //! finished with nothing written; we assume that the driver had cancelled it.
 use super::*;
+use crate::accel::self_test::made_up_inputs;
 use crate::accel::tests::{alone_on_gpu, model, share_gpu};
-use crate::accel::{made_up_inputs, open_text};
+use crate::accel::{open_text, self_test};
 use crate::model::{Model, STYLE_LEN};
 use crate::{Accelerator, Audio, Chunk, Precision, Synthesizer};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -204,6 +205,20 @@ impl Backend for Forgetful {
         self.gpu.finish(rt)
     }
 
+    fn text(&mut self) -> Option<&mut dyn TextBackend> {
+        Some(self)
+    }
+
+    fn working_bytes(&self) -> usize {
+        self.gpu.working_bytes()
+    }
+
+    fn trim(&mut self) {
+        self.gpu.trim();
+    }
+}
+
+impl TextBackend for Forgetful {
     fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
         self.gpu.set_text(bert)
     }
@@ -222,14 +237,6 @@ impl Backend for Forgetful {
 
     fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
         self.gpu.finish_text(rt)
-    }
-
-    fn working_bytes(&self) -> usize {
-        self.gpu.working_bytes()
-    }
-
-    fn trim(&mut self) {
-        self.gpu.trim();
     }
 }
 
@@ -361,8 +368,8 @@ fn a_gpu_that_loses_work_from_the_start_is_not_used() {
     let Some(model) = model("pico.ktw") else { return };
     let Some(mut backend) = open(&model) else { return };
     lose(&backend, 1);
-    assert!(crate::accel::self_test(&mut backend, model.vocoder_core()).is_err());
-    crate::accel::self_test(&mut backend, model.vocoder_core()).unwrap();
+    assert!(self_test::sound(&mut backend, model.vocoder_core()).is_err());
+    self_test::sound(&mut backend, model.vocoder_core()).unwrap();
     lose(&backend, 1);
     assert!(open_text(&mut backend, model.text_model()).is_err());
     open_text(&mut backend, model.text_model()).unwrap();

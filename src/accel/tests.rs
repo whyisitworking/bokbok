@@ -2,6 +2,7 @@
 //!
 //! The first kind needs a GPU and the crate feature `vulkan` or, on a Mac, `metal`, and all need the converted
 //! models, see `testing.rs`. Without a GPU, tests pass without testing anything, unless `BB_REQUIRE_GPU` is set.
+use super::self_test::{sound, SELF_TEST_TOKENS};
 use super::*;
 use crate::model::{Model, STYLE_LEN};
 use crate::testing::models_with;
@@ -42,6 +43,15 @@ mod failures {
         FinishText,
     }
 
+    impl Failure {
+        fn message(self) -> &'static str {
+            match self {
+                Self::Start | Self::StartText => "failed to start",
+                Self::Finish | Self::FinishText => "failed to finish",
+            }
+        }
+    }
+
     /// Computes on the CPU, and fails at the given call, counted from 0. Takes texts of ten tokens and more.
     struct Pretend {
         failure: Failure,
@@ -74,6 +84,39 @@ mod failures {
     }
 
     impl Backend for Pretend {
+        fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
+            self.log("sound");
+            let call = self.starts.fetch_add(1, Ordering::Relaxed);
+            crate::check!(self.failure != Failure::Start || call != self.at, "failed to start");
+            let copy = |x: &Tensor| {
+                Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)))
+            };
+            let inputs = CoreInputs::new(rt, inputs.decoder.copy(rt), copy(&inputs.excitation));
+            self.result = Some(core.run(rt, inputs, style));
+            Ok(())
+        }
+
+        fn finish(&mut self, _rt: &mut Runtime) -> Result<Tensor> {
+            self.log("sound done");
+            let call = self.starts.load(Ordering::Relaxed) - 1;
+            crate::check!(self.failure != Failure::Finish || call != self.at, "failed to finish");
+            self.result.take().ok_or_else(|| Error::new("not started"))
+        }
+
+        fn text(&mut self) -> Option<&mut dyn TextBackend> {
+            Some(self)
+        }
+
+        fn working_bytes(&self) -> usize {
+            1 << 40
+        }
+
+        fn trim(&mut self) {
+            self.result = None;
+        }
+    }
+
+    impl TextBackend for Pretend {
         fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
             self.has_text = bert.is_some();
             Ok(())
@@ -101,33 +144,6 @@ mod failures {
             let call = self.text_starts.load(Ordering::Relaxed);
             crate::check!(self.failure != Failure::FinishText || call != self.at + 1, "failed to finish");
             self.text.take().ok_or_else(|| Error::new("not started"))
-        }
-
-        fn start(&mut self, rt: &mut Runtime, core: &VocoderCore, inputs: &CoreInputs, style: &[f32]) -> Result<()> {
-            self.log("sound");
-            let call = self.starts.fetch_add(1, Ordering::Relaxed);
-            crate::check!(self.failure != Failure::Start || call != self.at, "failed to start");
-            let copy = |x: &Tensor| {
-                Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)))
-            };
-            let inputs = CoreInputs::new(rt, inputs.decoder.copy(rt), copy(&inputs.excitation));
-            self.result = Some(core.run(rt, inputs, style));
-            Ok(())
-        }
-
-        fn finish(&mut self, _rt: &mut Runtime) -> Result<Tensor> {
-            self.log("sound done");
-            let call = self.starts.load(Ordering::Relaxed) - 1;
-            crate::check!(self.failure != Failure::Finish || call != self.at, "failed to finish");
-            self.result.take().ok_or_else(|| Error::new("not started"))
-        }
-
-        fn working_bytes(&self) -> usize {
-            1 << 40
-        }
-
-        fn trim(&mut self) {
-            self.result = None;
         }
     }
 
@@ -173,6 +189,7 @@ mod failures {
                     let failed = at < TEXTS.len();
                     let left = if failed { Accelerator::Cpu } else { Accelerator::Gpu };
                     assert_eq!(synthesizer.accelerator(), left, "{label}");
+                    assert_eq!(synthesizer.offload().failure(), failed.then_some(failure.message()), "{label}");
                     assert_eq!(starts.load(Ordering::Relaxed), TEXTS.len().min(at + 1), "{label}: not tried again");
                 }
             }
@@ -291,6 +308,7 @@ mod failures {
                     let failed = at < LONG_ENOUGH;
                     let left = if failed { Accelerator::Cpu } else { Accelerator::Gpu };
                     assert_eq!(synthesizer.accelerator(), left, "{label}");
+                    assert_eq!(synthesizer.offload().failure(), failed.then_some(failure.message()), "{label}");
                     let expected = LONG_ENOUGH.min(at + 1);
                     assert_eq!(text_starts.load(Ordering::Relaxed), expected, "{label}: not tried again");
                 }
@@ -329,28 +347,42 @@ mod failures {
             fn fits(&self, _: &CoreInputs) -> bool {
                 false
             }
-            fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
-                self.0.set_text(bert)
-            }
-            fn takes_text(&self, tokens: usize) -> bool {
-                self.0.takes_text(tokens)
-            }
-            fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
-                self.0.start_text(rt, bert, x)
-            }
-            fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
-                self.0.finish_text(rt)
-            }
+
             fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
                 unreachable!("nothing fits")
             }
+
             fn finish(&mut self, _: &mut Runtime) -> Result<Tensor> {
                 unreachable!("nothing was started")
             }
+
+            fn text(&mut self) -> Option<&mut dyn TextBackend> {
+                Some(self)
+            }
+
             fn working_bytes(&self) -> usize {
                 0
             }
+
             fn trim(&mut self) {}
+        }
+
+        impl TextBackend for Mute {
+            fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
+                self.0.set_text(bert)
+            }
+
+            fn takes_text(&self, tokens: usize) -> bool {
+                self.0.takes_text(tokens)
+            }
+
+            fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+                self.0.start_text(rt, bert, x)
+            }
+
+            fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
+                self.0.finish_text(rt)
+            }
         }
 
         let Some(model) = model("pico.ktw") else { return };
@@ -471,6 +503,26 @@ mod failures {
     }
 
     impl Backend for TextLiar {
+        fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
+            Ok(())
+        }
+
+        fn finish(&mut self, _: &mut Runtime) -> Result<Tensor> {
+            Err(Error::new("not under test"))
+        }
+
+        fn text(&mut self) -> Option<&mut dyn TextBackend> {
+            Some(self)
+        }
+
+        fn working_bytes(&self) -> usize {
+            0
+        }
+
+        fn trim(&mut self) {}
+    }
+
+    impl TextBackend for TextLiar {
         fn set_text(&mut self, bert: Option<&Bert>) -> Result<()> {
             crate::check!(!self.breaks || bert.is_some(), "stopped working");
             self.prepared = bert.is_some();
@@ -488,20 +540,6 @@ mod failures {
         fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
             Ok(Tensor::from_rows(&rt.scratch, 384, SELF_TEST_TOKENS, |_, row| row.fill(self.wrong)))
         }
-
-        fn start(&mut self, _: &mut Runtime, _: &VocoderCore, _: &CoreInputs, _: &[f32]) -> Result<()> {
-            Ok(())
-        }
-
-        fn finish(&mut self, _: &mut Runtime) -> Result<Tensor> {
-            Err(Error::new("not under test"))
-        }
-
-        fn working_bytes(&self) -> usize {
-            0
-        }
-
-        fn trim(&mut self) {}
     }
 
     #[test]
@@ -515,7 +553,6 @@ mod failures {
         let mut honest = pretend();
         open_text(&mut *honest, model.text_model()).unwrap();
         assert!(honest.takes_text(100));
-        assert!(open_text(&mut Liar(0.0), model.text_model()).is_err(), "knows no texts");
     }
 
     #[test]
@@ -528,7 +565,9 @@ mod failures {
             synthesizer.set_backend(Box::new(TextLiar { wrong: 0.0, prepared: false, breaks }));
             assert_eq!((synthesizer.accelerator(), synthesizer.precision()), (left, on_cpu), "breaks: {breaks}");
             if !breaks {
-                assert!(!synthesizer.backend_takes_text(100));
+                assert!(!synthesizer.offload().takes_text(100));
+                let failure = synthesizer.offload().failure().unwrap();
+                assert!(failure.contains("wrong results for text"), "{failure}");
             }
         }
     }
@@ -556,10 +595,10 @@ mod failures {
         let Some(model) = model("pico.ktw") else { return };
         let core = model.vocoder_core();
         for wrong in [0.0, 1.0, -1e30, f32::NAN, f32::INFINITY] {
-            let error = self_test(&mut Liar(wrong), core).unwrap_err().to_string();
+            let error = sound(&mut Liar(wrong), core).unwrap_err().to_string();
             assert!(error.contains("wrong results"), "{wrong}: {error}");
         }
-        self_test(&mut *pretend(), core).unwrap();
+        sound(&mut *pretend(), core).unwrap();
     }
 }
 
@@ -575,6 +614,7 @@ fn a_build_without_gpu_support_says_so() {
 
 #[cfg(gpu)]
 mod gpu {
+    use super::super::self_test::{made_up_inputs, signal_to_noise};
     use super::*;
     use crate::fe::Frontend;
     use crate::model::{DecoderInputs, MAX_FRAMES};
@@ -583,8 +623,8 @@ mod gpu {
     const STYLE: [f32; STYLE_LEN / 2] = [0.1; STYLE_LEN / 2];
 
     fn open(core: &VocoderCore) -> Option<Box<dyn Backend>> {
-        match super::super::open(Accelerator::Gpu, core) {
-            Ok(backend) => backend,
+        match open_gpu(core) {
+            Ok(backend) => Some(backend),
             Err(error) => {
                 assert!(std::env::var_os("BB_REQUIRE_GPU").is_none(), "{error}");
                 eprintln!("skipped: {error}");
@@ -605,7 +645,7 @@ mod gpu {
     /// A backend that runs the text model too.
     fn open_both(model: &Model) -> Option<Box<dyn Backend>> {
         let mut backend = open(model.vocoder_core())?;
-        open_text(&mut *backend, model.text_model()).unwrap();
+        open_text(backend.text().unwrap(), model.text_model()).unwrap();
         Some(backend)
     }
 
@@ -629,8 +669,8 @@ mod gpu {
 
     fn run_text(backend: &mut dyn Backend, rt: &mut Runtime, bert: &Bert, tokens: &[usize]) -> Result<Tensor> {
         let x = bert.embed(rt, tokens);
-        backend.start_text(rt, bert, &x)?;
-        backend.finish_text(rt)
+        backend.text().unwrap().start_text(rt, bert, &x)?;
+        backend.text().unwrap().finish_text(rt)
     }
 
     /// Compares every token's result with the CPU's in single precision.
@@ -666,9 +706,9 @@ mod gpu {
         for name in ["nano.ktw", "pico.ktw", "mini.ktw"] {
             let Some(model) = model(name) else { return };
             let Some(mut backend) = open(model.vocoder_core()) else { return };
-            assert!(!backend.takes_text(512), "{name}: not prepared");
-            open_text(&mut *backend, model.text_model()).unwrap();
-            let taken: Vec<_> = (0..=512).filter(|&count| backend.takes_text(count)).collect();
+            assert!(!backend.text().unwrap().takes_text(512), "{name}: not prepared");
+            open_text(backend.text().unwrap(), model.text_model()).unwrap();
+            let taken: Vec<_> = (0..=512).filter(|&count| backend.text().unwrap().takes_text(count)).collect();
             assert!(taken.into_iter().eq(shortest..=512), "{name}");
         }
     }
@@ -729,10 +769,10 @@ mod gpu {
         assert_eq!(backend.working_bytes(), 0);
         assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "after trimming");
         assert!(backend.working_bytes() > 0, "texts count");
-        backend.set_text(None).unwrap();
+        backend.text().unwrap().set_text(None).unwrap();
         assert_eq!(backend.working_bytes(), 0);
-        assert!(run_text(&mut *backend, rt, bert, &tokens).is_err() && !backend.takes_text(500));
-        backend.set_text(Some(bert)).unwrap();
+        assert!(run_text(&mut *backend, rt, bert, &tokens).is_err() && !backend.text().unwrap().takes_text(500));
+        backend.text().unwrap().set_text(Some(bert)).unwrap();
         assert!(same(&run_text(&mut *backend, rt, bert, &tokens).unwrap(), &first), "set again");
         let threads = &mut Runtime::new(5).unwrap();
         assert!(same(&run_text(&mut *backend, threads, bert, &tokens).unwrap(), &first), "with other threads");
@@ -751,15 +791,15 @@ mod gpu {
         for text_starts_first in [true, false] {
             for text_ends_first in [true, false] {
                 if text_starts_first {
-                    backend.start_text(rt, bert, &x).unwrap();
+                    backend.text().unwrap().start_text(rt, bert, &x).unwrap();
                 }
                 backend.start(rt, core, &inputs, &STYLE).unwrap();
                 if !text_starts_first {
-                    backend.start_text(rt, bert, &x).unwrap();
+                    backend.text().unwrap().start_text(rt, bert, &x).unwrap();
                 }
-                let found = text_ends_first.then(|| backend.finish_text(rt).unwrap());
+                let found = text_ends_first.then(|| backend.text().unwrap().finish_text(rt).unwrap());
                 assert!(same(&backend.finish(rt).unwrap(), &sound), "{text_starts_first}, {text_ends_first}");
-                let found = found.unwrap_or_else(|| backend.finish_text(rt).unwrap());
+                let found = found.unwrap_or_else(|| backend.text().unwrap().finish_text(rt).unwrap());
                 assert!(same(&found, &text), "{text_starts_first}, {text_ends_first}");
             }
         }
@@ -772,31 +812,31 @@ mod gpu {
         let (bert, core) = (model.text_model(), model.vocoder_core());
         let Some(mut backend) = open_both(&model) else { return };
         let rt = &mut Runtime::new(2).unwrap();
-        assert!(backend.finish_text(rt).is_err(), "never started");
+        assert!(backend.text().unwrap().finish_text(rt).is_err(), "never started");
         let (short, long) = (story(5), story(400));
         let (x_short, x_long) = (bert.embed(rt, &short), bert.embed(rt, &long));
         let expected = run_text(&mut *backend, rt, bert, &short).unwrap();
-        assert!(backend.finish_text(rt).is_err(), "finished twice");
-        backend.start_text(rt, bert, &x_long).unwrap();
-        backend.start_text(rt, bert, &x_short).unwrap();
-        assert!(same(&backend.finish_text(rt).unwrap(), &expected), "the later start counts");
-        backend.start_text(rt, bert, &x_long).unwrap();
+        assert!(backend.text().unwrap().finish_text(rt).is_err(), "finished twice");
+        backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+        backend.text().unwrap().start_text(rt, bert, &x_short).unwrap();
+        assert!(same(&backend.text().unwrap().finish_text(rt).unwrap(), &expected), "the later start counts");
+        backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
         backend.trim();
-        assert!(backend.finish_text(rt).is_err(), "trimmed away");
+        assert!(backend.text().unwrap().finish_text(rt).is_err(), "trimmed away");
 
         // Read out for the sake of the sound, and then replaced.
         let inputs = made_up_inputs(rt, core, 5, 1);
-        backend.start_text(rt, bert, &x_long).unwrap();
+        backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
         backend.start(rt, core, &inputs, &STYLE).unwrap();
-        backend.start_text(rt, bert, &x_short).unwrap();
-        assert!(same(&backend.finish_text(rt).unwrap(), &expected));
+        backend.text().unwrap().start_text(rt, bert, &x_short).unwrap();
+        assert!(same(&backend.text().unwrap().finish_text(rt).unwrap(), &expected));
         assert!(backend.finish(rt).is_ok());
-        backend.start_text(rt, bert, &x_long).unwrap();
-        backend.set_text(None).unwrap();
-        assert!(backend.finish_text(rt).is_err(), "no text model any more");
+        backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+        backend.text().unwrap().set_text(None).unwrap();
+        assert!(backend.text().unwrap().finish_text(rt).is_err(), "no text model any more");
         for _ in 0..5 {
             let mut dropped = open_both(&model).unwrap();
-            dropped.start_text(rt, bert, &x_long).unwrap();
+            dropped.text().unwrap().start_text(rt, bert, &x_long).unwrap();
         }
     }
 
@@ -814,7 +854,8 @@ mod gpu {
         {
             let mut x = bert.embed(rt, &long);
             x.rows_mut().flatten().for_each(|x| *x *= factor);
-            let result = backend.start_text(rt, bert, &x).and_then(|()| backend.finish_text(rt));
+            let result =
+                backend.text().unwrap().start_text(rt, bert, &x).and_then(|()| backend.text().unwrap().finish_text(rt));
             match result {
                 Ok(found) => assert!(found.rows().flatten().all(|x| x.is_finite()), "{factor}"),
                 Err(error) => assert!(!must_work && error.to_string().contains("not finite"), "{factor}: {error}"),
@@ -834,9 +875,12 @@ mod gpu {
         let tokens = story(300);
         let expected = run_text(&mut *backend, rt, bert, &tokens).unwrap();
         let x = bert.embed(rt, &tokens);
-        backend.start_text(rt, bert, &x).unwrap();
+        backend.text().unwrap().start_text(rt, bert, &x).unwrap();
         let found = std::thread::scope(|scope| {
-            scope.spawn(move || backend.finish_text(&mut Runtime::new(1).unwrap()).unwrap()).join().unwrap()
+            scope
+                .spawn(move || backend.text().unwrap().finish_text(&mut Runtime::new(1).unwrap()).unwrap())
+                .join()
+                .unwrap()
         });
         assert!(same(&found, &expected));
     }
@@ -1077,7 +1121,7 @@ mod gpu {
         }
         // Opening one tries it out, which has to wait just as long.
         busy.start(rt, core, &long, &STYLE).unwrap();
-        assert!(super::super::open(Accelerator::Gpu, core).is_ok());
+        assert!(open_gpu(core).is_ok());
         busy.finish(rt).unwrap();
     }
 
