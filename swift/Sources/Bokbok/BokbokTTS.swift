@@ -128,7 +128,7 @@ public final class BokbokTTS: Sendable {
     public func speak(
         _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
     ) async throws -> SpeechResult {
-        let called = ContinuousClock.now
+        var tally = Tally()
         let speech = Speech(output: makeOutput(), playback: playback)
         defer { playback.end(speech) } // also if it did not begin
         return try await withTaskCancellationHandler {
@@ -142,13 +142,11 @@ public final class BokbokTTS: Sendable {
                 throw error
             }
             defer { engine.end(request) }
-            var (samples, computing) = (0, Duration.zero)
-            var firstAudio: Duration?
             // Ends with this scope, whatever ends that.
             async let telling: Void = speech.tell(onWord)
             do {
                 while let piece = try await engine.next(request), !speech.hasEnded {
-                    if firstAudio == nil {
+                    if tally.firstAudio == nil {
                         do {
                             try speech.start { [weak speech, engine, playback, interruptions] failure in
                                 guard let speech else { return }
@@ -161,14 +159,12 @@ public final class BokbokTTS: Sendable {
                         } catch {
                             throw BokbokError.audioOutput(error.localizedDescription)
                         }
-                        firstAudio = ContinuousClock.now - called
                     }
-                    computing += piece.computing
-                    samples += piece.samples.count
+                    tally.add(piece)
                     speech.expect(piece.words)
                     await speech.output.enqueue(piece.samples)
                 }
-                if firstAudio != nil { await speech.output.finish() }
+                if tally.firstAudio != nil { await speech.output.finish() }
                 speech.expectNoMore()
                 if !speech.hasEnded { await telling }
             } catch {
@@ -176,9 +172,7 @@ public final class BokbokTTS: Sendable {
             }
             // Without effect if something has ended it before.
             try speech.end(.success(())).get()
-            return SpeechResult(
-                audio: .seconds(Double(samples) / Double(Self.sampleRate)), computing: computing,
-                firstAudio: firstAudio ?? .zero)
+            return tally.result
         } onCancel: {
             speech.end(.failure(CancellationError()))
         }
@@ -267,17 +261,13 @@ public final class BokbokTTS: Sendable {
     public func save(
         _ text: String, to url: URL, voice: String? = nil, speed: Float = 1
     ) async throws -> SpeechResult {
-        let called = ContinuousClock.now
+        var tally = Tally()
         let request = try await engine.begin(text: text, voice: voice, speed: speed)
         defer { engine.end(request) }
         let file = try await WAVFile(replacing: url)
         do {
-            var (samples, computing) = (0, Duration.zero)
-            var firstAudio: Duration?
             while let piece = try await engine.next(request) {
-                firstAudio = firstAudio ?? ContinuousClock.now - called
-                computing += piece.computing
-                samples += piece.samples.count
+                tally.add(piece)
                 try await file.append(piece.samples)
             }
             try await file.complete()
@@ -285,7 +275,7 @@ public final class BokbokTTS: Sendable {
             // no effect any more.
             try engine.complete(request)
             try await file.replaceTarget()
-            return SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
+            return tally.result
         } catch {
             await file.discard()
             throw error
@@ -309,6 +299,26 @@ public struct SpeechResult: Sendable, Equatable {
     /// The time from the call until the first sound was ready to be played, or, when saving, until the first piece was
     /// computed. Zero if there was nothing to say.
     public let firstAudio: Duration
+}
+
+/// Adds up the pieces of a speech. Begins with the call of the app.
+private struct Tally {
+    private let called = ContinuousClock.now
+    private var samples = 0
+    private var computing = Duration.zero
+    /// Nil until there is a piece.
+    private(set) var firstAudio: Duration?
+
+    /// Once the piece can be played or saved.
+    mutating func add(_ piece: Piece) {
+        firstAudio = firstAudio ?? ContinuousClock.now - called
+        computing += piece.computing
+        samples += piece.samples.count
+    }
+
+    var result: SpeechResult {
+        SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
+    }
 }
 
 /// Pieces of speech, with their words. Made by ``BokbokTTS/stream(_:voice:speed:)``. Each loop
