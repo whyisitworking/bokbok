@@ -3,14 +3,7 @@ import Foundation
 import Testing
 @testable import Bokbok
 
-/// One test at a time in all suites, because some of them measure time.
-@Suite(.serialized) enum AllTests {}
-
 extension AllTests { @Suite struct EngineTests {
-    /// At least 4 pieces.
-    let text = String(repeating: "One more sentence about the kitten and the moon. ", count: 40)
-
-
     @Test func sameSamplesAsTheCApi() async throws {
         let tts = try await BokbokTTS(pico())
         #expect(try await pieces(tts.stream("Hello there.")) == speakWithTheCApi("Hello there."))
@@ -25,10 +18,10 @@ extension AllTests { @Suite struct EngineTests {
     }
 
     @Test func computesOnlyOnDemand() async throws {
-        let expected = try speakWithTheCApi(text)
+        let expected = try speakWithTheCApi(longText)
         try #require(expected.count >= 4)
         let tts = try await BokbokTTS(pico())
-        var stream = tts.stream(text).makeAsyncIterator()
+        var stream = tts.stream(longText).makeAsyncIterator()
         #expect(try await stream.next()?.samples == expected[0])
         try await Task.sleep(for: .seconds(1))
 
@@ -43,7 +36,7 @@ extension AllTests { @Suite struct EngineTests {
 
     @Test func newestWins() async throws {
         let tts = try await BokbokTTS(pico())
-        var first = tts.stream(text).makeAsyncIterator()
+        var first = tts.stream(longText).makeAsyncIterator()
         #expect(try await first.next() != nil)
         #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
         await #expect(throws: BokbokError.replaced) { try await first.next() }
@@ -62,7 +55,7 @@ extension AllTests { @Suite struct EngineTests {
 
     @Test func abandonedStreamDoesNotBlock() async throws {
         let tts = try await BokbokTTS(pico())
-        for try await _ in tts.stream(text) { break }
+        for try await _ in tts.stream(longText) { break }
         #expect(try await !pieces(tts.stream("Hello there.")).isEmpty)
     }
 
@@ -249,26 +242,17 @@ extension AllTests { @Suite struct EngineTests {
             ("pico.ktw", "the file is empty"), ("pico_en.ktv", "not a .ktv file"),
             ("en_frontend.ktf", "the file is empty"),
         ] {
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: folder) }
-            for other in ["pico.ktw", "pico_en.ktv", "en_frontend.ktf"] where other != name {
-                try FileManager.default.createSymbolicLink(
-                    at: folder.appendingPathComponent(other),
-                    withDestinationURL: models().appendingPathComponent(other))
-            }
-            try Data().write(to: folder.appendingPathComponent(name))
-            await #expect(throws: BokbokError.modelDamaged("\(name): \(reason)")) {
-                try await BokbokTTS(BokbokModelFiles(url: folder.appendingPathComponent("pico")))
-            }
+            let files = try damagedPico(name) { $0 = Data() }
+            defer { try? FileManager.default.removeItem(at: files.url.deletingLastPathComponent()) }
+            await #expect(throws: BokbokError.modelDamaged("\(name): \(reason)")) { try await BokbokTTS(files) }
         }
     }
 
     @Test func twoEngines() async throws {
         let (one, two) = (try await BokbokTTS(pico()), try await BokbokTTS(pico()))
-        async let first = pieces(one.stream(text))
+        async let first = pieces(one.stream(longText))
         async let second = pieces(two.stream("Hello there."))
-        #expect(try await first == speakWithTheCApi(text))
+        #expect(try await first == speakWithTheCApi(longText))
         #expect(try await second == speakWithTheCApi("Hello there."))
 
         one.close()
@@ -280,7 +264,7 @@ extension AllTests { @Suite struct EngineTests {
     /// The large models, from the real files.
     @Test(arguments: [(BokbokModel.mini, 11, "eleanor"), (.kokoro, 28, "af_heart")])
     func speaksWithTheLargeModels(_ model: BokbokModel, voices: Int, first: String) async throws {
-        let tts = try await BokbokTTS(BokbokModelFiles(url: models().appendingPathComponent(model.rawValue)))
+        let tts = try await BokbokTTS(files(of: model))
         #expect(tts.voices.count == voices)
         #expect(tts.voices.first == first)
         let text = "🙂 It cost $5, and the cafe\u{301} was full."
@@ -372,7 +356,7 @@ extension AllTests { @Suite struct EngineTests {
         let tts = try await BokbokTTS(pico())
         var words: [SpokenWord] = []
         var (samples, pieces) = (0, 0)
-        for try await piece in tts.stream(text) {
+        for try await piece in tts.stream(longText) {
             let whole = Duration.samples(samples)...Duration.samples(samples + piece.samples.count)
             #expect(!piece.words.isEmpty)
             #expect(piece.words.allSatisfy { whole.contains($0.start) && whole.contains($0.end) && $0.start < $0.end })
@@ -381,7 +365,7 @@ extension AllTests { @Suite struct EngineTests {
             pieces += 1
         }
         #expect(pieces >= 4)
-        #expect(words.map { String(text[$0.source]) } == text.split(separator: " ").map(String.init))
+        #expect(words.map { String(longText[$0.source]) } == longText.split(separator: " ").map(String.init))
         #expect(zip(words, words.dropFirst()).allSatisfy {
             $0.start < $1.start && $0.source.upperBound < $1.source.lowerBound
         })
@@ -434,46 +418,6 @@ extension AllTests { @Suite struct EngineTests {
         return pieces
     }
 } }
-
-/// For answers that must not wait for anything: generous, because a Mac can be busy. What they could wait for takes
-/// 1.5 s or longer.
-let atOnce = Duration.milliseconds(500)
-
-/// The second piece of `slowText` takes this engine 2 s on an M5. The first is short.
-func openSlow(
-    interruptions: InterruptionBehavior = .stop,
-    makeOutput: @escaping @Sendable () -> any AudioOutput = { Player(managesAudioSession: true) }
-) async throws -> BokbokTTS {
-    let mini = BokbokModelFiles(url: models().appendingPathComponent("mini"))
-    return try await BokbokTTS(mini, threads: 1, interruptions: interruptions, makeOutput: makeOutput)
-}
-
-let slowText = "One \(String(repeating: "W", count: 79)) more."
-
-/// The folder with the model files.
-func models() -> URL {
-    if let folder = ProcessInfo.processInfo.environment["BB_MODELS"] { return URL(fileURLWithPath: folder) }
-    return URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../models").standardizedFileURL
-}
-
-func pico() -> BokbokModelFiles {
-    BokbokModelFiles(url: models().appendingPathComponent("pico"))
-}
-
-/// The pieces of a text from a new engine, without the package.
-func speakWithTheCApi(_ text: String) throws -> [[Float]] {
-    let tts = try #require(bb_tts_open(pico().url.path, 2), "\(String(cString: bb_last_error()))")
-    defer { bb_tts_free(tts) }
-    try #require(bb_tts_start(tts, text, nil, 1) == 0)
-    var pieces: [[Float]] = []
-    var samples: UnsafePointer<Float>?
-    var count: Int64 = 0
-    while bb_tts_next(tts, &samples, &count) > 0 {
-        pieces.append(Array(UnsafeBufferPointer(start: samples, count: Int(count))))
-    }
-    try #require(String(cString: bb_last_error()).isEmpty)
-    return pieces
-}
 
 /// The words of a text of one piece from a new engine, without the package.
 private func wordsOfTheCApi(_ text: String) throws -> [SpokenWord] {
