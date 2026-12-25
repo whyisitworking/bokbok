@@ -125,7 +125,8 @@ Part of the texts in `data/corpus.jsonl` are sentences from the documentation of
 unchanged, alone and joined into longer texts. They are © 2001-2026 Python Software Foundation, under the
 [PSF License](../licenses/PSF-Python-3.11.txt). [`tests/data/frontend.txt`](../tests/data/frontend.txt) and
 [`frontend_kokoro.txt`](../tests/data/frontend_kokoro.txt) have a selection of the corpus, including some of these sentences,
-with their phonemes.
+with their phonemes. So has [`frontend_kokoro_app.txt`](../tests/data/frontend_kokoro_app.txt), but that is the library's own
+output, for a test in [`tests/frontend.rs`](../tests/frontend.rs).
 
 The words, names and phrases are from the lists in `/usr/share/dict` on macOS. All other texts were written or generated for
 this project. No library or package contains any of these texts.
