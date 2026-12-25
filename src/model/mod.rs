@@ -1,4 +1,4 @@
-//! The KittenTTS 2 network, as used by nano, pico and mini: phoneme tokens in, waveform out.
+//! The network of KittenTTS 2 (nano, pico and mini) and Kokoro: phoneme tokens in, waveform out.
 //!
 //! ```text
 //! tokens ─┬─ TextEncoder ────────────────────────────┐
