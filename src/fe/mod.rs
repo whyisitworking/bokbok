@@ -6,10 +6,10 @@
 //! 1. `tts_norm` expands numbers, dates, abbreviations and symbols to their spoken form;
 //! 2. `spacy` tokenizes the result and tags parts of speech;
 //! 3. `misaki` turns tokens into phonemes: lexicon first, then CMUdict, then the small `bart` model;
-//! 4. `frontend` folds the phonemes to the model's symbols and splits them into chunks of token ids.
+//! 4. `symbols` folds the phonemes to the model's symbols, and `chunks` cuts them into what it can read at a time.
 //!
-//! For Kokoro it does what that model's own Python package does: the first step is left out, since misaki can read
-//! numbers and symbols too, and the last one cuts elsewhere.
+//! `frontend` runs the steps. For Kokoro it does what that model's own Python package does: the first step is left out,
+//! since misaki can read numbers and symbols too, and the last one cuts elsewhere. `manner` has all that differs.
 //!
 //! Below those sit `regex` (Python `re` semantics), `unicode` (CPython 3.11's Unicode 14 tables),
 //! `num2words`, and `data` (the string tables of the `.ktf` data file).
@@ -19,21 +19,25 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod bart;
+mod chunks;
 pub(crate) mod data;
 pub(crate) mod frontend;
 mod linalg;
+mod manner;
 pub(crate) mod misaki;
 pub(crate) mod num2words;
 pub(crate) mod regex;
 pub(crate) mod spacy;
+mod symbols;
 pub(crate) mod tts_norm;
 pub(crate) mod unicode;
 #[rustfmt::skip] // generated
 mod unicode_tables;
 mod words;
 
+pub(crate) use chunks::Piece;
+pub(crate) use frontend::MAX_CHARS;
 pub use frontend::{FeResult, Frontend};
-pub(crate) use frontend::{Piece, MAX_CHARS};
 pub use misaki::{FallbackWord, Source};
 pub use words::ChunkWord;
 

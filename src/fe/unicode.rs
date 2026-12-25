@@ -355,6 +355,11 @@ pub fn trim(s: &[char]) -> &[char] {
     &s[..end]
 }
 
+/// `s.strip()` for a string
+pub fn trim_str(s: &str) -> &str {
+    s.trim_matches(is_space)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

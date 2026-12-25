@@ -108,6 +108,31 @@ fn kokoro_reads_for_apps_as_recorded() {
     assert_eq!(record.len(), KOKORO_APP_RECORD.len());
 }
 
+/// Reading like Kokoro's package differs from reading for apps in both of these texts.
+#[test]
+fn only_the_last_choice_of_a_model_counts() {
+    let Some(models) = models_with(&["en_frontend.ktf", "kokoro.ktw"]) else { return };
+    let kokoro = Model::load(models.join("kokoro.ktw")).unwrap();
+    let texts = ["A 10km run".to_string(), "and a word ".repeat(60)];
+    let read = |choose: &dyn Fn(&mut Frontend)| {
+        let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
+        choose(&mut frontend);
+        texts.each_ref().map(|text| frontend.run(text.as_bytes()).unwrap().chunks)
+    };
+    let (app, package) = (read(&|f| f.set_model(&kokoro)), read(&|f| f.read_like_kokoro()));
+    assert!(app[0] != package[0] && app[1] != package[1]);
+    let set_model_last = |f: &mut Frontend| {
+        f.read_like_kokoro();
+        f.set_model(&kokoro);
+    };
+    let package_last = |f: &mut Frontend| {
+        f.set_model(&kokoro);
+        f.read_like_kokoro();
+    };
+    assert_eq!(read(&set_model_last), app);
+    assert_eq!(read(&package_last), package);
+}
+
 const KOKORO_APP_HEADER: &str = "\
 # Texts that Kokoro reads differently in apps than in its Python package, with their phonemes and token ids.
 # This is the library's own output, and not Python's. Do not edit: `BB_RECORD=1 cargo test --release --test frontend`

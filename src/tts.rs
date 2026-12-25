@@ -3,7 +3,7 @@ use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::error::{Error, Result};
 use crate::fe::{ChunkWord, Frontend, Piece, MAX_CHARS};
-use crate::model::{Model, Prosody, SAMPLES_PER_FRAME};
+use crate::model::{Family, Model, Prosody, SAMPLES_PER_FRAME};
 use crate::synthesizer::{Audio, Chunk, Precision, Synthesizer};
 use crate::voices::{Voice, Voices};
 use crate::weights::Weights;
@@ -500,7 +500,9 @@ impl Reading {
         }
 
         let start = self.spoken;
-        let (samples, offset) = if tts.model.framing().is_trimmed {
+        // For KittenTTS, a fixed pause replaces the silence that the start and end tokens make. Kokoro begins to speak up
+        // to 0.15 s before its durations say, so its own package leaves the silence in.
+        let (samples, offset) = if tts.model.family() == Family::KittenTts {
             let playable = audio::postprocess(&mut audio.samples, &audio.durations, start == 0);
             let pause = if start == 0 { 0 } else { PAUSE };
             let mut samples = Vec::with_capacity(pause + playable.len());
