@@ -2,22 +2,22 @@
 use super::{syntax_error, Captures, Regex};
 use crate::error::Result;
 
-enum Piece {
+enum Item {
     Text(Vec<char>),
     Group(usize),
 }
 
 /// A replacement for [`Regex::replace`], parsed once.
 pub struct Template {
-    pieces: Vec<Piece>,
+    items: Vec<Item>,
 }
 
 impl Template {
     /// Parses `source` as a replacement for matches of `regex`.
     pub fn new(regex: &Regex, source: &str) -> Result<Self> {
         let mut parts = source.split('\\');
-        let text = |text: &str| Piece::Text(text.chars().collect());
-        let mut pieces: Vec<Piece> = parts.next().map(text).into_iter().collect();
+        let text = |text: &str| Item::Text(text.chars().collect());
+        let mut items: Vec<Item> = parts.next().map(text).into_iter().collect();
         for part in parts {
             let mut rest = part.chars();
             let group = match rest.next().and_then(|c| c.to_digit(10)) {
@@ -27,18 +27,18 @@ impl Template {
             if group > regex.group_count() {
                 return syntax_error(format!("invalid group reference {group}"));
             }
-            pieces.extend([Piece::Group(group), text(rest.as_str())]);
+            items.extend([Item::Group(group), text(rest.as_str())]);
         }
-        Ok(Template { pieces })
+        Ok(Template { items })
     }
 
     /// The replacement for one match. Groups that did not take part are empty.
     pub fn expand(&self, captures: &Captures) -> Vec<char> {
         let mut out = Vec::new();
-        for piece in &self.pieces {
-            match piece {
-                Piece::Text(text) => out.extend_from_slice(text),
-                Piece::Group(group) => out.extend_from_slice(captures.get(*group).unwrap_or_default()),
+        for item in &self.items {
+            match item {
+                Item::Text(text) => out.extend_from_slice(text),
+                Item::Group(group) => out.extend_from_slice(captures.get(*group).unwrap_or_default()),
             }
         }
         out

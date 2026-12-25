@@ -19,13 +19,21 @@ fn is_joiner(c: char) -> bool {
     "',-._‘’/".contains(c)
 }
 
+/// The phonemes of a word or a punctuation mark, as misaki has them in one piece.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SpokenToken {
+    pub phonemes: String,
+    /// Whether a space follows.
+    pub space_after: bool,
+}
+
 /// The result of [`G2p::pronounce`].
 #[derive(Clone, Debug, Default)]
 pub struct Pronunciation {
     /// The phonemes of the whole text, with spaces and punctuation.
     pub phonemes: String,
-    /// The phonemes in the pieces that misaki has them in: words and punctuation, and whether a space follows.
-    pub tokens: Vec<(String, bool)>,
+    /// The same in misaki's pieces.
+    pub tokens: Vec<SpokenToken>,
     /// The text up to every space, with its share of the phonemes.
     pub words: Vec<(String, String)>,
     /// Words that were not in the lexicon, from the last to the first.
@@ -86,7 +94,7 @@ impl G2p {
             if !is_word_open {
                 result.phonemes.push(' ');
             }
-            result.tokens.push((phonemes, !is_word_open));
+            result.tokens.push(SpokenToken { phonemes, space_after: !is_word_open });
         }
         result
     }

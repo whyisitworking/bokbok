@@ -3,6 +3,7 @@
 //! Derived from KittenTTS kittentts2_tiny/frontend (Copyright KittenML, Apache-2.0): `_wrap`; and from
 //! kokoro/pipeline.py (Copyright hexgrad, Apache-2.0): `en_tokenize`, `waterfall_last` and `tokens_to_ps`. Changed:
 //! ported to Rust. See THIRD_PARTY_NOTICES.md.
+use super::misaki::SpokenToken;
 use super::symbols::{SymbolTable, START_TOKEN};
 use super::unicode::{self, trim_str};
 use super::words::ChunkWord;
@@ -76,16 +77,23 @@ pub fn wrap(phonemes: &str, max_phonemes: usize) -> Vec<&str> {
     pieces
 }
 
+/// A chunk for Kokoro.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Packed {
+    pub phonemes: String,
+    /// Whether this is only the end of a word that did not fit, too short to be more than a noise by itself.
+    pub is_remnant: bool,
+}
+
 /// Cuts the pieces of a line into chunks for Kokoro (`en_tokenize`), after a sentence or a pause where possible.
 ///
 /// A chunk still comes out longer if a single word is, or by a symbol, as spaces are miscounted. The Python leaves out
-/// what is beyond the 510 that the network takes. Here only a rest of a symbol or two is left out, which by itself would
-/// be a noise: it is marked with `true`.
-pub fn pack(tokens: &[(String, bool)], max_phonemes: usize) -> Vec<(String, bool)> {
+/// what is beyond the 510 that the network takes. Here only a remnant of a symbol or two is to be left out.
+pub fn pack(tokens: &[SpokenToken], max_phonemes: usize) -> Vec<Packed> {
     let mut chunks = Vec::new();
     // the chunk being filled, and its length as the Python counts it: without the space at its end after a cut
     let (mut start, mut count) = (0, 0);
-    for (i, (phonemes, space_after)) in tokens.iter().enumerate() {
+    for (i, SpokenToken { phonemes, space_after }) in tokens.iter().enumerate() {
         let len = phonemes.trim_end_matches(unicode::is_space).chars().count();
         let mut space = usize::from(*space_after);
         if count + len > max_phonemes {
@@ -100,20 +108,20 @@ pub fn pack(tokens: &[(String, bool)], max_phonemes: usize) -> Vec<(String, bool
         count += phonemes.chars().count() + space;
     }
     chunks.push(joined(&tokens[start..]));
-    let mut pieces = Vec::new();
+    let mut packed = Vec::new();
     for chunk in chunks {
         let phonemes: Vec<char> = chunk.chars().collect();
-        for (i, piece) in phonemes.chunks(MAX_KOKORO_PHONEMES).enumerate() {
-            pieces.push((piece.iter().collect(), i > 0 && piece.len() <= 2));
+        for (i, part) in phonemes.chunks(MAX_KOKORO_PHONEMES).enumerate() {
+            packed.push(Packed { phonemes: part.iter().collect(), is_remnant: i > 0 && part.len() <= 2 });
         }
     }
-    pieces
+    packed
 }
 
 /// How many of the pieces to put into a chunk when the next one would make it `next_count` long (`waterfall_last`).
-fn cut_after_pause(tokens: &[(String, bool)], next_count: usize, max_phonemes: usize) -> usize {
-    let is_any = |token: &(String, bool), marks: &str| {
-        let mut symbols = token.0.chars();
+fn cut_after_pause(tokens: &[SpokenToken], next_count: usize, max_phonemes: usize) -> usize {
+    let is_any = |token: &SpokenToken, marks: &str| {
+        let mut symbols = token.phonemes.chars();
         matches!((symbols.next(), symbols.next()), (Some(symbol), None) if marks.contains(symbol))
     };
     for marks in ["!.?…", ":;", ",—"] {
@@ -128,9 +136,11 @@ fn cut_after_pause(tokens: &[(String, bool)], next_count: usize, max_phonemes: u
 }
 
 /// `tokens_to_ps`
-fn joined(tokens: &[(String, bool)]) -> String {
-    let all: String =
-        tokens.iter().flat_map(|(phonemes, space)| [phonemes.as_str(), if *space { " " } else { "" }]).collect();
+fn joined(tokens: &[SpokenToken]) -> String {
+    let all: String = tokens
+        .iter()
+        .flat_map(|SpokenToken { phonemes, space_after }| [phonemes.as_str(), if *space_after { " " } else { "" }])
+        .collect();
     trim_str(&all).to_string()
 }
 
@@ -147,20 +157,23 @@ mod tests {
 
     #[test]
     fn chunks_for_kokoro_end_after_a_pause() {
-        let word = |len: usize| ("a".repeat(len), true);
-        let mark = |mark: &str| (mark.to_string(), true);
-        let pack = |tokens: &[(String, bool)]| pack(tokens, 510);
-        let lens = |tokens: &[(String, bool)]| pack(tokens).iter().map(|chunk| chunk.0.len()).collect::<Vec<_>>();
+        let mark = |mark: &str| SpokenToken { phonemes: mark.to_string(), space_after: true };
+        let word = |len: usize| mark(&"a".repeat(len));
+        let pack = |tokens: &[SpokenToken]| pack(tokens, 510);
+        let lens = |tokens: &[SpokenToken]| pack(tokens).iter().map(|chunk| chunk.phonemes.len()).collect::<Vec<_>>();
         assert_eq!(lens(&[word(300), mark(","), word(50), mark("."), word(100), word(100)]), [355, 201]);
         // after the comma, since too much would be left after the full stop
         assert_eq!(lens(&[word(30), mark("."), word(440), mark(","), word(150)]), [475, 150]);
         assert_eq!(lens(&[word(300), word(200), word(100)]), [501, 100]);
         assert_eq!(lens(&[word(1100)]), [510, 510, 80]);
-        let is_remnant = |tokens: &[(String, bool)]| pack(tokens).last().is_some_and(|chunk| chunk.1);
+        let is_remnant = |tokens: &[SpokenToken]| pack(tokens).last().is_some_and(|chunk| chunk.is_remnant);
         // Kept to fewer phonemes, nothing is lost up to 510.
-        let short = super::pack(&[(format!("{} ", "a".repeat(175)), false), word(175), mark("!")], 350);
-        assert_eq!(short.iter().map(|(chunk, _)| chunk.len()).sum::<usize>(), 352);
-        assert!(super::pack(&[word(351)], 350) == [("a".repeat(351), false)]);
+        let short = super::pack(
+            &[SpokenToken { phonemes: "a".repeat(175) + " ", space_after: false }, word(175), mark("!")],
+            350,
+        );
+        assert_eq!(short.iter().map(|chunk| chunk.phonemes.len()).sum::<usize>(), 352);
+        assert_eq!(super::pack(&[word(351)], 350), [Packed { phonemes: "a".repeat(351), is_remnant: false }]);
         assert!(is_remnant(&[word(512)]) && !is_remnant(&[word(513)]) && !is_remnant(&[word(510), word(1)]));
         assert!(pack(&[mark("")]).is_empty() && pack(&[]).is_empty());
     }

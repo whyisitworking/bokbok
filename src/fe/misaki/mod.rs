@@ -20,5 +20,5 @@ mod split;
 mod word;
 
 pub use fallback::{FallbackWord, Source};
-pub use g2p::G2p;
+pub use g2p::{G2p, SpokenToken};
 pub(super) use hints::{take_hints, Hint, Plain};

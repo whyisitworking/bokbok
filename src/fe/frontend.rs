@@ -11,9 +11,9 @@
 //! `EnglishG2P` and `phonemize`. Changed: ported to Rust, plus input limits.
 //! The part for Kokoro is derived from kokoro/pipeline.py (Copyright hexgrad, Apache-2.0): `KPipeline.__call__`.
 //! See THIRD_PARTY_NOTICES.md.
-use super::chunks::{pack, wrap, Piece};
+use super::chunks::{pack, wrap, Packed, Piece};
 use super::manner::Manner;
-use super::misaki::{take_hints, FallbackWord, G2p, Hint, Plain};
+use super::misaki::{take_hints, FallbackWord, G2p, Hint, Plain, SpokenToken};
 use super::regex::Regex;
 use super::symbols::SymbolTable;
 use super::tts_norm::TtsNorm;
@@ -82,8 +82,8 @@ struct Read {
 /// Phonemes the model can read, and what was lost on the way.
 struct Phonemes {
     phonemes: String,
-    /// The same in misaki's pieces, and whether a space follows.
-    tokens: Vec<(String, bool)>,
+    /// The same in misaki's pieces.
+    tokens: Vec<SpokenToken>,
     words: Vec<SpokenWord>,
     fallback: Vec<FallbackWord>,
     skipped: Vec<String>,
@@ -183,11 +183,11 @@ impl Frontend {
                 result.text.push('\n');
             }
             result.text.extend(&text);
-            for (chunk, is_remnant) in pack(&line.tokens, self.manner.max_phonemes) {
+            for Packed { phonemes, is_remnant } in pack(&line.tokens, self.manner.max_phonemes) {
                 if is_remnant {
                     remnants.push(result.chunks.len());
                 }
-                result.chunks.push(chunk);
+                result.chunks.push(phonemes);
             }
             words.extend(line.words);
             extend_with_new(&mut result.fallback, line.fallback);
@@ -241,7 +241,8 @@ impl Frontend {
         let known_only = |phonemes: String| -> String {
             phonemes.chars().filter_map(spelling).filter(|&symbol| is_phoneme(symbol)).collect()
         };
-        let tokens = pronunciation.tokens.into_iter().map(|(phonemes, space)| (known_only(phonemes), space)).collect();
+        let tokens = pronunciation.tokens.into_iter();
+        let tokens = tokens.map(|token| SpokenToken { phonemes: known_only(token.phonemes), ..token }).collect();
         let words = pronunciation.words.into_iter().map(|(text, phonemes)| {
             let is_read = |&symbol: &char| symbol != ' ' && is_phoneme(symbol);
             SpokenWord { text, phonemes: phonemes.chars().filter_map(spelling).filter(is_read).count() }
