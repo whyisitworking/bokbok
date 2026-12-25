@@ -72,6 +72,8 @@ final class SpeechModel: ObservableObject {
                 let files = try await chosen.download { progress in
                     Task { @MainActor in self.show(progress) }
                 }
+                // Cancelled when all was there already: the engine that is open stays.
+                try Task.checkCancellation()
                 state = .opening
                 tts?.close() // before the next one, which needs the memory
                 tts = nil
@@ -99,7 +101,10 @@ final class SpeechModel: ObservableObject {
         }
     }
 
-    func cancelDownload() { setup?.cancel() }
+    func cancelDownload() {
+        // Later than that, there is no engine to go back to.
+        if case .downloading = state { setup?.cancel() }
+    }
 
     private func dropResult() {
         if result != nil { withAnimation(.lively) { result = nil } }
