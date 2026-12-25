@@ -83,7 +83,7 @@ internal class Engine(
     suspend fun begin(text: String, voice: String?, speed: Float, speech: Speech? = null): Request {
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw BokbokException.Closed()
-        if (speed !in 0.7f..4f) throw BokbokException.SpeedOutOfRange(speed)
+        if (speed !in SPEEDS) throw BokbokException.SpeedOutOfRange(speed)
         val known = voice?.let { checkedVoice(it, voices) }
 
         val request = Request(speech)
@@ -316,26 +316,6 @@ private class NativeModel(private val tts: Long, private val files: BokbokModelF
 /** The library keeps its last error per thread, so this follows the call that failed. */
 private fun lastError() = Native.lastError().decodeToString().removePrefix("bokbok: ")
 
-// As in bokbok.h, from here on.
-
-/** `BB_ERROR_DAMAGED_FILE`. */
-internal const val ERROR_DAMAGED_FILE = 3
-
-private val Precision.native
-    get() = when (this) {
-        Precision.EXACT -> 0
-        Precision.HALF_PRECISION -> 1
-        Precision.FAST -> 2
-    }
-
-private val Accelerator.native
-    get() = when (this) {
-        Accelerator.CPU -> 0
-        Accelerator.GPU -> 1
-    }
-
-private fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU
-
 /**
  * A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them. It would find the
  * same mistakes, but only after the request before has ended.
@@ -353,3 +333,26 @@ internal fun checkedVoice(voice: String, voices: List<String>): String {
         "$name:$share"
     }
 }
+
+// The numbers of bokbok.h, from here on. bokbok_jni.c compares them with it when it is compiled: change both.
+
+/** `BB_ERROR_DAMAGED_FILE`. */
+internal const val ERROR_DAMAGED_FILE = 3
+
+/** `BB_SPEED_MIN` to `BB_SPEED_MAX`. */
+private val SPEEDS = 0.7f..4f
+
+private val Precision.native
+    get() = when (this) {
+        Precision.EXACT -> 0
+        Precision.HALF_PRECISION -> 1
+        Precision.FAST -> 2
+    }
+
+private val Accelerator.native
+    get() = when (this) {
+        Accelerator.CPU -> 0
+        Accelerator.GPU -> 1
+    }
+
+private fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU

@@ -7,6 +7,17 @@
 #define JNI(type, name) JNIEXPORT type JNICALL Java_io_github_whyisitworking_bokbok_Native_##name
 #define UNUSED __attribute__((unused))
 
+/* The numbers that Kotlin repeats, because it cannot read bokbok.h: at the end of Engine.kt, and
+ * BokbokTts.SAMPLE_RATE. If one of these fails, change it there and here. */
+_Static_assert(BB_ERROR_DAMAGED_FILE == 3, "Engine.kt has another ERROR_DAMAGED_FILE");
+_Static_assert(BB_PRECISION_FP32 == 0, "Engine.kt has another number for Precision.EXACT");
+_Static_assert(BB_PRECISION_FP16_VOCODER == 1, "Engine.kt has another number for Precision.HALF_PRECISION");
+_Static_assert(BB_PRECISION_FAST == 2, "Engine.kt has another number for Precision.FAST");
+_Static_assert(BB_ACCELERATOR_CPU == 0, "Engine.kt has another number for Accelerator.CPU");
+_Static_assert(BB_ACCELERATOR_GPU == 1, "Engine.kt has another number for Accelerator.GPU");
+_Static_assert(BB_SPEED_MIN == 0.7f && BB_SPEED_MAX == 4.0f, "Engine.kt has other SPEEDS");
+_Static_assert(BB_SAMPLE_RATE == 24000, "BokbokTts.kt has another SAMPLE_RATE");
+
 /* A zero-terminated copy, or NULL with an exception pending. */
 static char *copy(JNIEnv *env, jbyteArray utf8) {
     jsize length = (*env)->GetArrayLength(env, utf8);

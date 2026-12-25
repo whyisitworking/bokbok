@@ -363,7 +363,7 @@ public class BokbokTts internal constructor(
 
     public companion object {
         /** Samples per second. The sound is mono. */
-        public const val SAMPLE_RATE: Int = 24_000
+        public const val SAMPLE_RATE: Int = 24_000 // `BB_SAMPLE_RATE`, which bokbok_jni.c compares
 
         /** Whether the engine runs on this device, which has to be 64-bit Arm. If not, [open] throws. */
         public val isSupported: Boolean get() = Native.loaded
