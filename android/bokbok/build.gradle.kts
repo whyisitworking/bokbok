@@ -1,5 +1,3 @@
-import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
-
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.maven.publish)
@@ -13,16 +11,10 @@ val generated = layout.buildDirectory.dir("bokbok")
 
 android {
     namespace = "io.github.whyisitworking.bokbok"
-    compileSdk {
-        version = release(37)
-    }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        minSdk = 26
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
-        aarMetadata { minCompileSdk = 26 } // otherwise 37, also for the apps
         ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
         externalNativeBuild {
             cmake {
@@ -41,19 +33,6 @@ android {
             kotlin.directories += "src/sharedTest/java"
             assets.directories += "${generated.get()}/testAssets"
         }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-kotlin {
-    explicitApi()
-    // Apps with an older Kotlin can then use the package.
-    compilerOptions {
-        languageVersion = KotlinVersion.KOTLIN_2_2
-        apiVersion = KotlinVersion.KOTLIN_2_2
     }
 }
 
