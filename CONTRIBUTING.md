@@ -8,7 +8,8 @@ the same way, and say so in the issue.
 
 ## Building and testing
 
-You need a computer with a 64-bit Arm processor. The tests need the model files:
+You need a computer with a 64-bit Arm processor and [rustup](https://rustup.rs), which installs the right version of Rust by
+itself. The tests need the model files:
 
 ```bash
 scripts/fetch-models.sh # 795 MB
@@ -16,10 +17,14 @@ scripts/fetch-models.sh # 795 MB
 
 | Part | Tests |
 |---|---|
-| Rust | `BB_REQUIRE_MODELS=1 cargo test --release` |
+| Rust | `cargo test --release` |
 | Swift, on a Mac | `scripts/build-xcframework.sh`, then `BB_MODELS="$PWD/models" swift test` |
 | Android, without a device | `cd android && ./gradlew testDebugUnitTest lint` |
 | Android, on an emulator or a phone | `cd android && ./gradlew connectedDebugAndroidTest` |
+
+Swift also needs the Rust targets of iPhones and Macs:
+`rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin`. Android needs a JDK (tested with 25), the
+Android SDK with NDK 29.0.14206865 and CMake 3.22.1, and `rustup target add aarch64-linux-android`.
 
 On a machine without a sound output, set `BB_NO_SOUND=1` for the Swift tests. It skips those that play something.
 
@@ -29,7 +34,7 @@ On a machine without a sound output, set `BB_NO_SOUND=1` for the Swift tests. It
 ## Pull requests
 
 - Add a test that fails without your change.
-- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must pass.
+- `cargo fmt` and `cargo clippy --all-targets -- -D warnings` must pass, and so must `scripts/check-copies.sh` if you change a version or a model file.
 - If you change the public API of the Swift or the Kotlin package, change the other one and
   [the app guide](docs/apps.md) too.
 - Changes to the sound need the comparison with the original; say in the pull request what it showed.

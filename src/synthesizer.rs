@@ -48,7 +48,7 @@ impl std::str::FromStr for Precision {
 pub struct Chunk<'a> {
     /// Phoneme tokens, from the [front end](crate::fe).
     pub tokens: &'a [i32],
-    /// The voice, from [`Voices::style`](crate::voices::Voices::style).
+    /// The voice, from [`Voice::style`](crate::Voice::style).
     pub style: &'a [f32; STYLE_LEN],
 }
 

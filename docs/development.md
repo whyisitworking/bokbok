@@ -88,19 +88,9 @@ more threads than fast cores, count time instead: cycles then include threads wa
 
 ## Structure
 
-`cargo doc --document-private-items --open` is the guided tour. In short:
-
-| Module | What it does |
-|---|---|
-| `fe` | English text to tokens: normalisation, spaCy's tokenizer and tagger, misaki's dictionaries and rules, and CMUdict and a small BART network for unknown words. With its own regular expressions, number words and Unicode tables |
-| `model` | The network, with one type for each module of the PyTorch original |
-| `kernels` | Convolutions, attention, LSTM and the other arithmetic |
-| `accel` | The GPU |
-| `Synthesizer`, `BokbokTts` | Run it all: threads, precision, several pieces at once |
-| `capi` | The C API, which the Swift and Kotlin packages use |
-
-`unsafe` is confined to the convolution kernels, the tensor allocator, the thread pool, the vector types, CPU pinning,
-the memory-mapped files, the Vulkan and Metal calls and the C API. The network and the front end are safe code.
+`cargo doc --document-private-items --open` is the guided tour. Its first page, which is the top of
+[`src/lib.rs`](../src/lib.rs), lists the modules and where `unsafe` code may be. The network and the front end are safe
+code.
 
 ## Design
 
@@ -164,18 +154,17 @@ the memory-mapped files, the Vulkan and Metal calls and the C API. The network a
 
 ```bash
 scripts/fetch-models.sh
-BB_REQUIRE_MODELS=1 cargo test --release
-BB_REQUIRE_MODELS=1 BB_ACCELERATE=0 cargo test --release
+cargo test --release
+BB_ACCELERATE=0 cargo test --release
 ```
 
-The last line is for Macs: it tests the kernels that phones use instead of Apple's matrix unit. Without
-`BB_REQUIRE_MODELS=1`, a test whose model is missing passes without testing anything.
+The last line is for Macs: it tests the kernels that phones use instead of Apple's matrix unit.
 
 | Variable | Effect |
 |---|---|
 | `BB_MODELS` | Another folder than `models` |
-| `BB_REQUIRE_MODELS=1` | A missing model is an error |
-| `BB_REQUIRE_GPU=1` | A missing GPU or model is an error |
+| `BB_SKIP_MODELS=1` | Tests whose model is missing pass without testing anything, instead of failing |
+| `BB_REQUIRE_GPU=1` | A missing GPU is an error |
 | `BB_ACCELERATE=0` | Uses the NEON kernels on Apple devices |
 | `BB_KERNEL=lane`, `dup` | Forces one of the two single-precision kernels |
 

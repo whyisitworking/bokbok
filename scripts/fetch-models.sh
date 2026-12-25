@@ -1,17 +1,22 @@
 #!/bin/sh
-# Downloads the nine model files that the tests need into models, in the revision that the packages use, and
-# checks them. Files that are there already and right are kept.
+# Downloads the model files of scripts/models.txt into models, and checks them. Files that are there already and right
+# are kept. Without arguments it takes all nine, which the tests need. Or name the models, such as nano.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-source="$root/android/bokbok-download/src/main/java/io/github/whyisitworking/bokbok/download/Download.kt"
+files="$root/scripts/models.txt"
 
+for model in "$@"; do
+    grep -q " $model\.ktw$" "$files" || { echo "error: there is no model $model in scripts/models.txt" >&2; exit 2; }
+done
+revision=$(sed -n 's/^revision //p' "$files")
 list=$(mktemp)
 trap 'rm -f "$list"' EXIT
-revision=$(sed -n 's/.*REVISION = "\([0-9a-f]*\)"$/\1/p' "$source")
-sed -n 's/.*ModelFile("\([a-z_.]*\)", [0-9_]*, "\([0-9a-f]*\)").*/\2  \1/p' "$source" > "$list"
-if [ -z "$revision" ] || [ "$(wc -l < "$list")" -ne 9 ]; then
-    echo "error: cannot read the revision and the nine files from $source" >&2; exit 1
-fi
+grep -E '^[0-9a-f]{64} ' "$files" | while read -r sum _ file; do
+    model=${file%%[._]*} # en for the file that all models share
+    case " ${*:-$model} en " in
+        *" $model "*) echo "$sum  $file" ;;
+    esac
+done > "$list"
 
 mkdir -p "$root/models"
 cd "$root/models"

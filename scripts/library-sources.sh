@@ -11,19 +11,18 @@ case "${1-}" in
     *) echo "usage: $0 [--check]" >&2; exit 2 ;;
 esac
 
-# Everything but what is known not to matter, so that anything new counts, such as a build.rs or a rust-toolchain.toml.
+# Everything but what is known not to matter, so that anything new counts, such as a build.rs.
 files=$(git ls-tree -r HEAD |
     grep -vE '[[:space:]](\.github|android|benchmarks|docs|examples|licenses|reference|scripts|swift/Sources|swift/Tests|tests)/' |
     grep -vE '[[:space:]]([^/]*\.md|LICENSE|Package\.swift|\.gitignore|rustfmt\.toml)$'
     git ls-tree HEAD scripts/build-xcframework.sh)
-rust=$(git show HEAD:THIRD_PARTY_NOTICES.md | grep -o 'standard library of Rust [0-9.]*[0-9]') # what builds it
-for expected in Cargo.toml Cargo.lock src/ include/ swift/CBokbok/ scripts/build-xcframework.sh; do
+for expected in Cargo.toml Cargo.lock rust-toolchain.toml src/ include/ swift/CBokbok/ scripts/build-xcframework.sh; do
     case $files in
         *"$expected"*) ;;
         *) echo "error: there is no $expected any more. Name what replaces it in $0" >&2; exit 1 ;;
     esac
 done
-hash=$(printf '%s\n' "$files" "$rust" | shasum -a 256 | cut -d ' ' -f 1)
+hash=$(printf '%s\n' "$files" | shasum -a 256 | cut -d ' ' -f 1)
 
 if [ "${1-}" = --check ]; then
     git show HEAD:Package.swift | grep -qxF "// Hash of its sources: $hash" || {

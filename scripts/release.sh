@@ -22,29 +22,21 @@ version=$1
     fail "there are changes that are not committed. Commit or undo them, then run this again"
 }
 
-# check_version <file> <the version in it>
-check_version() {
-    [ "$2" = "$version" ] || fail "$1 has version $2, not $version. Change one of them"
-}
-check_version Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
-check_version android/build.gradle.kts "$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)"
-
+cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+[ "$cargo_version" = "$version" ] || fail "Cargo.toml has version $cargo_version, not $version. Change one of them"
+scripts/check-copies.sh
 scripts/make-licences.sh --check
 sources=$(scripts/library-sources.sh)
 
-# The library contains parts of Rust's standard library, and the notices list the crates that come with it.
+# RUSTUP_TOOLCHAIN, or a Rust that does not come from rustup, goes before rust-toolchain.toml.
 rust=$("${RUSTC:-rustc}" --version) || fail "rustc does not run. Install Rust from https://rustup.rs"
 rust=$(echo "$rust" | cut -d ' ' -f 2)
-noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
-[ "$rust" = "$noticed" ] || fail "this is Rust $rust, but THIRD_PARTY_NOTICES.md is about Rust $noticed. Check the
-crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
-and run scripts/make-licences.sh. Or build with Rust $noticed"
+grep -qxF "channel = \"$rust\"" rust-toolchain.toml || fail "this is Rust $rust, and not the one of rust-toolchain.toml. For
+another one, check the crates, versions and licences in the section of THIRD_PARTY_NOTICES.md on the standard library,
+change the version in both files, and run scripts/make-licences.sh"
 
-# Without BB_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
-export BB_MODELS="$root/models" BB_REQUIRE_MODELS=1
-for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
-    [ -f "$BB_MODELS/$file" ] || fail "the tests need models/$file. Run scripts/fetch-models.sh"
-done
+export BB_MODELS="$root/models"
+scripts/fetch-models.sh
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
 [ -n "$simulator" ] || fail "the tests for iOS need an iPhone simulator. Add one in Xcode > Settings > Components"

@@ -1,0 +1,6 @@
+# The Rust that builds and tests every release. THIRD_PARTY_NOTICES.md lists what its standard library contains, so look
+# at both together. Apps in Rust can use older ones, see rust-version in Cargo.toml.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

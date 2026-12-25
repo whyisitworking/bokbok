@@ -219,14 +219,13 @@ nano. The rest is voices and pronunciation data.
 
 ## Quick start
 
-To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
+To hear it before you write an app, you need a Mac with Apple silicon and [rustup](https://rustup.rs).
 Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
 
 ```bash
 git clone https://github.com/whyisitworking/bokbok
 cd bokbok
-curl -fL --create-dirs --output-dir models --remote-name-all \
-  "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
+scripts/fetch-models.sh nano
 ```
 
 Then build it and let it speak:
