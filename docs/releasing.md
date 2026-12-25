@@ -21,15 +21,14 @@ iPhone simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.
 Rust in `rust-toolchain.toml`, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` and `aarch64-apple-darwin`.
 
-These steps are for 0.1.0. For another version, first change it in `Cargo.toml` (and run Cargo, which updates
-`Cargo.lock`), then wherever `scripts/check-copies.sh` finds the old one, and commit that. The script also finds what is
+First change the version in `Cargo.toml` (and run Cargo, which updates `Cargo.lock`), then wherever `scripts/check-copies.sh` finds the old one, and commit that. The script also finds what is
 left to change after an edit of `scripts/models.txt` or `rust-toolchain.toml`.
 
 1. **Build and test,** with all changes committed and all nine model files in `models`, where
    `scripts/fetch-models.sh` puts them:
 
    ```bash
-   scripts/release.sh 0.1.0
+   scripts/release.sh <version>
    ```
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
@@ -54,10 +53,10 @@ left to change after an edit of `scripts/models.txt` or `rust-toolchain.toml`.
    ```
 
    Then push. Until the release is out, push nothing else to main except a correction that the release needs.
-4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CBokbok.xcframework.zip` and
+4. **Draft a release** on GitHub, on that commit, with the new tag `<version>`. Attach `dist/CBokbok.xcframework.zip` and
    nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make
    sure that it names the new commit.
-5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish
+5. **Rehearse:** Actions > Release > Run workflow, on main, with the version and the box "Dry run: publish
    nothing" ticked. It builds, checks and signs everything and tries the secrets, but uploads nothing to Maven Central.
    Users get the Android packages that GitHub builds, not those from your Mac, so test them too: delete `dist/maven`,
    unpack the run's artifact `maven` into a new one, and repeat the last line of step 2.

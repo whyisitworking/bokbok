@@ -173,7 +173,7 @@ impl Synthesizer {
         &mut self.offload
     }
 
-    /// The accelerator in use.
+    /// The accelerator in use. If one has failed, the `Debug` output of this says why.
     pub fn accelerator(&self) -> Accelerator {
         self.offload.accelerator()
     }
@@ -211,8 +211,9 @@ impl Synthesizer {
         self.runtime.set_profiling(profiling);
     }
 
-    /// The most working memory the last synthesis held at once, in bytes, not counting the weights. For an
-    /// overlapped batch, the sum of what each half held at most. Includes an accelerator's.
+    /// The most working memory the last synthesis held at once, in bytes, not counting the weights. Includes an
+    /// accelerator's. For a batch, that of the chunk with the most; with two chunks at work, the sum of what each held at
+    /// most.
     pub fn peak_bytes(&self) -> usize {
         self.peak_bytes
     }
@@ -295,11 +296,14 @@ impl Synthesizer {
         mut on_audio: impl FnMut(usize, Audio) -> bool,
     ) -> Result<usize> {
         let mut ready = None;
+        let mut peak_bytes = 0;
         for (i, &chunk) in chunks.iter().enumerate() {
             // With an accelerator, the first sound would wait for the second chunk's prosody.
             let is_waiting = i == 0 && self.offload.is_active();
             let next = chunks.get(i + 1).copied().filter(|_| !is_waiting);
             let (go_on, next) = self.synthesize_ahead(chunk, ready, next, speed, |audio| on_audio(i, audio))?;
+            peak_bytes = peak_bytes.max(self.peak_bytes);
+            self.peak_bytes = peak_bytes;
             // Before looking at whether the next one failed: the caller may not want it.
             if !go_on {
                 return Ok(i + 1);

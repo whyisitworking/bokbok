@@ -18,7 +18,7 @@ package. It was written from that package's observable output only, without its 
 | `src/fe/tts_norm.rs`, `src/fe/frontend.rs`, `src/fe/chunks.rs`, `src/fe/symbols.rs`, `src/fe/misaki/fallback.rs`, `src/fe/bart.rs` | KittenTTS `kittenml/kittentts2_tiny/frontend/` (`tts_norm.py`, `english.py`, `phonemize_v1.py`, `__init__.py`) | Apache-2.0 (`licenses/Apache-2.0-KittenTTS.txt`) | © KittenML | Ported to Rust. Adds an input cap (10,000 code points) and breaks whitespace-free runs at 80 characters. |
 | `src/fe/frontend.rs` (`read_lines`), `src/fe/chunks.rs` (`pack`): how Kokoro reads | Kokoro `kokoro/pipeline.py` (`KPipeline.__call__`, `en_tokenize`, `waterfall_last`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust, for English. The end of a very long word is not left out. |
 | `src/fe/misaki/hints.rs` | misaki 0.9.4, `misaki/en.py` (`G2P.preprocess`) | Apache-2.0 (`licenses/Apache-2.0-misaki.txt`) | © hexgrad | Ported to Rust, without the flags for numbers. |
-| `src/tts.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
+| `src/tts/speech.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
 
 ## Crates linked into the library
 

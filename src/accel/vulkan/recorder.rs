@@ -111,7 +111,8 @@ impl<'a> Recorder<'a> {
         });
     }
 
-    /// See [`Stage`](crate::model::Stage). `from` is the length of the input and as many buffers as there are streams, whose average it is.
+    /// See [`Stage`](crate::model::Stage). `from` is the length of the input and as many buffers as there are
+    /// streams, whose average it is.
     pub fn stage(
         &mut self,
         stage: &'a GpuStage,

@@ -8,6 +8,8 @@ here.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
 - C: functions that nothing used are gone: `bb_frontend_*`, `bb_ctx_get_accelerator`, `bb_ctx_get_precision`,
   `bb_ctx_pin`, `bb_ctx_set_accelerator`, `bb_ctx_trim`, `bb_profile` and `bb_voices_count`. Rust still has all of it.
+- C: `bb_ctx_new` uses 2 threads by default, like `bb_tts_open`, and no longer 4.
+- Kotlin: a failure in the middle of a text can no longer be taken for its end.
 - Swift: error messages no longer begin with the library's name.
 
 ## 0.1.0, 2026-12-25

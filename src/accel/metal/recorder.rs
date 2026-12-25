@@ -122,7 +122,8 @@ impl<'a> Recorder<'a> {
         }
     }
 
-    /// See [`Stage`](crate::model::Stage). `from` has as many buffers as there are streams, and the input is their average.
+    /// See [`Stage`](crate::model::Stage). `from` has as many buffers as there are streams, and the input is
+    /// their average.
     fn stage(
         &mut self,
         stage: &'a GpuStage,

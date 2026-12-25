@@ -3,7 +3,7 @@
 //! Written from scratch and checked against that package's output as a black box
 //! (`reference/tests/check_num2words.py`); no num2words code was used.
 //!
-//! The functions for numbers take an optional sign and ASCII digits, and returns `None` exactly where the Python call
+//! The functions for numbers take an optional sign and ASCII digits, and return `None` exactly where the Python call
 //! raises (numbers from 10^306 on, negative ordinals, ...) or where the input is not such a number.
 
 use super::unicode;

@@ -85,8 +85,8 @@ struct GpuDecoder {
     repeat: Range<usize>,
 }
 
-/// See [`ResidualBlock`](crate::model::ResidualBlock). Ranges are bytes in [`VulkanVocoder::singles`], or for the norms in
-/// [`VulkanVocoder::params`].
+/// See [`ResidualBlock`](crate::model::ResidualBlock). Ranges are bytes in [`VulkanVocoder::singles`], or for the
+/// norms in [`VulkanVocoder::params`].
 struct GpuResidualBlock {
     /// Groups of four channels.
     inputs: usize,
