@@ -37,12 +37,7 @@ fn encode_hex(text: &[char]) -> String {
 
 fn parse_options(field: &str) -> Options {
     let bits: u32 = field.parse().unwrap_or(0);
-    Options {
-        ignore_case: bits & 1 != 0,
-        dot_all: bits & 2 != 0,
-        multi_line: bits & 4 != 0,
-        dialect: if bits & 8 != 0 { Dialect::Regex } else { Dialect::Re },
-    }
+    Options { ignore_case: bits & 1 != 0, dialect: if bits & 2 != 0 { Dialect::Regex } else { Dialect::Re } }
 }
 
 fn compile(flags: &str, pattern: &str) -> Result<Regex> {
@@ -93,7 +88,7 @@ fn time(iterations: &str, mut operation: impl FnMut()) -> String {
 }
 
 fn time_operation(regex: &Regex, op: &str, iterations: &str, text: &[char]) -> Result<String> {
-    let template = Template::new(regex, r"[\g<0>]")?;
+    let template = Template::new(regex, "[]")?;
     Ok(time(iterations, || match op {
         "S" => drop(black_box(regex.find(text))),
         "M" => drop(black_box(regex.match_at(text, 0))),

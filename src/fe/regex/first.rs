@@ -14,7 +14,6 @@ pub fn unit_accepts(classes: &[CharClass], unit: Unit, c: char) -> bool {
     use crate::fe::unicode::re_lower;
     match unit {
         Unit::AnyButNewline => c != '\n',
-        Unit::Any => true,
         Unit::Literal(code) => c as u32 == code,
         Unit::NotLiteral(code) => c as u32 != code,
         Unit::LiteralIgnoringCase(code) => re_lower(c) as u32 == code,
@@ -36,8 +35,7 @@ pub struct FirstSet {
 
 /// What the code from some address on can start with.
 struct Analysis {
-    /// `None`: any character.
-    first: Option<FirstSet>,
+    first: FirstSet,
     /// Whether that code can match without consuming a character.
     is_nullable: bool,
 }
@@ -45,8 +43,7 @@ struct Analysis {
 impl FirstSet {
     /// What a match of the code at `start` can start with, or `None` if that rules nothing out.
     pub fn of_code(analyzer: &Analyzer, start: Address) -> Option<FirstSet> {
-        let analysis = analyzer.analyze(start);
-        let mut set = analysis.first.filter(|_| !analysis.is_nullable)?;
+        let Analysis { first: mut set, is_nullable: false } = analyzer.analyze(start) else { return None };
         merge_ranges(&mut set.ranges);
         set.ascii = AsciiSet::from_fn(|c| set.contains_slow(analyzer.classes, c));
         Some(set)
@@ -63,7 +60,6 @@ impl FirstSet {
 
     fn add(&mut self, classes: &[CharClass], unit: Unit) {
         match unit {
-            Unit::Any => self.ranges.push((0, MAX_CODE)),
             Unit::AnyButNewline => self.add_all_but('\n'.into()),
             Unit::Literal(code) => self.ranges.push((code, code)),
             Unit::NotLiteral(code) => self.add_all_but(code),
@@ -97,18 +93,18 @@ impl Analyzer<'_> {
     /// Follows the code from `address` to the end of its sequence, or to the first character it must
     /// consume.
     fn analyze(&self, mut address: Address) -> Analysis {
-        let mut first = Some(FirstSet::default());
+        let mut first = FirstSet::default();
         loop {
             let mut is_nullable = true;
             address = match self.code[address as usize] {
                 Instruction::Unit(unit) => {
-                    self.add_unit(&mut first, unit);
+                    first.add(self.classes, unit);
                     is_nullable = false;
                     address
                 }
                 Instruction::RepeatUnit { unit, min, max, .. } => {
                     if max > 0 {
-                        self.add_unit(&mut first, unit);
+                        first.add(self.classes, unit);
                         is_nullable = min == 0;
                     }
                     address + 1
@@ -129,9 +125,6 @@ impl Analyzer<'_> {
                 }
                 Instruction::Mark(_) | Instruction::At(_) => address + 1,
                 Instruction::Look { next, .. } => next,
-                Instruction::Backreference { .. } | Instruction::IfGroup { .. } => {
-                    return Analysis { first: None, is_nullable: true };
-                }
                 Instruction::Jump(_) | Instruction::Until { .. } | Instruction::Success => {
                     return Analysis { first, is_nullable: true };
                 }
@@ -142,26 +135,14 @@ impl Analyzer<'_> {
         }
     }
 
-    fn add_unit(&self, first: &mut Option<FirstSet>, unit: Unit) {
-        match first {
-            Some(set) if unit != Unit::Any => set.add(self.classes, unit),
-            _ => *first = None,
-        }
-    }
-
     /// Adds what the code at `address` can start with; returns whether that code is nullable.
-    fn merge(&self, first: &mut Option<FirstSet>, address: Address) -> bool {
+    fn merge(&self, first: &mut FirstSet, address: Address) -> bool {
         let Analysis { first: other, is_nullable } = self.analyze(address);
-        match (first.as_mut(), other) {
-            (Some(set), Some(other)) => {
-                set.ranges.extend(other.ranges);
-                for unit in other.units {
-                    if !set.units.contains(&unit) {
-                        set.units.push(unit);
-                    }
-                }
+        first.ranges.extend(other.ranges);
+        for unit in other.units {
+            if !first.units.contains(&unit) {
+                first.units.push(unit);
             }
-            _ => *first = None,
         }
         is_nullable
     }

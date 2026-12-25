@@ -8,7 +8,7 @@ use super::ast::{Position, UNBOUNDED};
 use super::class::CharClass;
 use super::compile::{Address, Instruction, Program, Unit};
 use super::first::unit_accepts;
-use crate::fe::unicode::{is_word, re_lower};
+use crate::fe::unicode::is_word;
 use std::cell::RefCell;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::ops::Range;
@@ -413,22 +413,6 @@ impl<'r, 't> Matcher<'r, 't> {
                     }
                     continue;
                 }
-                Instruction::Backreference { group, ignore_case } => {
-                    let Some(span) = self.buffers.marks.group(group as usize - 1) else { return false };
-                    let len = span.len();
-                    let Some(here) = text[thread.position..].get(..len) else { return false };
-                    let is_same = |(&a, &b): (&char, &char)| a == b || (ignore_case && re_lower(a) == re_lower(b));
-                    if !here.iter().zip(&text[span]).all(is_same) {
-                        return false;
-                    }
-                    thread.position += len;
-                }
-                Instruction::IfGroup { group, otherwise } => {
-                    if self.buffers.marks.group(group as usize - 1).is_none() {
-                        thread.address = otherwise;
-                        continue;
-                    }
-                }
             }
             thread.address = next;
         }
@@ -636,7 +620,6 @@ fn count_units(classes: &[CharClass], unit: Unit, text: &[char], max: usize) -> 
     let text = &text[..text.len().min(max)];
     // the common cases get loops of their own
     match unit {
-        Unit::Any => text.len(),
         Unit::AnyButNewline => count(text, |c| c != '\n'),
         Unit::Literal(code) => count(text, |c| c as u32 == code),
         Unit::Class(index) => {
@@ -653,10 +636,8 @@ fn is_at(text: &[char], at: usize, position: Position) -> bool {
     let is_boundary = || previous().is_some_and(is_word) != next.is_some_and(is_word);
     match position {
         Position::TextStart => at == 0,
-        Position::LineStart => at == 0 || previous() == Some('\n'),
         Position::TextEnd => next.is_none(),
         Position::LastLineEnd => next.is_none() || (next == Some('\n') && at + 1 == text.len()),
-        Position::LineEnd => next.is_none() || next == Some('\n'),
         // in an empty text neither \b nor \B matches
         Position::WordBoundary => is_boundary(),
         Position::NotWordBoundary => !text.is_empty() && !is_boundary(),

@@ -2,7 +2,8 @@
 //!
 //! It exists so that the front end makes exactly the same splits and substitutions as its Python
 //! reference; it also covers the few features of the `regex` module that misaki's subtokenizer uses
-//! ([`Dialect::Regex`]).
+//! ([`Dialect::Regex`]). Syntax that none of the front end's patterns has is an error: back-references, named groups,
+//! flags in a pattern, conditions, and `re.MULTILINE` and `re.DOTALL`.
 //!
 //! The structure is CPython's. `parse` builds the tree of `re/_parser.py` (with its prefix factoring and
 //! branch-to-set rewrites), `compile` follows `re/_compiler.py` (including the IGNORECASE rules), and
@@ -37,15 +38,11 @@ pub enum Dialect {
     Regex,
 }
 
-/// Compilation options: `re`'s flags and the dialect.
+/// Compilation options.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// `re.IGNORECASE`
     pub ignore_case: bool,
-    /// `re.DOTALL`
-    pub dot_all: bool,
-    /// `re.MULTILINE`
-    pub multi_line: bool,
     /// The pattern's syntax.
     pub dialect: Dialect,
 }
@@ -269,8 +266,30 @@ mod tests {
     #[test]
     fn bad_patterns_are_errors() {
         let deep = "(".repeat(100_000);
-        for pattern in ["(", ")", "a**", "[z-a]", r"\1", "(?<=a*)b", "(?P<x>a)(?P<x>b)", "a{2,1}", &deep] {
+        for pattern in ["(", ")", "a**", "[z-a]", "(?<=a*)b", "a{2,1}", "(?", &deep] {
             assert!(Regex::new(pattern).is_err(), "{}", &pattern[..pattern.len().min(20)]);
         }
+    }
+
+    #[test]
+    fn unsupported_syntax_is_an_error() {
+        for pattern in [
+            r"(a)\1",
+            r"\101",
+            r"[\0]",
+            "(?P<x>a)",
+            "(?<x>a)",
+            "(?i)a",
+            "a(?u)",
+            "(?i:a)",
+            "(a)(?(1)b)",
+            "(?#a)",
+            "(?>a)",
+            "a*+",
+        ] {
+            let error = Regex::new(pattern).err().unwrap().to_string();
+            assert!(error.contains("not supported"), "{pattern}: {error}");
+        }
+        assert_eq!(spans(r"(?u)\w", "é!ä"), [0..1, 2..3]);
     }
 }
