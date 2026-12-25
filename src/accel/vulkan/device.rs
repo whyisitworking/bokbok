@@ -12,9 +12,8 @@ use ash::vk;
 use std::ffi::CStr;
 use std::ops::Range;
 #[cfg(test)]
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The system's Vulkan library. Never unloaded: a driver may have threads, and after a hang still has work.
@@ -44,33 +43,15 @@ impl From<vk::Result> for Error {
     }
 }
 
-/// An opened GPU. To be used from one thread at a time, along with all that is made from it; only
-/// [`Gpu::kernel`] may run on several at once.
+/// An opened GPU. Threads that share it take turns to submit and to wait, but can make buffers and kernels at the same
+/// time.
 pub struct Gpu {
     device: ash::Device,
     instance: ash::Instance,
     memory: vk::PhysicalDeviceMemoryProperties,
-    queue: vk::Queue,
-    commands: vk::CommandPool,
-    /// One for each part of a submission.
-    buffers: Vec<vk::CommandBuffer>,
-    /// The GPU sets one at the end of each part.
-    ends: Vec<vk::Event>,
-    /// How many parts the last submission has.
-    parts: AtomicUsize,
-    /// Signalled after the last part.
-    fence: vk::Fence,
-    descriptors: vk::DescriptorPool,
     max_texels: usize,
     max_range: usize,
-    /// Whether the GPU may still be using what was submitted.
-    busy: AtomicBool,
-    /// Set when a submission failed or took too long. Nothing more is submitted then.
-    failed: AtomicBool,
-    /// Set once something could not be freed. The device it was made from must then stay too.
-    abandoned: AtomicBool,
-    /// When to give up on the submission.
-    deadline: Mutex<Instant>,
+    state: Mutex<State>,
     /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
     #[cfg(test)]
     pub lost_steps: AtomicUsize,
@@ -80,6 +61,29 @@ pub struct Gpu {
     /// In place of [`PART`].
     #[cfg(test)]
     pub part: AtomicU64,
+}
+
+/// The submission, and what it is made with. Vulkan leaves it to its caller that only one thread at a time uses these.
+struct State {
+    queue: vk::Queue,
+    commands: vk::CommandPool,
+    /// One for each part of a submission.
+    buffers: Vec<vk::CommandBuffer>,
+    /// The GPU sets one at the end of each part.
+    ends: Vec<vk::Event>,
+    /// How many parts the last submission has.
+    parts: usize,
+    /// Signalled after the last part.
+    fence: vk::Fence,
+    descriptors: vk::DescriptorPool,
+    /// Whether the GPU may still be using what was submitted.
+    busy: bool,
+    /// Set when a submission failed or took too long. Nothing more is submitted then.
+    failed: bool,
+    /// Set once something could not be freed. The device it was made from must then stay too.
+    abandoned: bool,
+    /// When to give up on the submission.
+    deadline: Instant,
 }
 
 /// Where a buffer is best kept.
@@ -234,20 +238,22 @@ impl Gpu {
             let device = instance.create_device(physical, &info, None)?;
 
             let mut gpu = Self {
-                queue: device.get_device_queue(family, 0),
-                commands: vk::CommandPool::null(),
-                buffers: Vec::new(),
-                ends: Vec::new(),
-                parts: AtomicUsize::new(0),
-                fence: vk::Fence::null(),
-                descriptors: vk::DescriptorPool::null(),
+                state: Mutex::new(State {
+                    queue: device.get_device_queue(family, 0),
+                    commands: vk::CommandPool::null(),
+                    buffers: Vec::new(),
+                    ends: Vec::new(),
+                    parts: 0,
+                    fence: vk::Fence::null(),
+                    descriptors: vk::DescriptorPool::null(),
+                    busy: false,
+                    failed: false,
+                    abandoned: false,
+                    deadline: Instant::now(),
+                }),
                 memory: instance.get_physical_device_memory_properties(physical),
                 max_texels: limits.max_texel_buffer_elements as usize,
                 max_range: limits.max_storage_buffer_range as usize,
-                busy: AtomicBool::new(false),
-                failed: AtomicBool::new(false),
-                abandoned: AtomicBool::new(false),
-                deadline: Mutex::new(Instant::now()),
                 #[cfg(test)]
                 lost_steps: AtomicUsize::new(0),
                 #[cfg(test)]
@@ -274,16 +280,18 @@ impl Gpu {
             .map(|ty| vk::DescriptorPoolSize { ty, descriptor_count: MAX_BINDINGS });
         let pool = vk::DescriptorPoolCreateInfo::default().max_sets(MAX_DISPATCHES).pool_sizes(&sizes);
         let commands = vk::CommandPoolCreateInfo::default().queue_family_index(family);
+        let Self { device, state, .. } = self;
+        let state = state.get_mut().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: valid structures, and each handle belongs to `self` from when it exists.
         unsafe {
-            self.commands = self.device.create_command_pool(&commands, None)?;
-            let info = vk::CommandBufferAllocateInfo::default().command_pool(self.commands);
-            self.buffers = self.device.allocate_command_buffers(&info.command_buffer_count(MAX_PARTS as u32))?;
+            state.commands = device.create_command_pool(&commands, None)?;
+            let info = vk::CommandBufferAllocateInfo::default().command_pool(state.commands);
+            state.buffers = device.allocate_command_buffers(&info.command_buffer_count(MAX_PARTS as u32))?;
             for _ in 0..MAX_PARTS {
-                self.ends.push(self.device.create_event(&vk::EventCreateInfo::default(), None)?);
+                state.ends.push(device.create_event(&vk::EventCreateInfo::default(), None)?);
             }
-            self.fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
-            self.descriptors = self.device.create_descriptor_pool(&pool, None)?;
+            state.fence = device.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            state.descriptors = device.create_descriptor_pool(&pool, None)?;
         }
         Ok(())
     }
@@ -291,14 +299,19 @@ impl Gpu {
     /// # Safety
     /// The GPU must be idle, whatever was made from this device gone, and the device not used again.
     unsafe fn destroy_device(&self) {
+        let state = self.state();
         // SAFETY: by this function's contract. Null handles are ignored.
         unsafe {
-            self.device.destroy_descriptor_pool(self.descriptors, None);
-            self.device.destroy_fence(self.fence, None);
-            self.ends.iter().for_each(|&end| self.device.destroy_event(end, None));
-            self.device.destroy_command_pool(self.commands, None);
+            self.device.destroy_descriptor_pool(state.descriptors, None);
+            self.device.destroy_fence(state.fence, None);
+            state.ends.iter().for_each(|&end| self.device.destroy_event(end, None));
+            self.device.destroy_command_pool(state.commands, None);
             self.device.destroy_device(None);
         }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether shaders can read this many elements of four halves from one buffer.
@@ -430,7 +443,9 @@ impl Gpu {
 
     /// Starts to do the work, one step after another. If it takes longer than `patience`, it has failed.
     pub fn submit(&self, steps: &[Dispatch], patience: Duration) -> Result<()> {
-        self.wait()?;
+        // Held to the end, so that no other thread submits in between and this one's work goes unwatched.
+        let state = &mut *self.state();
+        self.wait_for(state)?;
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
         #[cfg(test)]
         let steps = &steps[..steps.len().saturating_sub(self.lost_steps.swap(0, Ordering::Relaxed))];
@@ -440,39 +455,46 @@ impl Gpu {
         let (limit, lost) = (self.part.load(Ordering::Relaxed), self.lost_part.swap(0, Ordering::Relaxed));
         let parts = parts(steps, limit);
         let device = &self.device;
-        // SAFETY: the GPU is idle after the wait, so the pools, the events and the fence can be reset. The handles
-        // belong to objects that are alive now, and that wait for the GPU before they free anything. Bindings match the
-        // kernels' layouts, as `bind` checks.
+        // SAFETY: the GPU is idle after the wait, and no other thread has the state, so the pools, the events and the
+        // fence can be reset. The other handles belong to objects that are alive now, and that wait for the GPU before
+        // they free anything. Bindings match the kernels' layouts, as `bind` checks.
         unsafe {
-            device.reset_descriptor_pool(self.descriptors, vk::DescriptorPoolResetFlags::empty())?;
+            device.reset_descriptor_pool(state.descriptors, vk::DescriptorPoolResetFlags::empty())?;
             // Also ends a recording that an error cut short.
-            device.reset_command_pool(self.commands, vk::CommandPoolResetFlags::empty())?;
-            for ((&steps, &commands), &end) in parts.iter().zip(&self.buffers).zip(&self.ends) {
+            device.reset_command_pool(state.commands, vk::CommandPoolResetFlags::empty())?;
+            for ((&steps, &commands), &end) in parts.iter().zip(&state.buffers).zip(&state.ends) {
                 device.reset_event(end)?;
-                self.record(steps, commands, end)?;
+                self.record(steps, state.descriptors, commands, end)?;
             }
-            device.reset_fences(&[self.fence])?;
-            self.parts.store(parts.len(), Ordering::Relaxed);
-            for (i, commands) in self.buffers[..parts.len()].chunks(1).enumerate() {
+            device.reset_fences(&[state.fence])?;
+            state.parts = parts.len();
+            for (i, commands) in state.buffers[..parts.len()].chunks(1).enumerate() {
                 #[cfg(test)]
                 let commands = if i + 1 == lost { &[] } else { commands };
-                let fence = if i + 1 == parts.len() { self.fence } else { vk::Fence::null() };
+                let fence = if i + 1 == parts.len() { state.fence } else { vk::Fence::null() };
                 let submitted =
-                    device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(commands)], fence);
-                self.failed.store(submitted.is_err(), Ordering::Relaxed);
+                    device.queue_submit(state.queue, &[vk::SubmitInfo::default().command_buffers(commands)], fence);
+                state.failed = submitted.is_err();
                 // The parts before may still run, and nothing will tell when they end.
                 let is_lost = submitted == Err(vk::Result::ERROR_DEVICE_LOST);
-                self.busy.store(!is_lost && (submitted.is_ok() || i > 0), Ordering::Relaxed);
+                state.busy = !is_lost && (submitted.is_ok() || i > 0);
                 submitted?;
             }
         }
-        *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + patience;
+        state.deadline = Instant::now() + patience;
         Ok(())
     }
 
     /// # Safety
-    /// As for [`Gpu::bind`]. The GPU must not be using `commands` and `end`, which must be this device's.
-    unsafe fn record(&self, steps: &[Dispatch], commands: vk::CommandBuffer, end: vk::Event) -> Result<()> {
+    /// As for [`Gpu::bind`]. The GPU must not be using `commands` and `end`, nor another thread; both must be this
+    /// device's.
+    unsafe fn record(
+        &self,
+        steps: &[Dispatch],
+        descriptors: vk::DescriptorPool,
+        commands: vk::CommandBuffer,
+        end: vk::Event,
+    ) -> Result<()> {
         let device = &self.device;
         // SAFETY: by this function's contract, and valid structures. What a barrier says holds for the parts that are
         // submitted after this one, too.
@@ -483,7 +505,7 @@ impl Gpu {
             )?;
             for step in steps {
                 let (compute, layout) = (vk::PipelineBindPoint::COMPUTE, step.kernel.layout);
-                let set = self.bind(step)?;
+                let set = self.bind(step, descriptors)?;
                 device.cmd_bind_pipeline(commands, compute, step.kernel.pipeline);
                 device.cmd_bind_descriptor_sets(commands, compute, layout, 0, &[set], &[]);
                 device.cmd_push_constants(commands, layout, vk::ShaderStageFlags::COMPUTE, 0, step.push.bytes());
@@ -511,18 +533,21 @@ impl Gpu {
 
     /// Waits for what was submitted, if anything. After a failure, all else fails too.
     pub fn wait(&self) -> Result<()> {
-        check!(!self.failed.load(Ordering::Relaxed), "the GPU has stopped working");
-        if self.busy.load(Ordering::Relaxed) {
-            let deadline = *self.deadline.lock().unwrap_or_else(PoisonError::into_inner);
-            let patience = deadline.saturating_duration_since(Instant::now()).max(LAST_CHANCE);
+        self.wait_for(&mut self.state())
+    }
+
+    fn wait_for(&self, state: &mut State) -> Result<()> {
+        check!(!state.failed, "the GPU has stopped working");
+        if state.busy {
+            let patience = state.deadline.saturating_duration_since(Instant::now()).max(LAST_CHANCE);
             // SAFETY: the fence is this object's own.
-            let result = unsafe { self.device.wait_for_fences(&[self.fence], true, patience.as_nanos() as u64) };
+            let result = unsafe { self.device.wait_for_fences(&[state.fence], true, patience.as_nanos() as u64) };
             // A lost device does nothing any more. Anything else that went wrong says nothing about the work.
-            self.busy.store(!matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)), Ordering::Relaxed);
+            state.busy = !matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST));
             // SAFETY: the events are this object's own.
             let ended = |&end: &vk::Event| unsafe { self.device.get_event_status(end) } == Ok(true);
-            let complete = result.is_ok() && self.ends[..self.parts.load(Ordering::Relaxed)].iter().all(ended);
-            self.failed.store(!complete, Ordering::Relaxed);
+            let complete = result.is_ok() && state.ends[..state.parts].iter().all(ended);
+            state.failed = !complete;
             result?;
             check!(complete, "the GPU did not finish its work");
         }
@@ -530,13 +555,13 @@ impl Gpu {
     }
 
     /// # Safety
-    /// The descriptor pool must have been reset since the GPU last ran, or the sets from before be out of use.
-    unsafe fn bind(&self, step: &Dispatch) -> Result<vk::DescriptorSet> {
+    /// The descriptor pool must be this device's, and no other thread be using it.
+    unsafe fn bind(&self, step: &Dispatch, descriptors: vk::DescriptorPool) -> Result<vk::DescriptorSet> {
         let kernel = step.kernel;
         check!(step.bindings.iter().map(Binding::kind).eq(kernel.kinds.iter().copied()), "wrong bindings");
         let layouts = [kernel.set];
-        let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.descriptors).set_layouts(&layouts);
-        // SAFETY: a valid structure with live handles.
+        let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(descriptors).set_layouts(&layouts);
+        // SAFETY: a valid structure with live handles, and by this function's contract.
         let set = unsafe { self.device.allocate_descriptor_sets(&info) }?[0];
         for (i, binding) in (0..).zip(&step.bindings) {
             let write = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(i);
@@ -572,23 +597,24 @@ impl Gpu {
         Ok(set)
     }
 
-    /// Waits for the GPU. False if it is still not done, and may go on using its memory.
+    /// Waits for the GPU. False if it is still not done, and may go on using its memory. If true, it has no use any more
+    /// for what the caller alone has access to: other threads may give it new work, but not with that.
     fn may_free(&self) -> bool {
-        if self.wait().is_err() && self.busy.load(Ordering::Relaxed) {
+        let state = &mut *self.state();
+        if self.wait_for(state).is_err() && state.busy {
             // It may have come to an end since it was given up.
             // SAFETY: the fence is this object's own.
-            let status = unsafe { self.device.get_fence_status(self.fence) };
-            self.busy.store(!matches!(status, Ok(true) | Err(vk::Result::ERROR_DEVICE_LOST)), Ordering::Relaxed);
+            let status = unsafe { self.device.get_fence_status(state.fence) };
+            state.busy = !matches!(status, Ok(true) | Err(vk::Result::ERROR_DEVICE_LOST));
         }
-        let idle = !self.busy.load(Ordering::Relaxed);
-        self.abandoned.fetch_or(!idle, Ordering::Relaxed);
-        idle
+        state.abandoned |= state.busy;
+        !state.busy
     }
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        if self.may_free() && !self.abandoned.load(Ordering::Relaxed) {
+        if self.may_free() && !self.state().abandoned {
             // SAFETY: the GPU is idle, and whatever was made from this device held an `Arc` to it, so is gone.
             unsafe {
                 self.destroy_device();
@@ -664,7 +690,8 @@ impl Buffer {
         let len = if self.host.is_null() || !self.gpu.may_free() { 0 } else { self.size / 4 };
         let start = if len == 0 { std::ptr::dangling() } else { self.host.cast_const().cast() };
         // SAFETY: mapped, `size` bytes long and aligned to more than 4 for as long as the buffer lives. Any bits
-        // are valid, new memory included. The GPU is idle, and cannot be given this buffer while the slice borrows it.
+        // are valid, new memory included. The GPU is done with this buffer, and cannot be given it while the slice
+        // borrows it.
         unsafe { std::slice::from_raw_parts(start, len) }
     }
 
@@ -693,7 +720,7 @@ impl Buffer {
 impl Drop for Buffer {
     fn drop(&mut self) {
         if self.gpu.may_free() {
-            // SAFETY: the GPU is idle, and these handles are this buffer's own; null ones are ignored.
+            // SAFETY: the GPU is done with it, and these handles are this buffer's own; null ones are ignored.
             unsafe {
                 if let Some(view) = self.texels {
                     self.gpu.device.destroy_buffer_view(view, None);
@@ -709,7 +736,7 @@ impl Drop for Texels {
     fn drop(&mut self) {
         let gpu = &self.buffer.gpu;
         if gpu.may_free() {
-            // SAFETY: the GPU is idle, and the view is this object's own.
+            // SAFETY: the GPU is done with it, and the view is this object's own.
             unsafe { gpu.device.destroy_buffer_view(self.raw, None) };
         }
     }
@@ -718,7 +745,7 @@ impl Drop for Texels {
 impl Drop for Kernel {
     fn drop(&mut self) {
         if self.gpu.may_free() {
-            // SAFETY: the GPU is idle, and these handles are this kernel's own; null ones are ignored.
+            // SAFETY: the GPU is done with it, and these handles are this kernel's own; null ones are ignored.
             unsafe {
                 self.gpu.device.destroy_pipeline(self.pipeline, None);
                 self.gpu.device.destroy_pipeline_layout(self.layout, None);
@@ -898,8 +925,8 @@ mod tests {
         let kernel = average(&gpu);
         let mut buffer = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
         // Waiting for a fence that nobody will signal looks just like a hang.
-        gpu.busy.store(true, Ordering::Relaxed);
-        *gpu.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(200);
+        gpu.state().busy = true;
+        gpu.state().deadline = Instant::now() + Duration::from_millis(200);
         let start = Instant::now();
         assert!(gpu.wait().is_err());
         let waited = start.elapsed();
@@ -912,11 +939,34 @@ mod tests {
         assert!(start.elapsed().as_millis() < 100, "waits only once");
 
         // That the drops freed nothing, only the validation layer can tell. The device must outlive what they left.
-        assert!(gpu.abandoned.load(Ordering::Relaxed));
+        assert!(gpu.state().abandoned);
 
         // As if it had finished after all.
-        gpu.busy.store(false, Ordering::Relaxed);
+        gpu.state().busy = false;
         assert!(gpu.may_free() && gpu.wait().is_err(), "can be freed, but not used");
+    }
+
+    #[test]
+    fn threads_can_share_a_gpu() {
+        let _shared = crate::accel::tests::share_gpu();
+        let Some(gpu) = gpu() else { return };
+        let kernel = average(&gpu);
+        std::thread::scope(|scope| {
+            for i in 1..=4 {
+                let (gpu, kernel) = (&gpu, &kernel);
+                scope.spawn(move || {
+                    for round in 1..=50 {
+                        let value = (i * round) as f32;
+                        let mut a = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
+                        a.singles_mut().fill(value);
+                        let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
+                        let all = Binding::AllStorage;
+                        gpu.submit(&[step(kernel, vec![all(&a), all(&a), all(&a), all(&out)])], PATIENCE).unwrap();
+                        assert_eq!(out.singles()[32 * 4..34 * 4], [value; 8]);
+                    }
+                });
+            }
+        });
     }
 
     #[test]
