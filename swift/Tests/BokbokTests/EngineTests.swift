@@ -114,6 +114,12 @@ extension AllTests { @Suite struct EngineTests {
         }
     }
 
+    /// The message has the limits in words of its own.
+    @Test func messageForAWrongSpeed() {
+        let limits = String(format: "between %g and %g", BB_SPEED_MIN, BB_SPEED_MAX)
+        #expect(BokbokError.speedOutOfRange(5).localizedDescription == "The speed 5.0 is not \(limits).")
+    }
+
     @Test func missingAndDamagedModels() async throws {
         // The name shows that paths survive the way through a URL to C.
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Kätzchen 🙂 %20 \(UUID())")

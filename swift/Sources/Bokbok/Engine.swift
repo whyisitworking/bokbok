@@ -121,7 +121,7 @@ final class Engine: Sendable {
     ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw BokbokError.closed }
-        guard (0.7...4).contains(speed) else { throw BokbokError.speedOutOfRange(speed) }
+        guard (BB_SPEED_MIN...BB_SPEED_MAX).contains(speed) else { throw BokbokError.speedOutOfRange(speed) }
         let known = try voice.map { try checkedVoice($0, among: voices) }
         let text = SentText(text)
         let request = Request(text: text)

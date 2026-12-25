@@ -1,3 +1,4 @@
+import CBokbok
 import Foundation
 
 /// Turns English text into speech, on the device.
@@ -26,7 +27,7 @@ public final class BokbokTTS: Sendable {
     }
 
     /// Samples per second. The sound is mono.
-    public static let sampleRate = 24_000
+    public static let sampleRate = Int(BB_SAMPLE_RATE)
 
     /// The licences of the library and of what it is made from. An app has to show them, for example on a screen of its
     /// settings.
