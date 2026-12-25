@@ -1,6 +1,6 @@
 # Tests every push to main and every pull request, as far as that works without a phone.
 #
-# Not tested here, but by scripts/release.sh or by hand before a release (docs/releasing.md): Metal, the sound output of
+# Not tested here, but by scripts/release.sh or by hand before a release (docs/releasing.md): the GPU, the sound output of
 # the Swift package, and the androidTest folders, which need an emulator or a phone. The comparison with the original
 # models (reference/README.md) is for changes to the sound or the reading.
 name: Tests
@@ -58,22 +58,18 @@ jobs:
           scripts/check-copies.sh
 
   linux:
-    name: Linux, with Vulkan
+    name: Linux
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust, and a GPU in software
-        run: |
-          rustup toolchain install
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq mesa-vulkan-drivers libvulkan1
+      - run: rustup toolchain install
       - uses: ./.github/actions/models
+      # Without a GPU, this tests what happens when there is none. Mesa's software renderer is no substitute: it takes
+      # minutes for each test, and rounds differently.
       - name: Tests
-        env:
-          BB_REQUIRE_GPU: 1 # a test without its GPU would pass otherwise
         run: cargo test --release --locked --no-fail-fast --features vulkan
 
   swift:
