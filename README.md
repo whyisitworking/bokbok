@@ -290,7 +290,7 @@ Against the original Python models: how texts are read, and what the speech soun
 | Android 8 or later | Tested on a OnePlus with a Snapdragon 8 Elite |
 | iOS 16.4 or later | Tested on an iPhone 14 Pro |
 | macOS 13.3 or later on Apple silicon | Tested on an M5 |
-| Linux on arm64 | Expected to work, untested |
+| Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
 
 x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](docs/apps.md#limits).
 
