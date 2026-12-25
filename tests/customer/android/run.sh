@@ -12,6 +12,7 @@ fail() {
 }
 
 # This switches the network off, so never on a phone that is only plugged in for something else.
+# Android 8 does not let svc switch Wi-Fi off, so the offline run needs a newer emulator.
 case ${ANDROID_SERIAL-} in
     emulator-*) ;;
     *) fail "set ANDROID_SERIAL to an emulator, such as emulator-5554. adb devices lists them" ;;
