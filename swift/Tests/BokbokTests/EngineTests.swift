@@ -186,22 +186,30 @@ extension AllTests { @Suite struct EngineTests {
     @Test func kindsOfErrors() {
         let files = BokbokModelFiles(url: URL(filePath: "/a: b/nano"))
         for (message, kind, error) in [
-            ("bokbok: /a: b/nano.ktw: not a KTW1 file", BB_ERROR_DAMAGED_FILE,
+            ("/a: b/nano.ktw: not a KTW1 file", BB_ERROR_DAMAGED_FILE,
                 BokbokError.modelDamaged("nano.ktw: not a KTW1 file")),
-            ("bokbok: /a: b/nano.ktw: the model made no valid sound", BB_ERROR_DAMAGED_FILE,
+            ("/a: b/nano.ktw: the model made no valid sound", BB_ERROR_DAMAGED_FILE,
                 .modelDamaged("nano.ktw: the model made no valid sound")),
-            ("bokbok: /a: b/nano_en.ktv: bad voices header", BB_ERROR_DAMAGED_FILE,
+            ("/a: b/nano_en.ktv: bad voices header", BB_ERROR_DAMAGED_FILE,
                 .modelDamaged("nano_en.ktv: bad voices header")),
             // The kind decides, not the words.
-            ("bokbok: something new", BB_ERROR_DAMAGED_FILE, .modelDamaged("bokbok: something new")),
-            ("bokbok: /a: b/nano.ktw: something new", BB_ERROR_FILE, .engine("nano.ktw: something new")),
-            ("bokbok: /a: b/nano.ktw: Cannot allocate memory (os error 12)", BB_ERROR_FILE,
+            ("something new", BB_ERROR_DAMAGED_FILE, .modelDamaged("something new")),
+            ("/a: b/nano.ktw: something new", BB_ERROR_FILE, .engine("nano.ktw: something new")),
+            ("/a: b/nano.ktw: Cannot allocate memory (os error 12)", BB_ERROR_FILE,
                 .engine("nano.ktw: Cannot allocate memory (os error 12)")),
-            ("bokbok: cannot start a worker thread: Resource temporarily unavailable (os error 35)", BB_ERROR_OTHER,
-                .engine("bokbok: cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
+            ("cannot start a worker thread: Resource temporarily unavailable (os error 35)", BB_ERROR_OTHER,
+                .engine("cannot start a worker thread: Resource temporarily unavailable (os error 35)")),
         ] {
             #expect(files.error(message, kind: kind) == error)
         }
+    }
+
+    /// The C API begins its messages with it.
+    @Test func messagesWithoutTheNameOfTheLibrary() {
+        #expect(bb_tts_open(nil, 1) == nil)
+        let whole = String(cString: bb_last_error())
+        #expect(whole.hasPrefix("bokbok: "))
+        #expect("bokbok: \(lastError())" == whole)
     }
 
     /// As after a disk error. The model opens, and the damage shows only with the first piece.

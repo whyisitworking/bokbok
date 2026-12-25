@@ -260,8 +260,10 @@ final class Engine: Sendable {
 }
 
 /// The library keeps its last error per thread, so this goes into the same block as the call that failed.
-private func lastError() -> String {
-    String(cString: bb_last_error())
+func lastError() -> String {
+    let (message, prefix) = (String(cString: bb_last_error()), "bokbok: ")
+    // The cases of `BokbokError` say enough about where it comes from.
+    return message.hasPrefix(prefix) ? String(message.dropFirst(prefix.count)) : message
 }
 
 /// The words of the piece that was computed last. Copies them: they are gone with the next piece.
