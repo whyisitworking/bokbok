@@ -39,11 +39,15 @@ subprojects {
     }
 }
 
+// The packages have the version of the library in them.
+val libraryVersion = providers.fileContents(layout.projectDirectory.file("../Cargo.toml")).asText.get()
+    .lineSequence().first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+
 // Publishing, the same for both packages. scripts/make-maven.sh writes the files to dist/maven and checks them; only
 // .github/workflows/release.yml uploads them.
 subprojects {
     group = "io.github.whyisitworking"
-    version = "0.1.0" // the one of Cargo.toml
+    version = libraryVersion
 
     // From ORG_GRADLE_PROJECT_signingInMemoryKey. Local files need no signature.
     val signed = providers.gradleProperty("signingInMemoryKey").isPresent

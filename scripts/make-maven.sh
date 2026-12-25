@@ -29,7 +29,7 @@ bokbok-download" ] || fail "$group should have two packages, and has: $(ls "$gro
 
 for name in bokbok bokbok-download; do
     files="$group/$name/$version"
-    [ -d "$files" ] || fail "there is no $files. Look at the version in android/build.gradle.kts"
+    [ -d "$files" ] || fail "there is no $files. Look at the version in Cargo.toml"
     base="$name-$version"
     found=$(ls "$files" | LC_ALL=C sort | grep -vE '\.(md5|sha1|sha256|sha512)$')
     [ "$found" = "$base-javadoc.jar
