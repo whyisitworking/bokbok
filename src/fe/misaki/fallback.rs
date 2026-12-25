@@ -120,8 +120,6 @@ fn pieces<'w>(word: &'w [char], graphemes: &[char]) -> Vec<Piece<'w>> {
 /// Writes out the numbers in a word: "1.5kg" becomes " one point five kg". Digits after a zero are left, as in codes.
 fn write_out_numbers(word: &[char]) -> Vec<char> {
     let digits = |s: &[char]| s.iter().take_while(|&&c| unicode::is_decimal(c)).count();
-    let ascii =
-        |s: &[char]| -> String { s.iter().filter_map(|&c| char::from_digit(unicode::digit_value(c)?, 10)).collect() };
     let mut out = Vec::with_capacity(word.len());
     let mut rest = word;
     while let Some(&first) = rest.first() {
@@ -135,7 +133,8 @@ fn write_out_numbers(word: &[char]) -> Vec<char> {
         while rest.get(len) == Some(&',') && digits(&rest[len + 1..]) == 3 {
             len += 4;
         }
-        let whole = ascii(&rest[..len]);
+        let whole = unicode::ascii_digits(rest[..len].iter().copied().filter(|&c| c != ','));
+        let whole = whole.filter(|whole| whole == "0" || !whole.starts_with('0'));
         let mut fraction = match &rest[len..] {
             ['.', after @ ..] => &after[..digits(after)],
             _ => &[],
@@ -146,12 +145,12 @@ fn write_out_numbers(word: &[char]) -> Vec<char> {
         if follows_point || matches!(after, ['.', c, ..] if unicode::is_decimal(*c)) {
             fraction = &[];
         }
-        match cardinal(&whole).filter(|_| whole == "0" || !whole.starts_with('0')) {
+        match whole.and_then(|whole| cardinal(&whole)) {
             Some(name) => {
                 let mut words = vec![name.replace(" and ", " ").replace(',', "")];
                 if !fraction.is_empty() {
                     words.push("point".to_string());
-                    let names = fraction.iter().filter_map(|&c| digit_name(unicode::digit_value(c)?));
+                    let names = fraction.iter().filter_map(|&digit| digit_name(digit));
                     words.extend(names.map(str::to_string));
                     len += 1 + fraction.len();
                 }
@@ -217,7 +216,7 @@ impl Fallback {
         for piece in pieces(&unaccented, self.bart.graphemes()) {
             match piece {
                 Piece::Digits(digits) => {
-                    let names = digits.iter().filter_map(|&c| digit_name(unicode::digit_value(c)?));
+                    let names = digits.iter().filter_map(|&digit| digit_name(digit));
                     spoken.extend(names.map(|name| self.say(name)));
                 }
                 Piece::Letters(letters) => {

@@ -146,6 +146,13 @@ pub fn digit_value(c: char) -> Option<u32> {
     })
 }
 
+/// `str(int(s))` but for leading zeros: decimal digits of any script as ASCII digits, or `None` if anything else is
+/// among them.
+pub fn ascii_digits(digits: impl IntoIterator<Item = char>) -> Option<String> {
+    let ascii = |c| char::from_digit(digit_value(c).filter(|_| is_decimal(c))?, 10);
+    digits.into_iter().map(ascii).collect()
+}
+
 // ---- case -----------------------------------------------------------------------------------------
 
 /// CPython's `handle_capital_sigma`: a capital sigma lowers to the final form when the nearest character

@@ -13,7 +13,7 @@
 //! See THIRD_PARTY_NOTICES.md.
 use super::chunks::{pack, wrap, Piece};
 use super::manner::Manner;
-use super::misaki::{take_hints, FallbackWord, G2p};
+use super::misaki::{take_hints, FallbackWord, G2p, Hint, Plain};
 use super::regex::Regex;
 use super::symbols::SymbolTable;
 use super::tts_norm::TtsNorm;
@@ -23,6 +23,7 @@ use crate::check;
 use crate::error::Result;
 use crate::weights::Weights;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::path::Path;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
@@ -83,7 +84,6 @@ struct Phonemes {
     phonemes: String,
     /// The same in misaki's pieces, and whether a space follows.
     tokens: Vec<(String, bool)>,
-    text: String,
     words: Vec<SpokenWord>,
     fallback: Vec<FallbackWord>,
     skipped: Vec<String>,
@@ -147,7 +147,7 @@ impl Frontend {
     /// `front_end`
     fn read_normalized(&mut self, input: &[char]) -> Read {
         let normalized = self.norm.normalize(input);
-        let whole = self.phonemize(&normalized);
+        let whole = self.phonemize(&normalized, &[]);
         let text = normalized.iter().collect();
         let (result, words) = if whole.phonemes.chars().count() <= self.manner.max_phonemes {
             let Phonemes { phonemes, words, fallback, skipped, dropped, .. } = whole;
@@ -169,19 +169,20 @@ impl Frontend {
         let end = input.iter().rposition(|&c| !unicode::is_space(c)).map_or(0, |last| last + 1);
         let mut next = 0;
         for line in input[..end].split(|&c| c == '\n') {
-            let start = next;
             next += line.len() + 1;
-            if unicode::trim(line).is_empty() {
+            let line = unicode::trim_start(line);
+            if line.is_empty() {
                 continue;
             }
-            let plain = take_hints(line);
-            let places = plain.places.into_iter().map(|place| starts[start + place]);
-            written.extend(written_words(places.zip(plain.text)));
-            let line = self.phonemize(line);
+            let start = next - 1 - line.len();
+            let Plain { text, places, hints } = take_hints(line);
+            let places = places.into_iter().map(|place| starts[start + place]);
+            written.extend(written_words(places.zip(text.iter().copied())));
+            let line = self.phonemize(&text, &hints);
             if !result.text.is_empty() {
                 result.text.push('\n');
             }
-            result.text += &line.text;
+            result.text.extend(&text);
             for (chunk, is_remnant) in pack(&line.tokens, self.manner.max_phonemes) {
                 if is_remnant {
                     remnants.push(result.chunks.len());
@@ -206,10 +207,11 @@ impl Frontend {
         let mut result = FeResult { text, ..FeResult::default() };
         let mut chunk = String::new();
         for sentence in self.sentence_break.split(normalized, None).into_iter().flatten() {
-            if unicode::trim(sentence).is_empty() {
+            let sentence = unicode::trim_start(sentence);
+            if sentence.is_empty() {
                 continue;
             }
-            let sentence = self.phonemize(sentence);
+            let sentence = self.phonemize(sentence, &[]);
             words.extend(sentence.words);
             extend_with_new(&mut result.fallback, sentence.fallback);
             extend_with_new(&mut result.skipped, sentence.skipped);
@@ -230,8 +232,8 @@ impl Frontend {
     }
 
     /// Pronounces text with the symbols the model was trained on.
-    fn phonemize(&mut self, text: &[char]) -> Phonemes {
-        let pronunciation = self.g2p.pronounce(text);
+    fn phonemize(&mut self, text: &[char], hints: &[(Range<usize>, Hint)]) -> Phonemes {
+        let pronunciation = self.g2p.pronounce(text, hints);
         let Manner { spelling, foreign, .. } = self.manner;
         let is_phoneme = |symbol: char| !foreign.contains(symbol) && self.symbols.contains(symbol);
         let (known, unknown): (Vec<char>, Vec<char>) =
@@ -255,7 +257,6 @@ impl Frontend {
         Phonemes {
             phonemes: known.into_iter().collect(),
             tokens,
-            text: pronunciation.text,
             words,
             fallback: pronunciation.fallback,
             skipped,
