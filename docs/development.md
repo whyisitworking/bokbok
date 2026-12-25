@@ -8,7 +8,7 @@ How to build the Rust library for a device, how it is made, and how to test it. 
 | Folder | Contents |
 |---|---|
 | `src`, `tests` | The library in Rust, its command-line tools (`src/bin`) and its tests |
-| `include` | The C header, [`bokbok.h`](../include/bokbok.h) |
+| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it |
 | `swift`, `Package.swift` | The Swift package |
 | `android` | The two Kotlin libraries |
 | `examples` | A demo app for iOS and one for Android |
@@ -179,7 +179,7 @@ The last line is for Macs: it tests the kernels that phones use instead of Apple
 | `BB_ACCELERATE=0` | Uses the NEON kernels on Apple devices |
 | `BB_KERNEL=lane`, `dup` | Forces one of the two single-precision kernels |
 
-The C API reads a few more, listed in [`src/capi.rs`](../src/capi.rs).
+The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
 
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)

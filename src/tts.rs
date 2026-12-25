@@ -27,6 +27,9 @@ const PIECE_FRAMES: usize = 1_200;
 /// Silence between trimmed pieces, as in the KittenTTS Python package: 0.15 s.
 const PAUSE: usize = SAMPLE_RATE * 15 / 100;
 
+/// Threads of an engine for which nobody has chosen.
+pub(crate) const DEFAULT_THREADS: usize = 2;
+
 /// The speeds an [`Utterance`] may have. Below this, the voices no longer pronounce clearly.
 pub const SPEEDS: RangeInclusive<f32> = 0.7..=4.0;
 
@@ -159,7 +162,7 @@ pub struct Builder {
 
 impl Default for Builder {
     fn default() -> Self {
-        Self { threads: 2, precision: Precision::Exact, accelerator: Accelerator::Cpu, seed: 0 }
+        Self { threads: DEFAULT_THREADS, precision: Precision::Exact, accelerator: Accelerator::Cpu, seed: 0 }
     }
 }
 

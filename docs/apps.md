@@ -465,7 +465,7 @@ one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measur
 
 For other languages, [build the library](development.md#build) and download nano as in the
 [quick start](../README.md#quick-start). Seven functions are all that most apps need.
-[`bokbok.h`](../include/bokbok.h) describes them, and the parts behind them for more control.
+[`bokbok.h`](../include/bokbok.h) describes them. For phoneme tokens of your own there is [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h).
 
 ```c
 #include <stdio.h>
