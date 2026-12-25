@@ -1,6 +1,6 @@
 //! The weights and parameters of a model, in the layout that the kernels take.
 use super::device::{Buffer, Gpu, ALIGNMENT};
-use super::{GpuBlock, GpuConv, GpuDecoder, GpuResidualBlock, GpuStage, Shape, CHANNELS, HALO, TILE};
+use super::{GpuBlock, GpuConv, GpuDecoder, GpuResidualBlock, GpuStage, Shape, CHANNELS, HALO, TILE, WIDTH};
 use crate::accel::common::{layers, residual_blocks, RESIDUAL_SCALE};
 use crate::check;
 use crate::error::{Error, Result};
@@ -18,10 +18,10 @@ impl Shape {
         Self { inputs: padded(weights.in_channels), outputs: padded(weights.out_channels), taps: weights.taps }
     }
 
-    /// Output channels that one SIMD group computes. See `conv` in `vocoder.metal`.
+    /// Output channels that one SIMD group computes: `WIDTH` of `conv` in `vocoder.metal`.
     pub fn width(self) -> usize {
-        if self.outputs.is_multiple_of(32) {
-            32
+        if self.outputs.is_multiple_of(WIDTH) {
+            WIDTH
         } else {
             self.outputs
         }

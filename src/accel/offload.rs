@@ -92,10 +92,10 @@ impl Offload {
         self.has_text && text.is_some_and(|backend| backend.takes_text(tokens))
     }
 
-    /// Like [`Offload::start`], for [`Bert::layers`]. `bert` is the one that the accelerator was given.
-    pub fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> bool {
+    /// Like [`Offload::start`], for the [`Bert::layers`] of the text model that the accelerator was given.
+    pub fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> bool {
         let Some(backend) = self.backend.as_mut().and_then(|backend| backend.text()) else { return false };
-        let started = backend.start_text(rt, bert, x);
+        let started = backend.start_text(rt, x);
         self.or_give_up(started).is_ok()
     }
 

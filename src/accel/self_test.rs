@@ -2,7 +2,7 @@
 use super::{Backend, TextBackend};
 use crate::check;
 use crate::error::Result;
-use crate::model::{Bert, CoreInputs, DecoderInputs, Runtime, VocoderCore, BINS, STYLE_LEN};
+use crate::model::{Bert, CoreInputs, DecoderInputs, Runtime, VocoderCore, BINS, STEPS_PER_FRAME, STYLE_LEN};
 use crate::tensor::Tensor;
 
 /// How many tokens to try a text model with. No multiple of anything in the shaders.
@@ -15,7 +15,7 @@ pub fn text(backend: &mut dyn TextBackend, bert: &Bert) -> Result<()> {
     let rt = &mut Runtime::new(1)?;
     let tokens: [usize; SELF_TEST_TOKENS] = std::array::from_fn(|i| i % bert.config.vocabulary);
     let x = bert.embed(rt, &tokens);
-    backend.start_text(rt, bert, &x)?;
+    backend.start_text(rt, &x)?;
     let found = backend.finish_text(rt)?;
     let ratio = signal_to_noise(&bert.layers(rt, x), &found);
     let correct = ratio >= MIN_RATIO;
@@ -56,7 +56,7 @@ pub fn made_up_inputs(rt: &Runtime, core: &VocoderCore, frames: usize, seed: u32
     };
     let front = noise(front);
     let skip = noise(next - core.decoder.encode.conv2.singles().out_channels);
-    let excitation = Tensor::from_rows(&rt.scratch, 2 * BINS, 120 * frames + 1, |c, row| {
+    let excitation = Tensor::from_rows(&rt.scratch, 2 * BINS, STEPS_PER_FRAME * frames + 1, |c, row| {
         // Magnitudes, then phases.
         row.iter_mut().for_each(|x| *x = if c < BINS { random().abs() } else { 3.0 * random() });
     });

@@ -21,7 +21,7 @@ mod text_encoder;
 
 pub(crate) use bert::Bert;
 pub(crate) use decoder::DecoderInputs;
-pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
+pub(crate) use generator::{CoreInputs, Rendering, VocoderCore, STEPS_PER_FRAME};
 #[cfg(gpu)]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
 #[cfg(gpu)]
@@ -246,7 +246,7 @@ impl Model {
         let Ok(tokens) = self.checked_tokens(tokens) else { return false };
         rt.continue_profile();
         let x = self.bert.embed(rt, &tokens);
-        let started = offload.start_text(rt, &self.bert, &x);
+        let started = offload.start_text(rt, &x);
         rt.stage_done("albert_start");
         started
     }

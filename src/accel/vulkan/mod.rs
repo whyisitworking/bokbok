@@ -20,7 +20,7 @@ use super::job::{Job, Memory, VocoderJob};
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::Affine;
-use crate::model::{AdaIn, Bert, CoreInputs, Runtime, VocoderCore, BINS};
+use crate::model::{AdaIn, Bert, CoreInputs, Runtime, VocoderCore, BINS, STEPS_PER_FRAME};
 use crate::tensor::Tensor;
 use device::{Buffer, Gpu, Kernel, Kind, Placement, Texels};
 use packing::{conv_shape, Packed, ResidualPlan, StagePlan};
@@ -229,7 +229,7 @@ impl VocoderJob for VulkanVocoder {
         let stages = [stage(0)?, stage(1)?];
         let steps = MIN_SECONDS * STEPS_PER_SECOND;
         check!(
-            can_hold(&gpu, most_elements(&decoder, &stages, steps / 120, steps)),
+            can_hold(&gpu, most_elements(&decoder, &stages, steps / STEPS_PER_FRAME, steps)),
             "this GPU's buffers are too small"
         );
         let spectrum = GpuConv::new(&core.spectrum, &mut singles);

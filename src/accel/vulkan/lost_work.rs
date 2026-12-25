@@ -77,7 +77,7 @@ fn a_text_that_was_not_finished_is_an_error() {
         let mut run = |backend: &mut VulkanBackend, count: usize, first: usize| {
             let tokens: Vec<_> = (0..count).map(|i| (first + 7 * i) % bert.config.vocabulary).collect();
             let x = bert.embed(rt, &tokens);
-            backend.start_text(rt, bert, &x)?;
+            backend.start_text(rt, &x)?;
             backend.finish_text(rt)
         };
         let expected = run(&mut backend, 110, 1).unwrap();
@@ -117,7 +117,7 @@ fn parts_change_nothing_unless_one_is_lost() {
             let sound = backend.finish(rt)?;
             let x = bert.embed(rt, &tokens);
             backend.vocoder.job.gpu.lost_part.store(lost[1], Ordering::Relaxed);
-            backend.start_text(rt, bert, &x)?;
+            backend.start_text(rt, &x)?;
             Ok::<_, Error>((sound, backend.finish_text(rt)?))
         };
         let whole = run(&mut backend, u64::MAX, [0, 0]).unwrap();
@@ -230,12 +230,12 @@ impl TextBackend for Forgetful {
         self.gpu.takes_text(tokens)
     }
 
-    fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+    fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
         // The self-test is shorter than any text that comes here otherwise.
         if x.len() >= VulkanVocoder::MIN_TOKENS && self.text == Some(self.texts.fetch_add(1, Ordering::Relaxed)) {
             lose(&self.gpu, 1);
         }
-        self.gpu.start_text(rt, bert, x)
+        self.gpu.start_text(rt, x)
     }
 
     fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {

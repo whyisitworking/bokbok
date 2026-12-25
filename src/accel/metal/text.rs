@@ -4,7 +4,7 @@
 //! one submission with seven steps per layer. The kernels and the memory layout are in `text.metal`.
 //!
 //! Unlike the Adreno's, this GPU is sooner done than the CPU with texts of any length, even if it has to wake up first.
-use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push};
+use super::device::{Buffer, Dispatch, Gpu, Grid, Kernel, Push, SIMD_WIDTH};
 use super::packing::Packer;
 use super::{compile, instantiate, GpuConv};
 use crate::accel::common::text_patience;
@@ -220,7 +220,7 @@ impl Kernels {
 }
 
 fn constants(longest: usize) -> String {
-    format!("constant int TILE = {TILE}, KEYS = {KEYS}, MAX_TOKENS = {longest};\n")
+    format!("constant int TILE = {TILE}, KEYS = {KEYS}, SIMD_WIDTH = {SIMD_WIDTH}, MAX_TOKENS = {longest};\n")
 }
 
 impl Work {

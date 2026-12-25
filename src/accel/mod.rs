@@ -85,9 +85,9 @@ pub(crate) trait TextBackend {
     /// Whether the text model should run here for a text of this length. Never without [`TextBackend::set_text`].
     fn takes_text(&self, tokens: usize) -> bool;
 
-    /// Starts to compute what [`Bert::layers`] does for `x`, up to rounding. `bert` is the one given to
+    /// Starts to compute what [`Bert::layers`] does for `x`, up to rounding, with the model given to
     /// [`TextBackend::set_text`]. Forgets an earlier start that was not finished.
-    fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()>;
+    fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()>;
 
     /// Waits for the text that was started, and returns the result.
     fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor>;

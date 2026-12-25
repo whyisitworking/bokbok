@@ -2,7 +2,7 @@
 use super::*;
 use crate::accel::self_test::{made_up_inputs, signal_to_noise};
 use crate::fe::Frontend;
-use crate::model::{DecoderInputs, MAX_FRAMES};
+use crate::model::{DecoderInputs, MAX_FRAMES, STEPS_PER_FRAME};
 use std::sync::OnceLock;
 
 const STYLE: [f32; STYLE_LEN / 2] = [0.1; STYLE_LEN / 2];
@@ -52,7 +52,7 @@ fn story(count: usize) -> Vec<usize> {
 
 fn run_text(backend: &mut dyn Backend, rt: &mut Runtime, bert: &Bert, tokens: &[usize]) -> Result<Tensor> {
     let x = bert.embed(rt, tokens);
-    backend.text().unwrap().start_text(rt, bert, &x)?;
+    backend.text().unwrap().start_text(rt, &x)?;
     backend.text().unwrap().finish_text(rt)
 }
 
@@ -174,11 +174,11 @@ fn text_and_sound_can_be_started_and_finished_in_any_order() {
     for text_starts_first in [true, false] {
         for text_ends_first in [true, false] {
             if text_starts_first {
-                backend.text().unwrap().start_text(rt, bert, &x).unwrap();
+                backend.text().unwrap().start_text(rt, &x).unwrap();
             }
             backend.start(rt, core, &inputs, &STYLE).unwrap();
             if !text_starts_first {
-                backend.text().unwrap().start_text(rt, bert, &x).unwrap();
+                backend.text().unwrap().start_text(rt, &x).unwrap();
             }
             let found = text_ends_first.then(|| backend.text().unwrap().finish_text(rt).unwrap());
             assert!(same(&backend.finish(rt).unwrap(), &sound), "{text_starts_first}, {text_ends_first}");
@@ -200,26 +200,26 @@ fn text_calls_out_of_order_do_no_harm() {
     let (x_short, x_long) = (bert.embed(rt, &short), bert.embed(rt, &long));
     let expected = run_text(&mut *backend, rt, bert, &short).unwrap();
     assert!(backend.text().unwrap().finish_text(rt).is_err(), "finished twice");
-    backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
-    backend.text().unwrap().start_text(rt, bert, &x_short).unwrap();
+    backend.text().unwrap().start_text(rt, &x_long).unwrap();
+    backend.text().unwrap().start_text(rt, &x_short).unwrap();
     assert!(same(&backend.text().unwrap().finish_text(rt).unwrap(), &expected), "the later start counts");
-    backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+    backend.text().unwrap().start_text(rt, &x_long).unwrap();
     backend.trim();
     assert!(backend.text().unwrap().finish_text(rt).is_err(), "trimmed away");
 
     // Read out for the sake of the sound, and then replaced.
     let inputs = made_up_inputs(rt, core, 5, 1);
-    backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+    backend.text().unwrap().start_text(rt, &x_long).unwrap();
     backend.start(rt, core, &inputs, &STYLE).unwrap();
-    backend.text().unwrap().start_text(rt, bert, &x_short).unwrap();
+    backend.text().unwrap().start_text(rt, &x_short).unwrap();
     assert!(same(&backend.text().unwrap().finish_text(rt).unwrap(), &expected));
     assert!(backend.finish(rt).is_ok());
-    backend.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+    backend.text().unwrap().start_text(rt, &x_long).unwrap();
     backend.text().unwrap().set_text(None).unwrap();
     assert!(backend.text().unwrap().finish_text(rt).is_err(), "no text model any more");
     for _ in 0..5 {
         let mut dropped = open_both(&model).unwrap();
-        dropped.text().unwrap().start_text(rt, bert, &x_long).unwrap();
+        dropped.text().unwrap().start_text(rt, &x_long).unwrap();
     }
 }
 
@@ -237,8 +237,7 @@ fn extreme_values_in_a_text_give_a_finite_result_or_an_error() {
     {
         let mut x = bert.embed(rt, &long);
         x.rows_mut().flatten().for_each(|x| *x *= factor);
-        let result =
-            backend.text().unwrap().start_text(rt, bert, &x).and_then(|()| backend.text().unwrap().finish_text(rt));
+        let result = backend.text().unwrap().start_text(rt, &x).and_then(|()| backend.text().unwrap().finish_text(rt));
         match result {
             Ok(found) => assert!(found.rows().flatten().all(|x| x.is_finite()), "{factor}"),
             Err(error) => assert!(!must_work && error.to_string().contains("not finite"), "{factor}: {error}"),
@@ -258,7 +257,7 @@ fn a_text_can_move_to_another_thread_while_it_is_computed() {
     let tokens = story(300);
     let expected = run_text(&mut *backend, rt, bert, &tokens).unwrap();
     let x = bert.embed(rt, &tokens);
-    backend.text().unwrap().start_text(rt, bert, &x).unwrap();
+    backend.text().unwrap().start_text(rt, &x).unwrap();
     let found = std::thread::scope(|scope| {
         scope.spawn(move || backend.text().unwrap().finish_text(&mut Runtime::new(1).unwrap()).unwrap()).join().unwrap()
     });
@@ -278,7 +277,7 @@ fn matches_the_cpu_at_every_length() {
         for frames in (1..=66).chain([127, 128, 129, 255, 256, 257, 400]) {
             let inputs = made_up_inputs(rt, core, frames, frames as u32);
             let found = run(&mut *backend, rt, core, &inputs).unwrap();
-            assert_eq!((found.channels(), found.len()), (22, 120 * frames + 1));
+            assert_eq!((found.channels(), found.len()), (22, STEPS_PER_FRAME * frames + 1));
             let expected = core.run(rt, inputs, &STYLE);
             let ratio = signal_to_noise(&expected, &found);
             if frames == 2 {
@@ -428,7 +427,7 @@ fn no_input_is_an_error() {
     assert!(backend.start(rt, core, &inputs, &STYLE).is_err() && backend.finish(rt).is_err());
     let x = Tensor::new(&rt.scratch, model.text_model().config.bert_hidden, 0);
     let text = backend.text().unwrap();
-    assert!(text.start_text(rt, model.text_model(), &x).is_err() && text.finish_text(rt).is_err());
+    assert!(text.start_text(rt, &x).is_err() && text.finish_text(rt).is_err());
 }
 
 #[test]

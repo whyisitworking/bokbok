@@ -24,6 +24,7 @@ impl Failure {
 
 /// Computes on the CPU, and fails at the given call, counted from 0. Takes texts of ten tokens and more.
 struct Pretend {
+    model: Arc<Model>,
     failure: Failure,
     at: usize,
     starts: Arc<AtomicUsize>,
@@ -35,8 +36,9 @@ struct Pretend {
 }
 
 impl Pretend {
-    fn failing(failure: Failure, at: usize) -> Self {
+    fn failing(model: &Arc<Model>, failure: Failure, at: usize) -> Self {
         Self {
+            model: Arc::clone(model),
             failure,
             at,
             starts: Arc::default(),
@@ -95,7 +97,7 @@ impl TextBackend for Pretend {
         self.has_text && tokens >= 10
     }
 
-    fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
+    fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
         assert!(self.has_text);
         self.log("text");
         // The self-test comes first, and is not counted.
@@ -104,7 +106,7 @@ impl TextBackend for Pretend {
             crate::check!(self.failure != Failure::StartText || call != self.at, "failed to start");
         }
         let x = Tensor::from_rows(&rt.scratch, x.channels(), x.len(), |c, row| row.copy_from_slice(x.row(c)));
-        self.text = Some(bert.layers(rt, x));
+        self.text = Some(self.model.text_model().layers(rt, x));
         Ok(())
     }
 
@@ -149,7 +151,7 @@ fn the_cpu_takes_over_wherever_an_accelerator_fails() {
             // The last of these never comes.
             for at in 0..=TEXTS.len() {
                 let starts = Arc::new(AtomicUsize::new(0));
-                let pretend = Pretend { starts: Arc::clone(&starts), ..Pretend::failing(failure, at) };
+                let pretend = Pretend { starts: Arc::clone(&starts), ..Pretend::failing(&model, failure, at) };
                 synthesizer.set_backend(Box::new(pretend));
                 let (delivered, spoken) = batch(&mut synthesizer, &chunks());
                 let label = format!("{failure:?} {at}, {threads} threads");
@@ -165,16 +167,16 @@ fn the_cpu_takes_over_wherever_an_accelerator_fails() {
     }
 }
 
-fn pretend() -> Box<Pretend> {
-    Box::new(Pretend::failing(Failure::Start, usize::MAX))
+fn pretend(model: &Arc<Model>) -> Box<Pretend> {
+    Box::new(Pretend::failing(model, Failure::Start, usize::MAX))
 }
 
 #[test]
 fn a_bad_chunk_ends_a_batch_after_the_good_ones() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
     for bad in 0..TEXTS.len() {
-        synthesizer.set_backend(pretend());
+        synthesizer.set_backend(pretend(&model));
         let mut chunks = chunks();
         chunks[bad].tokens = &[0, 9999, 0];
         let (delivered, spoken) = batch(&mut synthesizer, &chunks);
@@ -188,8 +190,8 @@ fn a_bad_chunk_ends_a_batch_after_the_good_ones() {
 #[test]
 fn a_batch_stops_when_told_to_whatever_comes_next() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
-    synthesizer.set_backend(pretend());
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
+    synthesizer.set_backend(pretend(&model));
     let mut chunks = chunks();
     chunks[2].tokens = &[];
     for last in 0..2 {
@@ -201,8 +203,8 @@ fn a_batch_stops_when_told_to_whatever_comes_next() {
 #[test]
 fn overlap_can_be_turned_off() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 1).unwrap();
-    synthesizer.set_backend(pretend());
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 1).unwrap();
+    synthesizer.set_backend(pretend(&model));
     let (_, staggered) = batch(&mut synthesizer, &chunks());
     synthesizer.set_overlap(false);
     assert!(!synthesizer.overlaps());
@@ -212,8 +214,8 @@ fn overlap_can_be_turned_off() {
 #[test]
 fn accelerator_memory_counts_and_trimming_reaches_it() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
-    synthesizer.set_backend(pretend());
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
+    synthesizer.set_backend(pretend(&model));
     synthesizer.synthesize(chunks()[0], 1.0).unwrap();
     assert!(synthesizer.peak_bytes() > 1 << 40);
     synthesizer.trim();
@@ -242,11 +244,11 @@ fn the_first_sound_does_not_wait_for_the_second_chunk() {
             .unwrap();
         seen
     };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
-    synthesizer.set_backend(pretend());
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
+    synthesizer.set_backend(pretend(&model));
     assert_eq!(begun_at_delivery(&mut synthesizer), [1, 3, 4, 4]);
     // The accelerator fails at the second chunk, which then should not wait either.
-    synthesizer.set_backend(Box::new(Pretend::failing(Failure::Start, 1)));
+    synthesizer.set_backend(Box::new(Pretend::failing(&model, Failure::Start, 1)));
     assert_eq!(begun_at_delivery(&mut synthesizer), [1, 2, 3, 4]);
 }
 
@@ -260,13 +262,14 @@ fn the_cpu_takes_over_wherever_the_text_model_fails() {
         let mut synthesizer = Synthesizer::new(Arc::clone(&model), threads).unwrap();
         synthesizer.set_precision(Precision::Fastest);
         let (_, on_cpu) = batch(&mut synthesizer, &chunks());
-        synthesizer.set_backend(pretend());
+        synthesizer.set_backend(pretend(&model));
         let (_, accelerated) = batch(&mut synthesizer, &chunks());
         for failure in [Failure::StartText, Failure::FinishText] {
             // The last of these never comes.
             for at in 0..=LONG_ENOUGH {
                 let text_starts = Arc::new(AtomicUsize::new(0));
-                let failing = Pretend { text_starts: Arc::clone(&text_starts), ..Pretend::failing(failure, at) };
+                let failing =
+                    Pretend { text_starts: Arc::clone(&text_starts), ..Pretend::failing(&model, failure, at) };
                 synthesizer.set_backend(Box::new(failing));
                 let (delivered, spoken) = batch(&mut synthesizer, &chunks());
                 let label = format!("{failure:?} {at}, {threads} threads");
@@ -288,10 +291,10 @@ fn the_cpu_takes_over_wherever_the_text_model_fails() {
 #[test]
 fn a_chunks_text_model_runs_before_the_previous_chunks_sound() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
     synthesizer.set_precision(Precision::Fastest);
     let log = Arc::default();
-    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend(&model) }));
     log.lock().unwrap().clear();
     let chunks = [chunks()[0]; 4];
     batch(&mut synthesizer, &chunks).0.unwrap();
@@ -345,8 +348,8 @@ fn a_text_started_ahead_that_is_not_wanted_after_all_does_no_harm() {
             self.0.takes_text(tokens)
         }
 
-        fn start_text(&mut self, rt: &mut Runtime, bert: &Bert, x: &Tensor) -> Result<()> {
-            self.0.start_text(rt, bert, x)
+        fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
+            self.0.start_text(rt, x)
         }
 
         fn finish_text(&mut self, rt: &mut Runtime) -> Result<Tensor> {
@@ -355,13 +358,13 @@ fn a_text_started_ahead_that_is_not_wanted_after_all_does_no_harm() {
     }
 
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
     synthesizer.set_precision(Precision::Fastest);
-    synthesizer.set_backend(pretend());
+    synthesizer.set_backend(pretend(&model));
     let chunks = chunks();
     let (_, expected) = batch(&mut synthesizer, &chunks);
     let text_starts = Arc::new(AtomicUsize::new(0));
-    let inner = Pretend { text_starts: Arc::clone(&text_starts), ..*pretend() };
+    let inner = Pretend { text_starts: Arc::clone(&text_starts), ..*pretend(&model) };
     synthesizer.set_backend(Box::new(Mute(Box::new(inner))));
     let (delivered, spoken) = batch(&mut synthesizer, &chunks);
     assert_eq!(delivered.unwrap(), TEXTS.len());
@@ -374,7 +377,7 @@ fn a_text_started_ahead_that_is_not_wanted_after_all_does_no_harm() {
 #[test]
 fn only_the_fastest_precision_moves_the_text_model() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 1).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 1).unwrap();
     let log = Arc::default();
     let uses_text = |synthesizer: &mut Synthesizer| {
         let log: &Arc<Mutex<Vec<&str>>> = &log;
@@ -382,7 +385,7 @@ fn only_the_fastest_precision_moves_the_text_model() {
         synthesizer.synthesize(chunks()[0], 1.0).unwrap();
         log.lock().unwrap().contains(&"text")
     };
-    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend(&model) }));
     assert!(!uses_text(&mut synthesizer), "exact by default");
     for (precision, expected) in [
         (Precision::Fastest, true),
@@ -398,7 +401,7 @@ fn only_the_fastest_precision_moves_the_text_model() {
     synthesizer.set_accelerator(Accelerator::Cpu).unwrap();
     synthesizer.set_precision(Precision::Fastest);
     assert!(!uses_text(&mut synthesizer));
-    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend() }));
+    synthesizer.set_backend(Box::new(Pretend { log: Arc::clone(&log), ..*pretend(&model) }));
     assert!(uses_text(&mut synthesizer));
 }
 
@@ -429,7 +432,7 @@ impl Backend for Small {
 #[test]
 fn a_text_too_long_for_the_accelerator_does_not_end_its_use() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 2).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 2).unwrap();
     let long: Vec<i32> = [0].into_iter().chain([50, 83, 54, 156, 31, 16].repeat(8)).chain([10, 0]).collect();
     let mut chunks = chunks();
     chunks[1].tokens = &long;
@@ -438,7 +441,7 @@ fn a_text_too_long_for_the_accelerator_does_not_end_its_use() {
     let short = durations.iter().filter(|&&seconds| seconds < 1.0).count();
     assert!(durations[1] > 1.0 && short > 0, "{durations:?}");
     let starts = Arc::new(AtomicUsize::new(0));
-    let inner = Box::new(Pretend { starts: Arc::clone(&starts), ..*pretend() });
+    let inner = Box::new(Pretend { starts: Arc::clone(&starts), ..*pretend(&model) });
     synthesizer.set_backend(Box::new(Small(inner)));
     assert!(batch(&mut synthesizer, &chunks).1 == expected);
     assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
@@ -502,7 +505,7 @@ impl TextBackend for TextLiar {
         self.prepared
     }
 
-    fn start_text(&mut self, _: &mut Runtime, _: &Bert, _: &Tensor) -> Result<()> {
+    fn start_text(&mut self, _: &mut Runtime, _: &Tensor) -> Result<()> {
         Ok(())
     }
 
@@ -519,7 +522,7 @@ fn wrong_results_for_text_leave_it_to_the_cpu() {
         let error = open_text(&mut backend, model.text_model()).unwrap_err().to_string();
         assert!(error.contains("wrong results"), "{wrong}: {error}");
     }
-    let mut honest = pretend();
+    let mut honest = pretend(&model);
     open_text(&mut *honest, model.text_model()).unwrap();
     assert!(honest.takes_text(100));
 }
@@ -544,17 +547,17 @@ fn an_accelerator_that_is_no_good_for_text_is_kept_unless_it_broke_down() {
 #[test]
 fn the_precision_in_effect_includes_the_accelerators() {
     let Some(model) = model("pico.ktw") else { return };
-    let mut synthesizer = Synthesizer::new(model, 1).unwrap();
+    let mut synthesizer = Synthesizer::new(Arc::clone(&model), 1).unwrap();
     synthesizer.set_precision(Precision::Fastest);
     let on_cpu = synthesizer.precision();
-    synthesizer.set_backend(pretend());
+    synthesizer.set_backend(pretend(&model));
     assert_eq!(synthesizer.precision(), Precision::Fastest);
     synthesizer.set_precision(Precision::Exact);
     assert_eq!(synthesizer.precision(), Precision::Exact);
     synthesizer.set_precision(Precision::Fastest);
     assert_eq!(synthesizer.precision(), Precision::Fastest);
     // It fails, and the CPU is on its own again.
-    synthesizer.set_backend(Box::new(Pretend::failing(Failure::StartText, 0)));
+    synthesizer.set_backend(Box::new(Pretend::failing(&model, Failure::StartText, 0)));
     synthesizer.synthesize(chunks()[0], 1.0).unwrap();
     assert_eq!((synthesizer.accelerator(), synthesizer.precision()), (Accelerator::Cpu, on_cpu));
 }
@@ -567,5 +570,5 @@ fn the_self_test_catches_wrong_results() {
         let error = sound(&mut Liar(wrong), core).unwrap_err().to_string();
         assert!(error.contains("wrong results"), "{wrong}: {error}");
     }
-    sound(&mut *pretend(), core).unwrap();
+    sound(&mut *pretend(&model), core).unwrap();
 }

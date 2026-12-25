@@ -187,7 +187,7 @@ impl<V: VocoderJob> TextBackend for GpuBackend<V> {
         self.text.is_some() && tokens >= V::MIN_TOKENS
     }
 
-    fn start_text(&mut self, rt: &mut Runtime, _bert: &Bert, x: &Tensor) -> Result<()> {
+    fn start_text(&mut self, rt: &mut Runtime, x: &Tensor) -> Result<()> {
         let text = self.text_model()?;
         text.stop()?;
         check!(x.len() > 0, "nothing to compute");

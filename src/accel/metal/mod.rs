@@ -36,6 +36,8 @@ const TILE: usize = 16;
 const ROWS: usize = 256;
 /// The matrix products take channels in multiples of this.
 const CHANNELS: usize = 16;
+/// Output channels that a SIMD group computes at a time, if a convolution's can be divided by it.
+const WIDTH: usize = 32;
 
 struct Kernels {
     convs: Vec<(Shape, Kernel)>,

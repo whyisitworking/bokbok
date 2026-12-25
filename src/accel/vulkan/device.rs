@@ -809,6 +809,7 @@ impl Push {
 
 #[cfg(test)]
 mod tests {
+    use super::super::HALO;
     use super::*;
 
     fn gpu() -> Option<Arc<Gpu>> {
@@ -892,7 +893,8 @@ mod tests {
         submit(&many().skip(1).collect::<Vec<_>>()).unwrap();
         // Zeros in the halo, the leaky average inside.
         let values = out.singles();
-        assert_eq!((values[32 * 4 - 1], values[32 * 4], values[34 * 4 - 1], values[34 * 4]), (0.0, -1.5, -1.5, 0.0));
+        let (start, end) = (4 * HALO, 4 * (HALO + 2));
+        assert_eq!((values[start - 1], values[start], values[end - 1], values[end]), (0.0, -1.5, -1.5, 0.0));
     }
 
     #[test]
@@ -962,7 +964,7 @@ mod tests {
                         let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
                         let all = Binding::AllStorage;
                         gpu.submit(&[step(kernel, vec![all(&a), all(&a), all(&a), all(&out)])], PATIENCE).unwrap();
-                        assert_eq!(out.singles()[32 * 4..34 * 4], [value; 8]);
+                        assert_eq!(out.singles()[4 * HALO..4 * (HALO + 2)], [value; 8]);
                     }
                 });
             }

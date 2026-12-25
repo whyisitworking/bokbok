@@ -13,6 +13,8 @@ use crate::weights::View;
 
 /// Upsampling factor and excitation block kernel of the two stages.
 const STAGES: [(usize, usize); 2] = [(10, 7), (6, 11)];
+/// Time steps of the last stage for every one of the decoder's input, which the decoder doubles first.
+pub(crate) const STEPS_PER_FRAME: usize = 2 * STAGES[0].0 * STAGES[1].0;
 const DILATIONS: [usize; 3] = [1, 3, 5];
 /// Slopes of the leaky ReLUs before each upsampling and before the last convolution.
 pub(crate) const UPSAMPLE_SLOPE: f32 = 0.1;
@@ -141,7 +143,7 @@ impl Generator {
 }
 
 impl CoreInputs {
-    /// `excitation` has 120 steps for every one of `decoder`, and one more.
+    /// `excitation` has [`STEPS_PER_FRAME`] steps for every one of `decoder`, and one more.
     pub fn new(rt: &Runtime, decoder: DecoderInputs, excitation: Tensor) -> Self {
         // Half the time axis is all the first stage needs of it.
         let coarse = polyphase(rt, &excitation, STAGES[1].0);
@@ -401,4 +403,4 @@ impl Activated {
     }
 }
 
-const _: () = assert!(STAGES[0].0 * STAGES[1].0 * HOP * 2 == super::SAMPLES_PER_FRAME);
+const _: () = assert!(STEPS_PER_FRAME * HOP == super::SAMPLES_PER_FRAME);
