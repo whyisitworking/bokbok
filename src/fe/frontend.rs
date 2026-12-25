@@ -27,7 +27,7 @@ use std::path::Path;
 
 /// The longest text, in characters. Memory and several patterns grow with the whole text, so longer text
 /// should be split by the caller. (The Python has no limit, but the same costs.)
-pub(crate) const MAX_CHARS: usize = 10_000;
+pub const MAX_CHARS: usize = 10_000;
 
 /// What the front end made of a text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

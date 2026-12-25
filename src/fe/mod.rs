@@ -11,6 +11,8 @@
 //! `frontend` runs the steps. For Kokoro it does what that model's own Python package does: the first step is left out,
 //! since misaki can read numbers and symbols too, and the last one cuts elsewhere. `manner` has all that differs.
 //!
+//! One text has a greatest length. `sections` cuts a longer one before it gets here, where a reader would pause.
+//!
 //! Below those sit `regex` (Python `re` semantics), `unicode` (CPython 3.11's Unicode 14 tables),
 //! `num2words`, and `data` (the string tables of the `.ktf` data file).
 //!
@@ -27,6 +29,7 @@ mod manner;
 pub(crate) mod misaki;
 pub(crate) mod num2words;
 pub(crate) mod regex;
+mod sections;
 pub(crate) mod spacy;
 mod symbols;
 pub(crate) mod tts_norm;
@@ -36,9 +39,9 @@ mod unicode_tables;
 mod words;
 
 pub(crate) use chunks::Piece;
-pub(crate) use frontend::MAX_CHARS;
 pub use frontend::{FeResult, Frontend};
 pub use misaki::{FallbackWord, Source};
+pub(crate) use sections::first_section;
 pub use words::ChunkWord;
 
 /// The parts of the pipeline, for the probe binaries that compare them with Python
