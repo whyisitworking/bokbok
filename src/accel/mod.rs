@@ -13,7 +13,7 @@ mod metal;
 mod offload;
 mod self_test;
 #[cfg(vulkan)]
-mod vulkan;
+pub(crate) mod vulkan;
 
 use crate::error::{Error, Result};
 use crate::model::{Bert, CoreInputs, VocoderCore};

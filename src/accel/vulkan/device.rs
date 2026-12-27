@@ -709,6 +709,14 @@ impl Buffer {
         self.singles_mut().iter_mut().take(len).for_each(|x| *x = f32::NAN);
     }
 
+    /// The contents in pieces of 16 bits, once the GPU is done with them, although others can use the buffer.
+    #[cfg(test)]
+    pub fn for_tests(&self) -> Vec<u16> {
+        assert!(!self.host.is_null() && self.gpu.may_free());
+        // SAFETY: mapped, and `size` bytes long. The GPU is done, and the tests that share it have their own buffers.
+        unsafe { std::slice::from_raw_parts(self.host.cast_const().cast(), self.size / 2) }.to_vec()
+    }
+
     /// The contents as half-precision numbers, to write.
     pub fn halves_mut(&mut self) -> &mut [u16] {
         let singles = self.singles_mut();

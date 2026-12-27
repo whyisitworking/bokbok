@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// The attention's result: the mean of the values, the clip's and the new ones, weighted by their shares.
+layout(binding = 0) uniform samplerBuffer x;  // as in scores.comp
+layout(binding = 1) uniform samplerBuffer clip;
+layout(binding = 2) uniform samplerBuffer shares;
+layout(std430, binding = 3) readonly buffer T { float total[]; };  // of the shares, [head][query]
+layout(std430, binding = 4) writeonly buffer Y { f16vec4 y[]; };
+void main() {
+  int row = p.stride / STEPS, features = p.inputs / p.heads, before = p.clip / 4, keys = before + p.stride / 4;
+  int id = int(gl_GlobalInvocationID.x), t = id % row, c = id / row, head = c / features;
+  if (c >= p.inputs) return;
+  vec4 sum[STEPS];
+  for (int j = 0; j < STEPS; ++j) sum[j] = vec4(0);
+  for (int k = 0; k < keys; ++k) {
+    f16mat4 values = k < before ? columns(clip, (p.inputs + c) * p.clip + 4 * k)
+                                : columns(x, (2 * p.inputs + c) * p.stride + 4 * (k - before));
+    int at = (head * keys + k) * p.stride + t;
+    for (int j = 0; j < STEPS; ++j) sum[j] += vec4(values * f16vec4(texelFetch(shares, at + j * row)));
+  }
+  for (int j = 0; j < STEPS; ++j) {
+    int step = t + j * row;
+    y[c * p.stride + step] = f16vec4(sum[j] / total[head * p.stride + step]);
+  }
+}

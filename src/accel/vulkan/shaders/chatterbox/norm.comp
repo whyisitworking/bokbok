@@ -1,0 +1,42 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// Normalises every step over its channels, with p.slope added to the variance, and applies gain and offset. Then Mish, if
+// wanted. Then adds `extra` if p.flag is set, which is the same for all steps. In singles throughout: the sum of squares
+// is too large for halves.
+layout(constant_id = 0) const int MISH = 0;
+layout(std430, binding = 0) readonly buffer X { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer G { vec4 gain[]; };
+layout(std430, binding = 2) readonly buffer O { vec4 offset[]; };
+layout(std430, binding = 3) readonly buffer E { vec4 extra[]; };
+#ifdef SINGLE
+#define RESULT vec4
+#else
+#define RESULT f16vec4
+#endif
+layout(std430, binding = 4) writeonly buffer Y { RESULT y[]; };
+
+// v * tanh(log(1 + exp(v))), without the logarithm.
+vec4 mish(vec4 v) {
+  vec4 e = exp(clamp(v, -60.0, 30.0)), q = e * (e + 2.0);
+  return v * (q / (q + 2.0));
+}
+
+void main() {
+  int t = int(gl_GlobalInvocationID.x);
+  if (t >= p.stride) return;
+  float n = 4.0 * p.outputs, mean = 0, variance = 0;
+  for (int c = 0; c < p.outputs; ++c) mean += dot(x[c * p.stride + t], vec4(1));
+  mean /= n;
+  for (int c = 0; c < p.outputs; ++c) {
+    vec4 d = x[c * p.stride + t] - mean;
+    variance += dot(d, d);
+  }
+  float scale = inversesqrt(variance / n + p.slope);
+  for (int c = 0; c < p.outputs; ++c) {
+    vec4 v = (x[c * p.stride + t] - mean) * scale * gain[c] + offset[c];
+    if (MISH != 0) v = mish(v);
+    if (p.flag != 0) v += extra[c];
+    y[c * p.stride + t] = RESULT(v);
+  }
+}

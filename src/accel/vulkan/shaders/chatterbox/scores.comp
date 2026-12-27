@@ -1,0 +1,35 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// The attention's scores before the softmax, [head][key / 4][query], each element for four keys. The keys are the clip's
+// and then the new ones. x holds queries, keys and values, the clip's buffer keys and values.
+// With RELATIVE: p.scale * ((query + u) . key + (query + v) . distance[step of the query - step of the key]). The table of
+// the distances goes from p.pad down to -p.pad, and its groups are p.taps apart.
+layout(binding = 0) uniform samplerBuffer x;
+layout(binding = 1) uniform samplerBuffer clip;
+layout(std430, binding = 2) writeonly buffer Y { f16vec4 y[]; };
+#ifdef RELATIVE
+layout(binding = 3) uniform samplerBuffer distances;
+layout(std430, binding = 4) readonly buffer U { vec4 uv[]; };  // u, then v
+#endif
+void main() {
+  int row = p.stride / STEPS, features = p.inputs / p.heads, before = p.clip / 4, keys = before + p.stride / 4;
+  int id = int(gl_GlobalInvocationID.x), t = id % row, group = id / row, head = group / keys, key = group % keys;
+  if (head >= p.heads) return;
+  vec4 sum[STEPS];
+  for (int j = 0; j < STEPS; ++j) sum[j] = vec4(0);
+  for (int i = head * features; i < (head + 1) * features; ++i) {
+    f16mat4 k = key < before ? columns(clip, i * p.clip + 4 * key)
+                             : columns(x, (p.inputs + i) * p.stride + 4 * (key - before));
+    for (int j = 0; j < STEPS; ++j) {
+      f16vec4 q = f16vec4(texelFetch(x, i * p.stride + t + j * row));
+#ifdef RELATIVE
+      int at = i * p.taps + p.pad - (p.clip + t + j * row) + 4 * key;
+      sum[j] += vec4((q + f16vec4(uv[i])) * k) + vec4((q + f16vec4(uv[p.inputs + i])) * columns(distances, at));
+#else
+      sum[j] += vec4(q * k);
+#endif
+    }
+  }
+  for (int j = 0; j < STEPS; ++j) y[group * p.stride + t + j * row] = f16vec4(p.scale * sum[j]);
+}

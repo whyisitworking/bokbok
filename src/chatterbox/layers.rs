@@ -151,6 +151,38 @@ impl Layer {
         self.taps
     }
 
+    /// Outputs, inputs and taps.
+    pub fn shape(&self) -> [usize; 3] {
+        [self.outputs, self.inputs, self.taps]
+    }
+
+    pub fn bias(&self) -> Option<&[f32]> {
+        self.bias.as_deref()
+    }
+
+    /// `[out][in][tap]`, from whatever the file holds.
+    pub fn plain_weights(&self) -> Vec<f32> {
+        let singles;
+        let packed: &[f32] = match &self.matrix {
+            Matrix::Singles(packed, _) => packed,
+            Matrix::Halves(packed) => {
+                let mut wide = vec![0.0; packed.len()];
+                half::to_singles(packed, &mut wide);
+                singles = wide;
+                &singles
+            }
+        };
+        let [outputs, inputs, taps] = self.shape();
+        let mut plain = vec![0.0; outputs * inputs * taps];
+        for (o, row) in plain.chunks_exact_mut(inputs * taps).enumerate() {
+            let block = &packed[o / 8 * taps * inputs * 8..];
+            for (i, row) in row.chunks_exact_mut(taps).enumerate() {
+                row.iter_mut().enumerate().for_each(|(tap, x)| *x = block[(tap * inputs + i) * 8 + o % 8]);
+            }
+        }
+        plain
+    }
+
     /// `y = layer(x) + residual`. `pad` zeros precede `x`.
     pub fn run(&self, rt: &mut Runtime, x: &Tensor, y: &mut Tensor, dilation: usize, pad: usize, residual: Residual) {
         match &self.matrix {
@@ -269,6 +301,11 @@ impl Norm {
         Ok(Self { gain: part("weight")?, bias: part("bias")?, least })
     }
 
+    /// Gain, bias, and what is added to the variance.
+    pub fn parts(&self) -> (&[f32], &[f32], f32) {
+        (&self.gain, &self.bias, self.least)
+    }
+
     pub fn run(&self, rt: &mut Runtime, x: &mut Tensor) {
         layer_norm(&mut rt.pool, x, Some((&self.gain, &self.bias)), self.least);
     }
@@ -310,5 +347,50 @@ impl Transformer {
             None => gelu_exact(&mut cx.rt.pool, &mut inner),
         }
         self.inner_out.causal(cx, &inner, Residual::Add(&x))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::model;
+    use super::*;
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn plain_weights_are_the_files() {
+        let files = ["chatterbox_nano_fp32.ktw", "chatterbox_nano.ktw"].map(|file| Weights::open(model(file)).unwrap());
+        for (name, shape) in [
+            ("flow.encoder.encoders.0.self_attn.qkv", [3 * WIDTH, WIDTH, 1]),
+            ("flow.encoder.pre_lookahead_layer.conv1", [WIDTH, WIDTH, 4]),
+            ("flow.encoder.up_layer.conv", [WIDTH, WIDTH, 5]),
+            ("flow.encoder_proj", [80, WIDTH, 1]),
+        ] {
+            let [singles, halves] = files.each_ref().map(|file| Layer::new(file, name, shape).unwrap());
+            let plain = singles.plain_weights();
+            assert_eq!(plain.len(), shape.iter().product());
+            // The same numbers as the matrix unit gets, `[tap][out][in]`.
+            let all = ConvWeights {
+                packed: match &singles.matrix {
+                    Matrix::Singles(packed, _) => packed,
+                    Matrix::Halves(_) => panic!("{name}: not in single precision"),
+                },
+                bias: None,
+                out_channels: shape[0],
+                in_channels: shape[1],
+                taps: shape[2],
+                row_major: None,
+            };
+            let [outputs, inputs, taps] = shape;
+            for (i, x) in all.to_row_major().iter().enumerate() {
+                let (tap, o, i) = (i / (outputs * inputs), i / inputs % outputs, i % inputs);
+                assert_eq!(*x, plain[(o * inputs + i) * taps + tap], "{name}: {o}, {i}, {tap}");
+            }
+            let mut rounded = vec![0; plain.len()];
+            half::from_singles(&plain, &mut rounded);
+            let mut back = vec![0.0; plain.len()];
+            half::to_singles(&rounded, &mut back);
+            let is_half = matches!(halves.matrix, Matrix::Halves(_));
+            assert_eq!(halves.plain_weights(), if is_half { back } else { plain }, "{name}");
+        }
     }
 }

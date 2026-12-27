@@ -1,0 +1,22 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// Copies p.len steps of p.inputs groups to halves, and zeros after them up to p.groups steps. From step p.pad of group
+// p.taps, with groups p.clip apart, to step p.dilation of group p.outputs, with groups p.stride apart. What is negative
+// is multiplied by p.slope. With p.flag every step comes twice, and p.len counts the copies.
+#ifdef HALF
+layout(std430, binding = 0) readonly buffer X { f16vec4 x[]; };
+#else
+layout(std430, binding = 0) readonly buffer X { vec4 x[]; };
+#endif
+layout(std430, binding = 1) writeonly buffer Y { f16vec4 y[]; };
+void main() {
+  int id = int(gl_GlobalInvocationID.x), t = id % p.groups, c = id / p.groups;
+  if (c >= p.inputs) return;
+  vec4 v = vec4(0);
+  if (t < p.len) {
+    v = vec4(x[(p.taps + c) * p.clip + p.pad + (p.flag != 0 ? t / 2 : t)]);
+    v *= mix(vec4(1), vec4(p.slope), lessThan(v, vec4(0)));
+  }
+  y[(p.outputs + c) * p.stride + p.dilation + t] = f16vec4(v);
+}

@@ -1,0 +1,28 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// y = SHARE * exp(x - the largest x) over the first p.groups keys, for every head and query. The other keys get zero.
+// context.comp divides by the sum, so that the scores, which take long to read, are read twice and not three times.
+layout(std430, binding = 0) readonly buffer X { f16vec4 x[]; };
+layout(std430, binding = 1) writeonly buffer Y { f16vec4 y[]; };
+layout(std430, binding = 2) writeonly buffer T { float total[]; };  // [head][query]
+void main() {
+  int id = int(gl_GlobalInvocationID.x), t = id % p.stride, head = id / p.stride, keys = (p.clip + p.stride) / 4;
+  if (head >= p.heads) return;
+  int first = head * keys * p.stride + t, whole = p.groups / 4, rest = p.groups % 4;
+  bvec4 inside = lessThan(ivec4(0, 1, 2, 3), ivec4(rest));
+  float largest = -1e30, sum = 0;
+  for (int k = 0; k < whole + int(rest > 0); ++k) {
+    vec4 v = vec4(x[first + k * p.stride]);
+    if (k == whole) v = mix(vec4(-1e30), v, inside);
+    largest = max(largest, max(max(v.x, v.y), max(v.z, v.w)));
+  }
+  for (int k = 0; k < keys; ++k) {
+    vec4 v = vec4(0);
+    if (k < whole + int(rest > 0)) v = SHARE * exp(vec4(x[first + k * p.stride]) - largest);
+    if (k == whole) v = mix(vec4(0), v, inside);
+    sum += dot(v, vec4(1));
+    y[first + k * p.stride] = f16vec4(v);
+  }
+  total[head * p.stride + t] = sum;
+}

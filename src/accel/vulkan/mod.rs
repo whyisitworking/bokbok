@@ -8,7 +8,7 @@
 //!
 //! An utterance is one list of about 170 steps, or 210 for the big models, which goes to the GPU in one or more parts.
 //! It cannot be cut up along time, because the normalisations look at all of it.
-mod device;
+pub(crate) mod device;
 #[cfg(test)]
 mod lost_work;
 mod packing;

@@ -19,6 +19,8 @@ mod timing;
 mod tokenizer;
 mod vocoder;
 mod voice;
+#[cfg(vulkan)]
+mod vulkan;
 
 #[cfg(feature = "probes")]
 pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
