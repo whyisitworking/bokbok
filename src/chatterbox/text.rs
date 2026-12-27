@@ -25,6 +25,12 @@ const LONGEST: usize = 260;
 /// With fewer, a fragment of a sentence sounds lost, and even a whole sentence better has company.
 const SHORT: usize = 60;
 
+/// English words before which one can pause, as the model speaks English only.
+const JOINING: [&str; 16] = [
+    "and", "or", "but", "because", "when", "while", "if", "who", "which", "where", "so", "before", "after", "until",
+    "although", "unless",
+];
+
 /// No piece has more tokens: a character has up to four bytes, and a byte is a token at worst.
 #[cfg(test)]
 pub(super) const TEXT_TOKENS: usize = 1024;
@@ -136,15 +142,18 @@ fn condensed(text: &str) -> Vec<Char> {
 enum Cut {
     /// The start or the end of a sentence.
     Sentence,
+    /// After a comma, a semicolon or a dash.
     Comma,
+    /// Before a word that begins a new thought, see [`JOINING`].
+    Joining,
     Space,
     /// In a word that is too long for a piece.
     Word,
 }
 
 /// How bad a way to cut a text is. Each number only matters if those before it are equal: words that are cut, short
-/// fragments of a sentence, cuts at spaces, cuts at commas, short pieces, long pieces, all pieces, and how uneven they are.
-type Badness = [usize; 8];
+/// fragments of a sentence, cuts at spaces, cuts before joining words, cuts at commas, short pieces, long pieces, all pieces, and how uneven they are.
+type Badness = [usize; 9];
 
 /// Cuts a text that is likely to take too long. Every cut costs expression, as the model does not know what comes before
 /// and after, so it is made where that hurts least. Texts of up to [`LONG`] characters stay as they are, spaces included.
@@ -157,7 +166,7 @@ fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
     let places = places(&chars, &inside_tags(&chars, tags));
     let begin = |at: usize| (at..chars.len()).find(|&at| chars[at].c != ' ').unwrap_or(chars.len());
     // The best way to cut everything before each place, and where its last piece starts.
-    let mut best: Vec<(Badness, usize)> = vec![([0; 8], 0)];
+    let mut best: Vec<(Badness, usize)> = vec![([0; 9], 0)];
     for end in 1..places.len() {
         let way = |start: usize| {
             let ((from, before), (to, after)) = (places[start], places[end]);
@@ -169,6 +178,7 @@ fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
                 is(Cut::Word),
                 usize::from(short && torn),
                 is(Cut::Space),
+                is(Cut::Joining),
                 is(Cut::Comma),
                 usize::from(short),
                 long,
@@ -179,7 +189,7 @@ fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
         };
         let ways = (0..end).rev().map_while(way);
         // There always is one, as no two places are further apart than a piece may be long.
-        best.push(ways.min().unwrap_or(([usize::MAX / 2; 8], end - 1)));
+        best.push(ways.min().unwrap_or(([usize::MAX / 2; 9], end - 1)));
     }
     let mut pieces = Vec::new();
     let mut end = places.len() - 1;
@@ -193,6 +203,12 @@ fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
     }
     pieces.reverse();
     pieces
+}
+
+/// Whether the word after the space at `at` is one of [`JOINING`].
+fn joins(chars: &[Char], at: usize) -> bool {
+    let word = || chars[at..].iter().map(|char| char.c).skip_while(|&c| c == ' ').take_while(|&c| c != ' ');
+    JOINING.iter().any(|joining| word().eq(joining.chars()))
 }
 
 /// Every place where the text can be cut, with its start and its end, but none inside a tag.
@@ -209,7 +225,8 @@ fn places(chars: &[Char], inside_tag: &[bool]) -> Vec<(usize, Cut)> {
         }
         let cut = match chars[at - 1].c {
             _ if at == len || ends_sentence(chars, at) => Cut::Sentence,
-            ',' => Cut::Comma,
+            ',' | ';' | '-' => Cut::Comma,
+            _ if joins(chars, at) => Cut::Joining,
             _ => Cut::Space,
         };
         places.push((at, cut));
@@ -402,6 +419,14 @@ mod tests {
         // at the comma in the middle, not at the last one
         let text = format!("A{}, {}, so.", words(150), words(150));
         assert_eq!(lengths(&text), [151, 154]);
+        // a semicolon and a dash are as good as a comma
+        for sign in [";", " -", "—"] {
+            let text = format!("A{}{sign} {}.", words(150), words(150));
+            assert_eq!(parts(&text, &[])[0], format!("A{}{sign}", words(150)));
+        }
+        // without any, before a word that begins a new thought
+        let text = format!("A{} because {}.", words(110), words(190));
+        assert!(parts(&text, &[])[1].starts_with("because "), "{:?}", parts(&text, &[]));
         // its neighbours stay whole
         let text = format!("First one. A{}, {}. Last one.", words(150), words(150));
         assert_eq!(parts(&text, &[]).len(), 2);
