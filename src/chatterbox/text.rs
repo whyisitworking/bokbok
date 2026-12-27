@@ -17,9 +17,13 @@ pub(super) struct PieceWord {
     pub tokens: Range<usize>,
 }
 
-/// Characters of the longest piece. The trial's speech took up to 0.07 seconds a character in 95% of 180 clips, and the
-/// model was made for about 15 seconds.
-const LONGEST: usize = 215;
+/// Characters of a piece. Of 665 clips in the model's own voice, 95% had at least 16 a second, half of them 19 or more,
+/// and the model was made for about 15 seconds.
+const LONG: usize = 215;
+/// A sentence that would have to be torn otherwise may have this many.
+const LONGEST: usize = 260;
+/// With fewer, a fragment of a sentence sounds lost, and even a whole sentence better has company.
+const SHORT: usize = 60;
 
 /// No piece has more tokens: a character has up to four bytes, and a byte is a token at worst.
 #[cfg(test)]
@@ -127,32 +131,61 @@ fn condensed(text: &str) -> Vec<Char> {
     chars
 }
 
-/// Cuts a text that is likely to take too long into as few parts as possible, at the ends of sentences. A sentence that
-/// is too long by itself is cut at a comma, else at a space, else anywhere but inside a tag. Of several ways the most even
-/// one is taken. A short text stays as it is, spaces included.
+/// Where a text can be cut.
+#[derive(Clone, Copy, PartialEq)]
+enum Cut {
+    /// The start or the end of a sentence.
+    Sentence,
+    Comma,
+    Space,
+    /// In a word that is too long for a piece.
+    Word,
+}
+
+/// How bad a way to cut a text is. Each number only matters if those before it are equal: words that are cut, short
+/// fragments of a sentence, cuts at spaces, cuts at commas, short pieces, long pieces, all pieces, and how uneven they are.
+type Badness = [usize; 8];
+
+/// Cuts a text that is likely to take too long. Every cut costs expression, as the model does not know what comes before
+/// and after, so it is made where that hurts least. Texts of up to [`LONG`] characters stay as they are, spaces included.
 #[allow(clippy::single_range_in_vec_init)] // one part
 fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
     let chars = condensed(text);
-    if cleaned_len(&chars) <= LONGEST {
+    if cleaned_len(&chars) <= LONG {
         return vec![0..text.len()];
     }
-    let parts = parts(&chars, &inside_tags(&chars, tags));
-    // The best way to cut everything before each part: how many pieces, how uneven, and where the last one starts.
-    let mut best = vec![(0, 0, 0)];
-    for end in 1..=parts.len() {
+    let places = places(&chars, &inside_tags(&chars, tags));
+    let begin = |at: usize| (at..chars.len()).find(|&at| chars[at].c != ' ').unwrap_or(chars.len());
+    // The best way to cut everything before each place, and where its last piece starts.
+    let mut best: Vec<(Badness, usize)> = vec![([0; 8], 0)];
+    for end in 1..places.len() {
         let way = |start: usize| {
-            let len = parts[end - 1].end - parts[start].start;
-            let fits = len <= LONGEST || start + 1 == end;
-            fits.then(|| (best[start].0 + 1, best[start].1 + len * len, start))
+            let ((from, before), (to, after)) = (places[start], places[end]);
+            let len = to - begin(from);
+            let torn = before != Cut::Sentence || after != Cut::Sentence;
+            let is = |cut| usize::from(after == cut);
+            let (short, long) = (len < SHORT, usize::from(len > LONG));
+            let bad: Badness = [
+                is(Cut::Word),
+                usize::from(short && torn),
+                is(Cut::Space),
+                is(Cut::Comma),
+                usize::from(short),
+                long,
+                1,
+                len * len,
+            ];
+            (len <= LONGEST).then(|| (std::array::from_fn(|i| best[start].0[i] + bad[i]), start))
         };
         let ways = (0..end).rev().map_while(way);
-        best.push(ways.min().unwrap_or((end, usize::MAX, end - 1)));
+        // There always is one, as no two places are further apart than a piece may be long.
+        best.push(ways.min().unwrap_or(([usize::MAX / 2; 8], end - 1)));
     }
     let mut pieces = Vec::new();
-    let mut end = parts.len();
+    let mut end = places.len() - 1;
     while end > 0 {
-        let start = best[end].2;
-        let sources = || chars[parts[start].start..parts[end - 1].end].iter().filter_map(|char| char.source);
+        let start = best[end].1;
+        let sources = || chars[places[start].0..places[end].0].iter().filter_map(|char| char.source);
         if let (Some(first), Some(last)) = (sources().next(), sources().next_back()) {
             pieces.push(first..last + text[last..].chars().next().map_or(0, char::len_utf8));
         }
@@ -160,6 +193,29 @@ fn cuts(text: &str, tags: &[String]) -> Vec<Range<usize>> {
     }
     pieces.reverse();
     pieces
+}
+
+/// Every place where the text can be cut, with its start and its end, but none inside a tag.
+fn places(chars: &[Char], inside_tag: &[bool]) -> Vec<(usize, Cut)> {
+    let len = cleaned_len(chars);
+    let mut places = vec![(0, Cut::Sentence)];
+    let mut last = 0;
+    for at in 1..=len {
+        if at < len && (chars[at].c != ' ' || chars[at - 1].c == ' ' || inside_tag[at]) {
+            continue;
+        }
+        if at - last > LONGEST {
+            places.extend((last + 1..at).filter(|&at| !inside_tag[at]).map(|at| (at, Cut::Word)));
+        }
+        let cut = match chars[at - 1].c {
+            _ if at == len || ends_sentence(chars, at) => Cut::Sentence,
+            ',' => Cut::Comma,
+            _ => Cut::Space,
+        };
+        places.push((at, cut));
+        last = at;
+    }
+    places
 }
 
 /// Without the spaces at the end.
@@ -180,30 +236,6 @@ fn inside_tags(chars: &[Char], tags: &[String]) -> Vec<bool> {
         }
     }
     inside
-}
-
-/// Sentences, and parts of those that are too long, without the spaces between them. None is longer than a piece.
-fn parts(chars: &[Char], inside_tag: &[bool]) -> Vec<Range<usize>> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    while let Some(first) = (start..chars.len()).find(|&at| chars[at].c != ' ') {
-        start = first;
-        let gap = |at: &usize| chars.get(*at).is_none_or(|next| next.c == ' ' && !inside_tag[*at]);
-        // What ends later is too long anyway.
-        let near = start + 1..=chars.len().min(start + LONGEST);
-        let end = near.filter(gap).find(|&at| at == chars.len() || ends_sentence(chars, at));
-        let last = |accept: &dyn Fn(usize) -> bool| {
-            (start + 1..=start + LONGEST).rev().find(|&at| !inside_tag[at] && accept(at))
-        };
-        let cut = end.unwrap_or_else(|| {
-            let comma = last(&|at| chars[at].c == ' ' && chars[at - 1].c == ',');
-            let cut = comma.or_else(|| last(&|at| chars[at].c == ' ')).or_else(|| last(&|_| true));
-            cut.unwrap_or(start + LONGEST)
-        });
-        parts.push(start..start + cleaned_len(&chars[start..cut]));
-        start = cut;
-    }
-    parts
 }
 
 /// Whether a sentence ends before the gap at `at`. A short word with a capital and a full stop is taken for an
@@ -332,7 +364,7 @@ mod tests {
     #[test]
     fn short_texts_stay_whole() {
         let text = format!("A{}. B{}.", "a".repeat(105), "b".repeat(105));
-        assert_eq!((text.chars().count(), lengths(&text)), (LONGEST, vec![LONGEST]));
+        assert_eq!((text.chars().count(), lengths(&text)), (LONG, vec![LONG]));
         let text = format!("A{}. B{}.", "a".repeat(105), "b".repeat(106));
         assert_eq!(lengths(&text), [107, 108]);
     }
@@ -348,25 +380,45 @@ mod tests {
         // not after an abbreviation, nor before a small letter; closing quotes stay
         let text = format!("A{} Dr. Who said “no.” Then{}.", of(180), of(180));
         assert_eq!(parts(&text, &[])[1], format!("Then{}.", of(180)));
-        // the last comma that fits, then the last space, then anywhere
+        // at a comma, then at a space, then anywhere
         let text = format!("A{}, b{}, c{} d.", of(98), of(98), of(98));
         assert_eq!(lengths(&text), [201, 102]);
         let text = format!("A{} b{} c{}.", of(98), of(98), of(98));
         assert_eq!(lengths(&text), [199, 100]);
-        assert_eq!(lengths(&of(500)), [215, 215, 70]);
+        assert_eq!(lengths(&of(500)), [250, 250]);
+    }
+
+    #[test]
+    fn a_long_sentence_is_not_torn_into_fragments() {
+        let words = |n: usize| "word ".repeat(n / 5).trim_end().to_owned();
+        // whole, if it is only a little too long, also with a very short one after it
+        let text = format!("Well, {} morning.", words(210));
+        assert_eq!((text.len(), lengths(&text)), (224, vec![224]));
+        let text = format!("A{}. Thanks.", words(210));
+        assert_eq!(lengths(&text), [text.len()]);
+        // rather in the middle of a phrase than after a single word
+        let text = format!("Well, {}.", words(290));
+        assert!(lengths(&text).iter().all(|&len| len > 120), "{:?}", lengths(&text));
+        // at the comma in the middle, not at the last one
+        let text = format!("A{}, {}, so.", words(150), words(150));
+        assert_eq!(lengths(&text), [151, 154]);
+        // its neighbours stay whole
+        let text = format!("First one. A{}, {}. Last one.", words(150), words(150));
+        assert_eq!(parts(&text, &[]).len(), 2);
+        assert!(parts(&text, &[])[0].starts_with("First one. A") && parts(&text, &[])[0].ends_with(','));
     }
 
     #[test]
     fn a_text_without_an_end_is_cut_quickly() {
         let start = std::time::Instant::now();
-        assert!(cuts(&"word ".repeat(100_000), &[]).len() > 2000);
+        assert!(cuts(&"word ".repeat(100_000), &[]).len() > 1900);
         assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     #[test]
     fn a_tag_is_never_cut() {
         let tag = ["[clear throat]".to_owned()];
-        for before in 195..225 {
+        for before in 95..265 {
             let text = format!("{}[clear throat]{}", "a".repeat(before), "b".repeat(100));
             assert_eq!(parts(&text, &tag).iter().filter(|part| part.contains(&*tag[0])).count(), 1, "{before}");
         }

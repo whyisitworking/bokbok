@@ -1,8 +1,9 @@
 //! Layers of the sound part, and what they keep of a voice's clip.
 //!
-//! The encoder and the decoder look only back, but for a few steps at the very start. What they make of the clip that
-//! every piece begins with is therefore the same every time, if the clip is not shown what follows: it is computed once
-//! per voice, and later pieces only need each attention's keys and values and the last inputs of each convolution.
+//! Every piece begins with the voice's clip. The convolutions look only back, but for a few steps at the very start, while
+//! in attention everything sees everything. The fast method does not show the clip what follows. That is not quite the
+//! original, but then the clip is the same every time: it is computed once per voice, and later pieces only need each
+//! attention's keys and values and the last inputs of each convolution.
 use super::attention::{attend, Relative, WIDTH};
 use crate::check;
 use crate::cpu;

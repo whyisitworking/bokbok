@@ -178,6 +178,7 @@ impl ChatterboxTts {
         let mel = self.decoder.spectrogram(rt, &ready.voice, ready.clip.as_ref(), &tokens, self.method, &mut random);
         let samples = self.vocoder.run(rt, &mel, &mut random);
         drop(mel);
+        rt.scratch.end_round();
         if !samples.iter().all(|x| x.is_finite()) {
             return Err(Error::new("the model made a sound that is not finite").in_file(&self.weights));
         }
@@ -274,5 +275,26 @@ mod tests {
         }
         let words: Vec<_> = alone.iter().flat_map(|speech| speech.words().iter().map(Word::text)).collect();
         assert_eq!(words, text.split_whitespace().collect::<Vec<_>>());
+    }
+
+    /// A piece without an end lasts 40 seconds and needs much memory, which the next pieces do not keep.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_memory_of_a_long_piece_is_given_back() {
+        let mut tts = ChatterboxTts::open(model("chatterbox_nano")).unwrap();
+        let short = |tts: &mut ChatterboxTts| tts.stream("Hello there.", None).unwrap().next().unwrap().unwrap();
+        let first = short(&mut tts);
+        let (before, reach) = (tts.rt.scratch.touched_bytes(), tts.decoder.reach());
+        let tokens: Vec<_> = (0..1000).map(|i| i * 37 % 6000).collect();
+        let piece = &pieces(&tts.tokenizer, "Hi")[0];
+        let shares = vec![0.0; tokens.len() * piece.tokens.len()];
+        tts.sound("Hi", piece, &Spoken { piece: 0, tokens, shares, endless: true }, 0).unwrap();
+        assert!(tts.rt.scratch.touched_bytes() > 2 * before);
+        for _ in 0..2 {
+            assert!(short(&mut tts) == first);
+        }
+        let after = tts.rt.scratch.touched_bytes();
+        assert!(after <= before + before / 4, "{} MB before, {} MB after", before >> 20, after >> 20);
+        assert!(tts.decoder.reach() == reach, "the tables of the distances are still long");
     }
 }

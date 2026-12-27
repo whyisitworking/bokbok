@@ -54,6 +54,11 @@ struct Block {
 pub(super) struct Clip(Kept);
 
 impl Decoder {
+    #[cfg(test)]
+    pub fn reach(&self) -> usize {
+        self.encoder.reach()
+    }
+
     pub fn new(weights: &Weights) -> Result<Self> {
         const NAME: &str = "flow.decoder.estimator";
         let conv = |name: &str, [outputs, inputs, taps]: [usize; 3]| {
@@ -137,7 +142,7 @@ impl Decoder {
     }
 
     /// `noise` begins with the clip's.
-    fn run(
+    pub(super) fn run(
         &self,
         rt: &mut Runtime,
         voice: &Voice,
@@ -268,7 +273,7 @@ pub(super) mod tests {
     }
 
     /// The speech tokens of a case with the silence behind them, and the noise that PyTorch started from.
-    fn saved(golden: &Weights, case: &str) -> (Vec<u32>, Tensor) {
+    pub fn saved(golden: &Weights, case: &str) -> (Vec<u32>, Tensor) {
         let mut tokens = tokens(golden, &format!("{case}.tokens"));
         tokens.pop();
         tokens.extend([SILENCE; 3]);

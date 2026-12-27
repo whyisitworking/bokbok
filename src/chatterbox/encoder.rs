@@ -85,11 +85,18 @@ impl Encoder {
         })
     }
 
+    /// Tokens that the tables of the distances are made for now.
+    #[cfg(test)]
+    pub fn reach(&self) -> usize {
+        self.distances.lock().unwrap_or_else(PoisonError::into_inner).reach
+    }
+
     /// `[BANDS][2 * tokens]`. `before` tokens came earlier and are in the context's past.
     pub fn run(&self, cx: &mut Context, tokens: &[u32], before: usize) -> Tensor {
         let mut distances = self.distances.lock().unwrap_or_else(PoisonError::into_inner);
-        if distances.reach < before + tokens.len() {
-            let reach = (before + tokens.len()).next_multiple_of(REACH_STEP).max(REACH);
+        // Also when they are longer than needed: those for 40 seconds take 73 MB instead of 44.
+        let reach = (before + tokens.len()).next_multiple_of(REACH_STEP).max(REACH);
+        if distances.reach != reach {
             // The old ones go first.
             *distances = Distances::default();
             *distances = self.distances(cx.rt, reach);

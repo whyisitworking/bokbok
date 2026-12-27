@@ -304,8 +304,10 @@ fn fade_in(sound: &mut [f32]) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::decoder::{tests::saved, Decoder, Method};
     use super::super::language::tests::{closeness, floats, golden, CASES};
     use super::super::tests::model;
+    use super::super::voice::Voices;
     use super::*;
     use crate::tensor::Scratch;
     use std::sync::mpsc;
@@ -361,6 +363,53 @@ mod tests {
             // 1 dB below the worst of these texts when this was written.
             let limit = if crate::kernels::uses_accelerate() { 61.7 } else { 46.6 };
             assert!(sound > limit, "{case}: {sound:.1} dB");
+        }
+    }
+
+    /// Energy in 40 bands every 20 ms, in dB.
+    fn bands(sound: &[f32]) -> Vec<[f64; 40]> {
+        const WINDOW: usize = 960;
+        let turn = |i: usize| (i % WINDOW) as f64 * std::f64::consts::TAU / WINDOW as f64;
+        let waves: Vec<_> = (0..WINDOW).map(|i| turn(i).sin_cos()).collect();
+        let band =
+            |bin: usize| ((1.0 + bin as f64 * 25.0 / 700.0).ln() / (1.0 + 12_000.0 / 700.0f64).ln() * 40.0) as usize;
+        let frame = |at: usize| {
+            let mut energy = [1e-9; 40];
+            for bin in 1..WINDOW / 2 {
+                let (mut re, mut im) = (0.0, 0.0);
+                for (i, x) in sound[at..at + WINDOW].iter().enumerate() {
+                    let (sin, cos) = waves[i * bin % WINDOW];
+                    let x = f64::from(*x) * (0.5 - 0.5 * waves[i].1);
+                    (re, im) = (re + x * cos, im + x * sin);
+                }
+                energy[band(bin)] += re * re + im * im;
+            }
+            energy.map(|energy| 10.0 * energy.log10())
+        };
+        (0..sound.len() - WINDOW).step_by(480).map(frame).collect()
+    }
+
+    /// From speech tokens to sound, where the vocoder makes small errors of the spectrogram larger. The waveforms are
+    /// then only about 20 dB close on NEON, which says little about what is heard: the bands do.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn all_of_the_sound_part_sounds_like_pytorch() {
+        let ((mut rt, vocoder), golden) = (load(MIXED), golden());
+        let decoder = Decoder::new(&Weights::open(model(MIXED)).unwrap()).unwrap();
+        let voice = Voices::load(model("chatterbox_nano.cbv")).unwrap().voice("original").unwrap();
+        for case in CASES {
+            let (tokens, noise) = saved(&golden, case);
+            let mel = decoder.run(&mut rt, &voice, None, &tokens, Method::Original, &noise);
+            let sound = vocoder.sound(&mut rt, &mel, &floats(&golden, &format!("{case}.excitation")));
+            let expected = floats(&golden, &format!("{case}.sound"));
+            let (ours, theirs) = (bands(&sound), bands(&expected));
+            let loudest = theirs.iter().flatten().copied().fold(f64::MIN, f64::max);
+            let heard = ours.iter().flatten().zip(theirs.iter().flatten()).filter(|(_, x)| **x > loudest - 60.0);
+            let mut apart: Vec<_> = heard.map(|(a, b)| (a - b).abs()).collect();
+            apart.sort_by(f64::total_cmp);
+            let (mean, most) = (apart.iter().sum::<f64>() / apart.len() as f64, apart[apart.len() * 99 / 100]);
+            println!("{case}: {mean:.3} dB, 99% within {most:.2} dB; waveform {:.1} dB", closeness(&expected, &sound));
+            assert!(mean < 0.1 && most < 1.0, "{case}: {mean:.3} dB, 99% within {most:.2} dB");
         }
     }
 
