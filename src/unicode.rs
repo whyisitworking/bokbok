@@ -88,7 +88,7 @@ character_classes! {
     /// `str.isupper`
     is_upper = IS_UPPER;
     /// `str.islower`
-    #[cfg(test)] // chatterbox::text will use it
+    #[cfg(any(feature = "chatterbox", test))]
     is_lower = IS_LOWER;
     /// `\p{Lu}` in the `regex` module
     is_uppercase_letter = IS_P_LU;

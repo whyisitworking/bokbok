@@ -2,6 +2,11 @@
 //!
 //! It shares the numeric parts of the library with the other models, and nothing else: `tests/boundary.rs` checks that.
 #![allow(dead_code)] // until the engine is complete
+mod language;
+#[rustfmt::skip] // generated
+mod letters;
+mod text;
+mod tokenizer;
 mod voice;
 
 #[cfg(test)]
