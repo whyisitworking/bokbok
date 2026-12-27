@@ -67,7 +67,8 @@ TEXTS = [
     "Nobody knows exactly who planted the giant oak in front of the town hall.",
 ]
 
-# Too long to be spoken at once. The second and the ninth have a sentence of more than 215 characters.
+# Too long to be spoken at once. The second, the ninth and the last two have a sentence of more than 215 characters, and
+# that of the very last has no comma.
 LONG = [
     "The old lighthouse had not been used for thirty years. Its windows were broken, and the paint had peeled away long "
     "ago. Still, every evening at seven, someone climbed the stairs and lit a small lamp at the top. Nobody in the "
@@ -122,4 +123,12 @@ LONG = [
     "middle, and your turn is over. Whoever has four of a kind puts them on the table. The game ends when all the cards "
     "are gone. It sounds easy, doesn't it? Wait until you play against my sister. She never forgets a card, she never "
     "smiles, and she has not lost since she was six years old.",
+    "Well, my neighbour told me yesterday that he is going to sell his old boat and buy a small house in the mountains "
+    "because he is tired of getting up before dawn to go fishing with his brother every single Saturday morning. I could "
+    "hardly believe it. He has loved that boat for as long as I have known him! But when I asked him whether he would miss "
+    "the sea, he only shrugged and said that the mountains have lakes, too.",
+    "On the last evening of the festival the old clockmaker who had repaired every watch in the town for nearly fifty years "
+    "climbed slowly up the narrow stairs of the tower with a lamp in one hand and a small wooden box in the other because "
+    "he wanted to hear the great bell one more time before it was taken down and melted. Nobody had asked him to come. He "
+    "sat down beside the bell and waited. At midnight it rang, and he smiled.",
 ]

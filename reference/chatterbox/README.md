@@ -30,7 +30,7 @@ cargo test --release --features chatterbox,probes -- --include-ignored
 | `goldens.py` | runs the original part by part and saves its results, with the random numbers it used |
 | `letters.py` | writes `src/chatterbox/letters.rs`: letters and numbers as the original's tokenizer sees them |
 | `timing.py` | word times in Python, which the library's are compared with |
-| `texts.py` | 60 texts, and 12 long ones |
+| `texts.py` | 60 texts, and 14 long ones |
 | `judge.py` | compares clips of the library with clips of the original: wrong words, voice, length, and how lively they are |
 
 `judge.py` needs a few hours and about 1 GB for all clips, see its beginning. It also downloads a speech recogniser of 378 MB,
