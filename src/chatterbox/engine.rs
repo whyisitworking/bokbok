@@ -42,7 +42,7 @@ pub enum ChatterboxMethod {
 
 /// Chatterbox Nano, with voices made from recordings.
 ///
-/// The same text, voice and seed give the same speech every time.
+/// The same text, voice and seed give the same speech every time, as long as the same hardware computes it.
 pub struct ChatterboxTts {
     rt: Runtime,
     /// For the sound part while an accelerator is in use, as the language model then goes on at the same time.
@@ -142,7 +142,7 @@ impl ChatterboxTts {
     /// made if need be, and may be emptied at any time. By default nothing is kept.
     ///
     /// **These files are as private as the voices:** whoever has one can speak with that voice. Name a folder that only
-    /// the app can read.
+    /// the app can read, and empty it when a voice is deleted.
     pub fn cache_folder(mut self, folder: impl AsRef<Path>) -> Self {
         self.cache_folder = Some(folder.as_ref().to_owned()).filter(|folder| !folder.as_os_str().is_empty());
         self

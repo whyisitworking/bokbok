@@ -58,6 +58,10 @@ impl Backend for VulkanSound {
         self.vocoder.make_room(&self.device, FRAMES * tokens)
     }
 
+    fn make_room_for_tones(&mut self) -> Result<()> {
+        self.vocoder.make_room_for_tones(&self.device)
+    }
+
     fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
         // The memory of the old one first.
         self.clip = None;

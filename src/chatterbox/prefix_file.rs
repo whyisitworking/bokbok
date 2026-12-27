@@ -11,12 +11,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// To be raised whenever the data has another form, or the engine would compute something else.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 32;
 /// Bytes of the record `identity` in the model's file.
 pub(super) const IDENTITY: usize = 32;
 
-/// FNV-1a over words of 64 bits. It finds damage, not forgery: whoever can write here can also replace the voices.
+/// Like FNV-1a, but over words of 64 bits, and with shifts so that their high bits count as well. It finds damage, not forgery: whoever can write here can also replace the voices.
 struct Hash(u64);
 
 impl Hash {
@@ -28,9 +28,14 @@ impl Hash {
         for word in bytes.chunks(8) {
             let mut padded = [0; 8];
             padded[..word.len()].copy_from_slice(word);
-            self.0 = (self.0 ^ u64::from_le_bytes(padded)).wrapping_mul(0x100_0000_01b3);
+            self.mix(u64::from_le_bytes(padded));
         }
-        self.0 = (self.0 ^ bytes.len() as u64).wrapping_mul(0x100_0000_01b3);
+        self.mix(bytes.len() as u64);
+    }
+
+    fn mix(&mut self, word: u64) {
+        self.0 = (self.0 ^ word).wrapping_mul(0x100_0000_01b3);
+        self.0 ^= self.0 >> 32;
     }
 
     fn of(bytes: &[u8]) -> u64 {
@@ -66,14 +71,15 @@ fn header(key: u64, data: &[u8]) -> [u8; HEADER] {
 
 /// The prefix of a voice with so many positions, if its file is there and whole.
 pub(super) fn read(folder: &Path, key: u64, positions: usize) -> Option<Prefix> {
-    let mut file = fs::File::open(path(folder, key)).ok()?;
+    let file = fs::File::open(path(folder, key)).ok()?;
     let expected = HEADER + Prefix::file_bytes(positions);
     // Before there is memory for it.
     if file.metadata().ok()?.len() != expected as u64 {
         return None;
     }
     let mut bytes = Vec::with_capacity(expected);
-    file.read_to_end(&mut bytes).ok()?;
+    // One more, to notice if it has grown.
+    file.take(expected as u64 + 1).read_to_end(&mut bytes).ok()?;
     let (start, data) = bytes.split_at_checked(HEADER)?;
     if start != header(key, data) {
         return None;
@@ -91,6 +97,14 @@ pub(super) fn write(folder: &Path, key: u64, prefix: &Prefix) {
 fn try_write(folder: &Path, key: u64, data: &[u8]) -> io::Result<()> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     fs::create_dir_all(folder)?;
+    let ours = format!(".{}-", std::process::id());
+    // What a process left that was killed while it wrote.
+    for file in fs::read_dir(folder)?.flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".unfinished") && !name.contains(&ours) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
     let path = path(folder, key);
     let own = format!("{}-{}.unfinished", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
     let unfinished = path.with_extension(own);
@@ -143,6 +157,31 @@ mod tests {
         }
         assert!(read(&[&whole[..], &[0]].concat()).is_none(), "too long");
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1, "nothing else is left");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The highest bit of a word has nothing above it to spread to.
+    #[test]
+    fn two_errors_do_not_cancel_out() {
+        let whole = [0_u8; 64];
+        for bit in [0, 7] {
+            let mut damaged = whole;
+            damaged[7] ^= 1 << bit;
+            damaged[31] ^= 1 << bit;
+            assert_ne!(Hash::of(&whole), Hash::of(&damaged), "bit {bit}");
+        }
+    }
+
+    /// These files are as private as a voice, so none may stay for ever.
+    #[test]
+    fn what_a_killed_app_left_is_removed() {
+        let folder = temporary("left");
+        fs::create_dir_all(&folder).unwrap();
+        let [left, other] = ["0000000000000005.1-0.unfinished", "of the app.txt"].map(|name| folder.join(name));
+        fs::write(&left, "x").unwrap();
+        fs::write(&other, "x").unwrap();
+        try_write(&folder, 6, &[1, 2, 3]).unwrap();
+        assert!(!left.exists() && other.exists() && path(&folder, 6).exists());
         fs::remove_dir_all(folder).unwrap();
     }
 

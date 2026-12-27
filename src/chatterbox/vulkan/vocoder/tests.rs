@@ -138,6 +138,7 @@ fn stored_noise_is_what_the_blocks_make() {
     let mut b = Bench::new();
     let Bench { device, rt, own, gpu } = &mut b;
     let frames = 100;
+    // The second goes over the end of the loop.
     for start in [0, 201] {
         let excitation = own.vocoder.looped(rt, start, frames);
         let steering = own.vocoder.steering(rt, &excitation, 0..frames);
@@ -150,23 +151,6 @@ fn stored_noise_is_what_the_blocks_make() {
             println!("from {start}, stage {i}: {closeness:.1} dB");
             assert!(closeness > 65.0, "from {start}, stage {i}: {closeness:.1} dB");
         }
-    }
-}
-
-/// The step from the last frame to the first is like any other.
-#[test]
-#[ignore = "needs the files of reference/chatterbox"]
-fn the_loop_has_no_seam() {
-    let _gpu = share_gpu();
-    let mut b = Bench::new();
-    let Bench { device, rt, gpu, .. } = &mut b;
-    for (i, noise) in gpu.stored(rt, device, LOOP - 50, 100).unwrap().iter().enumerate() {
-        let size = |t: usize| noise.rows().map(|row| f64::from(row[t] - row[t - 1]).powi(2)).sum::<f64>().sqrt();
-        let seam = 50 * rate(i);
-        let around: Vec<_> = (seam - 200..seam + 200).filter(|t| *t != seam).map(size).collect();
-        let most = around.iter().copied().fold(0.0, f64::max);
-        println!("stage {i}: {:.3} at the seam, up to {most:.3} around it", size(seam));
-        assert!(size(seam) <= most, "stage {i}");
     }
 }
 

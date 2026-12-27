@@ -325,12 +325,17 @@ impl Work {
         })
     }
 
-    fn write_steering(&mut self, rt: &mut Runtime, device: &Device, steering: &[Tensor; 3]) -> Result<()> {
+    fn make_steering(&mut self, device: &Device) -> Result<()> {
         if self.steering.is_none() {
             let buffer =
                 |i: usize| device.gpu.buffer(16 * elements(GROUPS[i], steps(i, self.frames)), Placement::Upload, false);
             self.steering = Some([buffer(0)?, buffer(1)?, buffer(2)?]);
         }
+        Ok(())
+    }
+
+    fn write_steering(&mut self, rt: &mut Runtime, device: &Device, steering: &[Tensor; 3]) -> Result<()> {
+        self.make_steering(device)?;
         for (x, buffer) in steering.iter().zip(self.steering.iter_mut().flatten()) {
             write(rt, x, 0..x.len(), buffer);
         }
@@ -438,6 +443,11 @@ impl GpuVocoder {
     /// Gets working memory for a piece of so many frames.
     pub fn make_room(&mut self, device: &Device, frames: usize) -> Result<()> {
         self.make_room_for(device, frames.min(WINDOW))
+    }
+
+    /// Gets what [`Source::Fresh`] needs besides that.
+    pub fn make_room_for_tones(&mut self, device: &Device) -> Result<()> {
+        self.work.as_mut().map_or(Ok(()), |work| work.make_steering(device))
     }
 
     fn make_room_for(&mut self, device: &Device, frames: usize) -> Result<()> {

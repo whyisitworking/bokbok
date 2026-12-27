@@ -165,6 +165,8 @@ fn opening_leaves_nothing_on_the_cpu() {
     let mut sound = Sound::new(networks);
     sound.open(&mut rt, Accelerator::Gpu);
     is_healthy(&sound);
+    // The language model, which has this runtime from now on, needs nothing of it.
+    assert_eq!(rt.scratch.touched_bytes(), 0);
     for _ in 0..2 {
         assert!(sound.networks().vocoder.is_trimmed() && sound.networks().decoder.reach() == 0);
         let (_, by) = sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0));
