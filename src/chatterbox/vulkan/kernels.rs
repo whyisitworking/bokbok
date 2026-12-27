@@ -250,7 +250,7 @@ impl GpuLayer {
 
 impl GpuNorm {
     pub fn new(device: &Device, gain: &[f32], offset: &[f32], least: f32) -> Result<Self> {
-        check!(gain.len() == offset.len() && gain.len() % 4 == 0, "wrong size of a normalisation");
+        check!(gain.len() == offset.len() && gain.len().is_multiple_of(4), "wrong size of a normalisation");
         Ok(Self { gain: device.channels(gain)?, offset: device.channels(offset)?, groups: gain.len() / 4, least })
     }
 
@@ -375,7 +375,7 @@ pub fn causal<'a>(
         AllStorage(&layer.bias),
         AllStorage(y),
     ];
-    let flag = i32::from(tail.is_some()) | 2 * i32::from(add);
+    let flag = i32::from(tail.is_some()) | (2 * i32::from(add));
     let push = Push { pad: back as i32, flag, ..axis.push(layer.outputs, layer.inputs) };
     let invocations = axis.stride / STEPS * layer.outputs;
     step(&kernels.causal[kernel], bindings, push, invocations, layer.inputs * layer.taps)
@@ -452,7 +452,7 @@ pub fn attend<'a>(
     heads: Heads,
 ) -> [Dispatch<'a>; 3] {
     let (groups, all) = (WIDTH / 4, heads.clip + axis.stride);
-    debug_assert!(heads.clip % 4 == 0 && heads.keys <= all);
+    debug_assert!(heads.clip.is_multiple_of(4) && heads.keys <= all);
     let push = Push {
         input_stride: heads.clip as i32,
         groups: heads.keys as i32,

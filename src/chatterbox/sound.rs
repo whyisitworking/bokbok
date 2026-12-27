@@ -29,8 +29,8 @@ impl Networks {
 pub(super) trait Backend: Send {
     /// Whether there can be room for so many frames, the clip's included.
     fn takes(&self, frames: usize) -> bool;
-    /// Gets the working memory for so many frames. An error means that there is none at the moment.
-    fn make_room(&mut self, frames: usize) -> Result<()>;
+    /// Gets the working memory for so many tokens after the voice's clip. An error means that there is none at the moment.
+    fn make_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<()>;
     /// Computes the voice's clip for [`Method::Fast`] and keeps it instead of the last one. An error can mean that there
     /// is no memory at the moment.
     fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()>;
@@ -152,7 +152,7 @@ impl Sound {
         random: Random,
     ) -> (Vec<f32>, Accelerator) {
         self.prepare(rt, voice, method);
-        if self.has_room(FRAMES * (voice.clip.len() + tokens.len())) {
+        if self.has_room(voice, tokens.len(), method) {
             let samples = self.accelerated(rt, voice, tokens, method, random.clone());
             if let Some(samples) = self.or_give_up(samples) {
                 return (samples, Accelerator::Gpu);
@@ -161,12 +161,13 @@ impl Sound {
         (self.on_the_cpu(rt, voice, tokens, method, random), Accelerator::Cpu)
     }
 
-    fn has_room(&mut self, frames: usize) -> bool {
+    fn has_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> bool {
+        let frames = FRAMES * (voice.clip.len() + tokens);
         let Some(backend) = self.backend.as_mut().filter(|backend| backend.takes(frames)) else { return false };
-        let mut room = backend.make_room(frames);
+        let mut room = backend.make_room(voice, tokens, method);
         if room.is_err() {
             backend.trim();
-            room = backend.make_room(frames);
+            room = backend.make_room(voice, tokens, method);
         }
         let Err(error) = room else {
             self.lacks = 0;
@@ -301,7 +302,7 @@ pub(super) mod tests {
             frames <= self.room
         }
 
-        fn make_room(&mut self, _: usize) -> Result<()> {
+        fn make_room(&mut self, _: &Voice, _: usize, _: Method) -> Result<()> {
             check!(!self.goes_wrong("make_room"), "make_room failed");
             Ok(())
         }

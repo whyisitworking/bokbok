@@ -3,14 +3,14 @@ use super::attention::WIDTH as ATTENTION;
 use super::encoder::Encoder;
 use super::layers::{Context, Kept, Layer, Norm, Past, Transformer};
 use super::sampling::Random;
-use super::voice::{Voice, BANDS, CLIP_END};
+use super::voice::{Voice, BANDS};
 use crate::error::Result;
 use crate::kernels::{matvec, mish, Residual};
 use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::{View, Weights};
 
-const WIDTH: usize = 256;
+pub(super) const WIDTH: usize = 256;
 const MIDDLE: usize = 12;
 /// Transformers after each residual block.
 const TRANSFORMERS: usize = 4;
@@ -27,27 +27,37 @@ pub(super) enum Method {
     Original,
 }
 
+impl Method {
+    /// Which of a [`Block`]'s times to go through, and how far to go each time.
+    pub(super) fn steps(self) -> (std::ops::Range<usize>, f32) {
+        match self {
+            Self::Original => (0..2, 0.5),
+            Self::Fast => (2..3, 1.0),
+        }
+    }
+}
+
 pub(super) struct Decoder {
-    encoder: Encoder,
+    pub(super) encoder: Encoder,
     speaker: [View<f32>; 2],
-    first: Block,
-    middle: Vec<Block>,
-    last: Block,
+    pub(super) first: Block,
+    pub(super) middle: Vec<Block>,
+    pub(super) last: Block,
     /// Convolutions after the first and the last block.
-    down: Layer,
-    up: Layer,
-    end: (Layer, Norm),
-    project: Layer,
+    pub(super) down: Layer,
+    pub(super) up: Layer,
+    pub(super) end: (Layer, Norm),
+    pub(super) project: Layer,
     halves: bool,
 }
 
 /// A residual block, and then transformers.
-struct Block {
-    layers: [(Layer, Norm); 2],
-    skip: Layer,
+pub(super) struct Block {
+    pub(super) layers: [(Layer, Norm); 2],
+    pub(super) skip: Layer,
     /// What is added between the layers in each step: the two of the original, then the single one of the fast method.
-    times: [View<f32>; 3],
-    transformers: Vec<Transformer>,
+    pub(super) times: [View<f32>; 3],
+    pub(super) transformers: Vec<Transformer>,
 }
 
 /// What pieces need of the voice's clip, for [`Method::Fast`].
@@ -122,7 +132,7 @@ impl Decoder {
 
     fn clip_with(&self, rt: &mut Runtime, voice: &Voice, noise: &Tensor) -> Clip {
         let mut kept = Kept::new();
-        let past = Past::Keep { to: &mut kept, end: voice.clip.len() - CLIP_END };
+        let past = Past::Keep { to: &mut kept, end: voice.kept() };
         self.steps(&mut Context { rt, past, halves: self.halves }, voice, &voice.clip, 0, Method::Fast, noise);
         Clip(kept)
     }
@@ -163,7 +173,7 @@ impl Decoder {
         noise: &Tensor,
     ) -> Tensor {
         let (past, before) = match clip.filter(|_| method == Method::Fast) {
-            Some(Clip(from)) => (Past::Follow { from, tail: 0, attention: 0 }, voice.clip.len() - CLIP_END),
+            Some(Clip(from)) => (Past::Follow { from, tail: 0, attention: 0 }, voice.kept()),
             None => (Past::None, 0),
         };
         let tokens = [&voice.clip[before..], tokens].concat();
@@ -186,25 +196,9 @@ impl Decoder {
     ) -> Tensor {
         let encoded = self.encoder.run(cx, tokens, before);
         cx.rt.stage_done("encoder");
-        let speaker = self.speaker(voice);
-        cx.rt.observe_slice("speaker", &speaker, &[1, BANDS]);
-        let (len, before) = (encoded.len(), FRAMES * before);
-        let clip_frames = FRAMES * voice.clip.len();
-        let mut x = Tensor::from_rows(&cx.rt.scratch, 4 * BANDS, len, |c, row| match (c / BANDS, c % BANDS) {
-            (0, band) => row.copy_from_slice(&noise.row(band)[before..before + len]),
-            (1, band) => row.copy_from_slice(encoded.row(band)),
-            (2, band) => row.fill(speaker[band]),
-            (_, band) => {
-                let clip = &voice.clip_mel[band * clip_frames + before..(band + 1) * clip_frames];
-                row[..clip.len()].copy_from_slice(clip);
-                row[clip.len()..].fill(0.0);
-            }
-        });
+        let mut x = self.input(cx.rt, voice, Some(&encoded), encoded.len(), FRAMES * before, noise);
         drop(encoded);
-        let (steps, size) = match method {
-            Method::Original => (0..2, 0.5),
-            Method::Fast => (2..3, 1.0),
-        };
+        let (steps, size) = method.steps();
         for step in steps {
             let velocity = self.velocity(cx, &x, step);
             cx.rt.observe(&format!("step.{step}"), &velocity);
@@ -214,6 +208,36 @@ impl Decoder {
         }
         cx.rt.stage_done("decoder");
         x
+    }
+
+    /// What a step starts from, for `len` frames after the first `before` of the clip: the spectrogram on its way from noise
+    /// to speech, what the encoder made (zeros if it is not known yet), how the voice sounds, and the clip's spectrogram.
+    pub(super) fn input(
+        &self,
+        rt: &mut Runtime,
+        voice: &Voice,
+        encoded: Option<&Tensor>,
+        len: usize,
+        before: usize,
+        noise: &Tensor,
+    ) -> Tensor {
+        let speaker = self.speaker(voice);
+        rt.observe_slice("speaker", &speaker, &[1, BANDS]);
+        let clip_frames = FRAMES * voice.clip.len();
+        Tensor::from_rows(&rt.scratch, 4 * BANDS, len, |c, row| match (c / BANDS, c % BANDS) {
+            (0, band) => row.copy_from_slice(&noise.row(band)[before..before + len]),
+            (1, band) => match encoded {
+                Some(encoded) => row.copy_from_slice(encoded.row(band)),
+                None => row.fill(0.0),
+            },
+            (2, band) => row.fill(speaker[band]),
+            (_, band) => {
+                let clip = &voice.clip_mel[band * clip_frames + before..(band + 1) * clip_frames];
+                let clip = &clip[..clip.len().min(len)];
+                row[..clip.len()].copy_from_slice(clip);
+                row[clip.len()..].fill(0.0);
+            }
+        })
     }
 
     fn velocity(&self, cx: &mut Context, x: &Tensor, step: usize) -> Tensor {

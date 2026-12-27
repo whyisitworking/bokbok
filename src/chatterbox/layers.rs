@@ -152,15 +152,18 @@ impl Layer {
     }
 
     /// Outputs, inputs and taps.
+    #[cfg(any(test, vulkan))]
     pub fn shape(&self) -> [usize; 3] {
         [self.outputs, self.inputs, self.taps]
     }
 
+    #[cfg(vulkan)]
     pub fn bias(&self) -> Option<&[f32]> {
         self.bias.as_deref()
     }
 
     /// `[out][in][tap]`, from whatever the file holds.
+    #[cfg(any(test, vulkan))]
     pub fn plain_weights(&self) -> Vec<f32> {
         let singles;
         let packed: &[f32] = match &self.matrix {
@@ -302,6 +305,7 @@ impl Norm {
     }
 
     /// Gain, bias, and what is added to the variance.
+    #[cfg(vulkan)]
     pub fn parts(&self) -> (&[f32], &[f32], f32) {
         (&self.gain, &self.bias, self.least)
     }

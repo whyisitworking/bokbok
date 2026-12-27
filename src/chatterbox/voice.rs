@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 pub(super) const PROMPT: usize = 375;
 /// The most speech tokens of the recording that the sound part hears: 10 seconds.
 pub(super) const CLIP: usize = 250;
-/// The sound part looks this many tokens ahead at the end of the clip, so it needs more than these.
-pub(super) const CLIP_END: usize = 6;
+/// The sound part looks ahead at the end of the clip, so what it makes of this many tokens there depends on what follows.
+const CLIP_END: usize = 6;
+/// What is kept of the clip is a multiple of so many tokens, since the GPU computes four steps at a time.
+const KEPT_STEP: usize = 4;
 /// Speech tokens that stand for sound. The two after them start and end speech.
 pub(super) const SOUNDS: u32 = 6561;
 /// Bands of a spectrogram.
@@ -99,12 +101,17 @@ impl Voices {
 }
 
 impl Voice {
+    /// Tokens of the clip, from its start, of which the sound part keeps what it computed. Pieces compute the others anew.
+    pub fn kept(&self) -> usize {
+        (self.clip.len() - CLIP_END) / KEPT_STEP * KEPT_STEP
+    }
+
     fn checked(self) -> Result<Self> {
         let name = &self.name;
         check!(self.speaker.len() == 256 && self.clip_speaker.len() == 192, "voice {name}: wrong size of the speaker");
         check!((1..=PROMPT).contains(&self.prompt.len()), "voice {name}: {} tokens in the prompt", self.prompt.len());
         check!(
-            (CLIP_END + 1..=CLIP).contains(&self.clip.len()),
+            (CLIP_END + KEPT_STEP..=CLIP).contains(&self.clip.len()),
             "voice {name}: {} tokens in the clip",
             self.clip.len()
         );
@@ -197,6 +204,10 @@ mod tests {
         spoiled("long-clip.cbv", |voice| {
             voice.clip.push(1);
             voice.clip_mel.extend([0.0; 160]);
+        });
+        spoiled("short-clip.cbv", |voice| {
+            voice.clip.truncate(9);
+            voice.clip_mel.truncate(2 * 9 * BANDS);
         });
         spoiled("no-clip.cbv", |voice| (voice.clip, voice.clip_mel) = (Vec::new(), Vec::new()));
         spoiled("clip-token.cbv", |voice| voice.clip[3] = 6561);

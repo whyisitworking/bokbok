@@ -12,7 +12,7 @@ use std::sync::{Mutex, PoisonError};
 /// Steps that the first convolution looks ahead.
 const AHEAD: usize = 3;
 /// Layers before and after the steps are doubled.
-const LAYERS: [usize; 2] = [6, 4];
+pub(super) const LAYERS: [usize; 2] = [6, 4];
 /// Tables for distances are made for this many tokens at least, enough for pieces of 15 seconds, and then for a
 /// multiple of [`REACH_STEP`].
 const REACH: usize = 768;
@@ -20,27 +20,27 @@ const REACH_STEP: usize = 256;
 
 pub(super) struct Encoder {
     embedding: View<f32>,
-    embed: [(Layer, Norm); 2],
-    ahead: [Layer; 2],
-    layers: Vec<(Transformer, Heads)>,
-    double: Layer,
-    norm: Norm,
-    project: Layer,
+    pub(super) embed: [(Layer, Norm); 2],
+    pub(super) ahead: [Layer; 2],
+    pub(super) layers: Vec<(Transformer, Heads)>,
+    pub(super) double: Layer,
+    pub(super) norm: Norm,
+    pub(super) project: Layer,
     distances: Mutex<Distances>,
 }
 
 /// What a layer needs for [`Relative`] scores.
-struct Heads {
+pub(super) struct Heads {
     project: Layer,
-    biases: [View<f32>; 2],
+    pub(super) biases: [View<f32>; 2],
 }
 
 /// The tables of all layers.
 #[derive(Default)]
-struct Distances {
+pub(super) struct Distances {
     /// Tokens they are made for.
-    reach: usize,
-    tables: Vec<Tensor>,
+    pub(super) reach: usize,
+    pub(super) tables: Vec<Tensor>,
 }
 
 impl Encoder {
@@ -106,9 +106,7 @@ impl Encoder {
             *distances = Distances::default();
             *distances = self.distances(cx.rt, reach);
         }
-        let x = Tensor::from_rows(&cx.rt.scratch, WIDTH, tokens.len(), |c, row| {
-            row.iter_mut().zip(tokens).for_each(|(x, token)| *x = self.embedding[*token as usize * WIDTH + c]);
-        });
+        let x = self.vectors(cx.rt, tokens);
         let x = self.embed(cx, 0, &x);
         cx.rt.observe("encoder.embedded", &x);
         let mut y = Tensor::new(&cx.rt.scratch, WIDTH, x.len());
@@ -139,12 +137,18 @@ impl Encoder {
         x
     }
 
+    /// The vector of each token.
+    pub(super) fn vectors(&self, rt: &Runtime, tokens: &[u32]) -> Tensor {
+        Tensor::from_rows(&rt.scratch, WIDTH, tokens.len(), |c, row| {
+            row.iter_mut().zip(tokens).for_each(|(x, token)| *x = self.embedding[*token as usize * WIDTH + c]);
+        })
+    }
+
     fn embed(&self, cx: &mut Context, i: usize, x: &Tensor) -> Tensor {
         let (layer, norm) = &self.embed[i];
         let mut x = layer.causal(cx, x, Residual::None);
         norm.run(cx.rt, &mut x);
-        let scale = (WIDTH as f32).sqrt();
-        x.rows_mut().flatten().for_each(|x| *x *= scale);
+        x.rows_mut().flatten().for_each(|x| *x *= embedding_scale());
         x
     }
 
@@ -155,7 +159,7 @@ impl Encoder {
     }
 
     /// Every distance is a set of sines and cosines, which each layer projects in its own way.
-    fn distances(&self, rt: &mut Runtime, reach: usize) -> Distances {
+    pub(super) fn distances(&self, rt: &mut Runtime, reach: usize) -> Distances {
         const { assert!(WIDTH == HEADS * HEAD) };
         let scratch = Scratch::new();
         let waves = |reach: usize| {
@@ -178,6 +182,11 @@ impl Encoder {
         }
         Distances { reach, tables }
     }
+}
+
+/// What the embeddings are multiplied by after their normalisation.
+pub(super) fn embedding_scale() -> f32 {
+    (WIDTH as f32).sqrt()
 }
 
 #[cfg(test)]
