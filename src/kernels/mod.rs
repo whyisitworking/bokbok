@@ -14,6 +14,9 @@
 mod accelerate;
 mod activation;
 mod attention;
+#[cfg(feature = "chatterbox")]
+#[allow(dead_code)] // until Chatterbox Nano is complete
+mod columns;
 mod conv;
 mod conv_f32;
 mod conv_half;
@@ -28,6 +31,8 @@ mod norm;
 
 pub(crate) use activation::{activate, activate_to_half, gelu, leaky_relu, Activation, Affine};
 pub(crate) use attention::attend;
+#[cfg(feature = "chatterbox")]
+pub(crate) use columns::{Cell, COLUMN};
 pub(crate) use conv::{Conv, Residual, Scale};
 pub(crate) use conv_f32::ConvWeights;
 pub(crate) use conv_half::HalfWeights;

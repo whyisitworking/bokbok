@@ -5,6 +5,8 @@
 mod language;
 #[rustfmt::skip] // generated
 mod letters;
+mod sampling;
+mod speaking;
 mod text;
 mod tokenizer;
 mod voice;

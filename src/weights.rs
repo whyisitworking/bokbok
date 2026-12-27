@@ -145,6 +145,12 @@ impl Weights {
         Ok(values)
     }
 
+    /// Whether this record is an int8 matrix.
+    #[cfg(feature = "chatterbox")]
+    pub fn is_int8(&self, name: &str) -> bool {
+        self.records.get(name).is_some_and(|record| record.kind == Kind::Int8)
+    }
+
     /// An int8 matrix of this shape, `[out, in]`.
     pub fn int8(&self, name: &str, shape: [usize; 2]) -> Result<Int8Data> {
         let bytes = self.view::<i8>(name, Kind::Int8)?;

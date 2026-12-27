@@ -103,6 +103,19 @@ mod lanes {
             bits
         }
 
+        /// The exact values of four halves.
+        #[cfg(feature = "chatterbox")]
+        #[inline(always)]
+        pub fn from_half(bits: &[u16; 4]) -> Self {
+            let single: float32x4_t;
+            // SAFETY: reads the four halves behind the reference, then converts from register to register.
+            unsafe {
+                std::arch::asm!("fcvtl {s:v}.4s, {h:v}.4h", s = lateout(vreg) single, h = in(vreg) vld1_u16(bits.as_ptr()),
+                                options(pure, nomem, nostack));
+            }
+            Self(single)
+        }
+
         /// `self + a * b`, rounded once.
         #[inline(always)]
         pub fn add_mul(self, a: Self, b: Self) -> Self {
