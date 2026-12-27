@@ -12,7 +12,6 @@
 
 #[cfg(target_vendor = "apple")]
 mod accelerate;
-#[cfg_attr(feature = "chatterbox", allow(dead_code))] // until Chatterbox Nano is complete
 mod activation;
 mod attention;
 #[cfg(feature = "chatterbox")]
