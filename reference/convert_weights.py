@@ -12,12 +12,7 @@ What the converter does, so that the library can mmap the file and use every ten
 * transposes LSTM recurrent weights to [H][4H] so the per-step mat-vec streams rows;
 * writes the voice packs (float32 [n_rows, 256] per voice) into a separate .ktv file.
 
-File layout (little endian):
-    "KTW1" u32 version=1 u32 n_tensors u32 reserved
-    n_tensors records of 128 bytes: name[80] (NUL padded) u32 kind u32 ndim u32 shape[4] u64 offset u64 nbytes u64 reserved
-    data, every tensor 64-byte aligned.
-kind: 0 = plain f32 (row major, logical shape), 1 = f32 packed for the micro-kernel (logical [Cout, Cin, K]),
-      2 = i32.
+The file layout is in `container.py`.
 """
 from __future__ import annotations
 
@@ -29,25 +24,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from container import KIND_F32, KIND_I32, Writer, pack_conv
 from original.kitten import ALL_FAMILIES, open_reference
-
-MR = 8
-KIND_F32, KIND_PACKED, KIND_I32 = 0, 1, 2
-REC = struct.Struct("<80sII4IQQQ")
-assert REC.size == 128
-
-
-def pack_conv(w: np.ndarray) -> np.ndarray:
-    """[Cout, Cin, K] -> [ceil(Cout/8)][K][Cin][8], zero padded."""
-    w = np.asarray(w, np.float32)
-    if w.ndim == 2:
-        w = w[:, :, None]
-    co, ci, k = w.shape
-    nb = -(-co // MR)
-    p = np.zeros((nb * MR, ci, k), np.float32)
-    p[:co] = w
-    return np.ascontiguousarray(p.reshape(nb, MR, ci, k).transpose(0, 3, 2, 1))
-
 
 # How the decoder types differ, besides their sizes: channels of the decoder in front of the generator (None: as many
 # as the generator takes), the function that makes magnitudes (0: exp, 1: softplus), the spelling of "divide by the
@@ -57,51 +35,6 @@ VOCODERS = {
     "istftnet": dict(front=1024, magnitude=1, division=1, kernels=[3, 7, 11]),       # mini
     "kokoro": dict(front=1024, magnitude=0, division=0, kernels=[3, 7, 11]),
 }
-
-
-class Writer:
-    def __init__(self):
-        self.items = []          # (name, kind, logical shape, bytes)
-        self.names = set()
-
-    def add(self, name, arr, kind=KIND_F32, shape=None):
-        if name in self.names:
-            raise ValueError(f"duplicate tensor {name}")
-        if len(name.encode()) >= 80:
-            raise ValueError(f"name too long: {name}")
-        self.names.add(name)
-        arr = np.ascontiguousarray(arr, np.int32 if kind == KIND_I32 else np.float32)
-        shape = tuple(shape if shape is not None else arr.shape)
-        if len(shape) > 4:
-            raise ValueError(name)
-        self.items.append((name, kind, shape, arr.tobytes()))
-
-    def conv(self, name, w, b=None):
-        w = np.asarray(w, np.float32)
-        if w.ndim == 2:
-            w = w[:, :, None]
-        self.add(name + ".w", pack_conv(w), KIND_PACKED, w.shape)
-        if b is not None:
-            self.add(name + ".b", np.asarray(b, np.float32))
-
-    def save(self, path: Path):
-        n = len(self.items)
-        head = 16 + n * REC.size
-        off = (head + 63) // 64 * 64
-        recs, blobs = [], []
-        for name, kind, shape, data in self.items:
-            dims = list(shape) + [1] * (4 - len(shape))
-            recs.append(REC.pack(name.encode(), kind, len(shape), *dims, off, len(data), 0))
-            blobs.append((off, data))
-            off = (off + len(data) + 63) // 64 * 64
-        buf = bytearray(off)
-        buf[:16] = b"KTW1" + struct.pack("<III", 1, n, 0)
-        for i, r in enumerate(recs):
-            buf[16 + i * REC.size: 16 + (i + 1) * REC.size] = r
-        for o, d in blobs:
-            buf[o:o + len(d)] = d
-        path.write_bytes(bytes(buf))
-        return off
 
 
 def baked_state(model) -> dict[str, np.ndarray]:

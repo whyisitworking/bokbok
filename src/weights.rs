@@ -93,6 +93,12 @@ impl Weights {
         Ok(Self { file: Arc::new(file), records })
     }
 
+    /// The names of all records, in no order.
+    #[cfg(feature = "chatterbox")]
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.records.keys().map(String::as_str)
+    }
+
     /// Whether there is a record of this name.
     pub fn has(&self, name: &str) -> bool {
         self.records.contains_key(name)
@@ -198,6 +204,62 @@ impl Record {
         );
         Ok((name, Self { kind, shape, offset, bytes }))
     }
+}
+
+/// The contents of a record to be written, with one dimension.
+#[cfg(feature = "chatterbox")]
+#[derive(Clone, Copy)]
+pub enum Values<'a> {
+    /// Single precision
+    Floats(&'a [f32]),
+    /// Whole numbers
+    Integers(&'a [i32]),
+    /// Anything else
+    Bytes(&'a [u8]),
+}
+
+/// Writes a file with these records under another name first, so that nobody ever sees half of it.
+#[cfg(feature = "chatterbox")]
+pub fn write(path: &Path, records: &[(String, Values)]) -> Result<()> {
+    let table = HEADER + records.len() * RECORD;
+    let mut file = b"KTW1".to_vec();
+    [1, records.len() as u32, 0].iter().for_each(|n| file.extend(n.to_le_bytes()));
+    let mut data = Vec::new();
+    let start = table.next_multiple_of(ALIGNMENT);
+    for (name, values) in records {
+        check!(name.len() < NAME, "the name {name} is too long");
+        data.resize(data.len().next_multiple_of(ALIGNMENT), 0);
+        let begin = data.len();
+        let (kind, count) = match values {
+            Values::Floats(values) => {
+                data.extend(values.iter().flat_map(|x| x.to_le_bytes()));
+                (0u32, values.len())
+            }
+            Values::Integers(values) => {
+                data.extend(values.iter().flat_map(|x| x.to_le_bytes()));
+                (2, values.len())
+            }
+            Values::Bytes(values) => {
+                data.extend(*values);
+                (3, values.len())
+            }
+        };
+        let entry = file.len();
+        file.extend(name.as_bytes());
+        file.resize(entry + NAME, 0);
+        [kind, 1, count as u32, 1, 1, 1].iter().for_each(|n| file.extend(n.to_le_bytes()));
+        [start + begin, data.len() - begin, 0].iter().for_each(|&n| file.extend((n as u64).to_le_bytes()));
+    }
+    file.resize(start, 0);
+    file.extend(data);
+    let mut unfinished = path.as_os_str().to_owned();
+    unfinished.push(format!(".{}", std::process::id()));
+    let written = std::fs::write(&unfinished, file).and_then(|()| std::fs::rename(&unfinished, path));
+    written.map_err(|source| {
+        // Nothing of it is of use, and there may be nothing.
+        let _ = std::fs::remove_file(&unfinished);
+        Error::File { path: path.to_owned(), source }
+    })
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> usize {
