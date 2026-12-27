@@ -18,6 +18,9 @@ mod conv;
 mod conv_f32;
 mod conv_half;
 pub(crate) mod half;
+#[cfg(feature = "chatterbox")]
+#[allow(dead_code)] // until Chatterbox Nano is complete
+mod int8;
 mod linear_i8;
 mod lstm;
 mod moments;
@@ -28,6 +31,9 @@ pub(crate) use attention::attend;
 pub(crate) use conv::{Conv, Residual, Scale};
 pub(crate) use conv_f32::ConvWeights;
 pub(crate) use conv_half::HalfWeights;
+#[cfg(feature = "chatterbox")]
+#[allow(unused_imports)]
+pub(crate) use int8::{Int8Matrix, OwnInt8Matrix};
 pub(crate) use linear_i8::{Int8Linear, Int8Weights};
 pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
