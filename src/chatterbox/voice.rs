@@ -1,7 +1,9 @@
 //! Voices: what the model keeps of a recording. A pack of them, `.cbv`, is a KTW1 file.
 use crate::check;
 use crate::error::{Error, Result};
-use crate::weights::{self, Values, Weights};
+use crate::weights::Weights;
+#[cfg(test)]
+use crate::weights::{self, Values};
 use std::path::{Path, PathBuf};
 
 /// The most speech tokens of the recording that the language part hears: 15 seconds.
@@ -117,6 +119,7 @@ impl Voice {
     }
 
     /// Writes a pack with this voice alone.
+    #[cfg(test)]
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
         let integers = |tokens: &[u32]| tokens.iter().map(|&token| token as i32).collect::<Vec<_>>();
         let (prompt, clip) = (integers(&self.prompt), integers(&self.clip));

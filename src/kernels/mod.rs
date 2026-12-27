@@ -16,22 +16,18 @@ mod accelerate;
 mod activation;
 mod attention;
 #[cfg(feature = "chatterbox")]
-#[allow(dead_code)] // until Chatterbox Nano is complete
 mod columns;
 mod conv;
 mod conv_f32;
 mod conv_half;
 #[cfg(feature = "chatterbox")]
-#[allow(dead_code)] // until Chatterbox Nano is complete
 mod fourier;
 pub(crate) mod half;
 #[cfg(feature = "chatterbox")]
-#[allow(dead_code)] // until Chatterbox Nano is complete
 mod int8;
 mod linear_i8;
 mod lstm;
 #[cfg(feature = "chatterbox")]
-#[allow(dead_code)] // until Chatterbox Nano is complete
 mod matmul_half;
 mod moments;
 mod norm;
@@ -40,7 +36,6 @@ mod softmax_half;
 
 pub(crate) use activation::{activate, activate_to_half, gelu, leaky_relu, Activation, Affine};
 #[cfg(feature = "chatterbox")]
-#[allow(unused_imports)]
 pub(crate) use activation::{elu, gelu_exact, mish, silu};
 pub(crate) use attention::attend;
 #[cfg(feature = "chatterbox")]
@@ -53,7 +48,6 @@ pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
 pub(crate) use norm::layer_norm;
 #[cfg(feature = "chatterbox")]
-#[allow(unused_imports)]
 pub(crate) use {
     fourier::FourierConv,
     int8::{Int8Matrix, OwnInt8Matrix},

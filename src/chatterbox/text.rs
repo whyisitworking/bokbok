@@ -22,6 +22,7 @@ pub(super) struct PieceWord {
 const LONGEST: usize = 215;
 
 /// No piece has more tokens: a character has up to four bytes, and a byte is a token at worst.
+#[cfg(test)]
 pub(super) const TEXT_TOKENS: usize = 1024;
 
 /// What the original replaces, in its order.

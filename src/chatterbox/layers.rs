@@ -146,10 +146,6 @@ impl Layer {
         Ok(Self { matrix, bias, outputs, inputs, taps })
     }
 
-    pub fn outputs(&self) -> usize {
-        self.outputs
-    }
-
     pub fn taps(&self) -> usize {
         self.taps
     }
