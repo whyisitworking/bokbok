@@ -59,7 +59,7 @@ impl Decoder {
         let conv = |name: &str, [outputs, inputs, taps]: [usize; 3]| {
             Layer::new(weights, &format!("{NAME}.{name}"), [outputs, inputs, taps])
         };
-        let with_norm = |name: &str, inputs: usize| {
+        let with_norm = |name: &str, inputs: usize| -> Result<_> {
             let norm = Norm::new(weights, &format!("{NAME}.{name}.block.2"), WIDTH, 1e-5)?;
             Ok((conv(&format!("{name}.block.0"), [WIDTH, inputs, 3])?, norm))
         };

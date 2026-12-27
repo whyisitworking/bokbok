@@ -33,10 +33,10 @@ from source import check, folder, load, tokenizer_files
 # Attention heads (layer, head) whose attention follows the text.
 TIMING_HEADS = [(7, 10), (5, 5), (6, 4), (3, 7)]
 # Small layers whose errors would be heard: they stay in single precision.
-SINGLE = ("flow.spk_embed_affine_layer", "voc.f0_predictor.classifier", "voc.source_downs", "voc.conv_post",
-          "t3.cond_enc")
+SINGLE = ("flow.spk_embed_affine_layer", "voc.conv_pre", "voc.ups.0.", "voc.f0_predictor.classifier", "voc.source_downs",
+          "voc.conv_post", "t3.cond_enc")
 # In the state dict, but not needed: networks for the step embedding, whose results are saved, and constants.
-UNUSED = ("t3.text_head", "flow.decoder.estimator.time_", ".mlp.1.", "voc.m_source", "voc.stft_window")
+UNUSED = ("t3.text_head", "flow.decoder.estimator.time_", ".mlp.1.", "voc.stft_window")
 
 
 def fused(tensors: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -90,7 +90,7 @@ def tensors(model) -> dict[str, np.ndarray]:
 
 
 def is_product(name: str, value: np.ndarray) -> bool:
-    return name.endswith(".weight") and value.ndim > 1 and not any(table in name for table in ("_emb.", "embedding", "embed_affine", ".wpe"))
+    return name.endswith(".weight") and value.ndim > 1 and not any(table in name for table in ("_emb.", "embedding", "embed_affine", ".wpe", "l_linear"))
 
 
 def write(out: Writer, name: str, value: np.ndarray, precision: str) -> None:

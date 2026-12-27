@@ -9,7 +9,7 @@ use crate::pool::ThreadPool;
 use crate::tensor::Tensor;
 
 /// Terms summed in half precision before moving to single precision.
-pub(super) const TERMS: usize = 64;
+const TERMS: usize = 64;
 
 /// `y = weights * x + bias + residual`, for weights with one tap.
 pub(crate) fn multiply_halves(

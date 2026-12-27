@@ -10,7 +10,6 @@
 use super::conv::ROWS;
 use super::conv_half::{tile, HalfWeights, STEPS};
 use super::half;
-use super::matmul_half::TERMS;
 use crate::cpu;
 use crate::pool::ThreadPool;
 use crate::simd::F32x4;
@@ -20,6 +19,8 @@ use std::ops::{Add, Mul, Sub};
 
 /// Steps of a transform.
 const N: usize = 32;
+/// Of the partial sums in half precision. With 64, eleven taps lose 10 dB.
+const TERMS: usize = 16;
 const PARTS: usize = 2 + 3 * (N / 2 - 1);
 /// Pieces transformed at once.
 const LANES: usize = 8;

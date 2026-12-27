@@ -177,6 +177,12 @@ impl Layer {
         matches!(self.matrix, Matrix::Halves(_)) && !uses_accelerate()
     }
 
+    pub fn halves(&self) -> HalfWeights<'_> {
+        let Matrix::Halves(packed) = &self.matrix else { panic!("the layer has no half-precision weights") };
+        let bias = self.bias.as_deref();
+        HalfWeights { packed, bias, out_channels: self.outputs, in_channels: self.inputs, taps: self.taps }
+    }
+
     /// As [`run`](Self::run).
     pub fn run_halves(
         &self,
@@ -187,14 +193,7 @@ impl Layer {
         pad: usize,
         residual: Residual,
     ) {
-        let Matrix::Halves(packed) = &self.matrix else { panic!("the layer has no half-precision weights") };
-        let weights = HalfWeights {
-            packed,
-            bias: self.bias.as_deref(),
-            out_channels: self.outputs,
-            in_channels: self.inputs,
-            taps: self.taps,
-        };
+        let weights = self.halves();
         if self.taps == 1 {
             multiply_halves(&mut rt.pool, weights, residual, x, y);
         } else {

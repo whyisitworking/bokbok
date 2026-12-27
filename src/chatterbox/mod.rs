@@ -5,6 +5,7 @@
 mod attention;
 mod decoder;
 mod encoder;
+mod excitation;
 mod language;
 mod layers;
 #[rustfmt::skip] // generated
@@ -14,6 +15,7 @@ mod speaking;
 mod text;
 mod timing;
 mod tokenizer;
+mod vocoder;
 mod voice;
 
 #[cfg(test)]

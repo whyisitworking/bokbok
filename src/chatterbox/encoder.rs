@@ -46,7 +46,7 @@ struct Distances {
 impl Encoder {
     pub fn new(weights: &Weights) -> Result<Self> {
         const NAME: &str = "flow.encoder";
-        let embed = |name: &str| {
+        let embed = |name: &str| -> Result<_> {
             let name = format!("{NAME}.{name}.out");
             let layer = Layer::new(weights, &format!("{name}.0"), [WIDTH, WIDTH, 1])?;
             Ok((layer, Norm::new(weights, &format!("{name}.1"), WIDTH, 1e-5)?))
