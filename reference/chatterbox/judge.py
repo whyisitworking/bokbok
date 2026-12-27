@@ -446,7 +446,10 @@ LIMITS = {
     "short": {"wrong": (-FAR, 0.6), "likeness": (-0.01, FAR), "seconds": (-2, 2), "pitch": (-10, FAR), "loudness": (-3, 3),
               "height": (-0.3, 0.3), "level": (-0.5, 0.5), "clear": (-0.3, FAR), "tone": 0.7},
 }
-LIMITS["long"] = LIMITS["short"] | {"seams": (0.5, 0.7, 0.7, 0.7, 0.1)}
+# With 14 texts chance does more. For three measures the original with 5 seeds is further from itself with 8 others than the
+# limits above in 1 of 20 cases, so these are where that happens in 1 of 20.
+LIMITS["long"] = LIMITS["short"] | {"wrong": (-FAR, 0.9), "height": (-0.36, 0.36), "clear": (-0.33, FAR),
+                                    "seams": (0.5, 0.7, 0.7, 0.7, 0.1)}
 
 
 def main() -> None:
