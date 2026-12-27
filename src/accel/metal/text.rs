@@ -12,7 +12,8 @@ use crate::accel::job::{Job, Memory};
 use crate::check;
 use crate::error::Result;
 use crate::kernels::half;
-use crate::model::{Bert, Runtime};
+use crate::model::Bert;
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use std::sync::Arc;
 

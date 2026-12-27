@@ -6,7 +6,8 @@ use crate::check;
 use crate::cpu;
 use crate::error::{Error, Result};
 use crate::kernels;
-use crate::model::{Model, Noise, Observer, Prosody, Rendering, Runtime, MAX_FRAMES, STYLE_LEN};
+use crate::model::{Model, Noise, Prosody, Rendering, MAX_FRAMES, STYLE_LEN};
+use crate::runtime::{Observer, Runtime};
 use std::panic::resume_unwind;
 use std::sync::Arc;
 
@@ -102,9 +103,11 @@ impl Synthesizer {
     /// cores.
     pub fn new(model: Arc<Model>, threads: usize) -> Result<Self> {
         check!((1..=MAX_THREADS).contains(&threads), "n_threads must be between 1 and {MAX_THREADS}");
+        let mut runtime = Runtime::new(threads)?;
+        runtime.max_frames = MAX_FRAMES;
         Ok(Self {
             model,
-            runtime: Runtime::new(threads)?,
+            runtime,
             halves: None,
             offload: Offload::default(),
             precision: Precision::Exact,

@@ -7,7 +7,7 @@
 //!
 //! Tables derived from the Unicode Character Database via CPython (Unicode License v3; PSF).
 //! See THIRD_PARTY_NOTICES.md.
-use super::unicode_tables::*;
+use crate::unicode_tables::*;
 
 // ---- lookups --------------------------------------------------------------------------------------
 
@@ -87,6 +87,9 @@ character_classes! {
     is_space = IS_SPACE;
     /// `str.isupper`
     is_upper = IS_UPPER;
+    /// `str.islower`
+    #[cfg(test)] // chatterbox::text will use it
+    is_lower = IS_LOWER;
     /// `\p{Lu}` in the `regex` module
     is_uppercase_letter = IS_P_LU;
     /// `\p{Ll}` in the `regex` module
@@ -353,6 +356,14 @@ mod tests {
     fn full_case_mappings_can_grow() {
         assert_eq!(upper("straße"), "STRASSE");
         assert_eq!(lower("İ"), "i\u{307}");
+    }
+
+    #[test]
+    fn lower_case_is_pythons() {
+        assert!(['a', 'ß', 'ª', 'ⅰ', 'ŉ', 'ʰ'].into_iter().all(is_lower));
+        assert!(!['A', 'ǅ', 'Ⅰ', '1', 'ʹ', '漢'].into_iter().any(is_lower));
+        // counted with Python 3.11
+        assert_eq!(('\0'..=char::MAX).filter(|&c| is_lower(c)).count(), 2471);
     }
 
     #[test]

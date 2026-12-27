@@ -1,11 +1,12 @@
 //! Works through an utterance, one piece at a time.
-use super::speech::{timed, Speech};
+use super::timing::timed;
 use super::{BokbokTts, Utterance, SPEEDS};
 use crate::accel::Accelerator;
 use crate::audio::{self, SAMPLE_RATE};
 use crate::error::{Error, Result};
 use crate::fe::{first_section, Piece};
 use crate::model::{Family, Prosody};
+use crate::speech::Speech;
 use crate::synthesizer::{Audio, Chunk};
 use crate::voices::{Voice, Voices};
 use std::collections::VecDeque;

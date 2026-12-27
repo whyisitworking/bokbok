@@ -3,7 +3,8 @@ use super::common::KEEP_STEPS;
 use super::{Backend, TextBackend};
 use crate::check;
 use crate::error::{Error, Result};
-use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
+use crate::model::{Bert, CoreInputs, VocoderCore};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 
 const NOT_STARTED: &str = "nothing was started on the GPU";

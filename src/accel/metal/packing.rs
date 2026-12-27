@@ -202,7 +202,7 @@ mod tests {
     use crate::accel::job::VocoderJob;
     use crate::accel::self_test::made_up_inputs;
     use crate::accel::tests::model;
-    use crate::model::Runtime;
+    use crate::runtime::Runtime;
 
     /// Residual blocks with these channels: the first one's inputs, and what each puts out.
     fn chain(inputs: usize, outputs: &[usize]) -> Vec<GpuResidualBlock> {

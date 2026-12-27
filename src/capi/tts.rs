@@ -1,7 +1,8 @@
 //! The simple API, `bb_tts_*`: an engine that turns text into speech.
 use super::{accelerator, c_string, export, free, guard, into_handle, null, path, precision, text};
 use crate::accel::Accelerator;
-use crate::tts::{BokbokTts, Reading, Speech, Utterance};
+use crate::speech::Speech;
+use crate::tts::{BokbokTts, Reading, Utterance};
 use std::ffi::{c_char, c_int, CString};
 use std::ptr;
 

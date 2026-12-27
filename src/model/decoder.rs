@@ -1,8 +1,9 @@
 //! `Decoder`: merges text features, pitch and energy into the generator's input.
 use super::layers::{ConvLayer, Loader, ResidualBlock};
-use super::{Config, Runtime};
+use super::Config;
 use crate::error::Result;
 use crate::kernels::Conv;
+use crate::runtime::Runtime;
 use crate::tensor::{Tensor, PAD};
 use crate::weights::View;
 

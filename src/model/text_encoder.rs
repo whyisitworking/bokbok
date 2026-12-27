@@ -1,8 +1,9 @@
 //! `TextEncoder`: three convolutions and an LSTM over phoneme embeddings.
 use super::layers::{ConvLayer, Loader, LstmLayer};
-use super::{Config, Runtime};
+use super::Config;
 use crate::error::Result;
 use crate::kernels::{layer_norm, leaky_relu, Conv};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::View;
 

@@ -16,7 +16,8 @@ mod self_test;
 mod vulkan;
 
 use crate::error::{Error, Result};
-use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
+use crate::model::{Bert, CoreInputs, VocoderCore};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 pub(crate) use offload::Offload;
 

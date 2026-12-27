@@ -17,7 +17,8 @@ use super::common::{big_convs, blocks, layers, patience, residual_blocks, residu
 use super::job::{Job, Memory, VocoderJob};
 use crate::check;
 use crate::error::{Error, Result};
-use crate::model::{AdaIn, Bert, CoreInputs, Runtime, VocoderCore, BINS};
+use crate::model::{AdaIn, Bert, CoreInputs, VocoderCore, BINS};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use device::{Buffer, Gpu, Kernel, Library};
 use packing::{most_channels, padded, Packer};

@@ -30,6 +30,8 @@ objc2-metal = { version = "0.3", default-features = false, features = [
 vulkan = ["dep:ash"]
 # The same on a Mac's GPU, through Metal. Changes nothing elsewhere, and goes before `vulkan` if both are on
 metal = ["dep:objc2", "dep:objc2-foundation", "dep:objc2-metal"]
+# Chatterbox Nano beside the other models. Not finished, so not for apps yet
+chatterbox = []
 # For the comparisons in reference/tests: the small programs below, and hooks in the C API. Not for apps
 probes = []
 

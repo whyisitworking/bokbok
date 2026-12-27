@@ -36,7 +36,7 @@ pub unsafe extern "C" fn bb_set_dump(ctx: *mut BbCtx, callback: Option<DumpCallb
         // SAFETY: by the header's contract.
         let ctx = unsafe { enter(ctx) }?;
         let user = User(user);
-        ctx.synthesizer.set_observer(callback.map(|callback| -> crate::model::Observer {
+        ctx.synthesizer.set_observer(callback.map(|callback| -> crate::runtime::Observer {
             Box::new(move |stage, values, shape| {
                 let user = &user;
                 let (stage, shape) = (c_string(stage), shape.iter().map(|&n| n as i64).collect::<Vec<_>>());

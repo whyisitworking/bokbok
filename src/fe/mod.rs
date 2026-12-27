@@ -33,11 +33,9 @@ mod sections;
 pub(crate) mod spacy;
 mod symbols;
 pub(crate) mod tts_norm;
-pub(crate) mod unicode;
-#[rustfmt::skip] // generated
-mod unicode_tables;
 mod words;
 
+pub(crate) use crate::unicode;
 pub(crate) use chunks::Piece;
 pub use frontend::{FeResult, Frontend};
 pub use misaki::{FallbackWord, Source};
@@ -60,7 +58,7 @@ pub mod probe {
         pub use crate::fe::regex::*;
     }
     pub mod unicode {
-        pub use crate::fe::unicode::*;
+        pub use crate::unicode::*;
     }
 }
 

@@ -1,5 +1,4 @@
 //! What a network needs to run besides its weights: threads, memory and options.
-use super::MAX_FRAMES;
 use crate::error::Result;
 use crate::pool::ThreadPool;
 use crate::tensor::{Scratch, Tensor};
@@ -34,7 +33,7 @@ impl Runtime {
             scratch: Scratch::new(),
             half_vocoder: false,
             int8_text: false,
-            max_frames: MAX_FRAMES,
+            max_frames: usize::MAX,
             observer: None,
             profile: None,
         })

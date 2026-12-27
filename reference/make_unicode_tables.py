@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Generate the front end's Unicode tables from THIS Python's own Unicode behaviour.
 
-usage: make_unicode_tables.py [FILE]     (default: src/fe/unicode_tables.rs)
+usage: make_unicode_tables.py [FILE]     (default: src/unicode_tables.rs)
 
 The front end must reproduce Python str methods (isalpha, lower, ...), `re` character
 classes, the `regex` module's \\p{..} classes, and unicodedata.normalize exactly, so every
@@ -14,7 +14,7 @@ from pathlib import Path
 import regex
 
 MAXCP = 0x110000
-B = dict(ALPHA=0, DIGIT=1, DECIMAL=2, NUMERIC=3, SPACE=4, UPPER=5, P_LU=8, P_LL=9, P_L=10, RX_D=11, CASED=12,
+B = dict(ALPHA=0, DIGIT=1, DECIMAL=2, NUMERIC=3, SPACE=4, UPPER=5, LOWER=6, P_LU=8, P_LL=9, P_L=10, RX_D=11, CASED=12,
          CASE_IGN=13, SRE_CASED=14)
 
 rLu, rLl, rL, rD = (regex.compile(p) for p in (r"\p{Lu}", r"\p{Ll}", r"\p{L}", r"\d"))
@@ -29,13 +29,14 @@ def flags(cp):
     if c.isnumeric(): f |= 1 << B["NUMERIC"]
     if c.isspace(): f |= 1 << B["SPACE"]
     if c.isupper(): f |= 1 << B["UPPER"]
+    if c.islower(): f |= 1 << B["LOWER"]
     if 0xD800 <= cp <= 0xDFFF:
         return f
     if rLu.fullmatch(c): f |= 1 << B["P_LU"]
     if rLl.fullmatch(c): f |= 1 << B["P_LL"]
     if rL.fullmatch(c): f |= 1 << B["P_L"]
     if rD.fullmatch(c): f |= 1 << B["RX_D"]
-    # CPython's final-sigma context test, probed: see is_final_sigma in src/fe/unicode.rs
+    # CPython's final-sigma context test, probed: see is_final_sigma in src/unicode.rs
     p1 = ("A\u03a3" + c).lower()[1] == "\u03c3"
     p2 = ("A\u03a3" + c + "A").lower()[1] == "\u03c3"
     if p1: f |= 1 << B["CASED"]
@@ -143,4 +144,4 @@ def main(path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "src/fe/unicode_tables.rs")
+    main(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "src/unicode_tables.rs")

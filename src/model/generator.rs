@@ -3,11 +3,12 @@
 use super::decoder::{Decoder, DecoderInputs};
 use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
-use super::spectral::{Fourier, BINS, HOP};
-use super::{Config, Runtime};
+use super::{Config, BINS, FFT, HOP};
 use crate::accel::Offload;
 use crate::error::Result;
 use crate::kernels::{activate, activate_to_half, leaky_relu, Activation, Affine, Conv, Moments, Residual};
+use crate::runtime::Runtime;
+use crate::spectral::{polar, Fourier};
 use crate::tensor::Tensor;
 use crate::weights::View;
 
@@ -22,8 +23,29 @@ pub(crate) const OUTPUT_SLOPE: f32 = 0.01;
 
 pub(super) struct Generator {
     source: Source,
-    fourier: Fourier,
+    fourier: Fourier<FFT, HOP, BINS>,
+    magnitude: Magnitude,
     pub core: VocoderCore,
+}
+
+/// How the network encodes magnitudes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Magnitude {
+    /// `exp(x)`
+    Exp,
+    /// `ln(1 + exp(x))`, in mini.
+    Softplus,
+}
+
+impl Magnitude {
+    fn decode(self, x: f32) -> f32 {
+        match self {
+            Self::Exp => x.exp(),
+            // Beyond this, PyTorch takes the function for the identity, before the exponential overflows.
+            Self::Softplus if x > 20.0 => x,
+            Self::Softplus => x.exp().ln_1p(),
+        }
+    }
 }
 
 /// The decoder, and the vocoder's convolutions between the two Fourier transforms: nearly all of the work, and the part
@@ -92,7 +114,8 @@ impl Generator {
         let [first, second] = NAMES;
         Ok(Self {
             source: Source::load(&loader.scope("src"))?,
-            fourier: Fourier::new(config.vocoder.magnitude),
+            fourier: Fourier::new(),
+            magnitude: config.vocoder.magnitude,
             core: VocoderCore {
                 decoder,
                 stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
@@ -112,7 +135,7 @@ impl Generator {
         noise: Noise,
     ) -> Result<Rendering> {
         let signal = self.source.run(rt, pitch, noise)?;
-        let excitation = self.fourier.analyze(rt, &signal);
+        let excitation = self.fourier.analyze(rt, &signal, polar);
         let inputs = CoreInputs::new(rt, decoder, excitation);
         rt.stage_done("source_stft");
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
@@ -136,7 +159,11 @@ impl Generator {
             }
         };
         rt.observe("conv_post", &spectrum);
-        let wav = self.fourier.synthesize(rt, &spectrum);
+        let wav = self.fourier.synthesize(rt, &spectrum, |magnitude, phase| {
+            // The network gives the phase as the argument of a further sine.
+            let (magnitude, phase) = (self.magnitude.decode(magnitude), phase.sin());
+            (magnitude * phase.cos(), magnitude * phase.sin())
+        });
         rt.stage_done("istft");
         wav
     }

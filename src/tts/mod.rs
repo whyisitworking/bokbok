@@ -1,15 +1,15 @@
 //! The simple way in: [`BokbokTts`] turns text into speech, whole or piece by piece.
 mod reading;
-mod speech;
+mod timing;
 
 pub(crate) use reading::Reading;
 pub use reading::Stream;
-pub use speech::{Speech, Word};
 
 use crate::accel::Accelerator;
 use crate::error::{Error, Result};
 use crate::fe::Frontend;
 use crate::model::Model;
+use crate::speech::Speech;
 use crate::synthesizer::{Precision, Synthesizer};
 use crate::voices::Voices;
 use crate::weights::Weights;

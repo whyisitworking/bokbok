@@ -1,8 +1,9 @@
 //! `ProsodyPredictor`: the duration of every token, then pitch and energy over the resulting frames.
 use super::layers::{ConvLayer, HalfPower, Loader, LstmLayer, ResidualBlock, StyleProjection};
-use super::{Config, Prosody, Runtime};
+use super::{Config, Prosody};
 use crate::error::{Error, Result};
 use crate::kernels::{layer_norm, sigmoid, Conv};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 
 pub(super) struct ProsodyPredictor {

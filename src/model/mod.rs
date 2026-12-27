@@ -6,7 +6,7 @@
 //!                          └─ pitch, energy ─────────┴─ Decoder ── Generator ── waveform
 //! ```
 //!
-//! Each module is a type that loads its weights, checking their shapes, and runs on a [`Runtime`]. Comments on
+//! Each module is a type that loads its weights, checking their shapes, and runs on a [`Runtime`](crate::runtime::Runtime). Comments on
 //! rounding refer to the PyTorch original (`kittentts2_tiny` in the KittenTTS repository): the order of
 //! operations follows it wherever that decides the result.
 mod bert;
@@ -14,9 +14,7 @@ mod decoder;
 mod generator;
 mod layers;
 mod prosody;
-mod runtime;
 mod source;
-mod spectral;
 mod text_encoder;
 
 pub(crate) use bert::Bert;
@@ -26,23 +24,21 @@ pub(crate) use generator::{CoreInputs, Rendering, VocoderCore, STEPS_PER_FRAME};
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
 #[cfg(gpu)]
 pub(crate) use layers::{AdaIn, ConvLayer, ResidualBlock};
-pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
-pub(crate) use spectral::BINS;
 
 use crate::accel::Offload;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::Conv;
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::Weights;
 use decoder::Decoder;
-use generator::Generator;
+use generator::{Generator, Magnitude};
 #[cfg(not(gpu))]
 use layers::ConvLayer;
 use layers::{HalfPower, Loader};
 use prosody::ProsodyPredictor;
-use spectral::Magnitude;
 use std::path::Path;
 use text_encoder::TextEncoder;
 
@@ -51,6 +47,11 @@ pub const STYLE_LEN: usize = 256;
 
 /// Waveform samples per duration frame.
 pub const SAMPLES_PER_FRAME: usize = 600;
+
+/// The Fourier transforms at both ends of the generator: points, samples between them, and distinct frequencies.
+const FFT: usize = 20;
+const HOP: usize = 5;
+pub(crate) const BINS: usize = FFT / 2 + 1;
 
 /// Longest utterance in duration frames, 40 to the second: 75 s. The generator keeps whole-utterance tensors
 /// (about 100 KB per frame for nano, 300 KB for mini and Kokoro), so this bounds one call to roughly 300 or 900 MB.
@@ -149,7 +150,7 @@ impl Config {
         else {
             return Err(Error::new("bad config record"));
         };
-        check!(style == STYLE_LEN / 2 && fft == spectral::FFT && hop == spectral::HOP, "unsupported model geometry");
+        check!(style == STYLE_LEN / 2 && fft == FFT && hop == HOP, "unsupported model geometry");
         check!(
             sizes.iter().all(|&size| size > 0)
                 && bert_hidden % bert_heads == 0

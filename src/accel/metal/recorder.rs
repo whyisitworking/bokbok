@@ -273,7 +273,7 @@ pub mod tests {
     use crate::accel::job::VocoderJob;
     use crate::accel::self_test::made_up_inputs;
     use crate::accel::tests::model;
-    use crate::model::Runtime;
+    use crate::runtime::Runtime;
     use std::collections::HashSet;
     use std::ptr::from_ref;
 

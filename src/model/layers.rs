@@ -1,11 +1,11 @@
 //! Layers that several modules share, and how they load.
-use super::Runtime;
 use crate::check;
 use crate::error::Result;
 use crate::kernels::{
     self, half, Activation, Affine, BiLstm, Conv, ConvWeights, HalfWeights, Int8Linear, Int8Weights, Moments, Residual,
     Scale,
 };
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::{View, Weights};
 use std::sync::OnceLock;

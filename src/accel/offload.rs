@@ -1,7 +1,8 @@
 //! What to do when an accelerator fails: let the CPU do it.
 use super::{open_gpu, open_text, Accelerator, Backend};
 use crate::error::Result;
-use crate::model::{Bert, CoreInputs, Runtime, VocoderCore};
+use crate::model::{Bert, CoreInputs, VocoderCore};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 
 /// The part of the network that runs on an accelerator, while there is one that works. The first time that one fails,

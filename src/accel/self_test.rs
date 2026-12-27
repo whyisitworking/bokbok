@@ -2,7 +2,8 @@
 use super::{Backend, TextBackend};
 use crate::check;
 use crate::error::Result;
-use crate::model::{Bert, CoreInputs, DecoderInputs, Runtime, VocoderCore, BINS, STEPS_PER_FRAME, STYLE_LEN};
+use crate::model::{Bert, CoreInputs, DecoderInputs, VocoderCore, BINS, STEPS_PER_FRAME, STYLE_LEN};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 
 /// How many tokens to try a text model with. No multiple of anything in the shaders.
