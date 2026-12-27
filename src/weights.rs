@@ -145,6 +145,12 @@ impl Weights {
         Ok(values)
     }
 
+    /// Whether this record holds packed half-precision weights.
+    #[cfg(feature = "chatterbox")]
+    pub fn is_packed_halves(&self, name: &str) -> bool {
+        self.records.get(name).is_some_and(|record| record.kind == Kind::PackedHalves)
+    }
+
     /// Whether this record is an int8 matrix.
     #[cfg(feature = "chatterbox")]
     pub fn is_int8(&self, name: &str) -> bool {

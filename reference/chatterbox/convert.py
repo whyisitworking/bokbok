@@ -90,7 +90,7 @@ def tensors(model) -> dict[str, np.ndarray]:
 
 
 def is_product(name: str, value: np.ndarray) -> bool:
-    return name.endswith(".weight") and value.ndim > 1 and not any(table in name for table in ("_emb", "embedding", ".wpe"))
+    return name.endswith(".weight") and value.ndim > 1 and not any(table in name for table in ("_emb.", "embedding", "embed_affine", ".wpe"))
 
 
 def write(out: Writer, name: str, value: np.ndarray, precision: str) -> None:

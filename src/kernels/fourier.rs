@@ -8,7 +8,8 @@
 //! Two channels share a complex transform. A complex product takes three real ones, so there are [`PARTS`] real matrices:
 //! two for the lowest and the highest frequency, which are real, and three for each one between.
 use super::conv::ROWS;
-use super::conv_half::{tile, FlushSubnormals, HalfWeights, STEPS};
+use super::conv_half::{tile, HalfWeights, STEPS};
+use super::half;
 use super::matmul_half::TERMS;
 use crate::cpu;
 use crate::pool::ThreadPool;
@@ -47,7 +48,7 @@ impl FourierConv {
         assert!(taps % 2 == 1 && taps < N, "{taps} taps");
         let row = channels * ROWS;
         let mut singles = vec![0.0; channels * channels * taps];
-        to_singles(&weights.packed[..singles.len()], &mut singles);
+        half::to_singles(&weights.packed[..singles.len()], &mut singles);
         // Of the transform c + id of the taps: c, c + d and d - c.
         let factors = |part: usize| {
             let frequency = [0, N / 2].get(part).copied().unwrap_or((part + 1) / 3);
@@ -150,7 +151,6 @@ impl FourierConv {
     }
 
     fn multiply(&self, before: &[u16], after: &mut [f32], width: usize) {
-        let _guard = FlushSubnormals::enter();
         let (part, block) = (self.channels * width, self.channels * ROWS);
         let matrices = self.matrices.chunks_exact(self.channels * self.channels);
         for ((matrix, x), y) in matrices.zip(before.chunks_exact(part)).zip(after.chunks_exact_mut(part)) {
@@ -202,11 +202,6 @@ impl FourierConv {
             }
         }
     }
-}
-
-fn to_singles(halves: &[u16], singles: &mut [f32]) {
-    let (halves, singles) = (halves.as_chunks::<4>().0, singles.as_chunks_mut::<4>().0);
-    halves.iter().zip(singles).for_each(|(h, s)| F32x4::from_half(h).store(s));
 }
 
 /// A number of each of [`LANES`] pieces.
@@ -341,7 +336,6 @@ const TURNS: [(f32, f32); N] = {
 #[cfg(test)]
 mod tests {
     use super::super::conv_f32::tests::Noise;
-    use super::super::half;
     use super::*;
     use crate::tensor::Scratch;
 

@@ -2,7 +2,11 @@
 //!
 //! It shares the numeric parts of the library with the other models, and nothing else: `tests/boundary.rs` checks that.
 #![allow(dead_code)] // until the engine is complete
+mod attention;
+mod decoder;
+mod encoder;
 mod language;
+mod layers;
 #[rustfmt::skip] // generated
 mod letters;
 mod sampling;

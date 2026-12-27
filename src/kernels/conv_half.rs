@@ -31,16 +31,23 @@ impl Conv<'_, HalfWeights<'_>> {
     /// # Panics
     /// If the CPU lacks half-precision arithmetic.
     pub fn run(&self, pool: &mut ThreadPool, x: &Tensor<u16>, y: &mut Tensor) {
-        self.compute::<TERMS_PER_FLUSH>(pool, x, y, false);
+        self.compute::<TERMS_PER_FLUSH, true>(pool, x, y, false);
     }
 
     /// Like [`Conv::run`], and returns the moments of the output.
     pub fn run_with_moments(&self, pool: &mut ThreadPool, x: &Tensor<u16>, y: &mut Tensor) -> Moments {
-        self.compute::<TERMS_PER_FLUSH>(pool, x, y, true).unwrap_or_default()
+        self.compute::<TERMS_PER_FLUSH, true>(pool, x, y, true).unwrap_or_default()
     }
 
-    /// With partial sums of `TERMS` terms in half precision.
-    pub(super) fn compute<const TERMS: usize>(
+    /// Like [`Conv::run`], but without treating subnormal numbers as zero, which costs networks with small activations up to
+    /// 11 dB.
+    #[cfg(feature = "chatterbox")]
+    pub fn run_precisely(&self, pool: &mut ThreadPool, x: &Tensor<u16>, y: &mut Tensor) {
+        self.compute::<TERMS_PER_FLUSH, false>(pool, x, y, false);
+    }
+
+    /// With partial sums of `TERMS` terms in half precision. `FLUSH` treats subnormal numbers as zero.
+    pub(super) fn compute<const TERMS: usize, const FLUSH: bool>(
         &self,
         pool: &mut ThreadPool,
         x: &Tensor<u16>,
@@ -52,22 +59,22 @@ impl Conv<'_, HalfWeights<'_>> {
         assert_eq!((x.channels(), y.channels()), (w.in_channels, w.out_channels), "convolution channels");
         assert!(w.taps > 0 && w.packed.len() >= w.out_channels.next_multiple_of(ROWS) * w.taps * w.in_channels);
         assert_reads_stay_in_halo(x.len(), y.len(), w.taps, self.dilation, self.pad, STEPS);
-        let kernel = HalfKernel::<TERMS> { conv: self, x };
+        let kernel = HalfKernel::<TERMS, FLUSH> { conv: self, x };
         Output { bias: w.bias, epilogue: self.epilogue, collect_moments }.compute(pool, &kernel, y)
     }
 }
 
 /// Exists only after `compute` checked the CPU and the reads.
-struct HalfKernel<'a, const TERMS: usize> {
+struct HalfKernel<'a, const TERMS: usize, const FLUSH: bool> {
     conv: &'a Conv<'a, HalfWeights<'a>>,
     x: &'a Tensor<u16>,
 }
 
-impl<const TERMS: usize> TileKernel<STEPS> for HalfKernel<'_, TERMS> {
-    type TaskGuard = FlushSubnormals;
+impl<const TERMS: usize, const FLUSH: bool> TileKernel<STEPS> for HalfKernel<'_, TERMS, FLUSH> {
+    type TaskGuard = Option<FlushSubnormals>;
 
-    fn enter_task(&self) -> FlushSubnormals {
-        FlushSubnormals::enter()
+    fn enter_task(&self) -> Option<FlushSubnormals> {
+        FLUSH.then(FlushSubnormals::enter)
     }
 
     #[inline(always)]
@@ -87,12 +94,12 @@ impl<const TERMS: usize> TileKernel<STEPS> for HalfKernel<'_, TERMS> {
 /// Halves turn subnormal below 6e-5, which real activations reach, and some cores take a slow path for them.
 /// What is lost is smaller than the rounding error of the format. Rust code may run in this mode because it only
 /// affects arithmetic on halves, which the compiler never generates here.
-pub(super) struct FlushSubnormals {
+struct FlushSubnormals {
     previous: u64,
 }
 
 impl FlushSubnormals {
-    pub fn enter() -> Self {
+    fn enter() -> Self {
         /// FPCR.FZ16: flush-to-zero for half precision only; other arithmetic is unaffected.
         const FZ16: u64 = 1 << 19;
         let previous: u64;

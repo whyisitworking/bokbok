@@ -35,6 +35,8 @@ mod lstm;
 mod matmul_half;
 mod moments;
 mod norm;
+#[cfg(feature = "chatterbox")]
+mod softmax_half;
 
 pub(crate) use activation::{activate, activate_to_half, gelu, leaky_relu, Activation, Affine};
 #[cfg(feature = "chatterbox")]
@@ -55,7 +57,8 @@ pub(crate) use norm::layer_norm;
 pub(crate) use {
     fourier::FourierConv,
     int8::{Int8Matrix, OwnInt8Matrix},
-    matmul_half::HalfMatrix,
+    matmul_half::{multiply_halves, HalfMatrix},
+    softmax_half::softmax_to_halves,
 };
 
 /// Whether convolutions run on Apple's matrix unit. `BB_ACCELERATE=0` turns it off, to test the NEON path.

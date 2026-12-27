@@ -4,8 +4,8 @@
 //! the vocoder's convolutions do would take about as long as the multiplications.
 use super::conv::{Conv, Residual, ROWS};
 use super::conv_half::HalfWeights;
+use super::half;
 use crate::pool::ThreadPool;
-use crate::simd::F32x4;
 use crate::tensor::Tensor;
 
 /// Terms summed in half precision before moving to single precision.
@@ -20,7 +20,7 @@ pub(crate) fn multiply_halves(
     y: &mut Tensor,
 ) {
     assert_eq!(weights.taps, 1, "a matrix has one tap");
-    Conv::new(weights).residual(residual).compute::<TERMS>(pool, x, y, false);
+    Conv::new(weights).residual(residual).compute::<TERMS, false>(pool, x, y, false);
 }
 
 /// A matrix made on the way, packed like [`HalfWeights`].
@@ -44,12 +44,13 @@ impl HalfMatrix {
                     let part = &row[first..len.min(first + ROWS)];
                     let mut eight = [0.0; ROWS];
                     eight[..part.len()].copy_from_slice(part);
-                    *out = halves(&eight);
+                    half::from_singles(&eight, out);
                 }
             } else {
                 let rows = &rows[first..count.min(first + ROWS)];
                 for (i, out) in out.iter_mut().enumerate() {
-                    *out = halves(&std::array::from_fn(|lane| rows.get(lane).map_or(0.0, |row| row[i])));
+                    let eight: [f32; ROWS] = std::array::from_fn(|lane| rows.get(lane).map_or(0.0, |row| row[i]));
+                    half::from_singles(&eight, out);
                 }
             }
         }
@@ -69,15 +70,9 @@ impl HalfMatrix {
     }
 }
 
-fn halves(x: &[f32; ROWS]) -> [u16; ROWS] {
-    let [a, b] = [0, 4].map(|i| F32x4::load(&std::array::from_fn(|lane| x[i + lane])).to_half());
-    std::array::from_fn(|lane| if lane < 4 { a[lane] } else { b[lane - 4] })
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::conv_f32::tests::Noise;
-    use super::super::half;
     use super::*;
     use crate::cpu;
     use crate::tensor::Scratch;
