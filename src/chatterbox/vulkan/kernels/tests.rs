@@ -7,6 +7,9 @@ use super::*;
 use crate::accel::tests::share_gpu;
 use crate::kernels::{gelu_exact, layer_norm, mish, silu};
 use crate::tensor::Scratch;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::time::Instant;
 
 const LENGTHS: [usize; 9] = [1, 2, 3, 4, 5, 63, 64, 65, 257];
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -332,5 +335,71 @@ fn far_apart_scores_do_not_overflow() {
     let mut b = Bench::new();
     for relative in [false, true] {
         check_attention(&mut b, 8, 130, 4.0, relative);
+    }
+}
+
+/// What each kind of step costs, if that is asked for.
+#[derive(Default)]
+pub struct Costs(pub Option<RefCell<BTreeMap<String, Cost>>>);
+
+#[derive(Clone, Copy, Default)]
+pub struct Cost {
+    pub steps: usize,
+    pub seconds: f64,
+    /// Multiplications with an addition.
+    pub products: f64,
+}
+
+impl Kernels {
+    pub fn name(&self, kernel: &Kernel) -> String {
+        let same = |other: &&Kernel| std::ptr::eq(kernel, *other);
+        let kinds: [(&str, Vec<&Kernel>); 8] = [
+            ("linear", self.linear.iter().chain([&self.linear_add]).collect()),
+            ("causal convolution", self.causal.iter().collect()),
+            ("norm", self.norm.iter().collect()),
+            ("copy", vec![&self.copy, &self.copy_halves]),
+            ("scores", vec![&self.scores]),
+            ("scores with distances", vec![&self.scores_relative]),
+            ("softmax", vec![&self.softmax]),
+            ("context", vec![&self.context]),
+        ];
+        kinds.iter().find(|(_, kernels)| kernels.iter().any(|other| same(other))).expect("a known kernel").0.to_owned()
+    }
+}
+
+impl Device {
+    /// Runs the steps kind by kind, those of each kind together, and adds up the times. That spoils what is in the
+    /// buffers, but not the time it takes.
+    pub fn measure(&self, steps: &[Dispatch], patience: Duration, name: impl Fn(&Kernel) -> String) -> Result<()> {
+        let Some(costs) = &self.costs.0 else { return Ok(()) };
+        let mut kinds: BTreeMap<String, Vec<Dispatch>> = BTreeMap::new();
+        for step in steps {
+            let bindings = step.bindings.iter().map(|binding| match binding {
+                Binding::Texels(x) => Binding::Texels(x),
+                AllTexels(x) => AllTexels(x),
+                Binding::Storage(x, range) => Binding::Storage(x, range.clone()),
+                AllStorage(x) => AllStorage(x),
+            });
+            let copy = Dispatch { bindings: bindings.collect(), ..*step };
+            kinds.entry(name(step.kernel)).or_default().push(copy);
+        }
+        for (name, steps) in kinds {
+            let mut best = f64::MAX;
+            for _ in 0..4 {
+                let start = Instant::now();
+                for part in steps.chunks(MAX_DISPATCHES as usize) {
+                    self.gpu.submit(part, patience)?;
+                }
+                self.gpu.wait()?;
+                best = best.min(start.elapsed().as_secs_f64());
+            }
+            let products = |step: &Dispatch| 16.0 * step.products as f64 * f64::from(step.push.len * step.push.outputs);
+            let mut costs = costs.borrow_mut();
+            let cost = costs.entry(name).or_default();
+            cost.steps += steps.len();
+            cost.seconds += best;
+            cost.products += steps.iter().map(products).sum::<f64>();
+        }
+        Ok(())
     }
 }

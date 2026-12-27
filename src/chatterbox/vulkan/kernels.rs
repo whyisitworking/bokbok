@@ -46,6 +46,8 @@ pub struct Kernels {
 pub struct Device {
     pub gpu: Arc<Gpu>,
     pub kernels: Kernels,
+    #[cfg(test)]
+    pub costs: tests::Costs,
 }
 
 /// A linear layer or a convolution. Counts are groups of four channels.
@@ -142,11 +144,18 @@ pub struct AttentionRoom {
 impl Device {
     pub fn open() -> Result<Self> {
         let gpu = Gpu::open()?;
-        Ok(Self { kernels: Kernels::new(&gpu)?, gpu })
+        Ok(Self {
+            kernels: Kernels::new(&gpu)?,
+            gpu,
+            #[cfg(test)]
+            costs: tests::Costs::default(),
+        })
     }
 
     /// Does all of it, in as many submissions as it takes, and waits. None of these may take longer than `patience`.
     pub fn run(&self, steps: &[Dispatch], patience: Duration) -> Result<()> {
+        #[cfg(test)]
+        self.measure(steps, patience, |kernel| self.kernels.name(kernel))?;
         for part in steps.chunks(MAX_DISPATCHES as usize) {
             self.gpu.submit(part, patience)?;
         }
@@ -510,4 +519,4 @@ pub fn read(rt: &mut Runtime, buffer: &mut Buffer, first: usize, stride: usize, 
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

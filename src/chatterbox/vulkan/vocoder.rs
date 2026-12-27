@@ -48,6 +48,26 @@ struct Kernels {
     repeat: Kernel,
 }
 
+#[cfg(test)]
+impl Kernels {
+    fn name(&self, kernel: &Kernel) -> String {
+        let same = |other: &Kernel| std::ptr::eq(kernel, other);
+        if let Some(i) = self.snake_convs.iter().position(same) {
+            return format!("snake_conv, {} channels, {} taps", 4 * GROUPS[i / TAPS.len()], TAPS[i % TAPS.len()]);
+        }
+        let others = [
+            (&self.snake, "snake"),
+            (&self.upsample[0], "upsample"),
+            (&self.upsample[1], "upsample"),
+            (&self.average, "average"),
+            (&self.average_half, "average"),
+            (&self.conv, "conv"),
+            (&self.repeat, "stored noise"),
+        ];
+        others.iter().find(|(other, _)| same(other)).expect("a kernel of the vocoder").1.to_owned()
+    }
+}
+
 /// A small convolution in single precision. Counts are groups of four channels.
 struct Conv {
     weights: Buffer,
@@ -517,6 +537,8 @@ impl GpuVocoder {
         work.spectrum.invalidate(4 * self.last.outputs * stride(steps(2, frames)));
         let mut recorder = Recorder { vocoder: self, work: &work, steps: Vec::new() };
         recorder.all(frames, start);
+        #[cfg(test)]
+        device.measure(&recorder.steps, patience(frames), |kernel| self.kernels.name(kernel))?;
         let submitted = device.gpu.submit(&recorder.steps, patience(frames));
         drop(recorder);
         self.work = Some(work);

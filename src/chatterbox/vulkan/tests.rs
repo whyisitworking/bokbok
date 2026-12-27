@@ -5,10 +5,12 @@ use super::super::sound::tests::{babble, load};
 use super::super::sound::{SelfTest, Sound};
 use super::super::vocoder::tests::bands;
 use super::super::vocoder::LOOP;
+use super::kernels::tests::Cost;
 use super::*;
 use crate::accel::tests::{alone_on_gpu, share_gpu};
 use crate::accel::vulkan::device::Gpu;
 use crate::accel::Accelerator;
+use std::cell::RefCell;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -255,5 +257,35 @@ fn speed_of_a_sentence() {
         totals.drain(..2);
         totals.sort_by(f64::total_cmp);
         println!("{method:?}: {:.0} ms, at best {:.0}; {}", totals[5], totals[0], stages.join(", "));
+    }
+}
+
+/// Where the GPU's time goes, to find the bottleneck.
+#[test]
+#[ignore = "prints times"]
+fn speed_of_every_kind_of_step() {
+    let _gpu = alone_on_gpu();
+    let (mut rt, own, voice) = load();
+    let mut gpu = VulkanSound::open(&mut rt, &own).unwrap();
+    gpu.prepare(&mut rt, &own, &voice).unwrap();
+    for method in [Method::Fast, Method::Original] {
+        // The second run counts: in the first, the GPU has yet to get up to speed.
+        for _ in 0..2 {
+            gpu.device.costs.0 = Some(RefCell::default());
+            let tokens = babble(184);
+            let noise = own.decoder.noise(&rt, &voice, tokens.len(), &mut Random::new(7, 0));
+            let mel = gpu.spectrogram(&mut rt, &own, &voice, &tokens, method, &noise).unwrap();
+            gpu.start_spectrum(&mut rt, &own, &mel, Source::Stored(0)).unwrap();
+            gpu.finish_spectrum(&mut rt, &own, &mel, Source::Stored(0)).unwrap();
+            rt.scratch.end_round();
+        }
+        let mut costs: Vec<_> = gpu.device.costs.0.take().unwrap().into_inner().into_iter().collect();
+        costs.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
+        let all: f64 = costs.iter().map(|(_, cost)| cost.seconds).sum();
+        println!("{method:?}: {:.1} ms for all kinds", all * 1e3);
+        for (name, Cost { steps, seconds, products }) in costs {
+            let (share, speed) = (100.0 * seconds / all, products / 1e9 / seconds);
+            println!("  {name:34} {steps:4} steps {:6.2} ms {share:3.0}%  {speed:5.0} G products/s", seconds * 1e3);
+        }
     }
 }

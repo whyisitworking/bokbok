@@ -105,6 +105,8 @@ def make_engine(name: str, method: str, seeds: list[int], shard: str, program: P
     if json.loads(made_by.read_text()) != maker:
         raise SystemExit(f"{folder} has clips of another program or model: move it away first")
     environment = os.environ | ({"BB_ACCELERATE": "0"} if neon else {})
+    # Where Homebrew has Vulkan on a Mac. macOS takes this variable away from what a script starts.
+    environment.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib")
     # The program fails if the CPU has to do the GPU's work.
     options = {"gpu": ["--gpu"], "noise": ["--noise", "1"]}.get(way, [])
     for number, seed, path in work(SETS[name], seeds, folder, shard):

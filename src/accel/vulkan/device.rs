@@ -730,7 +730,7 @@ impl Buffer {
     }
 
     /// The contents in pieces of 16 bits, once the GPU is done with them, although others can use the buffer.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "chatterbox"))]
     pub fn for_tests(&self) -> Vec<u16> {
         assert!(!self.host.is_null() && self.gpu.may_free());
         // SAFETY: mapped, and `size` bytes long. The GPU is done, and the tests that share it have their own buffers.
