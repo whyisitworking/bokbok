@@ -10,9 +10,9 @@ use crate::pool::ThreadPool;
 use crate::tensor::Tensor;
 
 /// Time steps per tile: 8 x 24 half-precision sums fill 24 of the 32 vector registers.
-const STEPS: usize = 24;
+pub(super) const STEPS: usize = 24;
 
-/// Terms summed in half precision before moving to single precision.
+/// Terms of a convolution summed in half precision before moving to single precision.
 const TERMS_PER_FLUSH: usize = 16;
 
 /// Half-precision weights, packed like [`super::ConvWeights`]; the bias stays in single precision.
@@ -31,15 +31,16 @@ impl Conv<'_, HalfWeights<'_>> {
     /// # Panics
     /// If the CPU lacks half-precision arithmetic.
     pub fn run(&self, pool: &mut ThreadPool, x: &Tensor<u16>, y: &mut Tensor) {
-        self.compute(pool, x, y, false);
+        self.compute::<TERMS_PER_FLUSH>(pool, x, y, false);
     }
 
     /// Like [`Conv::run`], and returns the moments of the output.
     pub fn run_with_moments(&self, pool: &mut ThreadPool, x: &Tensor<u16>, y: &mut Tensor) -> Moments {
-        self.compute(pool, x, y, true).unwrap_or_default()
+        self.compute::<TERMS_PER_FLUSH>(pool, x, y, true).unwrap_or_default()
     }
 
-    fn compute(
+    /// With partial sums of `TERMS` terms in half precision.
+    pub(super) fn compute<const TERMS: usize>(
         &self,
         pool: &mut ThreadPool,
         x: &Tensor<u16>,
@@ -51,18 +52,18 @@ impl Conv<'_, HalfWeights<'_>> {
         assert_eq!((x.channels(), y.channels()), (w.in_channels, w.out_channels), "convolution channels");
         assert!(w.taps > 0 && w.packed.len() >= w.out_channels.next_multiple_of(ROWS) * w.taps * w.in_channels);
         assert_reads_stay_in_halo(x.len(), y.len(), w.taps, self.dilation, self.pad, STEPS);
-        let kernel = HalfKernel { conv: self, x };
+        let kernel = HalfKernel::<TERMS> { conv: self, x };
         Output { bias: w.bias, epilogue: self.epilogue, collect_moments }.compute(pool, &kernel, y)
     }
 }
 
 /// Exists only after `compute` checked the CPU and the reads.
-struct HalfKernel<'a> {
+struct HalfKernel<'a, const TERMS: usize> {
     conv: &'a Conv<'a, HalfWeights<'a>>,
     x: &'a Tensor<u16>,
 }
 
-impl TileKernel<STEPS> for HalfKernel<'_> {
+impl<const TERMS: usize> TileKernel<STEPS> for HalfKernel<'_, TERMS> {
     type TaskGuard = FlushSubnormals;
 
     fn enter_task(&self) -> FlushSubnormals {
@@ -77,7 +78,7 @@ impl TileKernel<STEPS> for HalfKernel<'_> {
         let start = self.x.element_ptr(time as isize - self.conv.pad as isize);
         // SAFETY: `compute` checked that the CPU has the instructions, and that all reads stay within the
         // tensor's rows and halos.
-        unsafe { tile(weights, start, self.x.stride(), w.in_channels, self.conv.dilation) }
+        unsafe { tile::<TERMS>(weights, start, self.x.stride(), w.in_channels, self.conv.dilation) }
     }
 }
 
@@ -86,12 +87,12 @@ impl TileKernel<STEPS> for HalfKernel<'_> {
 /// Halves turn subnormal below 6e-5, which real activations reach, and some cores take a slow path for them.
 /// What is lost is smaller than the rounding error of the format. Rust code may run in this mode because it only
 /// affects arithmetic on halves, which the compiler never generates here.
-struct FlushSubnormals {
+pub(super) struct FlushSubnormals {
     previous: u64,
 }
 
 impl FlushSubnormals {
-    fn enter() -> Self {
+    pub fn enter() -> Self {
         /// FPCR.FZ16: flush-to-zero for half precision only; other arithmetic is unaffected.
         const FZ16: u64 = 1 << 19;
         let previous: u64;
@@ -135,7 +136,7 @@ macro_rules! multiply_add_halves {
 /// The CPU must have FEAT_FP16, and every step read, `start + tap * dilation + channel * stride + (0..24)`, must
 /// be inside one allocation.
 #[target_feature(enable = "neon,fp16")]
-unsafe fn tile(
+pub(super) unsafe fn tile<const TERMS: usize>(
     weights: &[u16],
     start: *const u16,
     stride: usize,
@@ -170,7 +171,7 @@ unsafe fn tile(
             // Wrapping: after the last channel this points past the window, and is not used.
             x = x.wrapping_add(stride);
             terms += 1;
-            if terms == TERMS_PER_FLUSH {
+            if terms == TERMS {
                 terms = 0;
                 flush(&mut sums, &mut totals);
             }

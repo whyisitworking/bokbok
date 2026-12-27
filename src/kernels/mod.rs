@@ -12,6 +12,7 @@
 
 #[cfg(target_vendor = "apple")]
 mod accelerate;
+#[cfg_attr(feature = "chatterbox", allow(dead_code))] // until Chatterbox Nano is complete
 mod activation;
 mod attention;
 #[cfg(feature = "chatterbox")]
@@ -20,29 +21,42 @@ mod columns;
 mod conv;
 mod conv_f32;
 mod conv_half;
+#[cfg(feature = "chatterbox")]
+#[allow(dead_code)] // until Chatterbox Nano is complete
+mod fourier;
 pub(crate) mod half;
 #[cfg(feature = "chatterbox")]
 #[allow(dead_code)] // until Chatterbox Nano is complete
 mod int8;
 mod linear_i8;
 mod lstm;
+#[cfg(feature = "chatterbox")]
+#[allow(dead_code)] // until Chatterbox Nano is complete
+mod matmul_half;
 mod moments;
 mod norm;
 
 pub(crate) use activation::{activate, activate_to_half, gelu, leaky_relu, Activation, Affine};
+#[cfg(feature = "chatterbox")]
+#[allow(unused_imports)]
+pub(crate) use activation::{elu, gelu_exact, mish, silu};
 pub(crate) use attention::attend;
 #[cfg(feature = "chatterbox")]
 pub(crate) use columns::{Cell, COLUMN};
 pub(crate) use conv::{Conv, Residual, Scale};
 pub(crate) use conv_f32::ConvWeights;
 pub(crate) use conv_half::HalfWeights;
-#[cfg(feature = "chatterbox")]
-#[allow(unused_imports)]
-pub(crate) use int8::{Int8Matrix, OwnInt8Matrix};
 pub(crate) use linear_i8::{Int8Linear, Int8Weights};
 pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
 pub(crate) use norm::layer_norm;
+#[cfg(feature = "chatterbox")]
+#[allow(unused_imports)]
+pub(crate) use {
+    fourier::FourierConv,
+    int8::{Int8Matrix, OwnInt8Matrix},
+    matmul_half::HalfMatrix,
+};
 
 /// Whether convolutions run on Apple's matrix unit. `BB_ACCELERATE=0` turns it off, to test the NEON path.
 pub(crate) fn uses_accelerate() -> bool {
