@@ -12,7 +12,9 @@ use ash::vk;
 use std::ffi::CStr;
 use std::ops::Range;
 #[cfg(test)]
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicU64;
+#[cfg(any(test, feature = "probes"))]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -110,7 +112,14 @@ pub struct Buffer {
     size: usize,
     /// Null for [`Placement::Device`].
     host: *mut u8,
+    /// Bytes of `memory`.
+    #[cfg(feature = "probes")]
+    allocated: usize,
 }
+
+/// Bytes that all buffers have together.
+#[cfg(feature = "probes")]
+pub static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: `host` is the only field that is not `Send` by itself, and it points to memory that this buffer owns.
 unsafe impl Send for Buffer {}
@@ -349,12 +358,19 @@ impl Gpu {
                 texels: None,
                 size,
                 host: std::ptr::null_mut(),
+                #[cfg(feature = "probes")]
+                allocated: 0,
             };
             let needs = self.device.get_buffer_memory_requirements(raw);
             let info = vk::MemoryAllocateInfo::default()
                 .allocation_size(needs.size)
                 .memory_type_index(self.memory_type(needs.memory_type_bits, placement)?);
             buffer.memory = self.device.allocate_memory(&info, None)?;
+            #[cfg(feature = "probes")]
+            {
+                buffer.allocated = needs.size as usize;
+                ALLOCATED.fetch_add(buffer.allocated, Ordering::Relaxed);
+            }
             self.device.bind_buffer_memory(raw, buffer.memory, 0)?;
             if placement != Placement::Device {
                 let whole = vk::MemoryMapFlags::empty();
@@ -755,6 +771,8 @@ impl Drop for Buffer {
                 }
                 self.gpu.device.destroy_buffer(self.raw, None);
                 self.gpu.device.free_memory(self.memory, None);
+                #[cfg(feature = "probes")]
+                ALLOCATED.fetch_sub(self.allocated, Ordering::Relaxed);
             }
         }
     }

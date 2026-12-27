@@ -26,6 +26,16 @@ type GpuBackend = job::GpuBackend<metal::MetalVocoder>;
 #[cfg(vulkan)]
 type GpuBackend = job::GpuBackend<vulkan::VulkanVocoder>;
 
+/// Bytes of memory that the GPU's buffers have, in the whole process.
+#[cfg(all(feature = "probes", feature = "chatterbox"))]
+#[doc(hidden)]
+pub fn allocated_bytes() -> usize {
+    #[cfg(vulkan)]
+    return vulkan::device::ALLOCATED.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(vulkan))]
+    0
+}
+
 /// What computes the heaviest parts of the network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]

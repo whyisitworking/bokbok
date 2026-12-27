@@ -12,6 +12,8 @@ use super::vocoder::Vocoder;
 use super::voice::{Voice, Voices};
 use crate::accel::Accelerator;
 use crate::audio::SAMPLE_RATE;
+#[cfg(feature = "probes")]
+use crate::cpu::pin_current_thread;
 use crate::error::{Error, Result};
 use crate::pool::ThreadPool;
 use crate::runtime::Runtime;
@@ -57,6 +59,9 @@ pub struct ChatterboxTts {
     /// Which weights these are. Files from before there was such a record have none.
     identity: Option<[u8; IDENTITY]>,
     cache_folder: Option<PathBuf>,
+    /// CPUs for the language model and for the sound part, if they are fixed.
+    #[cfg(feature = "probes")]
+    cpus: Option<[Vec<usize>; 2]>,
     /// Lets the language model wait while there is sound to make.
     #[cfg(test)]
     one_after_the_other: bool,
@@ -117,6 +122,8 @@ impl ChatterboxTts {
             ready: None,
             identity,
             cache_folder: None,
+            #[cfg(feature = "probes")]
+            cpus: None,
             #[cfg(test)]
             one_after_the_other: false,
         })
@@ -131,7 +138,7 @@ impl ChatterboxTts {
         Ok(self)
     }
 
-    /// Where to keep what is computed from each voice, 14 MB, so that it is there at once the next time. The folder is
+    /// Where to keep what is computed from each voice, 7.5 MB, so that it is there at once the next time. The folder is
     /// made if need be, and may be emptied at any time. By default nothing is kept.
     ///
     /// **These files are as private as the voices:** whoever has one can speak with that voice. Name a folder that only
@@ -239,6 +246,31 @@ impl ChatterboxTts {
         Ok(ChatterboxStream { tts: self, speaking, text: text.to_owned(), start: 0 })
     }
 
+    /// Says given speech tokens, for a text in tokens, piece by piece. The model computes as always, so that this is as
+    /// fast as speech.
+    #[cfg(any(test, feature = "probes"))]
+    #[doc(hidden)]
+    pub fn stream_tokens(&mut self, script: Vec<(Vec<u32>, Vec<u32>)>) -> Result<ChatterboxStream<'_>> {
+        let (texts, said): (Vec<_>, Vec<_>) = script.into_iter().unzip();
+        let mut stream = self.stream("", None)?;
+        let pieces = texts.into_iter().map(|tokens| Piece { tokens, words: Vec::new() }).collect();
+        stream.speaking = Speaking::new(pieces, stream.tts.seed, WIDTH);
+        stream.speaking.script = Some(said);
+        Ok(stream)
+    }
+
+    /// Fixes the threads of the language model and of the sound part to these CPUs, for as many threads as there are.
+    /// Returns false if the system refuses. After [`accelerator`](Self::accelerator).
+    #[cfg(feature = "probes")]
+    #[doc(hidden)]
+    pub fn pin(&mut self, language: Vec<usize>, sound: Vec<usize>) -> bool {
+        let done = self.rt.pool.pin(&language[1..])
+            && self.sound_rt.as_mut().is_none_or(|rt| rt.pool.pin(&sound[1..]))
+            && pin_current_thread(sound[0]);
+        self.cpus = Some([language, sound]);
+        done
+    }
+
     /// Measures the stages from the next text on.
     #[doc(hidden)]
     pub fn set_profiling(&mut self, profiling: bool) {
@@ -274,6 +306,8 @@ impl ChatterboxTts {
     /// The sound of a piece, and what computed it. With an accelerator in use, the language model goes on with the
     /// pieces of `ahead` in the meantime.
     fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> (Vec<f32>, Accelerator) {
+        #[cfg(feature = "probes")]
+        let cpus = self.cpus.clone();
         let Self { rt, sound_rt, language, sound, method, seed, ready, .. } = self;
         let Ready { voice, prefix } = ready.as_ref().expect("a stream begins with a voice");
         let tokens = [&spoken.tokens[..], &SILENCE].concat();
@@ -304,6 +338,8 @@ impl ChatterboxTts {
             let at_the_end = AtTheEnd(&enough);
             // If there is no thread to be had, the model goes on later.
             let other = thread::Builder::new().name("bokbok-language".to_owned()).spawn_scoped(scope, || {
+                #[cfg(feature = "probes")]
+                cpus.iter().for_each(|[language, _]| _ = pin_current_thread(language[0]));
                 rt.continue_profile();
                 ahead.work_ahead(rt, language, prefix, || enough.load(Ordering::Relaxed));
                 rt.stage_done("language");
@@ -364,6 +400,7 @@ impl std::fmt::Debug for ChatterboxStream<'_> {
 pub struct ChatterboxPiece {
     pub speech: Speech,
     pub tokens: Vec<u32>,
+    pub text_tokens: Vec<u32>,
     /// `[speech token][text token]`
     pub shares: Vec<f32>,
     /// The model did not find an end.
@@ -379,14 +416,19 @@ impl ChatterboxStream<'_> {
         let Self { tts, speaking, text, start } = self;
         let prefix = &tts.ready.as_ref()?.prefix;
         tts.rt.continue_profile();
+        #[cfg(feature = "probes")]
+        tts.cpus.iter().for_each(|[language, _]| _ = pin_current_thread(language[0]));
         let spoken = speaking.next(&mut tts.rt, &tts.language, prefix)?;
+        #[cfg(feature = "probes")]
+        tts.cpus.iter().for_each(|[_, sound]| _ = pin_current_thread(sound[0]));
         tts.rt.stage_done("language");
         let (samples, accelerator) = tts.sound(&spoken, speaking);
         let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, samples, *start);
         let piece = speech.map(|speech| {
             *start += speech.samples.len();
-            let Spoken { tokens, shares, endless, .. } = spoken;
-            ChatterboxPiece { speech, tokens, shares, endless, accelerator }
+            let Spoken { piece: spoken_piece, tokens, shares, endless } = spoken;
+            let text_tokens = speaking.pieces()[spoken_piece].tokens.clone();
+            ChatterboxPiece { speech, tokens, text_tokens, shares, endless, accelerator }
         });
         Some(piece)
     }
@@ -527,6 +569,26 @@ mod tests {
 
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
+    fn given_tokens_sound_like_chosen_ones() {
+        let mut tts = open();
+        let collect = |mut stream: ChatterboxStream| -> Vec<_> {
+            std::iter::from_fn(|| stream.next_piece()).map(|piece| piece.unwrap()).collect()
+        };
+        let texts: Vec<_> = pieces(&tts.tokenizer, TEXT).into_iter().map(|piece| piece.tokens).collect();
+        let chosen = collect(tts.stream(TEXT, None).unwrap());
+        // Another seed would choose others.
+        tts.seed(1);
+        let script = texts.into_iter().zip(chosen.iter().map(|piece| piece.tokens.clone())).collect();
+        let given = collect(tts.stream_tokens(script).unwrap());
+        assert!(chosen.len() > 1 && chosen.len() == given.len());
+        for (chosen, given) in chosen.iter().zip(&given) {
+            assert_eq!(chosen.tokens, given.tokens);
+            assert_eq!(chosen.speech.samples.len(), given.speech.samples.len());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
     fn a_cached_voice_speaks_the_same() {
         let folder = temporary("cache").join("inner");
         let speak = |folder: Option<&Path>| {
@@ -546,7 +608,8 @@ mod tests {
             assert!(speech == expected && read == reads);
         }
         let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap()).collect();
-        assert!(files.len() == 1 && files[0].metadata().unwrap().len() >> 20 < 16);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].metadata().unwrap().len() / 100_000, 74, "the size in the documentation");
         std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
     }
 

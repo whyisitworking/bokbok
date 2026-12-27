@@ -363,7 +363,7 @@ impl Kernels {
             ("softmax", vec![&self.softmax]),
             ("context", vec![&self.context]),
         ];
-        kinds.iter().find(|(_, kernels)| kernels.iter().any(|other| same(other))).expect("a known kernel").0.to_owned()
+        kinds.iter().find(|(_, kernels)| kernels.iter().any(same)).expect("a known kernel").0.to_owned()
     }
 }
 

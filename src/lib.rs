@@ -74,6 +74,8 @@ mod unicode_tables;
 mod voices;
 pub mod weights;
 
+#[cfg(all(feature = "chatterbox", feature = "probes"))]
+pub use accel::allocated_bytes;
 pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
 #[cfg(all(feature = "chatterbox", feature = "probes"))]

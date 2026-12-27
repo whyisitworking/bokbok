@@ -34,6 +34,9 @@ pub(super) struct Speaking {
     finished: BTreeMap<usize, Spoken>,
     spare: Vec<Cache>,
     out: Output,
+    /// What to say instead of what the model chooses, to compare speeds: speech tokens for every piece.
+    #[cfg(any(test, feature = "probes"))]
+    pub script: Option<Vec<Vec<u32>>>,
     #[cfg(test)]
     pub(super) hooks: Hooks,
 }
@@ -73,6 +76,8 @@ impl Speaking {
             finished: BTreeMap::new(),
             spare: Vec::new(),
             out: Output::default(),
+            #[cfg(any(test, feature = "probes"))]
+            script: None,
             #[cfg(test)]
             hooks: Hooks::default(),
         }
@@ -162,6 +167,8 @@ impl Speaking {
             (own, shares) = shares.split_at(self.pieces[active.spoken.piece].tokens.len());
             turns.push((active, logits, own));
         }
+        #[cfg(any(test, feature = "probes"))]
+        let script = self.script.as_deref();
         #[cfg(test)]
         let hooks = &self.hooks;
         rt.pool.for_each_mut(&mut turns, |_, (active, logits, shares)| {
@@ -175,7 +182,13 @@ impl Speaking {
                 }
                 number = hooks.numbers.get(active.spoken.piece).map_or(number, |numbers| numbers[active.said.len()]);
             }
-            active.take(choose(&candidates, number), shares);
+            #[allow(unused_mut)]
+            let mut token = choose(&candidates, number);
+            #[cfg(any(test, feature = "probes"))]
+            if let Some(script) = script {
+                token = script[active.spoken.piece].get(active.said.len()).copied().unwrap_or(STOP);
+            }
+            active.take(token, shares);
         });
         for of in (0..self.active.len()).rev().filter(|of| choosing.contains(of)) {
             if self.active[of].unread.is_empty() {

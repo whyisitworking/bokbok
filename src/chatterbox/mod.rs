@@ -32,7 +32,8 @@ mod tests {
 
     /// A file that `reference/chatterbox` makes.
     pub fn model(name: &str) -> PathBuf {
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/models")).join(name)
+        let default = || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/models"));
+        std::env::var_os("BB_MODELS").map_or_else(default, PathBuf::from).join(name)
     }
 
     pub fn temporary(name: &str) -> PathBuf {

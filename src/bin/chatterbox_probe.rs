@@ -1,17 +1,24 @@
 //! Speaks with Chatterbox Nano into a WAV file, for the comparisons in `reference/chatterbox`.
-use bokbok::{audio, Accelerator, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
+use bokbok::{allocated_bytes, audio, Accelerator, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const USAGE: &str = "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|original] [--seed N] \
-[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N]
+[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
+[--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
 --noise has the CPU's vocoder use other noise.
---dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound";
+--dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound.
+--tokens speaks what a file says instead of choosing: a line for every piece, text tokens, a bar and speech tokens, all
+separated by spaces. TEXT is ignored then. --dump writes both kinds of tokens.
+--cpus 7,6,4,5 fixes the language model's threads to the first half of the CPUs and the sound part's to the second.
+--memory prints the most memory that was in use at once, and when. Only on Linux and Android.";
 
 #[derive(Default)]
 struct Options {
@@ -26,6 +33,11 @@ struct Options {
     profile: bool,
     dump: Option<String>,
     noise: Option<u64>,
+    cache: Option<String>,
+    repeat: Option<usize>,
+    tokens: Option<String>,
+    cpus: Vec<usize>,
+    memory: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Error>> {
@@ -49,6 +61,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             "--profile" => options.profile = true,
             "--dump" => options.dump = Some(value()?),
             "--noise" => options.noise = Some(value()?.parse()?),
+            "--cache" => options.cache = Some(value()?),
+            "--repeat" => options.repeat = Some(value()?.parse()?),
+            "--tokens" => options.tokens = Some(value()?),
+            "--cpus" => options.cpus = value()?.split(',').map(str::parse).collect::<Result<_, _>>()?,
+            "--memory" => options.memory = true,
             option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
             _ => options.positional.push(arg),
         }
@@ -56,8 +73,78 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
     Ok(options)
 }
 
+type Script = Vec<(Vec<u32>, Vec<u32>)>;
+
+fn script(path: &str) -> Result<Script, Box<dyn Error>> {
+    let ids = |part: &str| part.split_whitespace().map(str::parse).collect::<Result<Vec<u32>, _>>();
+    let text = std::fs::read_to_string(path)?;
+    text.lines()
+        .map(|line| {
+            let (text, said) = line.split_once('|').ok_or("a line without a bar")?;
+            Ok((ids(text)?, ids(said)?))
+        })
+        .collect()
+}
+
+/// Memory of the process, and what it is doing.
+#[derive(Default)]
+struct Watch {
+    doing: Mutex<String>,
+    stop: AtomicBool,
+}
+
+impl Watch {
+    fn note(&self, doing: impl Into<String>) {
+        *self.doing.lock().unwrap() = doing.into();
+    }
+
+    /// Pages of this process alone, in bytes. None where the system does not tell.
+    fn own_bytes() -> Option<usize> {
+        let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
+        let private = rollup.lines().filter(|line| line.starts_with("Private_"));
+        private
+            .map(|line| line.split_whitespace().nth(1)?.parse::<usize>().ok())
+            .sum::<Option<usize>>()
+            .map(|kb| kb << 10)
+    }
+
+    /// Looks every 20 ms. Returns the most of both kinds together, their parts, and what was going on.
+    fn run(&self) -> (usize, usize, String) {
+        let mut most = (0, 0, "not known on this system".to_owned());
+        while !self.stop.load(Ordering::Relaxed) {
+            let gpu = allocated_bytes();
+            if let Some(own) = Self::own_bytes().filter(|own| own + gpu > most.0 + most.1) {
+                most = (own, gpu, self.doing.lock().unwrap().clone());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        most
+    }
+}
+
 fn run(options: Options) -> Result<(), Box<dyn Error>> {
+    let watch = Watch::default();
+    if !options.memory {
+        return speak(options, &watch);
+    }
+    std::thread::scope(|scope| {
+        let watching = scope.spawn(|| watch.run());
+        let result = speak(options, &watch);
+        watch.stop.store(true, Ordering::Relaxed);
+        let (own, gpu, doing) = watching.join().map_err(|_| "watching the memory failed")?;
+        println!(
+            "highest memory {} MB: {} MB of its own and {} MB for the GPU, {doing}",
+            (own + gpu) >> 20,
+            own >> 20,
+            gpu >> 20
+        );
+        result
+    })
+}
+
+fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     let [model, text, output] = &options.positional[..] else { return Err(USAGE.into()) };
+    watch.note("opening");
     let begin = Instant::now();
     let method = if options.original { ChatterboxMethod::Original } else { ChatterboxMethod::Fast };
     let mut tts = ChatterboxTts::open(model)?.method(method);
@@ -67,62 +154,99 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
     if options.gpu {
         tts = tts.accelerator(Accelerator::Gpu);
     }
+    if let Some(folder) = &options.cache {
+        tts = tts.cache_folder(folder);
+    }
+    if !options.cpus.is_empty() {
+        let (language, sound) = options.cpus.split_at(options.cpus.len() / 2);
+        if !tts.pin(language.to_vec(), sound.to_vec()) {
+            return Err("the system does not let threads be fixed to CPUs".into());
+        }
+    }
     tts.seed(options.seed);
     if let Some(noise) = options.noise {
         tts.set_noise(noise);
     }
     let voice = options.voice.unwrap_or_else(|| tts.voices()[0].clone());
     let opened = begin.elapsed();
+    watch.note("preparing the voice");
     tts.prepare(&voice)?;
     let prepared = begin.elapsed() - opened;
     tts.set_profiling(options.profile);
 
-    let begin = Instant::now();
-    let (mut first, mut samples, mut dump) = (None, Vec::new(), Vec::new());
-    let mut by_cpu = 0;
-    let mut stream = tts.stream(text, Some(&voice))?;
-    while let Some(piece) = stream.next_piece() {
-        let piece = piece?;
-        by_cpu += usize::from(piece.accelerator == Accelerator::Cpu);
-        first.get_or_insert_with(|| begin.elapsed());
-        let mut words = Vec::new();
-        for word in piece.speech.words() {
-            let (start, end) = (word.start().as_secs_f64(), word.end().as_secs_f64());
-            if options.words {
-                println!("{start:7.3} {end:7.3}  {}", word.text());
+    let script = options.tokens.as_deref().map(script).transpose()?;
+    println!("opened in {opened:.0?}, voice in {prepared:.0?}");
+    let (mut dump, mut by_cpu) = (Vec::new(), 0);
+    for round in 0..options.repeat.unwrap_or(1) {
+        dump.clear();
+        let begin = Instant::now();
+        let mut samples = Vec::new();
+        // When each piece was ready, and how long it is.
+        let mut pieces: Vec<(f64, f64)> = Vec::new();
+        watch.note("speaking piece 0");
+        let mut stream = match &script {
+            Some(script) => tts.stream_tokens(script.clone())?,
+            None => tts.stream(text, Some(&voice))?,
+        };
+        while let Some(piece) = stream.next_piece() {
+            let piece = piece?;
+            by_cpu += usize::from(piece.accelerator == Accelerator::Cpu);
+            pieces.push((begin.elapsed().as_secs_f64(), piece.speech.duration().as_secs_f64()));
+            watch.note(format!("speaking piece {}", pieces.len()));
+            let mut words = Vec::new();
+            for word in piece.speech.words() {
+                let (start, end) = (word.start().as_secs_f64(), word.end().as_secs_f64());
+                if options.words {
+                    println!("{start:7.3} {end:7.3}  {}", word.text());
+                }
+                words.push(format!("[{},{},{start:.4},{end:.4}]", word.source().start, word.source().end));
             }
-            words.push(format!("[{},{},{start:.4},{end:.4}]", word.source().start, word.source().end));
+            if options.dump.is_some() {
+                let shares: Vec<_> = piece.shares.iter().map(|share| format!("{share:.6}")).collect();
+                let mut line = String::new();
+                write!(line, "{{\"start\":{:.4},", piece.speech.start().as_secs_f64())?;
+                write!(line, "\"seconds\":{:.4},", piece.speech.duration().as_secs_f64())?;
+                write!(line, "\"endless\":{},\"tokens\":{:?},", piece.endless, piece.tokens)?;
+                write!(line, "\"text_tokens\":{:?},", piece.text_tokens)?;
+                write!(line, "\"accelerator\":\"{:?}\",", piece.accelerator)?;
+                write!(line, "\"words\":[{}],\"shares\":[{}]}}", words.join(","), shares.join(","))?;
+                dump.push(line);
+            }
+            samples.extend(piece.speech.into_samples());
         }
-        if options.dump.is_some() {
-            let shares: Vec<_> = piece.shares.iter().map(|share| format!("{share:.6}")).collect();
-            let mut line = String::new();
-            write!(line, "{{\"start\":{:.4},", piece.speech.start().as_secs_f64())?;
-            write!(line, "\"seconds\":{:.4},", piece.speech.duration().as_secs_f64())?;
-            write!(line, "\"endless\":{},\"tokens\":{:?},", piece.endless, piece.tokens)?;
-            write!(line, "\"accelerator\":\"{:?}\",", piece.accelerator)?;
-            write!(line, "\"words\":[{}],\"shares\":[{}]}}", words.join(","), shares.join(","))?;
-            dump.push(line);
+        drop(stream);
+        let total = begin.elapsed().as_secs_f64();
+        if round == 0 {
+            std::fs::write(output, audio::wav(&samples))?;
         }
-        samples.extend(piece.speech.into_samples());
+        let mut stages = BTreeMap::new();
+        tts.stage_times().into_iter().for_each(|(stage, time)| *stages.entry(stage).or_insert(0.0) += time);
+        stages.iter().for_each(|(stage, time)| println!("{time:9.1} ms  {stage}"));
+        // If the speech is heard as soon as there is some: how long it has to pause, because a piece is late.
+        let (mut heard, mut pauses) = (0.0, 0.0);
+        for (i, &(ready, seconds)) in pieces.iter().enumerate() {
+            if i > 0 && ready > heard {
+                pauses += ready - heard;
+            }
+            heard = f64::max(heard, ready) + seconds;
+        }
+        let seconds = samples.len() as f64 / SAMPLE_RATE as f64;
+        println!(
+        "round {round}: {seconds:.2} s of speech in {total:.3} s = {:.2} x real time, {} pieces, first sound after {:.3} s, \
+         pauses {pauses:.3} s, {} MB of working memory",
+        seconds / total,
+        pieces.len(),
+        pieces.first().map_or(total, |piece| piece.0),
+        tts.peak_bytes() >> 20,
+    );
+        if options.memory {
+            let list: Vec<_> = pieces.iter().map(|(ready, seconds)| format!("{ready:.2}+{seconds:.1}")).collect();
+            println!("  ready at and length: {}", list.join(" "));
+        }
     }
-    drop(stream);
-    let total = begin.elapsed();
-    std::fs::write(output, audio::wav(&samples))?;
     if let Some(path) = options.dump {
         std::fs::write(path, format!("[{}]\n", dump.join(",\n")))?;
     }
-
-    let mut stages = BTreeMap::new();
-    tts.stage_times().into_iter().for_each(|(stage, time)| *stages.entry(stage).or_insert(0.0) += time);
-    stages.iter().for_each(|(stage, time)| println!("{time:9.1} ms  {stage}"));
-    let seconds = samples.len() as f64 / SAMPLE_RATE as f64;
-    println!(
-        "{seconds:.2} s of speech in {total:.0?} ({:.1} x real time), first sound after {:.0?}, opened in {opened:.0?}, \
-         voice in {prepared:.0?}, {} MB of working memory",
-        seconds / total.as_secs_f64(),
-        first.unwrap_or(total),
-        tts.peak_bytes() >> 20,
-    );
     if options.gpu {
         let failure = tts.accelerator_failure().unwrap_or("no failure");
         println!("{:?} in use, {by_cpu} pieces by the CPU: {failure}", tts.accelerator_in_use());
