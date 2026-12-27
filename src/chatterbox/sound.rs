@@ -3,6 +3,8 @@ use super::decoder::{Clip, Decoder, Method, FRAMES};
 use super::sampling::Random;
 use super::vocoder::{is_voiced, Vocoder, LOOP};
 use super::voice::Voice;
+#[cfg(any(test, vulkan))]
+use super::voice::{BANDS, SOUNDS};
 use crate::accel::Accelerator;
 use crate::error::{check, Error, Result};
 use crate::runtime::Runtime;
@@ -104,13 +106,35 @@ impl Sound {
     }
 
     /// Moves to `accelerator`. If that fails, everything stays on the CPU, and [`failure`](Self::failure) says why.
-    pub fn open(&mut self, _rt: &mut Runtime, accelerator: Accelerator) {
+    pub fn open(&mut self, rt: &mut Runtime, accelerator: Accelerator) {
         // The memory of the last one first.
         (self.backend, self.failure) = (None, None);
         self.forget();
         if accelerator != Accelerator::Cpu {
-            self.failure = Some("this library was built without GPU support for Chatterbox Nano".to_owned());
+            #[cfg(vulkan)]
+            let opened =
+                self.open_with(rt, |rt, networks| Ok(Box::new(super::vulkan::VulkanSound::open(rt, networks)?)));
+            #[cfg(not(vulkan))]
+            let opened: Result<()> = Err(Error::new("this library was built without GPU support for Chatterbox Nano"));
+            self.failure = opened.err().map(|error| error.to_string());
+            rt.scratch.end_round();
         }
+    }
+
+    /// Moves to a new backend, if that computes the right things. The CPU does its half of the test before the backend
+    /// is made, and gives back the memory for it: so both never need theirs at the same time.
+    #[cfg(any(test, vulkan))]
+    fn open_with(
+        &mut self,
+        rt: &mut Runtime,
+        new: impl FnOnce(&mut Runtime, &Networks) -> Result<Box<dyn Backend>>,
+    ) -> Result<()> {
+        let test = SelfTest::new(rt, &self.networks);
+        self.networks.trim();
+        let mut backend = new(rt, &self.networks)?;
+        test.check(rt, &self.networks, &mut *backend)?;
+        self.backend = Some(backend);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -280,6 +304,100 @@ impl Sound {
     }
 }
 
+/// Two seconds of made-up speech, clip included, as the CPU computes it. There are more kinds of GPUs and drivers than
+/// anyone can try, and some have bugs; better slow than noise.
+#[cfg(any(test, vulkan))]
+pub(super) struct SelfTest {
+    voice: Voice,
+    tokens: Vec<u32>,
+    noise: Tensor,
+    mel: Tensor,
+    excitation: Vec<f32>,
+    /// With this excitation, and with stored noise.
+    spectra: [Tensor; 2],
+}
+
+#[cfg(any(test, vulkan))]
+impl SelfTest {
+    /// No multiples of anything in the shaders.
+    const TOKENS: usize = 25;
+    const CLIP: usize = 26;
+    /// So that the noise begins anew in the middle.
+    const START: usize = LOOP - Self::TOKENS;
+    /// Frames at both ends where stored noise is another than computed noise, as that has nothing before and after.
+    pub const EDGE: usize = 8;
+    /// In dB, for the spectrogram and for the spectrum. An Apple M GPU reaches 55 and 53.
+    const MIN_RATIO: [f64; 2] = [50.0, 48.0];
+
+    fn new(rt: &mut Runtime, networks: &Networks) -> Self {
+        let Networks { decoder, vocoder } = networks;
+        let mut random = Random::new(1, 0);
+        let mut normal = |count: usize, mean: f32, spread: f32| {
+            let mut values = vec![0.0; count];
+            random.normal(&mut values);
+            values.iter_mut().for_each(|x| *x = mean + spread * *x);
+            values
+        };
+        let tokens = |count: usize| (0..count as u32).map(|i| i * 2477 % SOUNDS).collect::<Vec<_>>();
+        let voice = Voice {
+            name: String::new(),
+            origin: String::new(),
+            licence: String::new(),
+            speaker: Vec::new(),
+            prompt: Vec::new(),
+            clip: tokens(Self::CLIP),
+            // About as loud as speech.
+            clip_mel: normal(BANDS * FRAMES * Self::CLIP, -5.0, 2.0),
+            clip_speaker: normal(192, 0.0, 1.0),
+        };
+        let tokens = tokens(Self::TOKENS);
+        let noise = decoder.noise(rt, &voice, tokens.len(), &mut random);
+        let clip = decoder.clip(rt, &voice);
+        let mel = decoder.run(rt, &voice, Some(&clip), &tokens, Method::Fast, &noise);
+        let excitation = vocoder.excitation(rt, &vec![0.0; mel.len()], &mut random);
+        let stored = vocoder.looped(rt, Self::START, mel.len());
+        let spectra = [&excitation, &stored].map(|excitation| vocoder.spectrum(rt, &mel, excitation));
+        Self { voice, tokens, noise, mel, excitation, spectra }
+    }
+
+    fn ratios(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<[f64; 3]> {
+        backend.prepare(rt, networks, &self.voice)?;
+        backend.make_room(&self.voice, self.tokens.len(), Method::Fast)?;
+        let mel = backend.spectrogram(rt, networks, &self.voice, &self.tokens, Method::Fast, &self.noise)?;
+        let mut spectrum = |source| {
+            backend.start_spectrum(rt, networks, &self.mel, source)?;
+            backend.finish_spectrum(rt, networks, &self.mel, source)
+        };
+        let [fresh, stored] = [spectrum(Source::Fresh(&self.excitation))?, spectrum(Source::Stored(Self::START))?];
+        let inner = Self::EDGE * stored.len() / mel.len();
+        Ok([ratio(&self.mel, &mel, 0), ratio(&self.spectra[0], &fresh, 0), ratio(&self.spectra[1], &stored, inner)])
+    }
+
+    fn check(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<()> {
+        let ratios = self.ratios(rt, networks, backend)?;
+        let [mel, spectrum] = Self::MIN_RATIO;
+        for (ratio, least) in ratios.into_iter().zip([mel, spectrum, spectrum]) {
+            // False for a ratio that is not a number.
+            let correct = ratio >= least;
+            check!(correct, "the GPU computes wrong results for Chatterbox Nano ({ratio:.0} dB)");
+        }
+        Ok(())
+    }
+}
+
+/// Signal to noise in dB, without `edge` steps at both ends. Not a number if either is not finite.
+#[cfg(any(test, vulkan))]
+fn ratio(expected: &Tensor, found: &Tensor, edge: usize) -> f64 {
+    let (mut signal, mut noise) = (0.0, f64::MIN_POSITIVE);
+    for (expected, found) in expected.rows().zip(found.rows()) {
+        for (&x, &y) in expected.iter().zip(found).take(expected.len() - edge).skip(edge) {
+            signal += f64::from(x).powi(2);
+            noise += (f64::from(x) - f64::from(y)).powi(2);
+        }
+    }
+    10.0 * (signal / noise).log10()
+}
+
 fn is_finite(tensor: &Tensor) -> bool {
     tensor.rows().flatten().all(|x| x.is_finite())
 }
@@ -290,7 +408,7 @@ pub(super) mod tests {
     use super::super::excitation::FRAME;
     use super::super::language::tests::{floats, golden, CASES};
     use super::super::tests::model;
-    use super::super::voice::{Voices, BANDS};
+    use super::super::voice::Voices;
     use super::*;
     use crate::weights::Weights;
     use std::sync::{Arc, Mutex};
@@ -430,6 +548,77 @@ pub(super) mod tests {
     fn spectra(calls: &Mutex<Vec<&'static str>>) -> Vec<&'static str> {
         let calls = std::mem::take(&mut *calls.lock().unwrap());
         calls.into_iter().filter(|call| matches!(*call, "fresh" | "stored")).collect()
+    }
+
+    /// Does what a [`Pretender`] does, but adds a little to one of its results.
+    struct Wrong(Box<Pretender>, usize);
+
+    impl Backend for Wrong {
+        fn takes(&self, frames: usize) -> bool {
+            self.0.takes(frames)
+        }
+        fn make_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<()> {
+            self.0.make_room(voice, tokens, method)
+        }
+        fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
+            self.0.prepare(rt, networks, voice)
+        }
+        fn spectrogram(
+            &mut self,
+            rt: &mut Runtime,
+            networks: &Networks,
+            voice: &Voice,
+            tokens: &[u32],
+            method: Method,
+            noise: &Tensor,
+        ) -> Result<Tensor> {
+            let result = self.0.spectrogram(rt, networks, voice, tokens, method, noise)?;
+            Ok(self.off(0, result))
+        }
+        fn start_spectrum(&mut self, rt: &mut Runtime, own: &Networks, mel: &Tensor, source: Source) -> Result<()> {
+            self.0.start_spectrum(rt, own, mel, source)
+        }
+        fn finish_spectrum(
+            &mut self,
+            rt: &mut Runtime,
+            networks: &Networks,
+            mel: &Tensor,
+            source: Source,
+        ) -> Result<Tensor> {
+            let result = self.0.finish_spectrum(rt, networks, mel, source)?;
+            Ok(self.off(if matches!(source, Source::Fresh(_)) { 1 } else { 2 }, result))
+        }
+        fn bytes(&self) -> usize {
+            0
+        }
+        fn trim(&mut self) {}
+    }
+
+    impl Wrong {
+        fn off(&self, result: usize, mut x: Tensor) -> Tensor {
+            if result == self.1 {
+                x.rows_mut().flatten().for_each(|x| *x += 1.0);
+            }
+            x
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_gpu_that_computes_nonsense_is_not_used() {
+        let (mut rt, networks, _) = load();
+        let mut sound = Sound::new(networks);
+        for wrong in 0..4 {
+            let backend = Wrong(Pretender::new(("", 0, false)).0, wrong);
+            let error = sound.open_with(&mut rt, |_, _| Ok(Box::new(backend))).err().map(|error| error.to_string());
+            match error {
+                None => assert!(wrong == 3 && sound.accelerator() == Accelerator::Gpu, "{wrong}"),
+                Some(error) => {
+                    assert!(wrong < 3 && error.contains("wrong results for Chatterbox Nano"), "{wrong}: {error}");
+                    assert_eq!(sound.accelerator(), Accelerator::Cpu);
+                }
+            }
+        }
     }
 
     /// The saved pitch stands in for that of a piece with 125 tokens. Around it are pieces without one.

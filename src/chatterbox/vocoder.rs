@@ -367,7 +367,7 @@ fn fade_in(sound: &mut [f32]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::decoder::{tests::saved, Decoder, Method};
     use super::super::language::tests::{closeness, floats, golden, CASES};
     use super::super::tests::model;
@@ -451,7 +451,7 @@ mod tests {
     }
 
     /// Energy in 40 bands every 20 ms, in dB.
-    fn bands(sound: &[f32]) -> Vec<[f64; 40]> {
+    pub fn bands(sound: &[f32]) -> Vec<[f64; 40]> {
         const WINDOW: usize = 960;
         let turn = |i: usize| (i % WINDOW) as f64 * std::f64::consts::TAU / WINDOW as f64;
         let waves: Vec<_> = (0..WINDOW).map(|i| turn(i).sin_cos()).collect();

@@ -1,0 +1,259 @@
+use super::super::decoder::tests::saved;
+use super::super::excitation::FRAME;
+use super::super::language::tests::{floats, golden, CASES};
+use super::super::sound::tests::{babble, load};
+use super::super::sound::{SelfTest, Sound};
+use super::super::vocoder::tests::bands;
+use super::super::vocoder::LOOP;
+use super::*;
+use crate::accel::tests::{alone_on_gpu, share_gpu};
+use crate::accel::vulkan::device::Gpu;
+use crate::accel::Accelerator;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+/// With the GPU in use, and that GPU.
+fn sound() -> (Runtime, Sound, Voice, Arc<Gpu>) {
+    let (mut rt, networks, voice) = load();
+    let backend = VulkanSound::open(&mut rt, &networks).unwrap();
+    let gpu = Arc::clone(&backend.device.gpu);
+    let mut sound = Sound::new(networks);
+    sound.set_backend(Box::new(backend));
+    (rt, sound, voice, gpu)
+}
+
+fn is_healthy(sound: &Sound) {
+    assert_eq!((sound.accelerator(), sound.failure()), (Accelerator::Gpu, None));
+}
+
+/// How far apart two sounds are in dB, over the bands and time that can be heard: on average, and in 99% of them.
+fn apart(expected: &[f32], found: &[f32]) -> (f64, f64) {
+    let (ours, theirs) = (bands(found), bands(expected));
+    assert_eq!(ours.len(), theirs.len());
+    let loudest = theirs.iter().flatten().copied().fold(f64::MIN, f64::max);
+    let heard = ours.iter().flatten().zip(theirs.iter().flatten()).filter(|(_, x)| **x > loudest - 60.0);
+    let mut apart: Vec<_> = heard.map(|(a, b)| (a - b).abs()).collect();
+    apart.sort_by(f64::total_cmp);
+    (apart.iter().sum::<f64>() / apart.len() as f64, apart[apart.len() * 99 / 100])
+}
+
+/// The most that two sounds may be [`apart`] if one is the CPU's. Its path with halves is itself up to 0.1 dB from the
+/// exact one, so that the two errors add up.
+fn most_apart(own: &Networks) -> (f64, f64) {
+    if own.decoder.halves {
+        (0.2, 2.0)
+    } else {
+        (0.1, 1.0)
+    }
+}
+
+/// From tokens to samples, with the same noise.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn the_gpu_speaks_like_the_cpu() {
+    let _gpu = share_gpu();
+    let ((mut rt, own, voice), golden) = (load(), golden());
+    let mut gpu = VulkanSound::open(&mut rt, &own).unwrap();
+    gpu.prepare(&mut rt, &own, &voice).unwrap();
+    let clip = own.decoder.clip(&mut rt, &voice);
+    for case in CASES {
+        let tokens = saved(&golden, case).0;
+        for method in [Method::Fast, Method::Original] {
+            let mut random = Random::new(4, 0);
+            let noise = own.decoder.noise(&rt, &voice, tokens.len(), &mut random);
+            let excitation = own.vocoder.excitation(&mut rt, &vec![0.0; FRAMES * tokens.len()], &mut random);
+            let mel = own.decoder.run(&mut rt, &voice, Some(&clip), &tokens, method, &noise);
+            let spectrum = own.vocoder.spectrum(&mut rt, &mel, &excitation);
+            let expected = own.vocoder.finish(&mut rt, spectrum);
+
+            let mel = gpu.spectrogram(&mut rt, &own, &voice, &tokens, method, &noise).unwrap();
+            let source = Source::Fresh(&excitation);
+            gpu.start_spectrum(&mut rt, &own, &mel, source).unwrap();
+            let spectrum = gpu.finish_spectrum(&mut rt, &own, &mel, source).unwrap();
+            let (mean, most) = apart(&expected, &own.vocoder.finish(&mut rt, spectrum));
+            println!("{case}, {method:?}: {mean:.3} dB, 99% within {most:.2} dB");
+            let limit = most_apart(&own);
+            assert!(mean < limit.0 && most < limit.1, "{case}, {method:?}: {mean:.3} dB, 99% within {most:.2} dB");
+        }
+    }
+}
+
+/// Whatever the driver leaves out, the CPU speaks the piece, as if there had never been a GPU.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn lost_work_is_noticed() {
+    let _gpu = share_gpu();
+    let (mut rt, networks, voice) = load();
+    // Two windows of the vocoder.
+    let tokens = babble(160);
+    let mut own = Sound::new(networks);
+    let speak = |rt: &mut Runtime, sound: &mut Sound| sound.run(rt, &voice, &tokens, Method::Fast, Random::new(7, 0));
+    let expected = speak(&mut rt, &mut own).0;
+    drop(own);
+    let (mut noticed, mut submissions) = (0, 0);
+    // The last step of a submission leaves an invalid result only where something is read back. Elsewhere a whole part
+    // is lost, and its end is missing.
+    for last_step in [false, true] {
+        for after in 0.. {
+            let (mut rt, mut sound, voice, gpu) = sound();
+            sound.prepare(&mut rt, &voice, Method::Fast);
+            gpu.lose_after.store(after, Ordering::Relaxed);
+            if last_step { &gpu.lost_steps } else { &gpu.lost_part }.store(1, Ordering::Relaxed);
+            let (samples, by) = speak(&mut rt, &mut sound);
+            if [&gpu.lost_steps, &gpu.lost_part].iter().any(|lost| lost.swap(0, Ordering::Relaxed) > 0) {
+                // There were not so many.
+                gpu.lose_after.store(0, Ordering::Relaxed);
+                assert_eq!(by, Accelerator::Gpu);
+                submissions = after;
+                break;
+            }
+            let failure = sound.failure().unwrap_or("none").to_owned();
+            println!("submission {after}, {}: {failure}", if last_step { "its last step" } else { "a part" });
+            // What is read back comes with the last submission of the decoder and with those of the windows.
+            if by == Accelerator::Cpu {
+                assert!(failure.contains("not finite") || failure.contains("did not finish"), "{failure}");
+                assert!(samples == expected, "submission {after}");
+                noticed += 1;
+            } else {
+                assert!(last_step && after + 3 < submissions, "submission {after}: not noticed");
+            }
+        }
+    }
+    // All parts, and the last steps of the decoder and of two windows.
+    assert!(noticed >= submissions + 3, "{noticed} of {submissions}");
+}
+
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn a_piece_of_40_seconds_is_the_cpus_and_the_next_the_gpus() {
+    let _gpu = share_gpu();
+    let (mut rt, mut sound, voice, _) = sound();
+    let mut run = |count| sound.run(&mut rt, &voice, &babble(count), Method::Fast, Random::new(7, 0));
+    let first = run(40);
+    let long = run(1000);
+    assert_eq!((long.0.len(), long.1), (1000 * FRAMES * FRAME, Accelerator::Cpu));
+    let last = run(40);
+    assert!(first == last && last.1 == Accelerator::Gpu);
+    is_healthy(&sound);
+}
+
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn everything_is_freed() {
+    let _gpu = share_gpu();
+    let (mut rt, mut sound, voice, gpu) = sound();
+    sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0));
+    is_healthy(&sound);
+    let gpu = {
+        let weak = Arc::downgrade(&gpu);
+        drop(gpu);
+        weak
+    };
+    assert!(gpu.strong_count() > 0 && sound.accelerator_bytes() > 300 << 20);
+    sound.open(&mut rt, Accelerator::Cpu);
+    assert_eq!((gpu.strong_count(), sound.accelerator_bytes()), (0, 0));
+}
+
+/// On NEON, the CPU's matrices and tables would take 185 MB.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn opening_leaves_nothing_on_the_cpu() {
+    let _gpu = share_gpu();
+    let (mut rt, networks, voice) = load();
+    let mut sound = Sound::new(networks);
+    sound.open(&mut rt, Accelerator::Gpu);
+    is_healthy(&sound);
+    for _ in 0..2 {
+        assert!(sound.networks().vocoder.is_trimmed() && sound.networks().decoder.reach() == 0);
+        let (_, by) = sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0));
+        assert_eq!(by, Accelerator::Gpu);
+    }
+}
+
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn the_methods_do_not_disturb_each_other() {
+    let _gpu = share_gpu();
+    let (mut rt, mut sound, voice, _) = sound();
+    let mut run = |method| sound.run(&mut rt, &voice, &babble(30), method, Random::new(7, 0)).0;
+    let [fast, original, again, last] = [Method::Fast, Method::Original, Method::Fast, Method::Original].map(&mut run);
+    assert!(fast == again && original == last && fast != original);
+    is_healthy(&sound);
+}
+
+/// As `sound::tests::a_voiced_piece_gets_its_tones_and_changes_no_other`, with a GPU. At both ends of a piece, stored
+/// noise is another than computed noise, as it goes on there.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn tones_and_stored_noise_are_those_of_the_cpu() {
+    let _gpu = share_gpu();
+    let (mut rt, mut sound, voice, _) = sound();
+    let pitch = floats(&golden(), "voiced.pitch");
+    sound.pitch = Some(pitch.clone());
+    let (voiced, unvoiced) = (babble(125), babble(60));
+    let mut results = Vec::new();
+    for tokens in [&unvoiced, &voiced, &unvoiced] {
+        let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(7, 0));
+        assert_eq!(by, Accelerator::Gpu);
+        let own = sound.networks();
+        let mut random = Random::new(7, 0);
+        let clip = own.decoder.clip(&mut rt, &voice);
+        let mel = own.decoder.spectrogram(&mut rt, &voice, Some(&clip), tokens, Method::Fast, &mut random);
+        let excitation = if tokens.len() == voiced.len() {
+            own.vocoder.excitation(&mut rt, &pitch, &mut random)
+        } else {
+            own.vocoder.looped(&mut rt, (random.uniform() * LOOP as f32) as usize, mel.len())
+        };
+        let spectrum = own.vocoder.spectrum(&mut rt, &mel, &excitation);
+        let limit = most_apart(own);
+        let ends = if tokens.len() == voiced.len() { 0 } else { SelfTest::EDGE * FRAME };
+        let expected = own.vocoder.finish(&mut rt, spectrum);
+        let inner = ends..samples.len() - ends;
+        let (mean, most) = apart(&expected[inner.clone()], &samples[inner]);
+        println!("{} tokens: {mean:.3} dB, 99% within {most:.2} dB", tokens.len());
+        assert!(mean < limit.0 && most < limit.1, "{} tokens: {mean:.3} dB, 99% within {most:.2} dB", tokens.len());
+        results.push(samples);
+    }
+    assert!(results[0] == results[2]);
+    is_healthy(&sound);
+}
+
+#[test]
+#[ignore = "prints times"]
+fn speed_of_opening() {
+    let _gpu = alone_on_gpu();
+    let (mut rt, networks, voice) = load();
+    let mut sound = Sound::new(networks);
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        sound.open(&mut rt, Accelerator::Gpu);
+        let opened = start.elapsed();
+        sound.prepare(&mut rt, &voice, Method::Fast);
+        println!("opened in {opened:.0?}, voice in {:.0?}", start.elapsed() - opened);
+        is_healthy(&sound);
+    }
+}
+
+/// Of a sentence of 7.3 seconds, to compare with the trial's figures.
+#[test]
+#[ignore = "prints times"]
+fn speed_of_a_sentence() {
+    let _gpu = alone_on_gpu();
+    let (mut rt, mut sound, voice, _) = sound();
+    rt.set_profiling(true);
+    for method in [Method::Fast, Method::Original] {
+        let mut totals = Vec::new();
+        for round in 0..12 {
+            rt.start_profile();
+            let start = std::time::Instant::now();
+            sound.run(&mut rt, &voice, &babble(184), method, Random::new(round, 0));
+            totals.push(start.elapsed().as_secs_f64() * 1000.0);
+            rt.scratch.end_round();
+        }
+        is_healthy(&sound);
+        let stages: Vec<_> = rt.stage_times().iter().map(|(name, ms)| format!("{name} {ms:.0}")).collect();
+        totals.drain(..2);
+        totals.sort_by(f64::total_cmp);
+        println!("{method:?}: {:.0} ms, at best {:.0}; {}", totals[5], totals[0], stages.join(", "));
+    }
+}

@@ -55,6 +55,9 @@ pub struct Gpu {
     /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
     #[cfg(test)]
     pub lost_steps: AtomicUsize,
+    /// How many submissions to do in full before these two take effect.
+    #[cfg(test)]
+    pub lose_after: AtomicUsize,
     /// The part of the next submission to leave out, counted from 1, although those after it run.
     #[cfg(test)]
     pub lost_part: AtomicUsize,
@@ -257,6 +260,8 @@ impl Gpu {
                 #[cfg(test)]
                 lost_steps: AtomicUsize::new(0),
                 #[cfg(test)]
+                lose_after: AtomicUsize::new(0),
+                #[cfg(test)]
                 lost_part: AtomicUsize::new(0),
                 #[cfg(test)]
                 part: AtomicU64::new(PART),
@@ -448,11 +453,13 @@ impl Gpu {
         self.wait_for(state)?;
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
         #[cfg(test)]
-        let steps = &steps[..steps.len().saturating_sub(self.lost_steps.swap(0, Ordering::Relaxed))];
+        let [lost_steps, lost] = self.next_loss();
+        #[cfg(test)]
+        let steps = &steps[..steps.len().saturating_sub(lost_steps)];
         #[cfg(not(test))]
         let limit = PART;
         #[cfg(test)]
-        let (limit, lost) = (self.part.load(Ordering::Relaxed), self.lost_part.swap(0, Ordering::Relaxed));
+        let limit = self.part.load(Ordering::Relaxed);
         let parts = parts(steps, limit);
         let device = &self.device;
         // SAFETY: the GPU is idle after the wait, and no other thread has the state, so the pools, the events and the
@@ -529,6 +536,19 @@ impl Gpu {
             device.end_command_buffer(commands)?;
         }
         Ok(())
+    }
+
+    /// Of [`Gpu::lost_steps`] and [`Gpu::lost_part`], for the submission that is being made.
+    #[cfg(test)]
+    fn next_loss(&self) -> [usize; 2] {
+        // One thread submits.
+        match self.lose_after.load(Ordering::Relaxed) {
+            0 => [&self.lost_steps, &self.lost_part].map(|lost| lost.swap(0, Ordering::Relaxed)),
+            after => {
+                self.lose_after.store(after - 1, Ordering::Relaxed);
+                [0, 0]
+            }
+        }
     }
 
     /// Waits for what was submitted, if anything. After a failure, all else fails too.

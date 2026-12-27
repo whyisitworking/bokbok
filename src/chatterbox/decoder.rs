@@ -48,7 +48,7 @@ pub(super) struct Decoder {
     pub(super) up: Layer,
     pub(super) end: (Layer, Norm),
     pub(super) project: Layer,
-    halves: bool,
+    pub(super) halves: bool,
 }
 
 /// A residual block, and then transformers.
