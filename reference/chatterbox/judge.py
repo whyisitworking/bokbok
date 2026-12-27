@@ -357,6 +357,59 @@ def measure(folders: list[Path], shard: str) -> None:
         out.write_text(json.dumps(result))
 
 
+# --- Clip by clip
+
+def bands(samples: np.ndarray) -> np.ndarray:
+    """In dB, 40 bands every 20 ms, as `bands` in `vocoder.rs`."""
+    size = 960
+    places = np.arange(1, size // 2)
+    band = (np.log(1 + places * 25 / 700) / np.log(1 + 12000 / 700) * 40).astype(int)
+    window = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(size) / size)
+    power = abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(samples, size)[::HOP] * window)[:, 1:-1]) ** 2
+    return 10 * np.log10(np.stack([power[:, band == i].sum(1) for i in range(40)], 1) + 1e-9)
+
+
+def worst_half_second(a: np.ndarray, b: np.ndarray) -> float:
+    """How far apart the bands that can be heard are on average, in dB, in the half second where that is most."""
+    a, b = bands(a), bands(b)
+    counts = np.maximum(a, b) > a.max() - 60
+    apart, count = (np.convolve(x.sum(1), np.ones(25), "valid") for x in (abs(a - b) * counts, counts))
+    # Not where there is hardly anything to hear.
+    return float((apart / np.maximum(count, 1))[count >= 100].max())
+
+
+def pairs(base: Path, other: Path, seeds: list[int] | None) -> bool:
+    """Compares each clip with the one of the same text and seed. An average hides a single clip that went wrong, and
+    changes in both directions."""
+    found = {}
+    for path in sorted(other.glob("*.measured")):
+        if seeds is not None and int(path.stem.split("_")[1]) not in seeds:
+            continue
+        clips = [folder / path.name for folder in (base, other)]
+        said = [[piece["tokens"] for piece in json.loads(clip.with_suffix(".json").read_text())["pieces"]] for clip in clips]
+        assert said[0] == said[1], f"{path.stem}: not the same words"
+        theirs, ours = (json.loads(clip.read_text()) for clip in clips)
+        for key, unit in MEASURES.items():
+            away = 100 * (ours[key] / theirs[key] - 1) if unit == "%" else ours[key] - theirs[key]
+            found.setdefault(key, []).append((abs(away), path.stem))
+        tones = np.array(ours["tone"]) - theirs["tone"]
+        found.setdefault("tone", []).append((float(np.sqrt(np.mean(tones ** 2))), path.stem))
+        sounds = [soundfile.read(clip.with_suffix(".wav"))[0] for clip in clips]
+        found.setdefault("moment", []).append((worst_half_second(*sounds), path.stem))
+    good = True
+    print("  clip by clip, how far apart:")
+    for key, values in found.items():
+        values = sorted(value for value in values if np.isfinite(value[0]))
+        most, stem = values[-1]
+        nearly = np.percentile([value for value, _ in values], 99)
+        limits = PAIRS[key]
+        fine = nearly <= limits[0] and most <= limits[1]
+        good &= fine
+        print(f"    {key:9} 99% within {nearly:.4f}, allowed {limits[0]}; most {most:.4f} in {stem}, allowed {limits[1]}  "
+              f"{'ok' if fine else 'MISSED'}")
+    return good
+
+
 # --- Verdict
 
 def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] | None, same_words=False) -> bool:
@@ -396,9 +449,6 @@ def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] |
     low, high = np.percentile(compared(drawn[:, 0], drawn[:, 1]), [2.5, 97.5], axis=0)
     long = base.startswith("long-")
     limits, good = LIMITS["long" if long else "short"] | (SAME_WORDS if same_words else {}), {}
-    if same_words:
-        assert {number: [clip["words"] for clip in clips] for number, clips in ours.items()} == {
-            number: [clip["words"] for clip in clips] for number, clips in theirs.items()}, "not the same clips"
     print(f"{other} against {base}, {len(texts)} texts")
     for i, (key, unit) in enumerate(MEASURES.items()):
         least, most = limits[key]
@@ -406,7 +456,9 @@ def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] |
         good[key] = least <= (low[i] if key == "pitch" and not same_words else change[i]) <= most
         print(f"  {key:9} {we[i]:8.3f} against {they[i]:8.3f}: {change[i]:+.3f} {unit:2} 95% range {low[i]:+.3f} to "
               f"{high[i]:+.3f}, allowed {least:+} to {most:+}  {'ok' if good[key] else 'MISSED'}")
-    good["wrong"] = good["wrong"] and low[0] <= 0
+    good["wrong"] = good["wrong"] and (low[0] <= 0 or same_words)
+    if same_words:
+        good["pairs"] = pairs(CLIPS / base, CLIPS / other, seeds)
 
     def tones(clips):
         return np.mean([np.mean([clip["tone"] for clip in clips[number] if not clip["endless"]], 0)
@@ -465,6 +517,11 @@ LIMITS["long"] = LIMITS["short"] | {"wrong": (-FAR, 0.9), "height": (-0.36, 0.36
 # If only the sound can differ.
 SAME_WORDS = {"wrong": (-FAR, 0.2), "likeness": (-0.002, FAR), "seconds": (0, 0), "pitch": (-1, 1), "loudness": (-1, 1),
               "height": (-0.05, 0.05), "level": (-0.1, 0.1), "clear": (-0.1, FAR), "tone": 0.1}
+
+# For each pair of clips: 99% of them, and all. Twice what other noise in the vocoder does to 670 clips, or what nobody
+# hears if that is more. The tracker of the pitch sometimes jumps, which is why single clips may differ so much in it.
+PAIRS = {"wrong": (2, 2), "likeness": (0.005, 0.005), "seconds": (0, 0), "pitch": (5.2, 16), "loudness": (1, 4),
+         "height": (0.8, 1.3), "level": (0.3, 0.3), "clear": (1.7, 3.3), "tone": (0.3, 0.3), "moment": (0.6, 1.1)}
 
 
 def main() -> None:
