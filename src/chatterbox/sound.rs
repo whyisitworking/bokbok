@@ -86,6 +86,9 @@ pub(super) struct Sound {
     #[cfg(test)]
     pub pitch: Option<Vec<f32>>,
     failure: Option<String>,
+    /// In Hz, to measure what a piece with a pitch takes.
+    #[cfg(feature = "probes")]
+    pub steady_pitch: Option<f32>,
     /// To judge what chance does: seeds other noise for the CPU's vocoder.
     pub noise: Option<u64>,
     /// The CPU's, of the voice in use.
@@ -103,6 +106,8 @@ impl Sound {
             #[cfg(test)]
             pitch: None,
             failure: None,
+            #[cfg(feature = "probes")]
+            steady_pitch: None,
             noise: None,
             clip: None,
         }
@@ -255,6 +260,8 @@ impl Sound {
             backend.start_spectrum(rt, networks, &mel, stored)?;
         }
         let pitch = networks.vocoder.pitch(rt, &mel);
+        #[cfg(feature = "probes")]
+        let pitch = self.steady_pitch.map_or(pitch, |hz| vec![hz; FRAMES * tokens.len()]);
         #[cfg(test)]
         let pitch = self.pitch.clone().filter(|other| other.len() == pitch.len()).unwrap_or(pitch);
         self.is_voiced = is_voiced(&pitch);

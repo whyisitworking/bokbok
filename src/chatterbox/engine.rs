@@ -284,6 +284,13 @@ impl ChatterboxTts {
         self.sound.noise = Some(seed);
     }
 
+    /// Has every piece that an accelerator speaks sound as if it had this pitch in Hz, to measure what that takes.
+    #[cfg(feature = "probes")]
+    #[doc(hidden)]
+    pub fn set_pitch(&mut self, hz: f32) {
+        self.sound.steady_pitch = Some(hz);
+    }
+
     /// Milliseconds of every stage since the text began. With an accelerator, the language model works at the same time
     /// as the others.
     #[doc(hidden)]

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str = "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|original] [--seed N] \
 [--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
-[--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory]
+[--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
 --noise has the CPU's vocoder use other noise.
@@ -18,6 +18,7 @@ With --gpu it is an error if the CPU makes the sound of any piece, unless --allo
 --tokens speaks what a file says instead of choosing: a line for every piece, text tokens, a bar and speech tokens, all
 separated by spaces. TEXT is ignored then. --dump writes both kinds of tokens.
 --cpus 7,6,4,5 fixes the language model's threads to the first half of the CPUs and the sound part's to the second.
+--pitch gives the GPU's sound this pitch, to measure what that takes.
 --memory prints the most memory that was in use at once, and when. Only on Linux and Android.";
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ struct Options {
     tokens: Option<String>,
     cpus: Vec<usize>,
     memory: bool,
+    pitch: Option<f32>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Error>> {
@@ -66,6 +68,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             "--tokens" => options.tokens = Some(value()?),
             "--cpus" => options.cpus = value()?.split(',').map(str::parse).collect::<Result<_, _>>()?,
             "--memory" => options.memory = true,
+            "--pitch" => options.pitch = Some(value()?.parse()?),
             option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
             _ => options.positional.push(arg),
         }
@@ -153,6 +156,9 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     }
     if options.gpu {
         tts = tts.accelerator(Accelerator::Gpu);
+    }
+    if let Some(hz) = options.pitch {
+        tts.set_pitch(hz);
     }
     if let Some(folder) = &options.cache {
         tts = tts.cache_folder(folder);
