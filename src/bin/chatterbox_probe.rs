@@ -7,9 +7,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|original] [--seed N] \
-[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE]
+[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
+--noise has the CPU's vocoder use other noise.
 --dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound";
 
 #[derive(Default)]
@@ -24,6 +25,7 @@ struct Options {
     words: bool,
     profile: bool,
     dump: Option<String>,
+    noise: Option<u64>,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Error>> {
@@ -46,6 +48,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             "--words" => options.words = true,
             "--profile" => options.profile = true,
             "--dump" => options.dump = Some(value()?),
+            "--noise" => options.noise = Some(value()?.parse()?),
             option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
             _ => options.positional.push(arg),
         }
@@ -65,6 +68,9 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
         tts = tts.accelerator(Accelerator::Gpu);
     }
     tts.seed(options.seed);
+    if let Some(noise) = options.noise {
+        tts.set_noise(noise);
+    }
     let voice = options.voice.unwrap_or_else(|| tts.voices()[0].clone());
     let opened = begin.elapsed();
     tts.prepare(&voice)?;

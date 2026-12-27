@@ -86,6 +86,8 @@ pub(super) struct Sound {
     #[cfg(test)]
     pub pitch: Option<Vec<f32>>,
     failure: Option<String>,
+    /// To judge what chance does: seeds other noise for the CPU's vocoder.
+    pub noise: Option<u64>,
     /// The CPU's, of the voice in use.
     clip: Option<Clip>,
 }
@@ -101,6 +103,7 @@ impl Sound {
             #[cfg(test)]
             pitch: None,
             failure: None,
+            noise: None,
             clip: None,
         }
     }
@@ -283,6 +286,9 @@ impl Sound {
             self.clip = Some(decoder.clip(rt, voice));
         }
         let mel = decoder.spectrogram(rt, voice, self.clip.as_ref(), tokens, method, &mut random);
+        if let Some(seed) = self.noise {
+            random = Random::new(seed, tokens.len() as u64);
+        }
         let samples = vocoder.run(rt, &mel, &mut random);
         if self.backend.is_some() {
             self.clip = None;

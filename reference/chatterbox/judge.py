@@ -2,14 +2,16 @@
 and everything here compares averages, because no two seeds give the same speech.
 
     judge.py original SET SEEDS [--shard I/N]                    clips of the original, for example for seeds 0-9
-    judge.py engine SET SEEDS [--method original] [--neon]       clips of `target/release/chatterbox_probe`
+    judge.py engine SET SEEDS [--method original] [--neon|--gpu|--noise]     clips of `target/release/chatterbox_probe`
     judge.py flattened SET SEEDS                                 the original's with 15% less movement in the pitch
-    judge.py buzzing SET SEEDS                                   the original's with a faint buzz
+    judge.py buzzing SET SEEDS [--of WHO]                        the original's, or others, with a faint buzz
     judge.py measure FOLDER... [--shard I/N]                     what follows is measured once per clip
-    judge.py verdict BASE OTHER [--seeds SEEDS] [--against SEEDS]
+    judge.py verdict BASE OTHER [--seeds SEEDS] [--against SEEDS] [--same-words]
 
 SET is `short`, the 60 texts, or `long`. Clips are in `models/gate/SET-WHO`, each with what was measured beside it. The
 flattened and the buzzing clips have to fail, and the original with other seeds has to pass: else the measures are wrong.
+With --same-words, both are the engine's with the same seeds, for example on the CPU and on the GPU. Then only the sound
+can differ, and the limits are much narrower. --noise shows what chance does: the CPU with other noise in the vocoder.
 The engine's clips of `long` come before any measuring, as they say where the seams are."""
 import argparse
 import hashlib
@@ -93,8 +95,8 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()[:16]
 
 
-def make_engine(name: str, method: str, seeds: list[int], shard: str, program: Path, neon: bool) -> None:
-    folder = CLIPS / f"{name}-engine-{method}{'-neon' if neon else ''}"
+def make_engine(name: str, method: str, seeds: list[int], shard: str, program: Path, way: str) -> None:
+    folder, neon = CLIPS / f"{name}-engine-{method}{way and '-' + way}", way == "neon"
     maker = {"program": digest(program), "model": digest(ROOT / "models/chatterbox_nano.ktw"), "neon": neon}
     folder.mkdir(parents=True, exist_ok=True)
     made_by = folder / "made_by.json"
@@ -103,12 +105,15 @@ def make_engine(name: str, method: str, seeds: list[int], shard: str, program: P
     if json.loads(made_by.read_text()) != maker:
         raise SystemExit(f"{folder} has clips of another program or model: move it away first")
     environment = os.environ | ({"BB_ACCELERATE": "0"} if neon else {})
+    # The program fails if the CPU has to do the GPU's work.
+    options = {"gpu": ["--gpu"], "noise": ["--noise", "1"]}.get(way, [])
     for number, seed, path in work(SETS[name], seeds, folder, shard):
         text, dump, sound = SETS[name][number], path.with_suffix(".dump"), path.with_suffix(".part")
         subprocess.run([program, ROOT / "models/chatterbox_nano", text, sound,
-                        "--method", method, "--seed", str(1000 * seed + number), "--dump", dump, "--threads", "2"],
+                        "--method", method, "--seed", str(1000 * seed + number), "--dump", dump, "--threads", "2", *options],
                        check=True, stdout=subprocess.DEVNULL, env=environment)
         pieces = json.loads(dump.read_text())
+        assert all((piece["accelerator"] == "Gpu") == (way == "gpu") for piece in pieces), path
         samples, _ = soundfile.read(sound)
         save(path, samples, text=text, endless=sum(piece["endless"] for piece in pieces), parts=len(pieces),
              ends=[round((piece["start"] + piece["seconds"]) * RATE) for piece in pieces], pieces=pieces)
@@ -132,10 +137,11 @@ def make_flattened(name: str, seeds: list[int], shard: str) -> None:
         save(path, flat, **json.loads(source.with_suffix(".json").read_text()))
 
 
-def make_buzzing(name: str, seeds: list[int], shard: str) -> None:
+def make_buzzing(name: str, seeds: list[int], shard: str, of: str) -> None:
     """The loudness trembles 70 times a second: words, voice and melody stay, but it sounds rough."""
-    for _, _, path in work(SETS[name], seeds, CLIPS / f"{name}-buzzing", shard):
-        source = CLIPS / f"{name}-original" / path.name
+    folder = CLIPS / (f"{name}-buzzing" if of == "original" else f"{name}-{of}-buzzing")
+    for _, _, path in work(SETS[name], seeds, folder, shard):
+        source = CLIPS / f"{name}-{of}" / path.name
         samples, _ = soundfile.read(source)
         buzz = 1 + 0.25 * np.sin(2 * np.pi * 70 * np.arange(len(samples)) / RATE)
         save(path, samples * buzz, **json.loads(source.with_suffix(".json").read_text()))
@@ -351,7 +357,7 @@ def measure(folders: list[Path], shard: str) -> None:
 
 # --- Verdict
 
-def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] | None) -> bool:
+def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] | None, same_words=False) -> bool:
     def read(folder: str, wanted: list[int] | None) -> dict[int, list[dict]]:
         clips = {}
         for path in sorted((CLIPS / folder).glob("*.measured")):
@@ -387,12 +393,15 @@ def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] |
     change = compared(we, they)
     low, high = np.percentile(compared(drawn[:, 0], drawn[:, 1]), [2.5, 97.5], axis=0)
     long = base.startswith("long-")
-    limits, good = LIMITS["long" if long else "short"], {}
+    limits, good = LIMITS["long" if long else "short"] | (SAME_WORDS if same_words else {}), {}
+    if same_words:
+        assert {number: [clip["words"] for clip in clips] for number, clips in ours.items()} == {
+            number: [clip["words"] for clip in clips] for number, clips in theirs.items()}, "not the same clips"
     print(f"{other} against {base}, {len(texts)} texts")
     for i, (key, unit) in enumerate(MEASURES.items()):
         least, most = limits[key]
         # Of the pitch, the measure of expression, the whole range has to be within the limits, not only the average.
-        good[key] = least <= (low[i] if key == "pitch" else change[i]) <= most
+        good[key] = least <= (low[i] if key == "pitch" and not same_words else change[i]) <= most
         print(f"  {key:9} {we[i]:8.3f} against {they[i]:8.3f}: {change[i]:+.3f} {unit:2} 95% range {low[i]:+.3f} to "
               f"{high[i]:+.3f}, allowed {least:+} to {most:+}  {'ok' if good[key] else 'MISSED'}")
     good["wrong"] = good["wrong"] and low[0] <= 0
@@ -451,6 +460,10 @@ LIMITS = {
 LIMITS["long"] = LIMITS["short"] | {"wrong": (-FAR, 0.9), "height": (-0.36, 0.36), "clear": (-0.33, FAR),
                                     "seams": (0.5, 0.7, 0.7, 0.7, 0.1)}
 
+# If only the sound can differ.
+SAME_WORDS = {"wrong": (-FAR, 0.2), "likeness": (-0.002, FAR), "seconds": (0, 0), "pitch": (-1, 1), "loudness": (-1, 1),
+              "height": (-0.05, 0.05), "level": (-0.1, 0.1), "clear": (-0.1, FAR), "tone": 0.1}
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -459,7 +472,12 @@ def main() -> None:
     parser.add_argument("--shard", default="0/1")
     parser.add_argument("--method", choices=["fast", "original"], default="fast")
     parser.add_argument("--program", type=Path, default=ROOT / "target/release/chatterbox_probe")
-    parser.add_argument("--neon", action="store_true", help="speak as on Android")
+    way = parser.add_mutually_exclusive_group()
+    way.add_argument("--neon", dest="way", action="store_const", const="neon", default="", help="speak as on Android")
+    way.add_argument("--gpu", dest="way", action="store_const", const="gpu", help="the sound part on the GPU")
+    way.add_argument("--noise", dest="way", action="store_const", const="noise", help="other noise in the vocoder")
+    parser.add_argument("--of", default="original")
+    parser.add_argument("--same-words", action="store_true")
     parser.add_argument("--seeds")
     parser.add_argument("--against")
     options = parser.parse_args()
@@ -467,15 +485,16 @@ def main() -> None:
         return measure([CLIPS / name for name in options.names], options.shard)
     if options.what == "verdict":
         chosen = [seeds and numbers(seeds) for seeds in (options.seeds, options.against)]
-        raise SystemExit(0 if verdict(*options.names, *chosen) else 1)
+        raise SystemExit(0 if verdict(*options.names, *chosen, options.same_words) else 1)
     name, seeds = options.names
     if options.what == "original":
         make_original(name, numbers(seeds), options.shard)
     elif options.what == "engine":
-        make_engine(name, options.method, numbers(seeds), options.shard, options.program, options.neon)
+        make_engine(name, options.method, numbers(seeds), options.shard, options.program, options.way)
+    elif options.what == "flattened":
+        make_flattened(name, numbers(seeds), options.shard)
     else:
-        make = make_flattened if options.what == "flattened" else make_buzzing
-        make(name, numbers(seeds), options.shard)
+        make_buzzing(name, numbers(seeds), options.shard, options.of)
 
 
 if __name__ == "__main__":

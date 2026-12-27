@@ -246,6 +246,12 @@ impl ChatterboxTts {
         self.sound_rt.iter_mut().for_each(|rt| rt.set_profiling(profiling));
     }
 
+    /// Has the CPU's vocoder use other noise, to judge what chance does.
+    #[doc(hidden)]
+    pub fn set_noise(&mut self, seed: u64) {
+        self.sound.noise = Some(seed);
+    }
+
     /// Milliseconds of every stage since the text began. With an accelerator, the language model works at the same time
     /// as the others.
     #[doc(hidden)]
