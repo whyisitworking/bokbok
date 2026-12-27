@@ -1,7 +1,7 @@
 //! From speech tokens to samples, on the GPU if there is one that works, or else on the CPU.
 use super::decoder::{Clip, Decoder, Method, FRAMES};
 use super::sampling::Random;
-use super::vocoder::Vocoder;
+use super::vocoder::{is_voiced, Vocoder, LOOP};
 use super::voice::Voice;
 use crate::accel::Accelerator;
 use crate::error::{check, Error, Result};
@@ -25,6 +25,16 @@ impl Networks {
     }
 }
 
+/// What [`Vocoder::spectrum`] gets besides the spectrogram.
+#[derive(Clone, Copy)]
+#[cfg_attr(not(any(test, vulkan)), allow(dead_code))]
+pub(super) enum Source<'a> {
+    /// This excitation.
+    Fresh(&'a [f32]),
+    /// [`Vocoder::looped`] from this frame on, which a backend can keep. Only for a piece without a pitch.
+    Stored(usize),
+}
+
 /// The networks on other hardware. After an error it is not used any more, except where another meaning is given.
 pub(super) trait Backend: Send {
     /// Whether there can be room for so many frames, the clip's included.
@@ -44,16 +54,16 @@ pub(super) trait Backend: Send {
         method: Method,
         noise: &Tensor,
     ) -> Result<Tensor>;
-    /// Starts to compute [`Vocoder::spectrum`]. Until `finish_spectrum`, the caller may use the CPU.
-    fn start_spectrum(&mut self, rt: &mut Runtime, networks: &Networks, mel: &Tensor, excitation: &[f32])
-        -> Result<()>;
-    /// `mel` and `excitation` are those of the start.
+    /// Starts to compute [`Vocoder::spectrum`], instead of what was started before, if that is not finished. Until
+    /// `finish_spectrum`, the caller may use the CPU.
+    fn start_spectrum(&mut self, rt: &mut Runtime, networks: &Networks, mel: &Tensor, source: Source) -> Result<()>;
+    /// `mel` and `source` are those of the start.
     fn finish_spectrum(
         &mut self,
         rt: &mut Runtime,
         networks: &Networks,
         mel: &Tensor,
-        excitation: &[f32],
+        source: Source,
     ) -> Result<Tensor>;
     /// Everything it holds.
     fn bytes(&self) -> usize;
@@ -68,6 +78,11 @@ pub(super) struct Sound {
     is_prepared: bool,
     /// Pieces in a row that it had no memory for.
     lacks: usize,
+    /// Whether the last piece with this voice had a pitch.
+    is_voiced: bool,
+    /// In place of what the network finds, for pieces of just this length.
+    #[cfg(test)]
+    pub pitch: Option<Vec<f32>>,
     failure: Option<String>,
     /// The CPU's, of the voice in use.
     clip: Option<Clip>,
@@ -75,7 +90,17 @@ pub(super) struct Sound {
 
 impl Sound {
     pub fn new(networks: Networks) -> Self {
-        Self { networks, backend: None, is_prepared: false, lacks: 0, failure: None, clip: None }
+        Self {
+            networks,
+            backend: None,
+            is_prepared: false,
+            lacks: 0,
+            is_voiced: false,
+            #[cfg(test)]
+            pitch: None,
+            failure: None,
+            clip: None,
+        }
     }
 
     /// Moves to `accelerator`. If that fails, everything stays on the CPU, and [`failure`](Self::failure) says why.
@@ -121,7 +146,7 @@ impl Sound {
 
     /// Forgets the voice that was prepared.
     pub fn forget(&mut self) {
-        (self.is_prepared, self.clip) = (false, None);
+        (self.is_prepared, self.is_voiced, self.clip) = (false, false, None);
     }
 
     /// Computes what all pieces with this voice have in common, unless that is done.
@@ -194,10 +219,25 @@ impl Sound {
         drop(noise);
         check!(is_finite(&mel), "the GPU made a spectrogram that is not finite");
         rt.stage_done("spectrogram");
+        // From a copy, so that computed noise is the same as the CPU's.
+        let stored = Source::Stored((random.clone().uniform() * LOOP as f32) as usize % LOOP);
+        // The CPU looks for a pitch while the GPU is at work already, as most voices have none that counts. A voice that
+        // had one probably has one again. This decides when things are done, but not what comes out.
+        let expects_pitch = self.is_voiced;
+        if !expects_pitch {
+            backend.start_spectrum(rt, networks, &mel, stored)?;
+        }
         let pitch = networks.vocoder.pitch(rt, &mel);
-        let excitation = networks.vocoder.excitation(rt, &pitch, &mut random);
-        backend.start_spectrum(rt, networks, &mel, &excitation)?;
-        let spectrum = backend.finish_spectrum(rt, networks, &mel, &excitation)?;
+        #[cfg(test)]
+        let pitch = self.pitch.clone().filter(|other| other.len() == pitch.len()).unwrap_or(pitch);
+        self.is_voiced = is_voiced(&pitch);
+        rt.stage_done("pitch");
+        let excitation = if self.is_voiced { networks.vocoder.excitation(rt, &pitch, &mut random) } else { Vec::new() };
+        let source = if self.is_voiced { Source::Fresh(&excitation) } else { stored };
+        if self.is_voiced || expects_pitch {
+            backend.start_spectrum(rt, networks, &mel, source)?;
+        }
+        let spectrum = backend.finish_spectrum(rt, networks, &mel, source)?;
         check!(is_finite(&spectrum), "the GPU made a sound that is not finite");
         Ok(networks.vocoder.finish(rt, spectrum))
     }
@@ -246,8 +286,11 @@ fn is_finite(tensor: &Tensor) -> bool {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::decoder::tests::saved;
+    use super::super::excitation::FRAME;
+    use super::super::language::tests::{floats, golden, CASES};
     use super::super::tests::model;
-    use super::super::voice::Voices;
+    use super::super::voice::{Voices, BANDS};
     use super::*;
     use crate::weights::Weights;
     use std::sync::{Arc, Mutex};
@@ -326,7 +369,8 @@ pub(super) mod tests {
             self.result("spectrogram", mel)
         }
 
-        fn start_spectrum(&mut self, _: &mut Runtime, _: &Networks, _: &Tensor, _: &[f32]) -> Result<()> {
+        fn start_spectrum(&mut self, _: &mut Runtime, _: &Networks, _: &Tensor, source: Source) -> Result<()> {
+            self.calls.lock().unwrap().push(if matches!(source, Source::Fresh(_)) { "fresh" } else { "stored" });
             check!(!self.goes_wrong("start_spectrum"), "start_spectrum failed");
             Ok(())
         }
@@ -336,9 +380,15 @@ pub(super) mod tests {
             rt: &mut Runtime,
             networks: &Networks,
             mel: &Tensor,
-            excitation: &[f32],
+            source: Source,
         ) -> Result<Tensor> {
-            let spectrum = networks.vocoder.spectrum(rt, mel, excitation);
+            let spectrum = match source {
+                Source::Fresh(excitation) => networks.vocoder.spectrum(rt, mel, excitation),
+                Source::Stored(start) => {
+                    let excitation = networks.vocoder.looped(rt, start, mel.len());
+                    networks.vocoder.spectrum(rt, mel, &excitation)
+                }
+            };
             self.result("finish_spectrum", spectrum)
         }
 
@@ -356,6 +406,133 @@ pub(super) mod tests {
         let clip = networks.decoder.clip(rt, voice);
         let mel = networks.decoder.spectrogram(rt, voice, Some(&clip), tokens, method, &mut random);
         networks.vocoder.run(rt, &mel, &mut random)
+    }
+
+    /// What a backend should make of it, with stored noise unless there is this `pitch`.
+    fn accelerated(
+        rt: &mut Runtime,
+        networks: &Networks,
+        voice: &Voice,
+        tokens: &[u32],
+        pitch: Option<&[f32]>,
+    ) -> Vec<f32> {
+        let mut random = Random::new(SEED, 0);
+        let clip = networks.decoder.clip(rt, voice);
+        let mel = networks.decoder.spectrogram(rt, voice, Some(&clip), tokens, Method::Fast, &mut random);
+        let excitation = match pitch {
+            Some(pitch) => networks.vocoder.excitation(rt, pitch, &mut random),
+            None => networks.vocoder.looped(rt, (random.uniform() * LOOP as f32) as usize, mel.len()),
+        };
+        let spectrum = networks.vocoder.spectrum(rt, &mel, &excitation);
+        networks.vocoder.finish(rt, spectrum)
+    }
+
+    fn spectra(calls: &Mutex<Vec<&'static str>>) -> Vec<&'static str> {
+        let calls = std::mem::take(&mut *calls.lock().unwrap());
+        calls.into_iter().filter(|call| matches!(*call, "fresh" | "stored")).collect()
+    }
+
+    /// The saved pitch stands in for that of a piece with 125 tokens. Around it are pieces without one.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_voiced_piece_gets_its_tones_and_changes_no_other() {
+        let (mut rt, networks, voice) = load();
+        let pitch = floats(&golden(), "voiced.pitch");
+        let (voiced, unvoiced) = (babble(125), babble(20));
+        assert_eq!(pitch.len(), FRAMES * voiced.len());
+        let with_tones = accelerated(&mut rt, &networks, &voice, &voiced, Some(&pitch));
+        let without = accelerated(&mut rt, &networks, &voice, &unvoiced, None);
+        let mut sound = Sound::new(networks);
+        sound.pitch = Some(pitch);
+        let (backend, calls) = Pretender::new(("", 0, false));
+        sound.set_backend(backend);
+        // What was started for nothing, the first time only.
+        let pieces: [(_, _, &[_]); 5] = [
+            (&unvoiced, &without, &["stored"]),
+            (&voiced, &with_tones, &["stored", "fresh"]),
+            (&voiced, &with_tones, &["fresh"]),
+            (&unvoiced, &without, &["stored"]),
+            (&unvoiced, &without, &["stored"]),
+        ];
+        for (i, (tokens, expected, started)) in pieces.into_iter().enumerate() {
+            let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0));
+            assert!(samples == *expected && by == Accelerator::Gpu, "piece {i}: {:?}", sound.failure());
+            assert_eq!(spectra(&calls), started, "piece {i}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn real_speech_uses_the_stored_noise() {
+        let ((mut rt, networks, voice), golden) = (load(), golden());
+        let mut sound = Sound::new(networks);
+        let (backend, calls) = Pretender::new(("", 0, false));
+        sound.set_backend(backend);
+        for case in CASES {
+            let tokens = saved(&golden, case).0;
+            let (_, by) = sound.run(&mut rt, &voice, &tokens, Method::Fast, Random::new(SEED, 0));
+            assert_eq!((by, spectra(&calls)), (Accelerator::Gpu, vec!["stored"]), "{case}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_start_in_the_noise_depends_on_seed_and_piece() {
+        struct Starts(Arc<Mutex<Vec<usize>>>);
+        impl Backend for Starts {
+            fn takes(&self, _: usize) -> bool {
+                true
+            }
+            fn make_room(&mut self, _: &Voice, _: usize, _: Method) -> Result<()> {
+                Ok(())
+            }
+            fn prepare(&mut self, _: &mut Runtime, _: &Networks, _: &Voice) -> Result<()> {
+                Ok(())
+            }
+            fn spectrogram(
+                &mut self,
+                rt: &mut Runtime,
+                _: &Networks,
+                _: &Voice,
+                tokens: &[u32],
+                _: Method,
+                _: &Tensor,
+            ) -> Result<Tensor> {
+                Ok(Tensor::from_rows(&rt.scratch, BANDS, FRAMES * tokens.len(), |_, row| row.fill(-5.0)))
+            }
+            fn start_spectrum(&mut self, _: &mut Runtime, _: &Networks, _: &Tensor, source: Source) -> Result<()> {
+                let Source::Stored(start) = source else { return Err(Error::new("a pitch")) };
+                self.0.lock().unwrap().push(start);
+                Ok(())
+            }
+            fn finish_spectrum(
+                &mut self,
+                rt: &mut Runtime,
+                networks: &Networks,
+                mel: &Tensor,
+                _: Source,
+            ) -> Result<Tensor> {
+                Ok(networks.vocoder.spectrum(rt, mel, &vec![0.0; mel.len() * FRAME]))
+            }
+            fn bytes(&self) -> usize {
+                0
+            }
+            fn trim(&mut self) {}
+        }
+        let (mut rt, networks, voice) = load();
+        let starts = Arc::default();
+        let mut sound = Sound::new(networks);
+        sound.set_backend(Box::new(Starts(Arc::clone(&starts))));
+        let kinds: Vec<_> = (0..4).flat_map(|seed| (0..4).map(move |piece| (seed, piece))).collect();
+        for (seed, piece) in kinds.iter().chain(&kinds) {
+            sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(*seed, *piece));
+            assert_eq!(sound.failure(), None);
+        }
+        let starts = std::mem::take(&mut *starts.lock().unwrap());
+        assert_eq!(starts[..16], starts[16..]);
+        assert!(starts.iter().all(|start| *start < LOOP));
+        let different: std::collections::BTreeSet<_> = starts.iter().collect();
+        assert!(different.len() > 12, "{starts:?}");
     }
 
     #[test]
@@ -409,14 +586,16 @@ pub(super) mod tests {
     fn a_piece_without_room_leaves_the_backend_in_use() {
         let (mut rt, networks, voice) = load();
         let pieces = [20, 200, 20].map(babble);
-        let expected = pieces.each_ref().map(|p| expected(&mut rt, &networks, &voice, p, Method::Fast));
+        let by_backend = accelerated(&mut rt, &networks, &voice, &pieces[0], None);
+        let by_cpu = expected(&mut rt, &networks, &voice, &pieces[1], Method::Fast);
+        let expected = [&by_backend, &by_cpu, &by_backend];
         let mut sound = Sound::new(networks);
         let (mut backend, _) = Pretender::new(("", 0, false));
         backend.room = FRAMES * (voice.clip.len() + 50);
         sound.set_backend(backend);
         for (i, (tokens, expected)) in pieces.iter().zip(expected).enumerate() {
             let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0));
-            assert!(samples == expected, "piece {i}");
+            assert!(samples == *expected, "piece {i}");
             assert_eq!(by == Accelerator::Cpu, i == 1, "piece {i}");
             assert_eq!(sound.accelerator(), Accelerator::Gpu);
             if i == 1 {

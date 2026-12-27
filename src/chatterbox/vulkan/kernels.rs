@@ -50,7 +50,7 @@ pub struct Device {
 
 /// A linear layer or a convolution. Counts are groups of four channels.
 pub struct GpuLayer {
-    weights: Texels,
+    pub weights: Texels,
     bias: Buffer,
     pub outputs: usize,
     pub inputs: usize,

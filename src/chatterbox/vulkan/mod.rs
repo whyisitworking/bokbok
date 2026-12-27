@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 mod decoder;
 mod kernels;
+mod vocoder;
 
 use super::decoder::FRAMES;
 use std::time::Duration;

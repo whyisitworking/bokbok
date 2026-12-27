@@ -1,7 +1,7 @@
 //! From the spectrogram to sound. A small network finds the pitch, from which the [`Excitation`] is made. Three stages
 //! then raise the spectrogram's rate from 50 to 6000 frames a second, each with a look at the excitation's own
 //! spectrum, and what comes out is again a spectrum, of a transform with 16 points.
-use super::excitation::{Excitation, FRAME};
+use super::excitation::{Excitation, FRAME, VOICED};
 use super::layers::Layer;
 use super::sampling::Random;
 use super::voice::BANDS;
@@ -14,7 +14,7 @@ use crate::spectral::Fourier;
 use crate::tensor::{Tensor, PAD};
 use crate::weights::{View, Weights};
 use std::f32::consts::{FRAC_PI_2, PI};
-#[cfg(test)]
+#[cfg(any(test, vulkan))]
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 const CHANNELS: usize = 512;
 const FFT: usize = 16;
 const HOP: usize = 4;
-const BINS: usize = FFT / 2 + 1;
+pub(super) const BINS: usize = FFT / 2 + 1;
 /// How much each stage raises the rate, and the taps of its transposed convolution.
 const STAGES: [(usize, usize); 3] = [(8, 16), (5, 11), (3, 7)];
 /// Steps and taps of the convolutions that lower the excitation's rate to that of each stage.
@@ -30,10 +30,12 @@ const LOWER: [(usize, usize); 3] = [(15, 30), (3, 6), (1, 1)];
 /// Taps of the blocks for the excitation in each stage, and of those that follow in every stage.
 const EXCITATION_TAPS: [usize; 3] = [7, 7, 11];
 const TAPS: [usize; 3] = [3, 7, 11];
-const DILATIONS: [usize; 3] = [1, 3, 5];
+pub(super) const DILATIONS: [usize; 3] = [1, 3, 5];
 /// From this many taps on, convolutions in half precision go through Fourier transforms.
 const LONG: usize = 7;
 const PITCH_LAYERS: usize = 5;
+/// Frames after which stored noise repeats: 5 seconds.
+pub(super) const LOOP: usize = 250;
 const LIMIT: f32 = 0.99;
 
 pub(super) struct Vocoder {
@@ -41,31 +43,31 @@ pub(super) struct Vocoder {
     pitch_out: Layer,
     excitation: Excitation,
     fourier: Fourier<FFT, HOP, BINS>,
-    first: Layer,
-    stages: Vec<Stage>,
-    last: Layer,
+    pub(super) first: Layer,
+    pub(super) stages: Vec<Stage>,
+    pub(super) last: Layer,
 }
 
-struct Stage {
+pub(super) struct Stage {
     /// The transposed convolution as one ordinary convolution for each output between two inputs.
-    phases: Vec<Layer>,
-    bias: View<f32>,
+    pub(super) phases: Vec<Layer>,
+    pub(super) bias: View<f32>,
     /// Outputs left out at the start.
-    cut: usize,
+    pub(super) cut: usize,
     /// The excitation's spectrum at the rate of this stage: a matrix with `[bin][tap]` as inputs.
     lower: Layer,
     lower_step: usize,
     lower_taps: usize,
-    excitation: Block,
-    blocks: Vec<Block>,
+    pub(super) excitation: Block,
+    pub(super) blocks: Vec<Block>,
 }
 
 /// Three times two convolutions, each after a Snake function.
-struct Block(Vec<[Active; 2]>);
+pub(super) struct Block(pub(super) Vec<[Active; 2]>);
 
-struct Active {
-    alpha: View<f32>,
-    conv: Layer,
+pub(super) struct Active {
+    pub(super) alpha: View<f32>,
+    pub(super) conv: Layer,
     /// The same convolution through Fourier transforms, made at the first use. It is four times as large.
     fourier: OnceLock<FourierConv>,
 }
@@ -101,6 +103,16 @@ impl Vocoder {
         self.excitation.run(rt, pitch, random)
     }
 
+    /// The excitation without a pitch, for `frames` frames from `first` on, of noise that repeats every [`LOOP`] frames and
+    /// is always the same.
+    #[cfg(any(test, vulkan))]
+    pub fn looped(&self, rt: &mut Runtime, first: usize, frames: usize) -> Vec<f32> {
+        let mut round = vec![0.0; LOOP * FRAME];
+        Random::new(1, 0).normal(&mut round);
+        let noise = (0..frames * FRAME).map(|i| round[(first * FRAME + i) % round.len()]).collect();
+        self.excitation.of_noise(rt, noise)
+    }
+
     /// Drops what makes convolutions fast, and is made again when needed: 145 MB, or nothing on Apple's path.
     pub fn trim(&mut self) {
         let blocks = self.stages.iter_mut().flat_map(|stage| stage.blocks.iter_mut().chain([&mut stage.excitation]));
@@ -128,7 +140,7 @@ impl Vocoder {
     }
 
     /// What the excitation blocks of each stage start from, for these frames only. The last stage has one step more.
-    #[cfg(test)]
+    #[cfg(any(test, vulkan))]
     pub fn steering(&self, rt: &mut Runtime, excitation: &[f32], frames: Range<usize>) -> [Tensor; 3] {
         // The transform and the convolutions behind it look less than a frame away.
         let near = frames.start.saturating_sub(1)..(frames.end + 1).min(excitation.len() / FRAME);
@@ -311,6 +323,11 @@ impl Active {
             conv.run(rt, &active, y, dilation, pad, residual);
         }
     }
+}
+
+/// Whether any frame has a pitch that counts.
+pub(super) fn is_voiced(pitch: &[f32]) -> bool {
+    pitch.iter().any(|pitch| *pitch > VOICED)
 }
 
 /// The network gives the logarithm of every magnitude, and a number whose sine is the phase. Returns real parts, then

@@ -10,7 +10,7 @@ pub(super) const RATE: usize = 24_000;
 pub(super) const FRAME: usize = 480;
 const HARMONICS: usize = 9;
 /// Pitches up to this many Hz count as none.
-const VOICED: f32 = 10.0;
+pub(super) const VOICED: f32 = 10.0;
 /// Of each harmonic.
 const LOUDNESS: f32 = 0.1;
 /// Of the noise, with a pitch and without.
@@ -33,12 +33,24 @@ impl Excitation {
     pub fn run(&self, rt: &mut Runtime, pitch: &[f32], random: &mut Random) -> Vec<f32> {
         let mut phases = std::array::from_fn(|_| (random.uniform() * 2.0 - 1.0) * PI);
         phases[0] = 0.0;
-        // The original has noise for every harmonic. A sum of normal numbers is one normal number.
-        let loudness = self.weights.iter().map(|w| w * w).sum::<f32>().sqrt();
         let mut noise = vec![0.0; pitch.len() * FRAME];
         random.normal(&mut noise);
-        noise.iter_mut().for_each(|x| *x *= loudness);
+        self.merge(&mut noise);
         self.with(rt, pitch, &phases, noise)
+    }
+
+    /// Without a pitch, for these normal numbers, one for each sample.
+    #[cfg(any(test, vulkan))]
+    pub fn of_noise(&self, rt: &mut Runtime, mut noise: Vec<f32>) -> Vec<f32> {
+        self.merge(&mut noise);
+        let pitch = vec![0.0; noise.len() / FRAME];
+        self.with(rt, &pitch, &[0.0; HARMONICS], noise)
+    }
+
+    /// The original has noise for every harmonic. A sum of normal numbers is one normal number.
+    fn merge(&self, noise: &mut [f32]) {
+        let loudness = self.weights.iter().map(|w| w * w).sum::<f32>().sqrt();
+        noise.iter_mut().for_each(|x| *x *= loudness);
     }
 
     /// With the phase of each harmonic and the sum of their noise. Becomes the signal in place.

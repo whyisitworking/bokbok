@@ -18,7 +18,7 @@ done
 compile() { "${GLSLC:-glslc}" --target-env=vulkan1.1 -O "$@"; }
 for name in snake_conv moments affine snake average upsample conv leaky linear scores softmax context layer_norm \
   chatterbox/linear chatterbox/causal chatterbox/norm chatterbox/copy chatterbox/scores chatterbox/softmax \
-  chatterbox/context ; do
+  chatterbox/context chatterbox/upsample chatterbox/loop ; do
   compile "$name.comp" -o "$out/$name.spv"
 done
 compile -DHALF average.comp -o "$out/average_half.spv"
