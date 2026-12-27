@@ -38,6 +38,25 @@ enum Kind {
     PackedFloats,
     Integers,
     Bytes,
+    /// Half-precision numbers in the order of `PackedFloats`.
+    PackedHalves,
+    /// Half-precision numbers in row-major order.
+    Halves,
+    /// See [`Weights::int8`].
+    Int8,
+}
+
+/// An int8 matrix. Every output has a scale for each 64 inputs: a weight is `packed * scale`.
+pub struct Int8Data {
+    /// `[out / 8][in / 8][8 outputs][8 inputs]`, padded with zeros to whole blocks of 8 outputs and 64 inputs.
+    pub packed: View<i8>,
+    /// `[out / 8][in / 64][8 outputs]`
+    pub scales: View<f32>,
+}
+
+/// Values in a packed convolution, if they can be counted.
+fn packed_len([outputs, inputs, taps]: [usize; 3]) -> Option<usize> {
+    outputs.checked_next_multiple_of(8)?.checked_mul(inputs)?.checked_mul(taps)
 }
 
 /// A named record, known to lie inside the file.
@@ -100,9 +119,41 @@ impl Weights {
         let &[outputs, inputs, taps] = shape else {
             return Err(Error::new(format!("{name} is not a convolution")));
         };
-        let expected = outputs.checked_next_multiple_of(8).and_then(|n| n.checked_mul(inputs)?.checked_mul(taps));
-        check!(expected == Some(values.len()), "{name} does not match its shape {shape:?}");
-        Ok((values, [outputs, inputs, taps]))
+        let shape = [outputs, inputs, taps];
+        check!(packed_len(shape) == Some(values.len()), "{name} does not match its shape {shape:?}");
+        Ok((values, shape))
+    }
+
+    /// Exactly `count` half-precision numbers.
+    pub fn halves(&self, name: &str, count: usize) -> Result<View<u16>> {
+        let values = self.view(name, Kind::Halves)?;
+        check!(values.len() == count, "{name} has {} values, not {count}", values.len());
+        Ok(values)
+    }
+
+    /// Half-precision weights of this shape, `[out, in, taps]`, in the order of [`packed`](Self::packed).
+    pub fn packed_halves(&self, name: &str, shape: [usize; 3]) -> Result<View<u16>> {
+        let values = self.view(name, Kind::PackedHalves)?;
+        check!(self.shape(name)? == shape, "{name} has the shape {:?}, not {shape:?}", self.shape(name)?);
+        check!(packed_len(shape) == Some(values.len()), "{name} does not match its shape {shape:?}");
+        Ok(values)
+    }
+
+    /// An int8 matrix of this shape, `[out, in]`.
+    pub fn int8(&self, name: &str, shape: [usize; 2]) -> Result<Int8Data> {
+        let bytes = self.view::<i8>(name, Kind::Int8)?;
+        check!(self.shape(name)? == shape, "{name} has the shape {:?}, not {shape:?}", self.shape(name)?);
+        let [outputs, inputs] = [(shape[0], 8), (shape[1], 64)].map(|(n, unit)| n.checked_next_multiple_of(unit));
+        let weights = outputs.zip(inputs).and_then(|(outputs, inputs)| outputs.checked_mul(inputs));
+        let expected = weights.and_then(|n| n.checked_add(n / 16));
+        check!(expected == Some(bytes.len()), "{name} does not match its shape {shape:?}");
+        let weights = weights.unwrap_or_default();
+        // SAFETY: the scales are the rest of the record behind `weights` bytes, a multiple of 512, and with it aligned.
+        let scales = unsafe { bytes.data.add(weights) }.cast();
+        Ok(Int8Data {
+            scales: View { data: scales, len: weights / 64, _file: Arc::clone(&self.file) },
+            packed: View { len: weights, ..bytes },
+        })
     }
 
     /// Integers.
@@ -132,6 +183,9 @@ impl Record {
             1 => Kind::PackedFloats,
             2 => Kind::Integers,
             3 => Kind::Bytes,
+            4 => Kind::PackedHalves,
+            5 => Kind::Halves,
+            6 => Kind::Int8,
             other => return Err(Error::new(format!("record {name} has unknown kind {other}"))),
         };
         let dimensions = u32_at(entry, NAME + 4);
@@ -166,12 +220,16 @@ pub trait Pod: sealed::Sealed + Copy + Send + Sync + 'static {}
 impl Pod for f32 {}
 impl Pod for i32 {}
 impl Pod for u8 {}
+impl Pod for i8 {}
+impl Pod for u16 {}
 
 mod sealed {
     pub trait Sealed {}
     impl Sealed for f32 {}
     impl Sealed for i32 {}
     impl Sealed for u8 {}
+    impl Sealed for i8 {}
+    impl Sealed for u16 {}
 }
 
 // SAFETY: a view only reads, and the module requires that nobody modifies an open file.
@@ -272,6 +330,66 @@ mod tests {
         let weights = Weights::open(&path);
         std::fs::remove_file(path).unwrap();
         weights
+    }
+
+    /// A file with one record named `x`.
+    fn open_record(test: &str, kind: u32, shape: &[u32], bytes: &[u8]) -> Result<Weights> {
+        open(&format!("record-{test}"), |file| {
+            file.truncate(192);
+            file[HEADER..HEADER + 4].copy_from_slice(b"x\0\0\0");
+            let fields = [kind, shape.len() as u32].into_iter().chain(shape.iter().copied());
+            for (field, at) in fields.zip((HEADER + NAME..).step_by(4)) {
+                file[at..at + 4].copy_from_slice(&field.to_le_bytes());
+            }
+            file[HEADER + NAME + 32..HEADER + NAME + 40].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+            file.extend(bytes);
+        })
+    }
+
+    #[test]
+    fn reads_every_new_kind() {
+        let halves = [0x3c00u16, 0xc000, 1, 2].map(u16::to_le_bytes).concat();
+        let plain = open_record("plain", 5, &[2, 2], &halves).unwrap();
+        assert_eq!(*plain.halves("x", 4).unwrap(), [0x3c00, 0xc000, 1, 2]);
+
+        // 3 outputs become 8
+        let halves: Vec<u8> = (0..8 * 2 * 5).flat_map(|i: u16| i.to_le_bytes()).collect();
+        let packed = open_record("packed", 4, &[3, 2, 5], &halves).unwrap();
+        assert!(packed.packed_halves("x", [3, 2, 5]).unwrap().iter().copied().eq(0..80));
+
+        // 3 outputs become 8 and 65 inputs 128, with two scales for every output
+        let mut bytes: Vec<u8> = (0..8 * 128).map(|i| i as u8).collect();
+        bytes.extend((0..16).flat_map(|i| (i as f32).to_le_bytes()));
+        let int8 = open_record("int8", 6, &[3, 65], &bytes).unwrap().int8("x", [3, 65]).unwrap();
+        assert!(int8.packed.iter().copied().eq((0..8 * 128).map(|i| i as i8)));
+        assert!(int8.scales.iter().copied().eq((0..16).map(|i| i as f32)));
+    }
+
+    #[test]
+    fn new_kinds_are_checked() {
+        #[track_caller]
+        fn refused<T>(result: Result<T>) {
+            let error = result.err().expect("no error").to_string();
+            assert!(error.contains('x'), "{error}");
+        }
+        let int8 = open_record("a", 6, &[3, 64], &[0; 8 * 64 + 32]).unwrap();
+        assert!(int8.int8("x", [3, 64]).is_ok());
+        refused(int8.int8("x", [3, 65]));
+        refused(int8.int8("x", [4, 64]));
+        refused(int8.halves("x", 272));
+        refused(open_record("b", 6, &[3, 64], &[0; 8 * 64 + 28]).unwrap().int8("x", [3, 64]));
+        refused(open_record("c", 6, &[u32::MAX, u32::MAX], &[0; 64]).unwrap().int8("x", [u32::MAX as usize; 2]));
+        let packed = open_record("d", 4, &[3, 2, 5], &[0; 160]).unwrap();
+        refused(packed.packed_halves("x", [3, 2, 4]));
+        refused(packed.packed("x"));
+        refused(open_record("e", 4, &[3, 2, 5], &[0; 158]).unwrap().packed_halves("x", [3, 2, 5]));
+        refused(open_record("f", 5, &[4], &[0; 8]).unwrap().halves("x", 3));
+        let cut = open("cut", |file| {
+            file[HEADER + NAME] = 5;
+            file.truncate(196);
+        });
+        let error = cut.err().unwrap().to_string();
+        assert!(error.contains("pair") && error.contains("bokbok-weights"), "{error}");
     }
 
     #[test]
