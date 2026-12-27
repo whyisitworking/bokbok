@@ -685,7 +685,7 @@ pub(super) mod tests {
     }
 
     /// Logits and shares of every token of the cases, which are read side by side.
-    fn read(rt: &mut Runtime, language: &Language, prefix: &Prefix, cases: &[&Case]) -> Vec<[Vec<f32>; 2]> {
+    pub fn read(rt: &mut Runtime, language: &Language, prefix: &Prefix, cases: &[&Case]) -> Vec<[Vec<f32>; 2]> {
         let mut caches: Vec<_> = cases.iter().map(|_| language.cache()).collect();
         read_with(rt, language, prefix, cases, &mut caches)
     }

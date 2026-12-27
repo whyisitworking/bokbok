@@ -8,6 +8,7 @@ mod letters;
 mod sampling;
 mod speaking;
 mod text;
+mod timing;
 mod tokenizer;
 mod voice;
 
