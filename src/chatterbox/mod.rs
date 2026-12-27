@@ -5,6 +5,7 @@
 mod attention;
 mod decoder;
 mod encoder;
+mod engine;
 mod excitation;
 mod language;
 mod layers;
@@ -17,6 +18,9 @@ mod timing;
 mod tokenizer;
 mod vocoder;
 mod voice;
+
+#[cfg(feature = "probes")]
+pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 
 #[cfg(test)]
 mod tests {

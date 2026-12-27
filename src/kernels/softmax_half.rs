@@ -12,6 +12,12 @@ const LANES: usize = 8;
 pub(crate) fn softmax_to_halves(x: &Tensor, scale: f32, out: &mut Tensor<u16>) {
     assert!(cpu::has_fp16(), "this CPU has no half-precision arithmetic");
     assert_eq!((x.channels(), x.len()), (out.channels(), out.len()));
+    // SAFETY: the CPU has the instructions.
+    unsafe { softmax(x, scale, out) }
+}
+
+#[target_feature(enable = "neon,fp16")]
+fn softmax(x: &Tensor, scale: f32, out: &mut Tensor<u16>) {
     // Whole registers, so that the end of a row needs no code of its own but for reading and writing it.
     let columns = x.len().next_multiple_of(LANES);
     let mut largest = vec![f32::NEG_INFINITY; columns];
@@ -41,10 +47,11 @@ pub(crate) fn softmax_to_halves(x: &Tensor, scale: f32, out: &mut Tensor<u16>) {
     }
 }
 
-#[inline(always)]
+#[inline]
+#[target_feature(enable = "neon,fp16")]
 fn times(a: [u16; LANES], b: &[u16; LANES]) -> [u16; LANES] {
     let mut out = [0; LANES];
-    // SAFETY: loads and stores stay in the arrays, and `softmax_to_halves` checked that the CPU multiplies halves.
+    // SAFETY: loads and stores stay in the arrays, and the CPU has the instruction.
     unsafe {
         let mut a = vld1q_u16(a.as_ptr());
         std::arch::asm!("fmul {a:v}.8h, {a:v}.8h, {b:v}.8h", a = inout(vreg) a, b = in(vreg) vld1q_u16(b.as_ptr()),
@@ -55,7 +62,8 @@ fn times(a: [u16; LANES], b: &[u16; LANES]) -> [u16; LANES] {
 }
 
 /// `e^x` for numbers up to 0, as halves. What is too small for a normal half becomes 0.
-#[inline(always)]
+#[inline]
+#[target_feature(enable = "neon,fp16")]
 fn exp(x: [f32; LANES]) -> [u16; LANES] {
     // x / ln 2 = n + f, with f from -0.5 to 0.5: in singles, so that nothing is lost of a large x.
     let [low, high] = [0, 4].map(|first| {
@@ -76,7 +84,7 @@ fn exp(x: [f32; LANES]) -> [u16; LANES] {
     // 2^f as a cubic: 0.0555, 0.2402, 0.6931 and 1.
     const C: [u16; 4] = [0x2b1b, 0x33b0, 0x398b, 0x3c00];
     let mut out = [0; LANES];
-    // SAFETY: loads and stores stay in the arrays, and `softmax_to_halves` checked that the CPU calculates with halves.
+    // SAFETY: loads and stores stay in the arrays, and the CPU has the instruction.
     unsafe {
         let mut sum = vdupq_n_u16(C[0]);
         let f = vld1q_u16(f.as_ptr());
