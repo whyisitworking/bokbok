@@ -1,6 +1,7 @@
 //! The way in: text, a voice and a seed become speech, piece by piece.
 use super::decoder::{Decoder, Method};
 use super::language::{Language, Prefix};
+use super::prefix_file::{self, IDENTITY};
 use super::sampling::Random;
 use super::sound::{Networks, Sound};
 use super::speaking::{Speaking, Spoken};
@@ -53,6 +54,9 @@ pub struct ChatterboxTts {
     method: Method,
     seed: u64,
     ready: Option<Ready>,
+    /// Which weights these are. Files from before there was such a record have none.
+    identity: Option<[u8; IDENTITY]>,
+    cache_folder: Option<PathBuf>,
     /// Lets the language model wait while there is sound to make.
     #[cfg(test)]
     one_after_the_other: bool,
@@ -96,6 +100,7 @@ impl ChatterboxTts {
             Ok::<_, Error>((tokenizer, language, Decoder::new(&weights)?, Vocoder::new(&weights)?))
         };
         let (tokenizer, language, decoder, vocoder) = parts().map_err(|e| e.in_file(&path))?;
+        let identity = weights.raw("identity").ok().and_then(|bytes| (*bytes).try_into().ok());
         let sound = Sound::new(Networks { decoder, vocoder });
         let rt = Runtime::new(THREADS)?;
         let (method, seed) = (Method::Fast, 0);
@@ -110,6 +115,8 @@ impl ChatterboxTts {
             method,
             seed,
             ready: None,
+            identity,
+            cache_folder: None,
             #[cfg(test)]
             one_after_the_other: false,
         })
@@ -122,6 +129,16 @@ impl ChatterboxTts {
             rt.pool = ThreadPool::new(threads)?;
         }
         Ok(self)
+    }
+
+    /// Where to keep what is computed from each voice, 14 MB, so that it is there at once the next time. The folder is
+    /// made if need be, and may be emptied at any time. By default nothing is kept.
+    ///
+    /// **These files are as private as the voices:** whoever has one can speak with that voice. Name a folder that only
+    /// the app can read.
+    pub fn cache_folder(mut self, folder: impl AsRef<Path>) -> Self {
+        self.cache_folder = Some(folder.as_ref().to_owned()).filter(|folder| !folder.as_os_str().is_empty());
+        self
     }
 
     /// The default is [`ChatterboxMethod::Fast`].
@@ -179,7 +196,7 @@ impl ChatterboxTts {
             // The memory of the old one first.
             self.ready = None;
             self.sound.forget();
-            let prefix = self.language.prefix(&mut self.rt, &voice);
+            let prefix = self.prefix(&voice);
             self.ready = Some(Ready { voice, prefix });
         }
         if let Some(ready) = &self.ready {
@@ -187,6 +204,23 @@ impl ChatterboxTts {
         }
         self.share_out();
         Ok(())
+    }
+
+    /// From the cache folder if it is there.
+    fn prefix(&mut self, voice: &Voice) -> Prefix {
+        let folder = self.cache_folder.as_deref().filter(|_| self.language.is_int8());
+        let cache = folder.zip(self.identity.as_ref()).map(|(folder, id)| (folder, prefix_file::key(id, voice)));
+        if let Some(prefix) = cache.and_then(|(folder, key)| prefix_file::read(folder, key, Language::positions(voice)))
+        {
+            self.rt.stage_done("voice from the cache");
+            return prefix;
+        }
+        let prefix = self.language.prefix(&mut self.rt, voice);
+        if let Some((folder, key)) = cache {
+            prefix_file::write(folder, key, &prefix);
+        }
+        self.rt.stage_done("voice read by the model");
+        prefix
     }
 
     /// Speaks a text piece by piece, with the first voice if none is named. Every step of the iterator computes. Played
@@ -363,7 +397,7 @@ impl Iterator for ChatterboxStream<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::sound::tests::Pretender;
-    use super::super::tests::model;
+    use super::super::tests::{model, temporary};
     use super::*;
     use std::panic::{catch_unwind, AssertUnwindSafe};
     use std::time::Instant;
@@ -483,6 +517,45 @@ mod tests {
             assert!(found[0] == by_gpu[0] && found[1..] == by_cpu[1..], "{call}");
             assert!(tts.accelerator_failure().unwrap().contains(call) && tts.sound_rt.is_none());
         }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_cached_voice_speaks_the_same() {
+        let folder = temporary("cache").join("inner");
+        let speak = |folder: Option<&Path>| {
+            let mut tts = open();
+            if let Some(folder) = folder {
+                tts = tts.cache_folder(folder);
+            }
+            tts.set_profiling(true);
+            let speech = all(&mut tts, "It is the same voice.");
+            let read = tts.stage_times().iter().any(|(stage, _)| *stage == "voice read by the model");
+            (speech, read)
+        };
+        let (expected, read) = speak(None);
+        assert!(read && !folder.exists());
+        for reads in [true, false, false] {
+            let (speech, read) = speak(Some(&folder));
+            assert!(speech == expected && read == reads);
+        }
+        let files: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|file| file.unwrap()).collect();
+        assert!(files.len() == 1 && files[0].metadata().unwrap().len() >> 20 < 16);
+        std::fs::remove_dir_all(folder.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_folder_that_cannot_be_written_is_no_error() {
+        let file = temporary("not-a-folder");
+        std::fs::write(&file, "").unwrap();
+        for folder in [file.clone(), file.join("inner"), PathBuf::from("/proc/none")] {
+            let mut tts = open().cache_folder(&folder);
+            tts.prepare("original").unwrap();
+        }
+        // Else the voice would lie in whatever folder the app runs in.
+        assert_eq!(open().cache_folder("").cache_folder, None);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[cfg(vulkan)]

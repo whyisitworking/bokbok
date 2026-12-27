@@ -94,6 +94,27 @@ impl OwnInt8Matrix {
         Self { packed, scales, outputs, inputs }
     }
 
+    /// Bytes of [`write`](Self::write) for a matrix of this shape.
+    pub fn file_bytes(outputs: usize, inputs: usize) -> usize {
+        let weights = outputs.next_multiple_of(ROWS) * inputs.next_multiple_of(GROUP);
+        weights + weights / GROUP * size_of::<f32>()
+    }
+
+    /// Appends the weights, then the scales.
+    pub fn write(&self, bytes: &mut Vec<u8>) {
+        bytes.extend(self.packed.iter().map(|x| x.cast_unsigned()));
+        bytes.extend(self.scales.iter().flat_map(|x| x.to_le_bytes()));
+    }
+
+    /// From what [`write`](Self::write) made of a matrix of this shape. None if there are more or fewer bytes.
+    pub fn read(outputs: usize, inputs: usize, bytes: &[u8]) -> Option<Self> {
+        let weights = outputs.next_multiple_of(ROWS) * inputs.next_multiple_of(GROUP);
+        let (packed, scales) = bytes.split_at_checked(weights)?;
+        let packed = packed.iter().map(|x| x.cast_signed()).collect();
+        let scales = scales.as_chunks::<4>().0.iter().map(|x| f32::from_le_bytes(*x)).collect();
+        (bytes.len() == Self::file_bytes(outputs, inputs)).then_some(Self { packed, scales, outputs, inputs })
+    }
+
     pub fn borrow(&self) -> Int8Matrix<'_> {
         Int8Matrix { packed: &self.packed, scales: &self.scales, outputs: self.outputs, inputs: self.inputs }
     }

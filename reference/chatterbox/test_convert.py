@@ -82,6 +82,20 @@ def test_phases_make_the_transposed_convolution():
     assert torch.allclose(whole, expected, atol=1e-5)
 
 
+def test_identity_changes_with_every_record():
+    def identity(*records):
+        out = convert.Writer()
+        for name, value in records:
+            out.add(name, np.float32(value))
+        convert.write_identity(out)
+        return out.items[-1][3]
+    first = identity(("a", [1, 2]), ("b", [3]))
+    assert len(first) == 32 and first == identity(("a", [1, 2]), ("b", [3]))
+    others = [identity(("a", [1, 2]), ("b", [4])), identity(("a", [1, 5]), ("b", [3])), identity(("a", [1, 2]), ("c", [3])),
+              identity(("a", [1, 2])), identity(("a", [[1, 2]]), ("b", [3])), identity(("a", [1]), ("b", [2, 3]))]
+    assert first not in others and len(set(others)) == len(others)
+
+
 def test_wrong_file_is_refused(tmp_path):
     for name in source.FILES:
         (tmp_path / name).symlink_to((source.folder() / name).resolve())

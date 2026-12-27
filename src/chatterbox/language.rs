@@ -88,6 +88,43 @@ enum PrefixStore {
     Floats(Cache),
 }
 
+impl Prefix {
+    /// Outputs and inputs of the matrices of a head.
+    fn shapes(len: usize) -> [(usize, usize); 2] {
+        [(len, HEAD), (HEAD, len)]
+    }
+
+    /// The length of [`to_bytes`](Self::to_bytes) for so many positions.
+    pub fn file_bytes(len: usize) -> usize {
+        LAYERS
+            * HEADS
+            * Self::shapes(len)
+                .map(|(outputs, inputs)| OwnInt8Matrix::file_bytes(outputs, inputs))
+                .iter()
+                .sum::<usize>()
+    }
+
+    /// Only in int8.
+    pub fn to_bytes(&self) -> Option<Vec<u8>> {
+        let PrefixStore::Int8(heads) = &self.store else { return None };
+        let mut bytes = Vec::with_capacity(Self::file_bytes(self.len));
+        heads.iter().flatten().for_each(|matrix| matrix.write(&mut bytes));
+        Some(bytes)
+    }
+
+    /// None if that is not the right number of bytes.
+    pub fn from_bytes(len: usize, mut bytes: &[u8]) -> Option<Self> {
+        let mut next = |(outputs, inputs)| {
+            let matrix;
+            (matrix, bytes) = bytes.split_at_checked(OwnInt8Matrix::file_bytes(outputs, inputs))?;
+            OwnInt8Matrix::read(outputs, inputs, matrix)
+        };
+        let [keys, values] = Self::shapes(len);
+        let heads = (0..LAYERS * HEADS).map(|_| Some([next(keys)?, next(values)?])).collect::<Option<_>>()?;
+        bytes.is_empty().then_some(Self { len, store: PrefixStore::Int8(heads) })
+    }
+}
+
 /// The keys and values of one sentence, after those of the voice.
 pub(super) struct Cache {
     store: Store,
@@ -178,7 +215,7 @@ impl Language {
         })
     }
 
-    fn is_int8(&self) -> bool {
+    pub fn is_int8(&self) -> bool {
         matches!(self.head.matrix, Matrix::Int8(_))
     }
 
@@ -189,9 +226,14 @@ impl Language {
         Cache { store, len: 0, texts: 0 }
     }
 
+    /// How many positions a voice takes: how it sounds, then what it says.
+    pub fn positions(voice: &Voice) -> usize {
+        1 + voice.prompt.len()
+    }
+
     /// Reads a voice.
     pub fn prefix(&self, rt: &mut Runtime, voice: &Voice) -> Prefix {
-        let len = 1 + voice.prompt.len();
+        let len = Self::positions(voice);
         let mut embedded = vec![0.0; len * WIDTH];
         let (speaker, prompt) = embedded.split_at_mut(WIDTH);
         self.speaker.run(&mut rt.pool, &voice.speaker, speaker);

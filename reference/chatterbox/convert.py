@@ -19,6 +19,7 @@ Tensors keep their PyTorch names, after `t3.` (text to speech tokens), `flow.` (
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
@@ -134,6 +135,15 @@ def write_voice(out: Writer, name: str, conditions, origin: str, licence: str) -
     out.add(f"{name}.notes", np.frombuffer(notes.encode(), np.uint8), KIND_BYTES)
 
 
+def write_identity(out: Writer) -> None:
+    """`identity`: the SHA-256 of all other records. What the library keeps on disk of a voice belongs to one model."""
+    digest = hashlib.sha256()
+    for name, kind, shape, data in out.items:
+        digest.update(f"{name} {kind} {shape} {len(data)}\n".encode())
+        digest.update(data)
+    out.add("identity", np.frombuffer(digest.digest(), np.uint8), KIND_BYTES)
+
+
 def convert(files: Path, out: Path, precision: str) -> list[Path]:
     model = load(files)
     weights = Writer()
@@ -141,6 +151,7 @@ def convert(files: Path, out: Path, precision: str) -> list[Path]:
         write(weights, name, value, precision)
     write_tokenizer(weights, files)
     weights.add("timing.heads", TIMING_HEADS, KIND_I32)
+    write_identity(weights)
     voices = Writer()
     voices.add("format", [1], KIND_I32)
     write_voice(voices, "original", model.conds, "Part of Chatterbox Nano by Resemble AI", "MIT")
