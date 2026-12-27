@@ -101,14 +101,12 @@ impl Watch {
         *self.doing.lock().unwrap() = doing.into();
     }
 
-    /// Pages of this process alone, in bytes. None where the system does not tell.
+    /// The memory of this process, in bytes, also what was swapped out. Without the mapped model, which the system can
+    /// drop at any time. None where the system does not tell.
     fn own_bytes() -> Option<usize> {
-        let rollup = std::fs::read_to_string("/proc/self/smaps_rollup").ok()?;
-        let private = rollup.lines().filter(|line| line.starts_with("Private_"));
-        private
-            .map(|line| line.split_whitespace().nth(1)?.parse::<usize>().ok())
-            .sum::<Option<usize>>()
-            .map(|kb| kb << 10)
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let own = status.lines().filter(|line| line.starts_with("RssAnon:") || line.starts_with("VmSwap:"));
+        own.map(|line| line.split_whitespace().nth(1)?.parse::<usize>().ok()).sum::<Option<usize>>().map(|kb| kb << 10)
     }
 
     /// Looks every 20 ms. Returns the most of both kinds together, their parts, and what was going on.
