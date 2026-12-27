@@ -35,16 +35,18 @@ pub(super) struct Speaking {
     spare: Vec<Cache>,
     out: Output,
     #[cfg(test)]
-    hooks: Hooks,
+    pub(super) hooks: Hooks,
 }
 
 #[cfg(test)]
 #[derive(Default)]
-struct Hooks {
+pub(super) struct Hooks {
     /// Used instead of random numbers, for every piece.
     numbers: Vec<Vec<f32>>,
     /// This piece never ends.
     endless: Option<usize>,
+    /// Gets an entry for every pass of the model.
+    pub(super) log: Option<std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>>,
 }
 
 struct Active {
@@ -82,15 +84,30 @@ impl Speaking {
 
     /// The next piece. The others move on in the meantime.
     pub fn next(&mut self, rt: &mut Runtime, language: &Language, prefix: &Prefix) -> Option<Spoken> {
-        if self.returned == self.pieces.len() {
-            return None;
-        }
-        loop {
-            if let Some(spoken) = self.finished.remove(&self.returned) {
-                self.returned += 1;
+        while self.returned < self.pieces.len() {
+            if let Some(spoken) = self.take() {
                 return Some(spoken);
             }
             self.begin(language);
+            self.step(rt, language, prefix);
+        }
+        None
+    }
+
+    /// The next piece, if the model has already said it.
+    pub fn take(&mut self) -> Option<Spoken> {
+        let spoken = self.finished.remove(&self.returned)?;
+        self.returned += 1;
+        Some(spoken)
+    }
+
+    /// Goes on with the pieces until `enough` says so or enough of them wait.
+    pub fn work_ahead(&mut self, rt: &mut Runtime, language: &Language, prefix: &Prefix, enough: impl Fn() -> bool) {
+        while self.finished.len() < self.width && !enough() {
+            self.begin(language);
+            if self.active.is_empty() {
+                break;
+            }
             self.step(rt, language, prefix);
         }
     }
@@ -100,7 +117,7 @@ impl Speaking {
         let width = if self.returned == 0 { 1 } else { self.width };
         while self.started < self.pieces.len()
             && self.active.len() < width
-            // No more than `width` wait, so memory does not grow with the text.
+            // Hardly more than `width` wait, so memory does not grow with the text.
             && self.active.len() + self.finished.len() <= self.width
         {
             let mut cache = self.spare.pop().unwrap_or_else(|| language.cache());
@@ -119,6 +136,8 @@ impl Speaking {
 
     /// One pass of the model: a token of every piece, and more of those that are still reading their text.
     fn step(&mut self, rt: &mut Runtime, language: &Language, prefix: &Prefix) {
+        #[cfg(test)]
+        self.hooks.log.iter().for_each(|log| log.lock().unwrap().push("pass"));
         let mut room = TOGETHER - self.active.len();
         let mut inputs = Vec::with_capacity(TOGETHER);
         let mut choosing = Vec::new();
@@ -236,6 +255,28 @@ mod tests {
         assert!(speaking.active.is_empty() && speaking.started == 1);
         assert_eq!(speaking.next(&mut rt, &language, &prefix).unwrap().piece, 1);
         assert!(speaking.finished.len() <= 2 && speaking.started <= 5, "{}", speaking.started);
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn work_ahead_stops_when_enough_waits() {
+        let (mut rt, language, prefix) = load(FILE);
+        let order = [0; 9];
+        let usual = speak(FILE, Speaking::new(pieces(&order), 1, 4));
+        let mut speaking = Speaking::new(pieces(&order), 1, 4);
+        assert!(speaking.take().is_none());
+        let mut spoken = vec![speaking.next(&mut rt, &language, &prefix).unwrap()];
+        speaking.work_ahead(&mut rt, &language, &prefix, || true);
+        assert!(speaking.started == 1, "nothing more was wanted");
+        while speaking.returned < order.len() {
+            speaking.work_ahead(&mut rt, &language, &prefix, || false);
+            let left = order.len() - speaking.returned;
+            assert!((left.min(4)..=5).contains(&speaking.finished.len()), "{} wait", speaking.finished.len());
+            spoken.push(speaking.take().unwrap());
+        }
+        speaking.work_ahead(&mut rt, &language, &prefix, || false);
+        assert!(speaking.next(&mut rt, &language, &prefix).is_none() && speaking.active.is_empty());
+        assert!(spoken == usual);
     }
 
     #[test]

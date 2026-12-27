@@ -107,7 +107,7 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
     }
 
     let mut stages = BTreeMap::new();
-    tts.stage_times().iter().for_each(|(stage, time)| *stages.entry(stage).or_insert(0.0) += time);
+    tts.stage_times().into_iter().for_each(|(stage, time)| *stages.entry(stage).or_insert(0.0) += time);
     stages.iter().for_each(|(stage, time)| println!("{time:9.1} ms  {stage}"));
     let seconds = samples.len() as f64 / SAMPLE_RATE as f64;
     println!(

@@ -16,7 +16,10 @@ use crate::pool::ThreadPool;
 use crate::runtime::Runtime;
 use crate::speech::{Speech, Word};
 use crate::weights::Weights;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 /// Pieces that the language model speaks side by side, after the first.
 const WIDTH: usize = 4;
@@ -39,6 +42,8 @@ pub enum ChatterboxMethod {
 /// The same text, voice and seed give the same speech every time.
 pub struct ChatterboxTts {
     rt: Runtime,
+    /// For the sound part while an accelerator is in use, as the language model then goes on at the same time.
+    sound_rt: Option<Runtime>,
     tokenizer: Tokenizer,
     language: Language,
     sound: Sound,
@@ -48,6 +53,9 @@ pub struct ChatterboxTts {
     method: Method,
     seed: u64,
     ready: Option<Ready>,
+    /// Lets the language model wait while there is sound to make.
+    #[cfg(test)]
+    one_after_the_other: bool,
 }
 
 /// A voice with what is computed from it once.
@@ -91,12 +99,28 @@ impl ChatterboxTts {
         let sound = Sound::new(Networks { decoder, vocoder });
         let rt = Runtime::new(THREADS)?;
         let (method, seed) = (Method::Fast, 0);
-        Ok(Self { rt, tokenizer, language, sound, voices, weights: path, method, seed, ready: None })
+        Ok(Self {
+            rt,
+            sound_rt: None,
+            tokenizer,
+            language,
+            sound,
+            voices,
+            weights: path,
+            method,
+            seed,
+            ready: None,
+            #[cfg(test)]
+            one_after_the_other: false,
+        })
     }
 
     /// How many threads to compute with, counting the caller's. The default is 2.
     pub fn threads(mut self, threads: usize) -> Result<Self> {
         self.rt.pool = ThreadPool::new(threads)?;
+        if let Some(rt) = &mut self.sound_rt {
+            rt.pool = ThreadPool::new(threads)?;
+        }
         Ok(self)
     }
 
@@ -113,7 +137,18 @@ impl ChatterboxTts {
     /// [`accelerator_failure`](Self::accelerator_failure) then says why. The default is [`Accelerator::Cpu`].
     pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
         self.sound.open(&mut self.rt, accelerator);
+        self.share_out();
         self
+    }
+
+    /// Gives the sound part threads and memory of its own if an accelerator is in use, and takes them back otherwise.
+    fn share_out(&mut self) {
+        if self.sound.accelerator() == Accelerator::Cpu {
+            self.sound_rt = None;
+        } else if self.sound_rt.is_none() {
+            // Without them, the two parts take turns.
+            self.sound_rt = Runtime::new(self.rt.pool.threads()).ok();
+        }
     }
 
     /// What computes the sound part now.
@@ -148,8 +183,9 @@ impl ChatterboxTts {
             self.ready = Some(Ready { voice, prefix });
         }
         if let Some(ready) = &self.ready {
-            self.sound.prepare(&mut self.rt, &ready.voice, self.method);
+            self.sound.prepare(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice, self.method);
         }
+        self.share_out();
         Ok(())
     }
 
@@ -161,6 +197,7 @@ impl ChatterboxTts {
 
     fn stream_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxStream<'_>> {
         self.rt.start_profile();
+        self.sound_rt.iter_mut().for_each(Runtime::start_profile);
         let voice = voice.unwrap_or(&self.voices.names()[0]).to_owned();
         self.prepare(&voice)?;
         self.rt.stage_done("voice");
@@ -172,18 +209,20 @@ impl ChatterboxTts {
     #[doc(hidden)]
     pub fn set_profiling(&mut self, profiling: bool) {
         self.rt.set_profiling(profiling);
+        self.sound_rt.iter_mut().for_each(|rt| rt.set_profiling(profiling));
     }
 
-    /// Milliseconds of every stage since the text began.
+    /// Milliseconds of every stage since the text began. With an accelerator, the language model works at the same time
+    /// as the others.
     #[doc(hidden)]
-    pub fn stage_times(&self) -> &[(&'static str, f64)] {
-        self.rt.stage_times()
+    pub fn stage_times(&self) -> Vec<(&'static str, f64)> {
+        [Some(&self.rt), self.sound_rt.as_ref()].into_iter().flatten().flat_map(Runtime::stage_times).copied().collect()
     }
 
     /// The most working memory that was in use at once, in bytes.
     #[doc(hidden)]
     pub fn peak_bytes(&self) -> usize {
-        self.rt.scratch.peak_bytes()
+        self.rt.scratch.peak_bytes() + self.sound_rt.as_ref().map_or(0, |rt| rt.scratch.peak_bytes())
     }
 
     /// Bytes that the accelerator holds.
@@ -192,15 +231,64 @@ impl ChatterboxTts {
         self.sound.accelerator_bytes()
     }
 
-    /// The sound of a piece with its words, and what computed it. `start` is in samples of the utterance.
-    fn speech(&mut self, text: &str, piece: &Piece, spoken: &Spoken, start: usize) -> Result<(Speech, Accelerator)> {
-        let ready = self.ready.as_ref().expect("a stream begins with a voice");
+    /// The sound of a piece, and what computed it. With an accelerator in use, the language model goes on with the
+    /// pieces of `ahead` in the meantime.
+    fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> (Vec<f32>, Accelerator) {
+        let Self { rt, sound_rt, language, sound, method, seed, ready, .. } = self;
+        let Ready { voice, prefix } = ready.as_ref().expect("a stream begins with a voice");
         let tokens = [&spoken.tokens[..], &SILENCE].concat();
         // Apart from the numbers that chose the tokens.
-        let random = Random::new(!self.seed, spoken.piece as u64);
-        let rt = &mut self.rt;
-        let (samples, accelerator) = self.sound.run(rt, &ready.voice, &tokens, self.method, random);
-        rt.scratch.end_round();
+        let random = Random::new(!*seed, spoken.piece as u64);
+        let run = |rt: &mut Runtime| {
+            let result = sound.run(rt, voice, &tokens, *method, random);
+            rt.scratch.end_round();
+            result
+        };
+        let Some(sound_rt) = sound_rt else { return run(rt) };
+        sound_rt.continue_profile();
+        #[cfg(test)]
+        if self.one_after_the_other {
+            let result = run(sound_rt);
+            rt.continue_profile();
+            return result;
+        }
+        let enough = AtomicBool::new(false);
+        let result = thread::scope(|scope| {
+            /// Also if there is a panic.
+            struct AtTheEnd<'a>(&'a AtomicBool);
+            impl Drop for AtTheEnd<'_> {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::Relaxed);
+                }
+            }
+            let at_the_end = AtTheEnd(&enough);
+            // If there is no thread to be had, the model goes on later.
+            let other = thread::Builder::new().name("bokbok-language".to_owned()).spawn_scoped(scope, || {
+                rt.continue_profile();
+                ahead.work_ahead(rt, language, prefix, || enough.load(Ordering::Relaxed));
+                rt.stage_done("language");
+            });
+            let result = run(sound_rt);
+            drop(at_the_end);
+            if let Ok(other) = other {
+                other.join().unwrap_or_else(|panic| resume_unwind(panic));
+            }
+            result
+        });
+        self.rt.continue_profile();
+        self.share_out();
+        result
+    }
+
+    /// Finds the words of a piece in its sound. `start` is in samples of the utterance.
+    fn speech(
+        &mut self,
+        text: &str,
+        piece: &Piece,
+        spoken: &Spoken,
+        samples: Vec<f32>,
+        start: usize,
+    ) -> Result<Speech> {
         if !samples.iter().all(|x| x.is_finite()) {
             return Err(Error::new("the model made a sound that is not finite").in_file(&self.weights));
         }
@@ -210,8 +298,8 @@ impl ChatterboxTts {
             Word::new(text[word.source.clone()].to_owned(), word.source.clone(), place(from), place(to))
         });
         let words = words.collect();
-        rt.stage_done("words");
-        Ok((Speech { samples, start, words }, accelerator))
+        self.rt.stage_done("words");
+        Ok(Speech { samples, start, words })
     }
 }
 
@@ -250,10 +338,12 @@ impl ChatterboxStream<'_> {
     pub fn next_piece(&mut self) -> Option<Result<ChatterboxPiece>> {
         let Self { tts, speaking, text, start } = self;
         let prefix = &tts.ready.as_ref()?.prefix;
+        tts.rt.continue_profile();
         let spoken = speaking.next(&mut tts.rt, &tts.language, prefix)?;
         tts.rt.stage_done("language");
-        let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, *start);
-        let piece = speech.map(|(speech, accelerator)| {
+        let (samples, accelerator) = tts.sound(&spoken, speaking);
+        let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, samples, *start);
+        let piece = speech.map(|speech| {
             *start += speech.samples.len();
             let Spoken { tokens, shares, endless, .. } = spoken;
             ChatterboxPiece { speech, tokens, shares, endless, accelerator }
@@ -272,21 +362,160 @@ impl Iterator for ChatterboxStream<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::sound::tests::Pretender;
     use super::super::tests::model;
     use super::*;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+    use std::time::Instant;
+
+    const TEXT: &str = "The rain had stopped by noon. Nobody in the village had expected that, least of all the old \
+        fisherman. He put down his cup, looked at the sky for a long time, and smiled. Then he went to get his boat. It \
+        took him an hour to reach the harbour, and by then half of the village was already there, waiting for him. What \
+        would he say to them? He did not know. He had never been good with words, and today was no different. So he \
+        said nothing at all, and they understood him perfectly well.";
+
+    fn open() -> ChatterboxTts {
+        ChatterboxTts::open(model("chatterbox_nano")).unwrap()
+    }
+
+    /// With a backend that computes on the CPU, so that nothing here needs a GPU.
+    fn with(backend: Box<Pretender>) -> ChatterboxTts {
+        let mut tts = open();
+        tts.sound.set_backend(backend);
+        tts.share_out();
+        tts
+    }
+
+    /// The sound with its words, the tokens and shares of all pieces, and what made the sound.
+    type Whole = (Speech, Vec<u32>, Vec<f32>, Accelerator);
+
+    fn all(tts: &mut ChatterboxTts, text: &str) -> Vec<Whole> {
+        let mut stream = tts.stream(text, None).unwrap();
+        let pieces = std::iter::from_fn(|| stream.next_piece());
+        pieces.map(|piece| piece.unwrap()).map(|p| (p.speech, p.tokens, p.shares, p.accelerator)).collect()
+    }
+
+    fn overlapping_changes_nothing_in(mut tts: ChatterboxTts) {
+        let text = [TEXT; 3].join(" ");
+        assert!(tts.sound_rt.is_some());
+        let overlapping = all(&mut tts, &text);
+        tts.one_after_the_other = true;
+        assert!(overlapping.len() >= 8, "{} pieces", overlapping.len());
+        assert!(overlapping == all(&mut tts, &text));
+        assert!(overlapping.iter().all(|piece| piece.3 == Accelerator::Gpu));
+        assert_eq!(tts.accelerator_failure(), None);
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn overlapping_changes_nothing() {
+        overlapping_changes_nothing_in(with(Pretender::new(("", 0, false)).0));
+    }
+
+    #[cfg(vulkan)]
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn overlapping_changes_nothing_with_a_gpu() {
+        let _gpu = crate::accel::tests::share_gpu();
+        overlapping_changes_nothing_in(open().accelerator(Accelerator::Gpu));
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_first_piece_is_not_held_up() {
+        let (backend, calls) = Pretender::new(("", 0, false));
+        let mut tts = with(backend);
+        tts.prepare("original").unwrap();
+        calls.lock().unwrap().clear();
+        let mut stream = tts.stream(TEXT, None).unwrap();
+        stream.speaking.hooks.log = Some(calls.clone());
+        let piece = stream.next_piece().unwrap().unwrap();
+        let calls = calls.lock().unwrap();
+        let passes = calls.iter().position(|call| *call != "pass").unwrap();
+        // The model reads up to eight tokens of the text at once, and then says one with each pass.
+        assert!((1..30).contains(&(passes - piece.tokens.len())), "{passes} for {} tokens", piece.tokens.len());
+        assert!(calls.iter().filter(|call| **call == "pass").count() > passes, "it went on during the sound");
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_panic_ends_both() {
+        let mut backend = Pretender::new(("make_room", 1, false)).0;
+        backend.panics = true;
+        let mut tts = with(backend);
+        let mut stream = tts.stream(TEXT, None).unwrap();
+        let spoken =
+            stream.speaking.next(&mut stream.tts.rt, &stream.tts.language, &stream.tts.ready.as_ref().unwrap().prefix);
+        let start = Instant::now();
+        let result = catch_unwind(AssertUnwindSafe(|| stream.tts.sound(&spoken.unwrap(), &mut stream.speaking)));
+        assert_eq!(result.unwrap_err().downcast_ref::<String>().unwrap(), "make_room panics");
+        assert!(start.elapsed().as_secs_f32() < 1.0, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_text_can_be_dropped_at_any_piece() {
+        let mut tts = with(Pretender::new(("", 0, false)).0);
+        let expected = all(&mut tts, "Something else.");
+        for count in [0, 1, 3] {
+            let mut tts = with(Pretender::new(("", 0, false)).0);
+            let mut stream = tts.stream(TEXT, None).unwrap();
+            for _ in 0..count {
+                stream.next().unwrap().unwrap();
+            }
+            drop(stream);
+            assert!(all(&mut tts, "Something else.") == expected, "after {count} pieces");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_cpu_goes_on_in_the_middle_of_a_text() {
+        let by_cpu = all(&mut open(), TEXT);
+        let by_gpu = all(&mut with(Pretender::new(("", 0, false)).0), TEXT);
+        assert!(by_cpu.len() > 2);
+        for call in ["spectrogram", "finish_spectrum"] {
+            let mut backend = Pretender::new((call, 1, false)).0;
+            backend.after = 1;
+            let mut tts = with(backend);
+            let found = all(&mut tts, TEXT);
+            assert_eq!(found.len(), by_cpu.len());
+            assert!(found[0] == by_gpu[0] && found[1..] == by_cpu[1..], "{call}");
+            assert!(tts.accelerator_failure().unwrap().contains(call) && tts.sound_rt.is_none());
+        }
+    }
+
+    #[cfg(vulkan)]
+    #[test]
+    #[ignore = "prints times"]
+    fn speed_of_a_long_text() {
+        let _gpu = crate::accel::tests::alone_on_gpu();
+        let text = [TEXT; 5].join(" ");
+        let mut tts = open().threads(4).unwrap().accelerator(Accelerator::Gpu);
+        tts.set_profiling(true);
+        for round in 0..4 {
+            for one_after_the_other in [true, false] {
+                tts.one_after_the_other = one_after_the_other;
+                let start = Instant::now();
+                let speech = all(&mut tts, &text);
+                let time = start.elapsed().as_secs_f64();
+                let length: f64 = speech.iter().map(|piece| piece.0.duration().as_secs_f64()).sum();
+                let mut stages = std::collections::BTreeMap::new();
+                tts.stage_times().iter().for_each(|(stage, ms)| *stages.entry(*stage).or_insert(0.0) += ms / 1000.0);
+                let kind = if one_after_the_other { "in turn" } else { "overlapping" };
+                println!("round {round}, {kind}: {length:.1} s in {time:.2} s, {:.1} x; {stages:.2?}", length / time);
+            }
+        }
+        assert_eq!(tts.accelerator_failure(), None);
+    }
 
     /// What is heard does not depend on how many pieces are spoken at once, and the pieces follow each other.
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn a_long_text_equals_its_pieces() {
-        let text = "The rain had stopped by noon. Nobody in the village had expected that, least of all the old \
-            fisherman. He put down his cup, looked at the sky for a long time, and smiled. Then he went to get his boat. \
-            It took him an hour to reach the harbour, and by then half of the village was already there, waiting for \
-            him. What would he say to them? He did not know. He had never been good with words, and today was no \
-            different. So he said nothing at all, and they understood him perfectly well.";
         let mut tts = ChatterboxTts::open(model("chatterbox_nano")).unwrap().threads(4).unwrap();
         let [alone, together] = [1, WIDTH].map(|width| {
-            let stream = tts.stream_side_by_side(text, None, width).unwrap();
+            let stream = tts.stream_side_by_side(TEXT, None, width).unwrap();
             stream.collect::<Result<Vec<_>>>().unwrap()
         });
         assert!(alone.len() > 2, "{} pieces", alone.len());
@@ -298,7 +527,7 @@ mod tests {
             assert!(speech.words.iter().all(|word| word.samples().end <= start));
         }
         let words: Vec<_> = alone.iter().flat_map(|speech| speech.words().iter().map(Word::text)).collect();
-        assert_eq!(words, text.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(words, TEXT.split_whitespace().collect::<Vec<_>>());
     }
 
     /// A piece without an end lasts 40 seconds and needs much memory, which the next pieces do not keep.
@@ -312,7 +541,9 @@ mod tests {
         let tokens: Vec<_> = (0..1000).map(|i| i * 37 % 6000).collect();
         let piece = &pieces(&tts.tokenizer, "Hi")[0];
         let shares = vec![0.0; tokens.len() * piece.tokens.len()];
-        tts.speech("Hi", piece, &Spoken { piece: 0, tokens, shares, endless: true }, 0).unwrap();
+        let spoken = Spoken { piece: 0, tokens, shares, endless: true };
+        let samples = tts.sound(&spoken, &mut Speaking::new(Vec::new(), 0, 1)).0;
+        tts.speech("Hi", piece, &spoken, samples, 0).unwrap();
         assert!(tts.rt.scratch.touched_bytes() > 2 * before);
         for _ in 0..2 {
             assert!(short(&mut tts) == first);

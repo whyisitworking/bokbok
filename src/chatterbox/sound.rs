@@ -428,25 +428,38 @@ pub(super) mod tests {
     }
 
     /// Computes on the CPU, and fails when told to.
-    struct Pretender {
+    pub struct Pretender {
         clip: Option<Clip>,
         room: usize,
+        /// How many calls of that name go well before.
+        pub after: usize,
+        pub panics: bool,
         /// The call that goes wrong, how often it does, and whether it then gives nonsense instead of an error.
         fails: (&'static str, usize, bool),
         calls: Arc<Mutex<Vec<&'static str>>>,
     }
 
     impl Pretender {
-        fn new(fails: (&'static str, usize, bool)) -> (Box<Self>, Arc<Mutex<Vec<&'static str>>>) {
+        pub fn new(fails: (&'static str, usize, bool)) -> (Box<Self>, Arc<Mutex<Vec<&'static str>>>) {
             let calls = Arc::default();
-            (Box::new(Self { clip: None, room: 1400, fails, calls: Arc::clone(&calls) }), calls)
+            (
+                Box::new(Self { clip: None, room: 1400, after: 0, panics: false, fails, calls: Arc::clone(&calls) }),
+                calls,
+            )
         }
 
         fn goes_wrong(&mut self, call: &'static str) -> bool {
             self.calls.lock().unwrap().push(call);
-            let wrong = self.fails.0 == call && self.fails.1 > 0;
-            self.fails.1 -= usize::from(wrong);
-            wrong
+            if self.fails.0 != call || self.fails.1 == 0 {
+                return false;
+            }
+            if self.after > 0 {
+                self.after -= 1;
+                return false;
+            }
+            assert!(!self.panics, "{call} panics");
+            self.fails.1 -= 1;
+            true
         }
 
         fn result(&mut self, call: &'static str, mut result: Tensor) -> Result<Tensor> {
