@@ -142,6 +142,26 @@ code.
   which run on the M5's neural accelerators. Macs without those may gain less or nothing. MLX was tried for the vocoder:
   it took 2.6 times as long for nano and 3.8 times for pico.
 
+### Chatterbox Nano
+
+Not released yet. It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
+memory and the device code with the other models, and nothing else.
+
+- **Language model:** int8, always on the CPU, up to four pieces side by side. Speech tokens are chosen one after the
+  other, so a GPU would mostly wait.
+- **Sound:** the encoder, which stays on the CPU, a decoder that turns noise into a spectrogram, and a vocoder. With
+  Vulkan the last two run on the GPU, while the CPU chooses the next pieces' tokens.
+- **What the GPU keeps:** the voice's clip for the fast method, and five seconds of the vocoder's noise as its blocks
+  make it, repeated without a seam. A piece in which the network finds a pitch gets its excitation from the CPU instead.
+  So the GPU's samples differ from the CPU's by that noise.
+- **Long pieces:** the vocoder works in windows that overlap by all it can see, so its memory does not grow. The
+  decoder's does. What does not fit the largest buffers is the CPU's.
+- **When the CPU steps in:** for a piece that the GPU has no memory for, for all after three such pieces in a row, and
+  for all after an error or a failed self-test. A piece then starts again with the same random numbers. The CPU's
+  matrices and tables are dropped while the GPU is in use, as both together would need too much memory.
+- **Cached voices:** `cache_folder` keeps what the language model computes from a voice, 7.4 MB. Raise `VERSION` in
+  `prefix_file.rs` when that changes.
+
 ### Limits on purpose
 
 - **10,000 characters per call.** More is an error.
@@ -179,6 +199,10 @@ and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, and only with both, it also 
 alone can miss on a Mac. What it finds does not fail a test, but is printed with `-- --nocapture`. For a phone, build
 the tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them
 with `adb`.
+
+**Chatterbox Nano:** `cargo test --release --features chatterbox,probes,vulkan -- --include-ignored` needs
+[its own files](../reference/chatterbox/README.md). Whether it still sounds like the original is for `judge.py` there to
+say: it measures hundreds of clips, and compares the GPU with the CPU clip by clip.
 
 **Metal:** with `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the calls checked.
 `MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write
