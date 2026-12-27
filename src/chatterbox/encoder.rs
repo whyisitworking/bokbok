@@ -91,6 +91,11 @@ impl Encoder {
         self.distances.lock().unwrap_or_else(PoisonError::into_inner).reach
     }
 
+    /// Drops the tables of the distances, 44 MB and more. They are made again when needed.
+    pub fn trim(&mut self) {
+        *self.distances.get_mut().unwrap_or_else(PoisonError::into_inner) = Distances::default();
+    }
+
     /// `[BANDS][2 * tokens]`. `before` tokens came earlier and are in the context's past.
     pub fn run(&self, cx: &mut Context, tokens: &[u32], before: usize) -> Tensor {
         let mut distances = self.distances.lock().unwrap_or_else(PoisonError::into_inner);

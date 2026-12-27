@@ -9,6 +9,7 @@ const LIKELY: f64 = 0.95;
 const PENALTY: f32 = 1.2;
 
 /// Random numbers that depend on the seed and the piece of the text alone (SplitMix64).
+#[derive(Clone)]
 pub(super) struct Random(u64);
 
 impl Random {

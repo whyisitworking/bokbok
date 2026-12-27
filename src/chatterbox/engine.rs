@@ -1,13 +1,15 @@
 //! The way in: text, a voice and a seed become speech, piece by piece.
-use super::decoder::{Clip, Decoder, Method};
+use super::decoder::{Decoder, Method};
 use super::language::{Language, Prefix};
 use super::sampling::Random;
+use super::sound::{Networks, Sound};
 use super::speaking::{Speaking, Spoken};
 use super::text::{pieces, Piece};
 use super::timing::times;
 use super::tokenizer::Tokenizer;
 use super::vocoder::Vocoder;
 use super::voice::{Voice, Voices};
+use crate::accel::Accelerator;
 use crate::audio::SAMPLE_RATE;
 use crate::error::{Error, Result};
 use crate::pool::ThreadPool;
@@ -39,8 +41,7 @@ pub struct ChatterboxTts {
     rt: Runtime,
     tokenizer: Tokenizer,
     language: Language,
-    decoder: Decoder,
-    vocoder: Vocoder,
+    sound: Sound,
     voices: Voices,
     /// The file of the weights, to blame it.
     weights: PathBuf,
@@ -53,8 +54,6 @@ pub struct ChatterboxTts {
 struct Ready {
     voice: Voice,
     prefix: Prefix,
-    /// For the fast method.
-    clip: Option<Clip>,
 }
 
 impl std::fmt::Debug for ChatterboxTts {
@@ -89,9 +88,10 @@ impl ChatterboxTts {
             Ok::<_, Error>((tokenizer, language, Decoder::new(&weights)?, Vocoder::new(&weights)?))
         };
         let (tokenizer, language, decoder, vocoder) = parts().map_err(|e| e.in_file(&path))?;
+        let sound = Sound::new(Networks { decoder, vocoder });
         let rt = Runtime::new(THREADS)?;
         let (method, seed) = (Method::Fast, 0);
-        Ok(Self { rt, tokenizer, language, decoder, vocoder, voices, weights: path, method, seed, ready: None })
+        Ok(Self { rt, tokenizer, language, sound, voices, weights: path, method, seed, ready: None })
     }
 
     /// How many threads to compute with, counting the caller's. The default is 2.
@@ -107,6 +107,23 @@ impl ChatterboxTts {
             ChatterboxMethod::Original => Method::Original,
         };
         self
+    }
+
+    /// Computes the sound part on `accelerator`. What it cannot do, the CPU does:
+    /// [`accelerator_failure`](Self::accelerator_failure) then says why. The default is [`Accelerator::Cpu`].
+    pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
+        self.sound.open(&mut self.rt, accelerator);
+        self
+    }
+
+    /// What computes the sound part now.
+    pub fn accelerator_in_use(&self) -> Accelerator {
+        self.sound.accelerator()
+    }
+
+    /// Why the CPU has to do what an accelerator was asked to do, if it has to.
+    pub fn accelerator_failure(&self) -> Option<&str> {
+        self.sound.failure()
     }
 
     /// Seeds the choices of the model. Another seed is another way to say the same. The default is 0.
@@ -126,11 +143,12 @@ impl ChatterboxTts {
             let voice = self.voices.voice(voice)?;
             // The memory of the old one first.
             self.ready = None;
+            self.sound.forget();
             let prefix = self.language.prefix(&mut self.rt, &voice);
-            self.ready = Some(Ready { voice, prefix, clip: None });
+            self.ready = Some(Ready { voice, prefix });
         }
-        if let (Method::Fast, Some(ready @ Ready { clip: None, .. })) = (self.method, &mut self.ready) {
-            ready.clip = Some(self.decoder.clip(&mut self.rt, &ready.voice));
+        if let Some(ready) = &self.ready {
+            self.sound.prepare(&mut self.rt, &ready.voice, self.method);
         }
         Ok(())
     }
@@ -168,16 +186,20 @@ impl ChatterboxTts {
         self.rt.scratch.peak_bytes()
     }
 
-    /// The sound of a piece, and its words. `start` is in samples of the utterance.
-    fn sound(&mut self, text: &str, piece: &Piece, spoken: &Spoken, start: usize) -> Result<Speech> {
+    /// Bytes that the accelerator holds.
+    #[doc(hidden)]
+    pub fn accelerator_bytes(&self) -> usize {
+        self.sound.accelerator_bytes()
+    }
+
+    /// The sound of a piece with its words, and what computed it. `start` is in samples of the utterance.
+    fn speech(&mut self, text: &str, piece: &Piece, spoken: &Spoken, start: usize) -> Result<(Speech, Accelerator)> {
         let ready = self.ready.as_ref().expect("a stream begins with a voice");
         let tokens = [&spoken.tokens[..], &SILENCE].concat();
         // Apart from the numbers that chose the tokens.
-        let mut random = Random::new(!self.seed, spoken.piece as u64);
+        let random = Random::new(!self.seed, spoken.piece as u64);
         let rt = &mut self.rt;
-        let mel = self.decoder.spectrogram(rt, &ready.voice, ready.clip.as_ref(), &tokens, self.method, &mut random);
-        let samples = self.vocoder.run(rt, &mel, &mut random);
-        drop(mel);
+        let (samples, accelerator) = self.sound.run(rt, &ready.voice, &tokens, self.method, random);
         rt.scratch.end_round();
         if !samples.iter().all(|x| x.is_finite()) {
             return Err(Error::new("the model made a sound that is not finite").in_file(&self.weights));
@@ -189,7 +211,7 @@ impl ChatterboxTts {
         });
         let words = words.collect();
         rt.stage_done("words");
-        Ok(Speech { samples, start, words })
+        Ok((Speech { samples, start, words }, accelerator))
     }
 }
 
@@ -218,6 +240,8 @@ pub struct ChatterboxPiece {
     pub shares: Vec<f32>,
     /// The model did not find an end.
     pub endless: bool,
+    /// What computed the sound.
+    pub accelerator: Accelerator,
 }
 
 impl ChatterboxStream<'_> {
@@ -228,11 +252,11 @@ impl ChatterboxStream<'_> {
         let prefix = &tts.ready.as_ref()?.prefix;
         let spoken = speaking.next(&mut tts.rt, &tts.language, prefix)?;
         tts.rt.stage_done("language");
-        let speech = tts.sound(text, &speaking.pieces()[spoken.piece], &spoken, *start);
-        let piece = speech.map(|speech| {
+        let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, *start);
+        let piece = speech.map(|(speech, accelerator)| {
             *start += speech.samples.len();
             let Spoken { tokens, shares, endless, .. } = spoken;
-            ChatterboxPiece { speech, tokens, shares, endless }
+            ChatterboxPiece { speech, tokens, shares, endless, accelerator }
         });
         Some(piece)
     }
@@ -284,17 +308,17 @@ mod tests {
         let mut tts = ChatterboxTts::open(model("chatterbox_nano")).unwrap();
         let short = |tts: &mut ChatterboxTts| tts.stream("Hello there.", None).unwrap().next().unwrap().unwrap();
         let first = short(&mut tts);
-        let (before, reach) = (tts.rt.scratch.touched_bytes(), tts.decoder.reach());
+        let (before, reach) = (tts.rt.scratch.touched_bytes(), tts.sound.networks().decoder.reach());
         let tokens: Vec<_> = (0..1000).map(|i| i * 37 % 6000).collect();
         let piece = &pieces(&tts.tokenizer, "Hi")[0];
         let shares = vec![0.0; tokens.len() * piece.tokens.len()];
-        tts.sound("Hi", piece, &Spoken { piece: 0, tokens, shares, endless: true }, 0).unwrap();
+        tts.speech("Hi", piece, &Spoken { piece: 0, tokens, shares, endless: true }, 0).unwrap();
         assert!(tts.rt.scratch.touched_bytes() > 2 * before);
         for _ in 0..2 {
             assert!(short(&mut tts) == first);
         }
         let after = tts.rt.scratch.touched_bytes();
         assert!(after <= before + before / 4, "{} MB before, {} MB after", before >> 20, after >> 20);
-        assert!(tts.decoder.reach() == reach, "the tables of the distances are still long");
+        assert!(tts.sound.networks().decoder.reach() == reach, "the tables of the distances are still long");
     }
 }

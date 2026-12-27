@@ -1,5 +1,5 @@
 //! Speaks with Chatterbox Nano into a WAV file, for the comparisons in `reference/chatterbox`.
-use bokbok::{audio, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
+use bokbok::{audio, Accelerator, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write;
@@ -7,9 +7,10 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 const USAGE: &str = "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|original] [--seed N] \
-[--threads N] [--words] [--profile] [--dump FILE]
+[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
---dump writes, as JSON, what the model said for every piece and when its words are heard";
+With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
+--dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound";
 
 #[derive(Default)]
 struct Options {
@@ -18,6 +19,8 @@ struct Options {
     original: bool,
     seed: u64,
     threads: Option<usize>,
+    gpu: bool,
+    allow_cpu: bool,
     words: bool,
     profile: bool,
     dump: Option<String>,
@@ -38,6 +41,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             }
             "--seed" => options.seed = value()?.parse()?,
             "--threads" => options.threads = Some(value()?.parse()?),
+            "--gpu" => options.gpu = true,
+            "--allow-cpu" => options.allow_cpu = true,
             "--words" => options.words = true,
             "--profile" => options.profile = true,
             "--dump" => options.dump = Some(value()?),
@@ -56,6 +61,9 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
     if let Some(threads) = options.threads {
         tts = tts.threads(threads)?;
     }
+    if options.gpu {
+        tts = tts.accelerator(Accelerator::Gpu);
+    }
     tts.seed(options.seed);
     let voice = options.voice.unwrap_or_else(|| tts.voices()[0].clone());
     let opened = begin.elapsed();
@@ -65,9 +73,11 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
 
     let begin = Instant::now();
     let (mut first, mut samples, mut dump) = (None, Vec::new(), Vec::new());
+    let mut by_cpu = 0;
     let mut stream = tts.stream(text, Some(&voice))?;
     while let Some(piece) = stream.next_piece() {
         let piece = piece?;
+        by_cpu += usize::from(piece.accelerator == Accelerator::Cpu);
         first.get_or_insert_with(|| begin.elapsed());
         let mut words = Vec::new();
         for word in piece.speech.words() {
@@ -83,6 +93,7 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
             write!(line, "{{\"start\":{:.4},", piece.speech.start().as_secs_f64())?;
             write!(line, "\"seconds\":{:.4},", piece.speech.duration().as_secs_f64())?;
             write!(line, "\"endless\":{},\"tokens\":{:?},", piece.endless, piece.tokens)?;
+            write!(line, "\"accelerator\":\"{:?}\",", piece.accelerator)?;
             write!(line, "\"words\":[{}],\"shares\":[{}]}}", words.join(","), shares.join(","))?;
             dump.push(line);
         }
@@ -106,6 +117,13 @@ fn run(options: Options) -> Result<(), Box<dyn Error>> {
         first.unwrap_or(total),
         tts.peak_bytes() >> 20,
     );
+    if options.gpu {
+        let failure = tts.accelerator_failure().unwrap_or("no failure");
+        println!("{:?} in use, {by_cpu} pieces by the CPU: {failure}", tts.accelerator_in_use());
+        if (by_cpu > 0 || tts.accelerator_in_use() == Accelerator::Cpu) && !options.allow_cpu {
+            return Err("the GPU did not do all of its work".into());
+        }
+    }
     Ok(())
 }
 

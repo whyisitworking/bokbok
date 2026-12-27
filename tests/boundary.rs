@@ -78,6 +78,43 @@ fn every_way_to_name_a_module_is_found() {
     others.iter().for_each(|other| assert!(reached(other, &["fe"]).is_empty(), "{other}"));
 }
 
+/// What Chatterbox Nano takes from `accel`, apart from what it may: the choice of the app and the device.
+fn taken(code: &str) -> Vec<String> {
+    let code: String =
+        code.lines().flat_map(|line| line.split("//").next().unwrap_or_default().split_whitespace()).collect();
+    let after = |path: &str, allowed: &[&str]| -> Vec<_> {
+        let names = code.match_indices(path).flat_map(|(at, _)| first_names(&code[at + path.len()..]));
+        names.filter(|name| !allowed.contains(name)).map(|name| format!("{path}{name}")).collect()
+    };
+    let mut found = after("accel::", &["Accelerator", "vulkan", "tests"]);
+    found.extend(after("accel::vulkan::", &["device"]));
+    // Whose second names are not looked at.
+    found.extend(["accel::{vulkan", ",vulkan::"].into_iter().filter(|way| code.contains(way)).map(str::to_owned));
+    found
+}
+
+#[test]
+fn chatterbox_uses_the_device_only() {
+    for good in
+        ["use crate::accel::Accelerator;", "use crate::accel::vulkan::device::{Gpu, Buffer};", "accel::tests::x()"]
+    {
+        assert!(taken(good).is_empty(), "{good}");
+    }
+    for bad in [
+        "use crate::accel::Offload;",
+        "use crate::accel::{Accelerator, Backend};",
+        "crate::accel::vulkan::VulkanVocoder",
+        "use crate::accel::{vulkan::VulkanVocoder};",
+        "use crate::{accel::{Accelerator, vulkan::text}};",
+    ] {
+        assert!(!taken(bad).is_empty(), "{bad}");
+    }
+    for file in sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/chatterbox")) {
+        let found = taken(&std::fs::read_to_string(&file).unwrap());
+        assert!(found.is_empty(), "{} uses {found:?}", file.display());
+    }
+}
+
 #[test]
 fn the_engines_do_not_know_each_other() {
     assert_apart("chatterbox", &[&MODELS[..], &TYPES].concat());

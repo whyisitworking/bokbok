@@ -110,6 +110,11 @@ impl Decoder {
         })
     }
 
+    /// Drops what the encoder keeps from one piece to the next.
+    pub fn trim(&mut self) {
+        self.encoder.trim();
+    }
+
     /// Computes what all pieces with this voice have in common.
     pub fn clip(&self, rt: &mut Runtime, voice: &Voice) -> Clip {
         self.clip_with(rt, voice, &clip_noise(rt, voice))
@@ -132,13 +137,19 @@ impl Decoder {
         method: Method,
         random: &mut Random,
     ) -> Tensor {
+        let noise = self.noise(rt, voice, tokens.len(), random);
+        self.run(rt, voice, clip, tokens, method, &noise)
+    }
+
+    /// What a piece of so many tokens starts from, after the noise of the voice's clip.
+    pub fn noise(&self, rt: &Runtime, voice: &Voice, tokens: usize, random: &mut Random) -> Tensor {
         let start = clip_noise(rt, voice);
-        let mut noise = Tensor::new(&rt.scratch, BANDS, start.len() + FRAMES * tokens.len());
+        let mut noise = Tensor::new(&rt.scratch, BANDS, start.len() + FRAMES * tokens);
         for (row, start) in noise.rows_mut().zip(start.rows()) {
             row[..start.len()].copy_from_slice(start);
             random.normal(&mut row[start.len()..]);
         }
-        self.run(rt, voice, clip, tokens, method, &noise)
+        noise
     }
 
     /// `noise` begins with the clip's.

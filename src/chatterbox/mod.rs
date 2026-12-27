@@ -12,6 +12,7 @@ mod layers;
 #[rustfmt::skip] // generated
 mod letters;
 mod sampling;
+mod sound;
 mod speaking;
 mod text;
 mod timing;

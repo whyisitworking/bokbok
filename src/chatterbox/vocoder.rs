@@ -14,6 +14,8 @@ use crate::spectral::Fourier;
 use crate::tensor::{Tensor, PAD};
 use crate::weights::{View, Weights};
 use std::f32::consts::{FRAC_PI_2, PI};
+#[cfg(test)]
+use std::ops::Range;
 use std::sync::OnceLock;
 
 /// Channels before the first stage. Every stage halves them.
@@ -89,13 +91,30 @@ impl Vocoder {
     pub fn run(&self, rt: &mut Runtime, mel: &Tensor, random: &mut Random) -> Vec<f32> {
         let pitch = self.pitch(rt, mel);
         rt.stage_done("pitch");
-        let excitation = self.excitation.run(rt, &pitch, random);
+        let excitation = self.excitation(rt, &pitch, random);
         rt.stage_done("excitation");
         self.sound(rt, mel, &excitation)
     }
 
+    /// [`FRAME`] samples for every frame of the pitch.
+    pub fn excitation(&self, rt: &mut Runtime, pitch: &[f32], random: &mut Random) -> Vec<f32> {
+        self.excitation.run(rt, pitch, random)
+    }
+
+    /// Drops what makes convolutions fast, and is made again when needed: 145 MB, or nothing on Apple's path.
+    pub fn trim(&mut self) {
+        let blocks = self.stages.iter_mut().flat_map(|stage| stage.blocks.iter_mut().chain([&mut stage.excitation]));
+        blocks.flat_map(|block| &mut block.0).flatten().for_each(|active| active.fourier = OnceLock::new());
+    }
+
+    #[cfg(test)]
+    pub fn is_trimmed(&self) -> bool {
+        let mut blocks = self.stages.iter().flat_map(|stage| stage.blocks.iter().chain([&stage.excitation]));
+        blocks.all(|block| block.0.iter().flatten().all(|active| active.fourier.get().is_none()))
+    }
+
     /// In Hz, for every frame.
-    fn pitch(&self, rt: &mut Runtime, mel: &Tensor) -> Vec<f32> {
+    pub fn pitch(&self, rt: &mut Runtime, mel: &Tensor) -> Vec<f32> {
         let mut x: Option<Tensor> = None;
         for layer in &self.pitch {
             let mut y = Tensor::new(&rt.scratch, CHANNELS, mel.len());
@@ -108,7 +127,26 @@ impl Vocoder {
         pitch.row(0).iter().map(|x| x.abs()).collect()
     }
 
+    /// What the excitation blocks of each stage start from, for these frames only. The last stage has one step more.
+    #[cfg(test)]
+    pub fn steering(&self, rt: &mut Runtime, excitation: &[f32], frames: Range<usize>) -> [Tensor; 3] {
+        // The transform and the convolutions behind it look less than a frame away.
+        let near = frames.start.saturating_sub(1)..(frames.end + 1).min(excitation.len() / FRAME);
+        let shape = self.fourier.analyze(rt, &excitation[near.start * FRAME..near.end * FRAME], |re, im| (re, im));
+        std::array::from_fn(|i| {
+            let rate = STAGES[..=i].iter().map(|(rate, _)| rate).product::<usize>();
+            let first = (frames.start - near.start) * rate;
+            self.stages[i].steering(rt, &shape, first, frames.len() * rate + usize::from(i + 1 == STAGES.len()))
+        })
+    }
+
     fn sound(&self, rt: &mut Runtime, mel: &Tensor, excitation: &[f32]) -> Vec<f32> {
+        let spectrum = self.spectrum(rt, mel, excitation);
+        self.finish(rt, spectrum)
+    }
+
+    /// The last convolution's result, from which [`finish`](Self::finish) makes sound.
+    pub fn spectrum(&self, rt: &mut Runtime, mel: &Tensor, excitation: &[f32]) -> Tensor {
         let shape = self.fourier.analyze(rt, excitation, |re, im| (re, im));
         let mut x = Tensor::new(&rt.scratch, CHANNELS, mel.len());
         self.first.run(rt, mel, &mut x, 1, 3, Residual::None);
@@ -122,6 +160,10 @@ impl Vocoder {
         self.last.run(rt, &x, &mut spectrum, 1, 3, Residual::None);
         drop(x);
         rt.observe("spectrum", &spectrum);
+        spectrum
+    }
+
+    pub fn finish(&self, rt: &mut Runtime, spectrum: Tensor) -> Vec<f32> {
         let parts = to_complex(rt, &spectrum);
         drop(spectrum);
         let mut sound = self.fourier.synthesize(rt, &parts, |re, im| (re, im));
@@ -205,18 +247,23 @@ impl Stage {
         y
     }
 
-    fn with_excitation(&self, rt: &mut Runtime, mut y: Tensor, shape: &Tensor) -> Tensor {
+    /// The excitation's spectrum at the rate of this stage, for `len` steps from `first` on.
+    fn steering(&self, rt: &mut Runtime, shape: &Tensor, first: usize, len: usize) -> Tensor {
         let (step, taps) = (self.lower_step, self.lower_taps);
-        let mut patches = Tensor::new(&rt.scratch, 2 * BINS * taps, y.len());
+        let mut patches = Tensor::new(&rt.scratch, 2 * BINS * taps, len);
         rt.pool.for_each_row(&mut patches, |c, row| {
             let (values, tap) = (shape.padded_row(c / taps), c % taps);
             for (t, x) in row.iter_mut().enumerate() {
-                *x = values.get(PAD + t * step + tap - step / 2).copied().unwrap_or(0.0);
+                *x = values.get(PAD + (first + t) * step + tap - step / 2).copied().unwrap_or(0.0);
             }
         });
-        let mut added = Tensor::new(&rt.scratch, y.channels(), y.len());
-        self.lower.run(rt, &patches, &mut added, 1, 0, Residual::None);
-        drop(patches);
+        let mut lowered = Tensor::new(&rt.scratch, self.bias.len(), len);
+        self.lower.run(rt, &patches, &mut lowered, 1, 0, Residual::None);
+        lowered
+    }
+
+    fn with_excitation(&self, rt: &mut Runtime, mut y: Tensor, shape: &Tensor) -> Tensor {
+        let mut added = self.steering(rt, shape, 0, y.len());
         self.excitation.run(rt, &mut added);
         rt.pool.for_each_row(&mut y, |c, row| row.iter_mut().zip(added.row(c)).for_each(|(y, x)| *y += x));
         y
@@ -363,6 +410,26 @@ mod tests {
             // 1 dB below the worst of these texts when this was written.
             let limit = if crate::kernels::uses_accelerate() { 61.7 } else { 46.6 };
             assert!(sound > limit, "{case}: {sound:.1} dB");
+        }
+    }
+
+    /// Up to rounding, which on NEON is another at the end of a tensor.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn steering_of_a_part_is_a_part_of_the_steering() {
+        const FRAMES: usize = 893;
+        let (mut rt, vocoder) = load(MIXED);
+        let excitation = vocoder.excitation(&mut rt, &[0.0; FRAMES], &mut Random::new(5, 0));
+        let whole = vocoder.steering(&mut rt, &excitation, 0..FRAMES);
+        for frames in [0..40, 100..300, FRAMES - 7..FRAMES] {
+            let parts = vocoder.steering(&mut rt, &excitation, frames.clone());
+            for ((part, whole), rate) in parts.iter().zip(&whole).zip([8, 40, 120]) {
+                assert_eq!(part.len(), frames.len() * rate + usize::from(rate == 120));
+                let of_whole = whole.rows().flat_map(|row| &row[frames.start * rate..][..part.len()]);
+                let of_whole: Vec<_> = of_whole.copied().collect();
+                let closeness = closeness(&of_whole, &part.rows().flatten().copied().collect::<Vec<_>>());
+                assert!(closeness > 100.0, "{frames:?}, rate {rate}: {closeness:.1} dB");
+            }
         }
     }
 
