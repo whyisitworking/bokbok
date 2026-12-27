@@ -478,7 +478,7 @@ def verdict(base: str, other: str, seeds: list[int] | None, against: list[int] |
                               for seam in clip.get("seams", [])])
             return len(every), np.array([*abs(every[:, :2]).mean(0), *every.mean(0)])
 
-        for clips, engine in ((ours, True), (theirs, False)):
+        for clips, engine in ((ours, True), (theirs, "-engine-" in base)):
             for number in texts:
                 for clip in clips[number]:
                     # What the original could not speak at once has seams of its own.
