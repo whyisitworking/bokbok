@@ -23,7 +23,7 @@ use crate::kernels::Affine;
 use crate::model::{AdaIn, Bert, CoreInputs, VocoderCore, BINS, STEPS_PER_FRAME};
 use crate::runtime::Runtime;
 use crate::tensor::Tensor;
-use device::{Buffer, Gpu, Kernel, Kind, Placement, Texels};
+use device::{Buffer, Gpu, Kernel, Kind, Placement, Priority, Texels};
 use packing::{conv_shape, Packed, ResidualPlan, StagePlan};
 use recorder::Recorder;
 use std::ops::Range;
@@ -212,7 +212,7 @@ impl VocoderJob for VulkanVocoder {
     const MIN_TOKENS: usize = text::MIN_TOKENS;
 
     fn new(core: &VocoderCore) -> Result<Self> {
-        let gpu = Gpu::open()?;
+        let gpu = Gpu::open(Priority::Normal)?;
         let decoded = residual_blocks(core).flat_map(residual_convs);
         let mut halves = Packed::with_room_for(decoded.chain(core.stages.iter().flat_map(big_convs)));
         let mut singles = Packed::<f32>::default();

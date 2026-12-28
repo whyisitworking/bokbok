@@ -1,7 +1,7 @@
 //! The shaders, and one function for each kind of step.
 use super::super::attention::{Relative, HEAD, HEADS, WIDTH};
 use crate::accel::vulkan::device::{
-    Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push, Texels, MAX_DISPATCHES,
+    Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Priority, Push, Texels, MAX_DISPATCHES,
 };
 use crate::check;
 use crate::error::Result;
@@ -143,7 +143,9 @@ pub struct AttentionRoom {
 
 impl Device {
     pub fn open() -> Result<Self> {
-        let gpu = Gpu::open()?;
+        // Speech is made ahead of time and can wait. At normal priority, a list that scrolled meanwhile was late with
+        // a fifth of its frames on an Adreno 830; at low priority with none, and speech without a list took as long.
+        let gpu = Gpu::open(Priority::Low)?;
         Ok(Self {
             kernels: Kernels::new(&gpu)?,
             gpu,

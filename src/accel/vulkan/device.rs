@@ -188,15 +188,26 @@ pub struct Dispatch<'a> {
     pub products: usize,
 }
 
+/// Whose work the GPU does first, when several programs want it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Priority {
+    Normal,
+    /// All others', such as the drawing of the screen. As `Normal` where the driver has no priorities.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    Low,
+}
+
 /// A physical device that can do what the shaders need.
 struct Candidate {
     device: vk::PhysicalDevice,
     family: u32,
     limits: vk::PhysicalDeviceLimits,
+    /// See [`low_priority_extension`].
+    low_priority: Option<&'static CStr>,
 }
 
 impl Gpu {
-    pub fn open() -> Result<Arc<Self>> {
+    pub fn open(priority: Priority) -> Result<Arc<Self>> {
         let entry = match ENTRY.get() {
             Some(entry) => entry,
             None => {
@@ -216,22 +227,24 @@ impl Gpu {
                     info.flags(vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR).enabled_extension_names(&portable);
             }
             let instance = entry.create_instance(&info, None)?;
-            Self::open_device(&instance).map(Arc::new).inspect_err(|_| instance.destroy_instance(None))
+            Self::open_device(&instance, priority).map(Arc::new).inspect_err(|_| instance.destroy_instance(None))
         }
     }
 
     /// # Safety
     /// If this fails, the caller must destroy the instance; otherwise it belongs to the result.
-    unsafe fn open_device(instance: &ash::Instance) -> Result<Self> {
+    unsafe fn open_device(instance: &ash::Instance, priority: Priority) -> Result<Self> {
         // SAFETY: throughout, every structure passed is valid for the call and its handles were made just before.
         unsafe {
             let candidates = instance.enumerate_physical_devices()?;
             let suitable = candidates.into_iter().find_map(|device| Candidate::check(instance, device));
-            let Candidate { device: physical, family, limits } =
+            let Candidate { device: physical, family, limits, low_priority } =
                 suitable.ok_or_else(|| Error::new("no GPU with the features needed"))?;
             let priorities = [1.0];
-            let queues =
-                [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
+            let mut queue =
+                vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities);
+            let mut low =
+                vk::DeviceQueueGlobalPriorityCreateInfoKHR::default().global_priority(vk::QueueGlobalPriorityKHR::LOW);
             let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
             let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
             let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
@@ -239,6 +252,11 @@ impl Gpu {
             if cfg!(target_vendor = "apple") {
                 extensions.push(ash::khr::portability_subset::NAME.as_ptr());
             }
+            if let (Priority::Low, Some(extension)) = (priority, low_priority) {
+                extensions.push(extension.as_ptr());
+                queue = queue.push_next(&mut low);
+            }
+            let queues = [queue];
             let mut info = vk::DeviceCreateInfo::default()
                 .queue_create_infos(&queues)
                 .enabled_extension_names(&extensions)
@@ -671,7 +689,7 @@ impl Candidate {
         // Incomplete implementations, as on Macs, may lack events.
         let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
         // SAFETY: by this function's contract; the version and extension are checked before what depends on them.
-        let (family, limits) = unsafe {
+        let (family, limits, low_priority) = unsafe {
             let base = instance.get_physical_device_properties(device);
             let extensions = instance.enumerate_device_extension_properties(device).ok()?;
             let has = |name: &CStr| extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
@@ -691,15 +709,20 @@ impl Candidate {
             instance.get_physical_device_features2(device, &mut features);
             let families = instance.get_physical_device_queue_family_properties(device);
             let family = families.iter().position(|family| family.queue_flags.contains(vk::QueueFlags::COMPUTE))?;
-            (family as u32, base.limits)
+            (family as u32, base.limits, low_priority_extension(has))
         };
         let usable = storage.storage_buffer16_bit_access == vk::TRUE
             && halves.shader_float16 == vk::TRUE
             && (portability.events == vk::TRUE || !cfg!(target_vendor = "apple"))
             && subgroups.supported_stages.contains(vk::ShaderStageFlags::COMPUTE)
             && subgroups.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC);
-        usable.then_some(Self { device, family, limits })
+        usable.then_some(Self { device, family, limits, low_priority })
     }
+}
+
+/// The extension with which a queue can have a low priority. Older drivers have it by its first name.
+fn low_priority_extension(offers: impl Fn(&CStr) -> bool) -> Option<&'static CStr> {
+    [ash::khr::global_priority::NAME, ash::ext::global_priority::NAME].into_iter().find(|name| offers(name))
 }
 
 /// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with
@@ -859,7 +882,7 @@ mod tests {
     use super::*;
 
     fn gpu() -> Option<Arc<Gpu>> {
-        let gpu = Gpu::open();
+        let gpu = Gpu::open(Priority::Normal);
         assert!(gpu.is_ok() || std::env::var_os("BB_REQUIRE_GPU").is_none());
         gpu.inspect_err(|error| eprintln!("skipped: {error}")).ok()
     }
@@ -872,6 +895,32 @@ mod tests {
         for name in [c"Adreno (TM) 830", c"Mali-G715", c"Goldfish GFXStream (Apple M5)", c""] {
             assert!(!names_a_software_renderer(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn low_priority_has_two_names_and_may_be_missing() {
+        let find = |offered: &[&CStr]| low_priority_extension(|name| offered.contains(&name));
+        let [new, old] = [c"VK_KHR_global_priority", c"VK_EXT_global_priority"];
+        assert_eq!(find(&[c"VK_KHR_swapchain", old, new]), Some(new));
+        assert_eq!(find(&[c"VK_KHR_swapchain", old]), Some(old));
+        assert_eq!(find(&[c"VK_KHR_swapchain"]), None);
+    }
+
+    #[test]
+    fn work_of_low_priority_gets_done() {
+        let _shared = crate::accel::tests::share_gpu();
+        if gpu().is_none() {
+            return;
+        }
+        let gpu = Gpu::open(Priority::Low).unwrap();
+        let kernel = average(&gpu);
+        let mut a = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
+        a.singles_mut().fill(-3.0);
+        let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
+        let all = Binding::AllStorage;
+        gpu.submit(&[step(&kernel, vec![all(&a), all(&a), all(&a), all(&out)])], PATIENCE).unwrap();
+        gpu.wait().unwrap();
+        assert_eq!(out.singles()[4 * HALO], -1.5);
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);
