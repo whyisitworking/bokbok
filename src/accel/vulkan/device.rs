@@ -241,31 +241,34 @@ impl Gpu {
             let Candidate { device: physical, family, limits, low_priority } =
                 suitable.ok_or_else(|| Error::new("no GPU with the features needed"))?;
             let priorities = [1.0];
-            let mut queue =
-                vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities);
-            let mut low =
-                vk::DeviceQueueGlobalPriorityCreateInfoKHR::default().global_priority(vk::QueueGlobalPriorityKHR::LOW);
-            let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
-            let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
-            let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
-            let mut extensions = vec![ash::khr::shader_float16_int8::NAME.as_ptr()];
-            if cfg!(target_vendor = "apple") {
-                extensions.push(ash::khr::portability_subset::NAME.as_ptr());
-            }
-            if let (Priority::Low, Some(extension)) = (priority, low_priority) {
-                extensions.push(extension.as_ptr());
-                queue = queue.push_next(&mut low);
-            }
-            let queues = [queue];
-            let mut info = vk::DeviceCreateInfo::default()
-                .queue_create_infos(&queues)
-                .enabled_extension_names(&extensions)
-                .push_next(&mut storage)
-                .push_next(&mut halves);
-            if cfg!(target_vendor = "apple") {
-                info = info.push_next(&mut portability);
-            }
-            let device = instance.create_device(physical, &info, None)?;
+            let create = |low_priority: Option<&CStr>| {
+                let mut queue =
+                    vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities);
+                let mut low = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+                    .global_priority(vk::QueueGlobalPriorityKHR::LOW);
+                let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
+                let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
+                let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
+                let mut extensions = vec![ash::khr::shader_float16_int8::NAME.as_ptr()];
+                if cfg!(target_vendor = "apple") {
+                    extensions.push(ash::khr::portability_subset::NAME.as_ptr());
+                }
+                if let Some(extension) = low_priority {
+                    extensions.push(extension.as_ptr());
+                    queue = queue.push_next(&mut low);
+                }
+                let queues = [queue];
+                let mut info = vk::DeviceCreateInfo::default()
+                    .queue_create_infos(&queues)
+                    .enabled_extension_names(&extensions)
+                    .push_next(&mut storage)
+                    .push_next(&mut halves);
+                if cfg!(target_vendor = "apple") {
+                    info = info.push_next(&mut portability);
+                }
+                instance.create_device(physical, &info, None)
+            };
+            let device = or_without(low_priority.filter(|_| priority == Priority::Low), create)?;
 
             let mut gpu = Self {
                 state: Mutex::new(State {
@@ -725,6 +728,14 @@ fn low_priority_extension(offers: impl Fn(&CStr) -> bool) -> Option<&'static CSt
     [ash::khr::global_priority::NAME, ash::ext::global_priority::NAME].into_iter().find(|name| offers(name))
 }
 
+/// Creates something with this extension, or without it if that fails: a driver may offer priorities and refuse one.
+fn or_without<'a, T>(
+    extension: Option<&'a CStr>,
+    create: impl Fn(Option<&'a CStr>) -> ash::prelude::VkResult<T>,
+) -> ash::prelude::VkResult<T> {
+    create(extension).or_else(|error| if extension.is_some() { create(None) } else { Err(error) })
+}
+
 /// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with
 /// their name in its own: `Goldfish GFXStream (llvmpipe (LLVM 21.1.8, 128 bits))`.
 fn names_a_software_renderer(device: &CStr) -> bool {
@@ -904,6 +915,21 @@ mod tests {
         assert_eq!(find(&[c"VK_KHR_swapchain", old, new]), Some(new));
         assert_eq!(find(&[c"VK_KHR_swapchain", old]), Some(old));
         assert_eq!(find(&[c"VK_KHR_swapchain"]), None);
+    }
+
+    #[test]
+    fn a_refused_priority_does_not_cost_the_gpu() {
+        let refused = Err(vk::Result::ERROR_NOT_PERMITTED_KHR);
+        let name = Some(c"VK_KHR_global_priority");
+        assert_eq!(or_without(name, |low| if low.is_some() { refused } else { Ok(1) }), Ok(1));
+        assert_eq!(or_without(name, |low| Ok::<_, vk::Result>(low)), Ok(name), "not refused");
+        assert_eq!(or_without::<i32>(name, |_| refused), refused);
+        let calls = std::cell::Cell::new(0);
+        let failing = |_: Option<_>| {
+            calls.set(calls.get() + 1);
+            refused
+        };
+        assert_eq!((or_without::<i32>(None, failing), calls.get()), (refused, 1), "nothing else to try");
     }
 
     #[test]
