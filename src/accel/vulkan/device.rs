@@ -922,7 +922,7 @@ mod tests {
         let refused = Err(vk::Result::ERROR_NOT_PERMITTED_KHR);
         let name = Some(c"VK_KHR_global_priority");
         assert_eq!(or_without(name, |low| if low.is_some() { refused } else { Ok(1) }), Ok(1));
-        assert_eq!(or_without(name, |low| Ok::<_, vk::Result>(low)), Ok(name), "not refused");
+        assert_eq!(or_without(name, Ok::<_, vk::Result>), Ok(name), "not refused");
         assert_eq!(or_without::<i32>(name, |_| refused), refused);
         let calls = std::cell::Cell::new(0);
         let failing = |_: Option<_>| {

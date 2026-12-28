@@ -1,4 +1,4 @@
-use super::super::super::decoder::tests::{flat, saved};
+use super::super::super::decoder::tests::{flat, saved, METHODS};
 use super::super::super::language::tests::{closeness, floats, golden, CASES};
 use super::super::super::sampling::Random;
 use super::super::super::tests::model;
@@ -24,8 +24,8 @@ impl Bench {
         Self { device, rt, own, gpu, voice }
     }
 
-    fn clip(&mut self, noise: &Tensor) -> GpuClip {
-        self.gpu.clip(&mut self.rt, &self.device, &self.own, &self.voice, noise).unwrap()
+    fn clip(&mut self, method: Method, noise: &Tensor) -> GpuClip {
+        self.gpu.clip(&mut self.rt, &self.device, &self.own, &self.voice, method, noise).unwrap()
     }
 
     fn run(&mut self, clip: Option<&GpuClip>, tokens: &[u32], method: Method, noise: &Tensor) -> Vec<f32> {
@@ -52,15 +52,14 @@ impl Bench {
 
 #[test]
 #[ignore = "needs the files of reference/chatterbox"]
-fn both_methods_match_pytorch() {
+fn all_methods_match_pytorch() {
     let _gpu = share_gpu();
     let (mut b, golden) = (Bench::new(), golden());
     for case in CASES {
         let (tokens, noise) = saved(&golden, case);
-        let original = b.run(None, &tokens, Method::Original, &noise);
-        let clip = b.clip(&noise);
-        let fast = b.run(Some(&clip), &tokens, Method::Fast, &noise);
-        for (mel, name) in [(original, "mel.original"), (fast, "mel.fast.frozen")] {
+        for (method, name) in METHODS {
+            let clip = method.prepares().then(|| b.clip(method, &noise));
+            let mel = b.run(clip.as_ref(), &tokens, method, &noise);
             let closeness = closeness(&floats(&golden, &format!("{case}.{name}")), &mel);
             println!("{case}, {name}: {closeness:.1} dB");
             assert!(closeness > 55.0, "{case}, {name}: {closeness:.1} dB");
@@ -94,12 +93,14 @@ fn clips_of_every_length_match_the_cpu() {
         b.voice = whole.clone();
         b.cut(count);
         let (tokens, noise) = b.babble(30);
-        let clip = b.own.clip(&mut b.rt, &b.voice);
-        let expected = flat(&b.own.run(&mut b.rt, &b.voice, Some(&clip), &tokens, Method::Fast, &noise));
-        let clip = b.clip(&noise);
-        let closeness = closeness(&expected, &b.run(Some(&clip), &tokens, Method::Fast, &noise));
-        println!("clip of {count} tokens: {closeness:.1} dB");
-        assert!(closeness > 50.0, "clip of {count} tokens: {closeness:.1} dB");
+        for method in [Method::Fast, Method::Balanced] {
+            let clip = b.own.clip(&mut b.rt, &b.voice, method);
+            let expected = flat(&b.own.run(&mut b.rt, &b.voice, Some(&clip), &tokens, method, &noise));
+            let clip = b.clip(method, &noise);
+            let closeness = closeness(&expected, &b.run(Some(&clip), &tokens, method, &noise));
+            println!("clip of {count} tokens, {method:?}: {closeness:.1} dB");
+            assert!(closeness > 50.0, "clip of {count} tokens, {method:?}: {closeness:.1} dB");
+        }
     }
 }
 
@@ -109,15 +110,17 @@ fn nothing_depends_on_what_came_before() {
     let _gpu = share_gpu();
     let mut b = Bench::new();
     let ((short, short_noise), (long, long_noise)) = (b.babble(40), b.babble(440));
-    let clip = b.clip(&short_noise);
+    let clip = b.clip(Method::Fast, &short_noise);
     let mb = clip.bytes() as f64 / 1e6;
     assert!((55.0..70.0).contains(&mb), "the clip takes {mb:.1} MB");
+    let both_steps = b.clip(Method::Balanced, &short_noise).bytes() as f64 / 1e6;
+    assert!((100.0..130.0).contains(&both_steps), "the clip for two steps takes {both_steps:.1} MB");
     let first = b.run(Some(&clip), &short, Method::Fast, &short_noise);
     let small = b.gpu.work_bytes();
     b.run(Some(&clip), &long, Method::Fast, &long_noise);
     let large = b.gpu.work_bytes();
     // The same clip again, the same piece again, and in memory of the same size.
-    let again = b.clip(&short_noise);
+    let again = b.clip(Method::Fast, &short_noise);
     let second = b.run(Some(&again), &short, Method::Fast, &short_noise);
     assert_eq!(first, second);
     println!("clip {mb:.1} MB, weights {:.1} MB", b.gpu.weight_bytes() as f64 / 1e6);

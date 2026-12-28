@@ -33,7 +33,7 @@ pub struct GpuDecoder {
     down: GpuLayer,
     up: GpuLayer,
     end: (GpuLayer, GpuNorm),
-    /// The last layer, times how far a step goes: for the original method and for the fast one.
+    /// The last layer, times how far a step goes: for the methods with two steps and for the fast one.
     project: [GpuLayer; 2],
     work: Option<Work>,
 }
@@ -54,8 +54,9 @@ struct GpuBlock {
     transformers: Vec<GpuTransformer>,
 }
 
-/// What pieces need of the voice's clip, for [`Method::Fast`], in the order in which the layers ask for it.
+/// As [`Clip`](super::super::decoder::Clip), in the order in which the layers ask for it.
 pub struct GpuClip {
+    pub method: Method,
     tokens: usize,
     /// Keys, then values.
     attention: Vec<Buffer>,
@@ -277,26 +278,30 @@ impl GpuDecoder {
         Ok(())
     }
 
-    /// Computes what all pieces with this voice have in common. `noise` begins with the clip's.
+    /// Computes what all pieces with this voice have in common, for this method. `noise` begins with the clip's.
     pub fn clip(
         &mut self,
         rt: &mut Runtime,
         device: &Device,
         own: &Decoder,
         voice: &Voice,
+        method: Method,
         noise: &Tensor,
     ) -> Result<GpuClip> {
         let tokens = voice.kept();
         // Twice as many steps after the encoder's first layers.
         let steps = |i: usize| if i < LAYERS[0] { tokens } else { FRAMES * tokens };
-        let attentions = self.layers.len() + self.blocks.iter().map(|block| block.transformers.len()).sum::<usize>();
-        let tails = self.convolutions().into_iter().map(|layer| device.halves(layer.inputs, layer.taps - 1));
+        let times = method.steps().0.len();
+        let in_blocks = self.blocks.iter().map(|block| block.transformers.len()).sum::<usize>();
+        let attentions = self.layers.len() + times * in_blocks;
+        let tails = self.convolutions(times).into_iter().map(|layer| device.halves(layer.inputs, layer.taps - 1));
         let clip = GpuClip {
+            method,
             tokens,
             attention: (0..attentions).map(|i| device.halves(2 * WIDE, steps(i))).collect::<Result<_>>()?,
             tails: tails.collect::<Result<_>>()?,
         };
-        self.compute(rt, device, own, voice, &voice.clip, 0, Past::Keep(&clip), Method::Fast, noise)?;
+        self.compute(rt, device, own, voice, &voice.clip, 0, Past::Keep(&clip), method, noise)?;
         Ok(clip)
     }
 
@@ -313,7 +318,7 @@ impl GpuDecoder {
         method: Method,
         noise: &Tensor,
     ) -> Result<Tensor> {
-        let (past, before) = match clip.filter(|_| method == Method::Fast) {
+        let (past, before) = match clip.filter(|clip| method.prepares() && clip.method == method) {
             Some(clip) => (Past::Follow(clip), clip.tokens),
             None => (Past::None, 0),
         };
@@ -324,17 +329,18 @@ impl GpuDecoder {
         Ok(Tensor::from_rows(&rt.scratch, BANDS, all.len() - start, |c, row| row.copy_from_slice(&all.row(c)[start..])))
     }
 
-    /// The convolutions that look back, in the order in which [`Recorder`] goes through them.
-    fn convolutions(&self) -> Vec<&GpuLayer> {
-        let mut all = vec![&self.ahead[1], &self.double];
+    /// The convolutions that look back, in the order in which [`Recorder`] goes through them: the encoder's, and then the
+    /// decoder's as many `times` as there are steps.
+    fn convolutions(&self, times: usize) -> Vec<&GpuLayer> {
+        let mut decoder = Vec::new();
         for (i, block) in self.blocks.iter().enumerate() {
-            all.extend(block.layers.iter().map(|(layer, _)| layer));
+            decoder.extend(block.layers.iter().map(|(layer, _)| layer));
             if i == 0 {
-                all.push(&self.down);
+                decoder.push(&self.down);
             }
         }
-        all.extend([&self.up, &self.end.0]);
-        all
+        decoder.extend([&self.up, &self.end.0]);
+        [&self.ahead[1], &self.double].into_iter().chain(decoder.repeat(times)).collect()
     }
 
     /// The spectrogram of `tokens`, which follow the first `before` of the clip.

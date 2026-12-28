@@ -45,9 +45,9 @@ pub(super) trait Backend: Send {
     fn make_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<()>;
     /// Gets what a piece with a pitch needs besides that. An error means the same.
     fn make_room_for_tones(&mut self) -> Result<()>;
-    /// Computes the voice's clip for [`Method::Fast`] and keeps it instead of the last one. An error can mean that there
-    /// is no memory at the moment.
-    fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()>;
+    /// Computes the voice's clip for a method that [`prepares`](Method::prepares), and keeps it instead of the last one. An
+    /// error can mean that there is no memory at the moment.
+    fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice, method: Method) -> Result<()>;
     /// As [`Decoder::run`], with the clip that was prepared.
     fn spectrogram(
         &mut self,
@@ -73,13 +73,15 @@ pub(super) trait Backend: Send {
     fn bytes(&self) -> usize;
     /// Gives back the working memory.
     fn trim(&mut self);
+    /// Gives back the memory of the voice's clip.
+    fn forget(&mut self);
 }
 
 pub(super) struct Sound {
     networks: Networks,
     backend: Option<Box<dyn Backend>>,
-    /// Whether the backend has the clip of the voice in use.
-    is_prepared: bool,
+    /// The method for which the backend has the clip of the voice in use.
+    prepared: Option<Method>,
     /// Pieces in a row that it had no memory for.
     lacks: usize,
     /// Whether the last piece with this voice had a pitch.
@@ -102,7 +104,7 @@ impl Sound {
         Self {
             networks,
             backend: None,
-            is_prepared: false,
+            prepared: None,
             lacks: 0,
             is_voiced: false,
             #[cfg(test)]
@@ -151,7 +153,7 @@ impl Sound {
     #[cfg(test)]
     pub fn set_backend(&mut self, backend: Box<dyn Backend>) {
         (self.backend, self.lacks) = (Some(backend), 0);
-        self.is_prepared = false;
+        self.prepared = None;
         self.networks.trim();
     }
 
@@ -181,27 +183,46 @@ impl Sound {
 
     /// Forgets the voice that was prepared.
     pub fn forget(&mut self) {
-        (self.is_prepared, self.is_voiced, self.clip) = (false, false, None);
+        (self.prepared, self.is_voiced, self.clip) = (None, false, None);
     }
 
     /// Computes what all pieces with this voice have in common, unless that is done.
     pub fn prepare(&mut self, rt: &mut Runtime, voice: &Voice, method: Method) {
-        if method != Method::Fast {
+        if !method.prepares() {
+            // This method has no use for them.
+            self.clip = None;
+            self.backend_forgets();
             return;
         }
-        if let (Some(backend), false) = (&mut self.backend, self.is_prepared) {
-            let mut prepared = backend.prepare(rt, &self.networks, voice);
+        if let (Some(backend), true) = (&mut self.backend, self.prepared != Some(method)) {
+            // The backend drops the last one first.
+            self.prepared = None;
+            let mut prepared = backend.prepare(rt, &self.networks, voice, method);
             if prepared.is_err() {
                 backend.trim();
-                prepared = backend.prepare(rt, &self.networks, voice);
+                prepared = backend.prepare(rt, &self.networks, voice, method);
             }
             match prepared {
-                Ok(()) => self.is_prepared = true,
+                Ok(()) => self.prepared = Some(method),
                 Err(error) => self.lacks_memory(error),
             }
         }
-        if self.backend.is_none() && self.clip.is_none() {
-            self.clip = Some(self.networks.decoder.clip(rt, voice));
+        if self.backend.is_none() {
+            self.prepare_on_the_cpu(rt, voice, method);
+        }
+    }
+
+    fn backend_forgets(&mut self) {
+        if let (Some(backend), Some(_)) = (&mut self.backend, self.prepared.take()) {
+            backend.forget();
+        }
+    }
+
+    fn prepare_on_the_cpu(&mut self, rt: &mut Runtime, voice: &Voice, method: Method) {
+        if method.prepares() && self.clip.as_ref().is_none_or(|clip| clip.method != method) {
+            // The memory of the old one first.
+            self.clip = None;
+            self.clip = Some(self.networks.decoder.clip(rt, voice, method));
         }
     }
 
@@ -215,7 +236,7 @@ impl Sound {
         random: Random,
     ) -> (Vec<f32>, Accelerator) {
         self.prepare(rt, voice, method);
-        if (self.is_prepared || method != Method::Fast) && self.has_room(voice, tokens.len(), method) {
+        if (self.prepared == Some(method) || !method.prepares()) && self.has_room(voice, tokens.len(), method) {
             let samples = self.accelerated(rt, voice, tokens, method, random.clone());
             if let Some(samples) = self.or_give_up(samples).flatten() {
                 self.lacks = 0;
@@ -304,10 +325,10 @@ impl Sound {
         if let Some(backend) = &mut self.backend {
             backend.trim();
         }
+        // The CPU needs the voice's clip too, and it should not be in memory twice.
+        self.backend_forgets();
+        self.prepare_on_the_cpu(rt, voice, method);
         let Networks { decoder, vocoder } = &self.networks;
-        if method == Method::Fast && self.clip.is_none() {
-            self.clip = Some(decoder.clip(rt, voice));
-        }
         let mel = decoder.spectrogram(rt, voice, self.clip.as_ref(), tokens, method, &mut random);
         if let Some(seed) = self.noise {
             random = Random::new(seed, tokens.len() as u64);
@@ -325,7 +346,7 @@ impl Sound {
         match result {
             Ok(value) => Some(value),
             Err(error) => {
-                (self.backend, self.is_prepared) = (None, false);
+                (self.backend, self.prepared) = (None, None);
                 self.failure = Some(error.to_string());
                 None
             }
@@ -381,7 +402,7 @@ impl SelfTest {
         };
         let tokens = tokens(Self::TOKENS);
         let noise = decoder.noise(rt, &voice, tokens.len(), &mut random);
-        let clip = decoder.clip(rt, &voice);
+        let clip = decoder.clip(rt, &voice, Method::Fast);
         let mel = decoder.run(rt, &voice, Some(&clip), &tokens, Method::Fast, &noise);
         let excitation = vocoder.excitation(rt, &vec![0.0; mel.len()], &mut random);
         let stored = vocoder.looped(rt, Self::START, mel.len());
@@ -390,7 +411,7 @@ impl SelfTest {
     }
 
     fn ratios(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<[f64; 3]> {
-        backend.prepare(rt, networks, &self.voice)?;
+        backend.prepare(rt, networks, &self.voice, Method::Fast)?;
         backend.make_room(&self.voice, self.tokens.len(), Method::Fast)?;
         let mel = backend.spectrogram(rt, networks, &self.voice, &self.tokens, Method::Fast, &self.noise)?;
         let mut spectrum = |source| {
@@ -433,7 +454,7 @@ fn is_finite(tensor: &Tensor) -> bool {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::super::decoder::tests::saved;
+    use super::super::decoder::tests::{saved, METHODS};
     use super::super::excitation::FRAME;
     use super::super::language::tests::{floats, golden, CASES};
     use super::super::tests::model;
@@ -515,9 +536,9 @@ pub(super) mod tests {
             Ok(())
         }
 
-        fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
+        fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice, method: Method) -> Result<()> {
             check!(!self.goes_wrong("prepare"), "prepare failed");
-            self.clip = Some(networks.decoder.clip(rt, voice));
+            self.clip = Some(networks.decoder.clip(rt, voice, method));
             Ok(())
         }
 
@@ -564,11 +585,15 @@ pub(super) mod tests {
         fn trim(&mut self) {
             self.calls.lock().unwrap().push("trim");
         }
+
+        fn forget(&mut self) {
+            self.clip = None;
+        }
     }
 
     fn expected(rt: &mut Runtime, networks: &Networks, voice: &Voice, tokens: &[u32], method: Method) -> Vec<f32> {
         let mut random = Random::new(SEED, 0);
-        let clip = networks.decoder.clip(rt, voice);
+        let clip = networks.decoder.clip(rt, voice, method);
         let mel = networks.decoder.spectrogram(rt, voice, Some(&clip), tokens, method, &mut random);
         networks.vocoder.run(rt, &mel, &mut random)
     }
@@ -582,7 +607,7 @@ pub(super) mod tests {
         pitch: Option<&[f32]>,
     ) -> Vec<f32> {
         let mut random = Random::new(SEED, 0);
-        let clip = networks.decoder.clip(rt, voice);
+        let clip = networks.decoder.clip(rt, voice, Method::Fast);
         let mel = networks.decoder.spectrogram(rt, voice, Some(&clip), tokens, Method::Fast, &mut random);
         let excitation = match pitch {
             Some(pitch) => networks.vocoder.excitation(rt, pitch, &mut random),
@@ -610,8 +635,8 @@ pub(super) mod tests {
         fn make_room_for_tones(&mut self) -> Result<()> {
             self.0.make_room_for_tones()
         }
-        fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
-            self.0.prepare(rt, networks, voice)
+        fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice, method: Method) -> Result<()> {
+            self.0.prepare(rt, networks, voice, method)
         }
         fn spectrogram(
             &mut self,
@@ -642,6 +667,7 @@ pub(super) mod tests {
             0
         }
         fn trim(&mut self) {}
+        fn forget(&mut self) {}
     }
 
     impl Wrong {
@@ -728,7 +754,7 @@ pub(super) mod tests {
             fn make_room_for_tones(&mut self) -> Result<()> {
                 Ok(())
             }
-            fn prepare(&mut self, _: &mut Runtime, _: &Networks, _: &Voice) -> Result<()> {
+            fn prepare(&mut self, _: &mut Runtime, _: &Networks, _: &Voice, _: Method) -> Result<()> {
                 Ok(())
             }
             fn spectrogram(
@@ -759,6 +785,7 @@ pub(super) mod tests {
             fn bytes(&self) -> usize {
                 0
             }
+            fn forget(&mut self) {}
             fn trim(&mut self) {}
         }
         let (mut rt, networks, voice) = load();
@@ -782,11 +809,13 @@ pub(super) mod tests {
     fn without_a_backend_nothing_changes() {
         let (mut rt, networks, voice) = load();
         let tokens = babble(30);
-        let expected = [Method::Fast, Method::Original].map(|m| expected(&mut rt, &networks, &voice, &tokens, m));
+        let expected = METHODS.map(|(method, _)| expected(&mut rt, &networks, &voice, &tokens, method));
         let mut sound = Sound::new(networks);
-        for (method, expected) in [Method::Fast, Method::Original].into_iter().zip(expected) {
+        // Every method follows every other one, whose clip is not its own.
+        for i in [0, 1, 2, 0, 2, 1, 0] {
+            let method = METHODS[i].0;
             let (samples, by) = sound.run(&mut rt, &voice, &tokens, method, Random::new(SEED, 0));
-            assert!(samples == expected && by == Accelerator::Cpu, "{method:?}");
+            assert!(samples == expected[i] && by == Accelerator::Cpu, "{method:?}");
         }
         assert_eq!(sound.failure(), None);
     }
@@ -796,7 +825,8 @@ pub(super) mod tests {
     fn the_cpu_takes_over_wherever_the_backend_fails() {
         let (mut rt, networks, voice) = load();
         let tokens = babble(20);
-        let expected = expected(&mut rt, &networks, &voice, &tokens, Method::Fast);
+        let methods = [Method::Fast, Method::Balanced];
+        let expected = methods.map(|method| expected(&mut rt, &networks, &voice, &tokens, method));
         let mut sound = Sound::new(networks);
         let failures = [
             ("spectrogram", 1, false),
@@ -805,13 +835,13 @@ pub(super) mod tests {
             ("finish_spectrum", 1, false),
             ("finish_spectrum", 1, true),
         ];
-        for fails in failures {
+        for (fails, i) in failures.into_iter().flat_map(|fails| [(fails, 0), (fails, 1)]) {
             sound.forget();
             let (backend, calls) = Pretender::new(fails);
             sound.set_backend(backend);
             for piece in 0..2 {
-                let (samples, by) = sound.run(&mut rt, &voice, &tokens, Method::Fast, Random::new(SEED, 0));
-                assert!(samples == expected, "{fails:?}, piece {piece}");
+                let (samples, by) = sound.run(&mut rt, &voice, &tokens, methods[i], Random::new(SEED, 0));
+                assert!(samples == expected[i], "{fails:?}, {:?}, piece {piece}", methods[i]);
                 assert_eq!((by, sound.accelerator()), (Accelerator::Cpu, Accelerator::Cpu));
                 let failure = sound.failure().unwrap();
                 assert!(failure.contains(if fails.2 { "not finite" } else { fails.0 }), "{fails:?}: {failure}");

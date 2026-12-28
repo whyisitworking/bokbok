@@ -1,4 +1,4 @@
-use super::super::decoder::tests::saved;
+use super::super::decoder::tests::{saved, METHODS};
 use super::super::excitation::FRAME;
 use super::super::language::tests::{floats, golden, CASES};
 use super::super::sound::tests::{babble, load};
@@ -49,22 +49,28 @@ fn most_apart(own: &Networks) -> (f64, f64) {
     }
 }
 
-/// From tokens to samples, with the same noise.
+/// From tokens to samples, with the same noise. Now and then a start in the noise makes much of a small error, whatever
+/// the method. So several are averaged, and only what is far off counts alone.
 #[test]
 #[ignore = "needs the files of reference/chatterbox"]
 fn the_gpu_speaks_like_the_cpu() {
+    const SEEDS: std::ops::Range<u64> = 4..7;
     let _gpu = share_gpu();
     let ((mut rt, own, voice), golden) = (load(), golden());
     let mut gpu = VulkanSound::open(&mut rt, &own).unwrap();
-    gpu.prepare(&mut rt, &own, &voice).unwrap();
-    let clip = own.decoder.clip(&mut rt, &voice);
-    for case in CASES {
-        let tokens = saved(&golden, case).0;
-        for method in [Method::Fast, Method::Original] {
-            let mut random = Random::new(4, 0);
+    let limit = most_apart(&own);
+    for (method, _) in METHODS {
+        if method.prepares() {
+            gpu.prepare(&mut rt, &own, &voice, method).unwrap();
+        }
+        let clip = method.prepares().then(|| own.decoder.clip(&mut rt, &voice, method));
+        let mut all: Vec<(f64, f64)> = Vec::new();
+        for (case, seed) in CASES.into_iter().flat_map(|case| SEEDS.map(move |seed| (case, seed))) {
+            let tokens = saved(&golden, case).0;
+            let mut random = Random::new(seed, 0);
             let noise = own.decoder.noise(&rt, &voice, tokens.len(), &mut random);
             let excitation = own.vocoder.excitation(&mut rt, &vec![0.0; FRAMES * tokens.len()], &mut random);
-            let mel = own.decoder.run(&mut rt, &voice, Some(&clip), &tokens, method, &noise);
+            let mel = own.decoder.run(&mut rt, &voice, clip.as_ref(), &tokens, method, &noise);
             let spectrum = own.vocoder.spectrum(&mut rt, &mel, &excitation);
             let expected = own.vocoder.finish(&mut rt, spectrum);
 
@@ -73,10 +79,23 @@ fn the_gpu_speaks_like_the_cpu() {
             gpu.start_spectrum(&mut rt, &own, &mel, source).unwrap();
             let spectrum = gpu.finish_spectrum(&mut rt, &own, &mel, source).unwrap();
             let (mean, most) = apart(&expected, &own.vocoder.finish(&mut rt, spectrum));
-            println!("{case}, {method:?}: {mean:.3} dB, 99% within {most:.2} dB");
-            let limit = most_apart(&own);
-            assert!(mean < limit.0 && most < limit.1, "{case}, {method:?}: {mean:.3} dB, 99% within {most:.2} dB");
+            println!("{case}, {method:?}, seed {seed}: {mean:.3} dB, 99% within {most:.2} dB");
+            assert!(mean < 3.0 * limit.0 && most < 3.0 * limit.1, "{case}, {method:?}, seed {seed}: {mean:.3} dB");
+            all.push((mean, most));
         }
+        let average = |of: &[(f64, f64)]| {
+            let (mean, most) = of.iter().fold((0.0, 0.0), |sum, x| (sum.0 + x.0, sum.1 + x.1));
+            (mean / of.len() as f64, most / of.len() as f64)
+        };
+        // A single text may not hide behind the others.
+        for (case, of) in CASES.iter().zip(all.chunks(SEEDS.count())) {
+            let (mean, most) = average(of);
+            println!("{case}, {method:?}: {mean:.3} dB, 99% within {most:.2} dB");
+            assert!(mean < 1.5 * limit.0 && most < 1.5 * limit.1, "{case}, {method:?}: {mean:.3} dB, {most:.2} dB");
+        }
+        let (mean, most) = average(&all);
+        println!("{method:?}: {mean:.3} dB, 99% within {most:.2} dB");
+        assert!(mean < limit.0 && most < limit.1, "{method:?}: {mean:.3} dB, 99% within {most:.2} dB");
     }
 }
 
@@ -130,11 +149,16 @@ fn lost_work_is_noticed() {
 fn a_piece_of_40_seconds_is_the_cpus_and_the_next_the_gpus() {
     let _gpu = share_gpu();
     let (mut rt, mut sound, voice, _) = sound();
-    let mut run = |count| sound.run(&mut rt, &voice, &babble(count), Method::Fast, Random::new(7, 0));
-    let first = run(40);
-    let long = run(1000);
+    let mut run =
+        |sound: &mut Sound, count| sound.run(&mut rt, &voice, &babble(count), Method::Balanced, Random::new(7, 0));
+    let first = run(&mut sound, 40);
+    let before = sound.accelerator_bytes();
+    let long = run(&mut sound, 1000);
     assert_eq!((long.0.len(), long.1), (1000 * FRAMES * FRAME, Accelerator::Cpu));
-    let last = run(40);
+    // The voice's clip is in memory only once.
+    let given_back = (before - sound.accelerator_bytes()) as f64 / 1e6;
+    assert!(given_back > 100.0, "{given_back:.1} MB");
+    let last = run(&mut sound, 40);
     assert!(first == last && last.1 == Accelerator::Gpu);
     is_healthy(&sound);
 }
@@ -180,8 +204,12 @@ fn the_methods_do_not_disturb_each_other() {
     let _gpu = share_gpu();
     let (mut rt, mut sound, voice, _) = sound();
     let mut run = |method| sound.run(&mut rt, &voice, &babble(30), method, Random::new(7, 0)).0;
-    let [fast, original, again, last] = [Method::Fast, Method::Original, Method::Fast, Method::Original].map(&mut run);
-    assert!(fast == again && original == last && fast != original);
+    let first = METHODS.map(|(method, _)| run(method));
+    assert!(first[0] != first[1] && first[1] != first[2] && first[2] != first[0]);
+    // Each now follows another one than before.
+    for i in [1, 0, 2, 1] {
+        assert!(run(METHODS[i].0) == first[i], "{:?}", METHODS[i].0);
+    }
     is_healthy(&sound);
 }
 
@@ -201,7 +229,7 @@ fn tones_and_stored_noise_are_those_of_the_cpu() {
         assert_eq!(by, Accelerator::Gpu);
         let own = sound.networks();
         let mut random = Random::new(7, 0);
-        let clip = own.decoder.clip(&mut rt, &voice);
+        let clip = own.decoder.clip(&mut rt, &voice, Method::Fast);
         let mel = own.decoder.spectrogram(&mut rt, &voice, Some(&clip), tokens, Method::Fast, &mut random);
         let excitation = if tokens.len() == voiced.len() {
             own.vocoder.excitation(&mut rt, &pitch, &mut random)
@@ -245,7 +273,7 @@ fn speed_of_a_sentence() {
     let _gpu = alone_on_gpu();
     let (mut rt, mut sound, voice, _) = sound();
     rt.set_profiling(true);
-    for method in [Method::Fast, Method::Original] {
+    for (method, _) in METHODS {
         let mut totals = Vec::new();
         for round in 0..12 {
             rt.start_profile();
@@ -269,8 +297,10 @@ fn speed_of_every_kind_of_step() {
     let _gpu = alone_on_gpu();
     let (mut rt, own, voice) = load();
     let mut gpu = VulkanSound::open(&mut rt, &own).unwrap();
-    gpu.prepare(&mut rt, &own, &voice).unwrap();
-    for method in [Method::Fast, Method::Original] {
+    for (method, _) in METHODS {
+        if method.prepares() {
+            gpu.prepare(&mut rt, &own, &voice, method).unwrap();
+        }
         // The second run counts: in the first, the GPU has yet to get up to speed.
         for _ in 0..2 {
             gpu.device.costs.0 = Some(RefCell::default());

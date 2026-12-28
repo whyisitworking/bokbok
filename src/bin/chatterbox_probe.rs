@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|original] [--seed N] \
+const USAGE: &str =
+    "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|balanced|original] [--seed N] \
 [--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
 [--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
@@ -25,7 +26,7 @@ separated by spaces. TEXT is ignored then. --dump writes both kinds of tokens.
 struct Options {
     positional: Vec<String>,
     voice: Option<String>,
-    original: bool,
+    method: ChatterboxMethod,
     seed: u64,
     threads: Option<usize>,
     gpu: bool,
@@ -49,9 +50,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
         match arg.as_str() {
             "--voice" => options.voice = Some(value()?),
             "--method" => {
-                options.original = match value()?.as_str() {
-                    "fast" => false,
-                    "original" => true,
+                options.method = match value()?.as_str() {
+                    "fast" => ChatterboxMethod::Fast,
+                    "balanced" => ChatterboxMethod::Balanced,
+                    "original" => ChatterboxMethod::Original,
                     other => return Err(format!("unknown method {other}").into()),
                 }
             }
@@ -147,8 +149,7 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     let [model, text, output] = &options.positional[..] else { return Err(USAGE.into()) };
     watch.note("opening");
     let begin = Instant::now();
-    let method = if options.original { ChatterboxMethod::Original } else { ChatterboxMethod::Fast };
-    let mut tts = ChatterboxTts::open(model)?.method(method);
+    let mut tts = ChatterboxTts::open(model)?.method(options.method);
     if let Some(threads) = options.threads {
         tts = tts.threads(threads)?;
     }

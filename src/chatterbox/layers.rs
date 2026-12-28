@@ -1,7 +1,7 @@
 //! Layers of the sound part, and what they keep of a voice's clip.
 //!
 //! Every piece begins with the voice's clip. The convolutions look only back, but for a few steps at the very start, while
-//! in attention everything sees everything. The fast method does not show the clip what follows. That is not quite the
+//! in attention everything sees everything. A clip computed beforehand does not see what follows. That is not quite the
 //! original, but then the clip is the same every time: it is computed once per voice, and later pieces only need each
 //! attention's keys and values and the last inputs of each convolution.
 use super::attention::{attend, Relative, WIDTH};

@@ -23,6 +23,8 @@ const CLIP_SEED: u64 = 0;
 pub(super) enum Method {
     /// One step, with the clip computed beforehand.
     Fast,
+    /// Two steps, with the clip computed beforehand.
+    Balanced,
     /// Two steps, and the clip is computed with every piece.
     Original,
 }
@@ -31,9 +33,14 @@ impl Method {
     /// Which of a [`Block`]'s times to go through, and how far to go each time.
     pub(super) fn steps(self) -> (std::ops::Range<usize>, f32) {
         match self {
-            Self::Original => (0..2, 0.5),
+            Self::Original | Self::Balanced => (0..2, 0.5),
             Self::Fast => (2..3, 1.0),
         }
+    }
+
+    /// Whether it uses a [`Clip`] that is computed beforehand.
+    pub(super) fn prepares(self) -> bool {
+        self != Self::Original
     }
 }
 
@@ -60,8 +67,11 @@ pub(super) struct Block {
     pub(super) transformers: Vec<Transformer>,
 }
 
-/// What pieces need of the voice's clip, for [`Method::Fast`].
-pub(super) struct Clip(Kept);
+/// What pieces need of the voice's clip, for a method that [`prepares`](Method::prepares), and only for that one.
+pub(super) struct Clip {
+    pub method: Method,
+    kept: Kept,
+}
 
 impl Decoder {
     #[cfg(test)]
@@ -126,15 +136,15 @@ impl Decoder {
     }
 
     /// Computes what all pieces with this voice have in common.
-    pub fn clip(&self, rt: &mut Runtime, voice: &Voice) -> Clip {
-        self.clip_with(rt, voice, &clip_noise(rt, voice))
+    pub fn clip(&self, rt: &mut Runtime, voice: &Voice, method: Method) -> Clip {
+        self.clip_with(rt, voice, method, &clip_noise(rt, voice))
     }
 
-    fn clip_with(&self, rt: &mut Runtime, voice: &Voice, noise: &Tensor) -> Clip {
+    fn clip_with(&self, rt: &mut Runtime, voice: &Voice, method: Method, noise: &Tensor) -> Clip {
         let mut kept = Kept::new();
         let past = Past::Keep { to: &mut kept, end: voice.kept() };
-        self.steps(&mut Context { rt, past, halves: self.halves }, voice, &voice.clip, 0, Method::Fast, noise);
-        Clip(kept)
+        self.steps(&mut Context { rt, past, halves: self.halves }, voice, &voice.clip, 0, method, noise);
+        Clip { method, kept }
     }
 
     /// `[BANDS][2 * tokens]`. The last three tokens should be silence, as the first layer looks ahead.
@@ -172,8 +182,9 @@ impl Decoder {
         method: Method,
         noise: &Tensor,
     ) -> Tensor {
-        let (past, before) = match clip.filter(|_| method == Method::Fast) {
-            Some(Clip(from)) => (Past::Follow { from, tail: 0, attention: 0 }, voice.kept()),
+        debug_assert!(clip.is_none_or(|clip| clip.method == method), "a clip for another method");
+        let (past, before) = match clip.filter(|clip| method.prepares() && clip.method == method) {
+            Some(Clip { kept: from, .. }) => (Past::Follow { from, tail: 0, attention: 0 }, voice.kept()),
             None => (Past::None, 0),
         };
         let tokens = [&voice.clip[before..], tokens].concat();
@@ -299,6 +310,12 @@ pub(super) mod tests {
     pub const FP32: &str = "chatterbox_nano_fp32.ktw";
     const MIXED: &str = "chatterbox_nano.ktw";
     const SILENCE: u32 = 4299;
+    /// With the names of PyTorch's results.
+    pub const METHODS: [(Method, &str); 3] = [
+        (Method::Original, "mel.original"),
+        (Method::Balanced, "mel.original.frozen"),
+        (Method::Fast, "mel.fast.frozen"),
+    ];
 
     fn load(file: &str) -> (Runtime, Decoder, Voice) {
         let rt = Runtime::new(4).unwrap();
@@ -349,16 +366,15 @@ pub(super) mod tests {
         check_stages(FP32, &["short", "medium"], &["speaker", "step.0", "step.1"], 90.0);
     }
 
-    /// The lowest closeness of the five cases, for the original method and the fast one.
-    fn spectrograms(file: &str, cases: &[&str]) -> [f64; 2] {
+    /// The lowest closeness of the cases, for every method.
+    fn spectrograms(file: &str, cases: &[&str]) -> [f64; 3] {
         let ((mut rt, decoder, voice), golden) = (load(file), golden());
-        let mut lowest = [f64::MAX; 2];
+        let mut lowest = [f64::MAX; 3];
         for case in cases {
             let (tokens, noise) = saved(&golden, case);
-            let clip = decoder.clip_with(&mut rt, &voice, &noise);
-            let original = decoder.run(&mut rt, &voice, None, &tokens, Method::Original, &noise);
-            let fast = decoder.run(&mut rt, &voice, Some(&clip), &tokens, Method::Fast, &noise);
-            for (i, (mel, name)) in [(original, "mel.original"), (fast, "mel.fast.frozen")].into_iter().enumerate() {
+            for (i, (method, name)) in METHODS.into_iter().enumerate() {
+                let clip = method.prepares().then(|| decoder.clip_with(&mut rt, &voice, method, &noise));
+                let mel = decoder.run(&mut rt, &voice, clip.as_ref(), &tokens, method, &noise);
                 let closeness = closeness(&floats(&golden, &format!("{case}.{name}")), &flat(&mel));
                 println!("{case}, {name}: {closeness:.1} dB");
                 lowest[i] = lowest[i].min(closeness);
@@ -369,7 +385,7 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
-    fn both_methods_match_pytorch() {
+    fn all_methods_match_pytorch() {
         let lowest = spectrograms(FP32, &["short", "medium"]);
         assert!(lowest.iter().all(|closeness| *closeness > 90.0), "{lowest:?}");
     }
@@ -385,8 +401,8 @@ pub(super) mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn one_token_works() {
         let (mut rt, decoder, voice) = load(MIXED);
-        let clip = decoder.clip(&mut rt, &voice);
-        for method in [Method::Fast, Method::Original] {
+        for (method, _) in METHODS {
+            let clip = decoder.clip(&mut rt, &voice, method);
             let mel = decoder.spectrogram(&mut rt, &voice, Some(&clip), &[SILENCE], method, &mut Random::new(1, 0));
             assert_eq!((mel.channels(), mel.len()), (BANDS, 2));
             assert!(mel.rows().flatten().all(|x| x.is_finite()));
@@ -398,7 +414,7 @@ pub(super) mod tests {
     fn a_voice_starts_the_same_every_time() {
         let (mut rt, decoder, voice) = load(MIXED);
         let tokens = [SILENCE; 20];
-        let clips = [0, 1].map(|_| decoder.clip(&mut rt, &voice));
+        let clips = [0, 1].map(|_| decoder.clip(&mut rt, &voice, Method::Fast));
         let mut speak = |clip, seed| {
             let random = &mut Random::new(seed, 0);
             flat(&decoder.spectrogram(&mut rt, &voice, Some(clip), &tokens, Method::Fast, random))
@@ -414,7 +430,7 @@ pub(super) mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn a_long_piece_after_a_short_one_works() {
         let (mut rt, decoder, voice) = load(MIXED);
-        let clip = decoder.clip(&mut rt, &voice);
+        let clip = decoder.clip(&mut rt, &voice, Method::Fast);
         let tokens: Vec<u32> = (0..1004).map(|i| i * 6).collect();
         let mut speak = |count: usize| {
             let random = &mut Random::new(1, 0);
@@ -433,8 +449,8 @@ pub(super) mod tests {
             let (mut rt, decoder, voice) = load(file);
             rt.pool = crate::pool::ThreadPool::new(2).unwrap();
             let (tokens, noise) = saved(&golden, "medium");
-            let clip = decoder.clip_with(&mut rt, &voice, &noise);
-            for method in [Method::Fast, Method::Original] {
+            for (method, _) in METHODS {
+                let clip = decoder.clip_with(&mut rt, &voice, method, &noise);
                 rt.scratch.reset_peak();
                 let time = |_| {
                     let start = std::time::Instant::now();

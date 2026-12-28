@@ -52,7 +52,7 @@ impl Backend for VulkanSound {
     }
 
     fn make_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<()> {
-        let kept = if method == Method::Fast { voice.kept() } else { 0 };
+        let kept = if method.prepares() { voice.kept() } else { 0 };
         let all = voice.clip.len() + tokens;
         self.decoder.make_room(&self.device, FRAMES * (all - kept), FRAMES * all)?;
         self.vocoder.make_room(&self.device, FRAMES * tokens)
@@ -62,11 +62,11 @@ impl Backend for VulkanSound {
         self.vocoder.make_room_for_tones(&self.device)
     }
 
-    fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
+    fn prepare(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice, method: Method) -> Result<()> {
         // The memory of the old one first.
         self.clip = None;
         let noise = networks.decoder.noise(rt, voice, 0, &mut Random::new(0, 0));
-        self.clip = Some(self.decoder.clip(rt, &self.device, &networks.decoder, voice, &noise)?);
+        self.clip = Some(self.decoder.clip(rt, &self.device, &networks.decoder, voice, method, &noise)?);
         Ok(())
     }
 
@@ -79,7 +79,8 @@ impl Backend for VulkanSound {
         method: Method,
         noise: &Tensor,
     ) -> Result<Tensor> {
-        check!(method != Method::Fast || self.clip.is_some(), "no voice was prepared");
+        let is_ready = self.clip.as_ref().is_some_and(|clip| clip.method == method);
+        check!(is_ready || !method.prepares(), "no voice was prepared for this method");
         let Self { decoder, clip, device, .. } = self;
         decoder.run(rt, device, &networks.decoder, voice, clip.as_ref(), tokens, method, noise)
     }
@@ -107,6 +108,10 @@ impl Backend for VulkanSound {
     fn trim(&mut self) {
         self.decoder.trim();
         self.vocoder.trim();
+    }
+
+    fn forget(&mut self) {
+        self.clip = None;
     }
 }
 

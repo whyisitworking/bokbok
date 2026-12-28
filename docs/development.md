@@ -151,9 +151,9 @@ memory and the device code with the other models, and nothing else.
   other, so a GPU would mostly wait.
 - **Sound:** the encoder, which stays on the CPU, a decoder that turns noise into a spectrogram, and a vocoder. With
   Vulkan the last two run on the GPU, while the CPU chooses the next pieces' tokens.
-- **What the GPU keeps:** the voice's clip for the fast method, and five seconds of the vocoder's noise as its blocks
-  make it, repeated without a seam. A piece in which the network finds a pitch gets its excitation from the CPU instead.
-  So the GPU's samples differ from the CPU's by that noise.
+- **What the GPU keeps:** the voice's clip for the methods that compute it beforehand, and five seconds of the
+  vocoder's noise as its blocks make it, repeated without a seam. A piece in which the network finds a pitch gets its
+  excitation from the CPU instead. So the GPU's samples differ from the CPU's by that noise.
 - **Long pieces:** the vocoder works in windows that overlap by all it can see, so its memory does not grow. The
   decoder's does. What does not fit the largest buffers is the CPU's.
 - **When the CPU steps in:** for a piece that the GPU has no memory for, for all after three such pieces in a row, and

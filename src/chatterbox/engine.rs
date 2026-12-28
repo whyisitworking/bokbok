@@ -36,6 +36,9 @@ pub enum ChatterboxMethod {
     /// One step from noise to the spectrogram, with the voice's clip computed beforehand.
     #[default]
     Fast,
+    /// Two steps as the original, but with the voice's clip computed beforehand: between the other two in speed. It keeps about
+    /// 120 MB for that, and the fast one 60 MB.
+    Balanced,
     /// Two steps, as the original.
     Original,
 }
@@ -152,6 +155,7 @@ impl ChatterboxTts {
     pub fn method(mut self, method: ChatterboxMethod) -> Self {
         self.method = match method {
             ChatterboxMethod::Fast => Method::Fast,
+            ChatterboxMethod::Balanced => Method::Balanced,
             ChatterboxMethod::Original => Method::Original,
         };
         self

@@ -72,17 +72,17 @@ fn a_missing_file_is_named() {
 
 #[test]
 #[ignore = "needs the files of reference/chatterbox"]
-fn both_methods_speak() {
+fn all_methods_speak() {
     let text = "How are you today?";
-    let sounds = [ChatterboxMethod::Fast, ChatterboxMethod::Original].map(|method| {
+    let sounds = [ChatterboxMethod::Fast, ChatterboxMethod::Balanced, ChatterboxMethod::Original].map(|method| {
         let speech = speak(&mut open().method(method), text);
         speech.into_iter().flat_map(Speech::into_samples).collect::<Vec<_>>()
     });
     // They say the same, but do not sound the same to the last digit.
-    assert_eq!(sounds[0].len(), sounds[1].len());
-    assert!(sounds[0] != sounds[1]);
+    assert!(sounds.iter().all(|sound| sound.len() == sounds[0].len()));
+    assert!(sounds[0] != sounds[1] && sounds[1] != sounds[2]);
     let loudness = sounds.map(|sound| (sound.iter().map(|x| x * x).sum::<f32>() / sound.len() as f32).sqrt());
-    assert!((0.7..1.4).contains(&(loudness[0] / loudness[1])), "{loudness:?}");
+    assert!(loudness.iter().all(|one| (0.7..1.4).contains(&(one / loudness[2]))), "{loudness:?}");
 }
 
 #[test]
