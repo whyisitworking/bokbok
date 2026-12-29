@@ -51,14 +51,16 @@ BB_API const char* bb_chatterbox_accelerator_problem(const bb_chatterbox* t);
 /* ---- voices ---- the first is the default */
 BB_API int bb_chatterbox_voice_count(const bb_chatterbox* t);
 BB_API const char* bb_chatterbox_voice_name(const bb_chatterbox* t, int i);
-/* Computes what is needed of a voice, NULL for the default, so that the first text does not wait for it. */
+/* Computes what is needed of a voice, NULL for the default, so that the first text does not wait for it.
+ * Another voice than that of the current text ends it, as the settings do. */
 BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
 
 /* ---- speech ---- */
 /* Begins a text, which replaces the current one. voice: NULL for the default. There are no mixes. A text without anything
  * but white space is silent. After an error, the current text goes on. */
 BB_API int bb_chatterbox_start(bb_chatterbox* t, const char* utf8_text, const char* voice);
-/* As bb_tts_next: the next piece, 24 kHz mono. Returns 1, 0 at the end of the text, or -1, which also ends it. */
+/* As bb_tts_next: the next piece, 24 kHz mono, but up to 41 s long. It is that long only when the model loses its way.
+ * Returns 1, 0 at the end of the text, or -1, which also ends it. */
 BB_API int bb_chatterbox_next(bb_chatterbox* t, const float** samples, int64_t* n_samples);
 /* As bb_tts_words. The words are as they were written, and their times are estimates: in our test, the word shown was
  * the one heard 88.5% of the time. */

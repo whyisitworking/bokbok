@@ -39,6 +39,7 @@ change the version in both files, and run scripts/make-licences.sh"
 export BB_MODELS="$root/models"
 scripts/fetch-models.sh
 scripts/fetch-models.sh chatterbox_nano
+scripts/check-downloads.sh # the files above can be right while their address is wrong
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
 [ -n "$simulator" ] || fail "the tests for iOS need an iPhone simulator. Add one in Xcode > Settings > Components"
@@ -66,7 +67,8 @@ BB_REQUIRE_GPU=1 cargo test --release --locked --features metal # needs macOS 26
 # files of reference/chatterbox, see docs/development.md.
 cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
 BB_ACCELERATE=0 cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
-cargo test --release --locked --features chatterbox,vulkan --lib capi::chatterbox -- --include-ignored
+cargo test --release --locked --features chatterbox,vulkan --lib -- --include-ignored \
+    capi::chatterbox the_watermark a_file_without_the_watermark
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
 xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios

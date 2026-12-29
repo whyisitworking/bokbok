@@ -260,7 +260,8 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
 
 - **Phones:** 64-bit Arm with ARMv8.2, half precision and dot products. `ChatterboxTts.isSupported` tells. It has only
   been tried on a OnePlus 13, whose Snapdragon 8 Elite is fast.
-- **Memory:** up to 508 MB on that phone, with the GPU and `FAST`.
+- **Memory:** up to 508 MB on that phone, with the GPU and `FAST`. The other two methods keep twice as much
+  of the voice, so expect about 60 MB more with them. We have not measured that on a phone yet.
 - **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
   and `deleteDownload` deletes it together with the model.
 - **One voice, one speed, no mixes,** and English only.
@@ -599,8 +600,8 @@ raises its stress. The other models do not know them: there, spell a name the wa
 - [Chatterbox Nano](#chatterbox-nano) is not in the Swift package yet, and has limits of its own.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these
   models.
-- Speech is computed in pieces that usually last up to 20 seconds, and at most 31. On the CPU, memory grows by about 4
-  MB for each second in a piece, or 12 MB with mini and Kokoro.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31, or 41 with Chatterbox Nano. On the CPU, memory grows by about 4
+  MB for each second in a piece, or 12 MB with mini and Kokoro. That was not measured with Chatterbox Nano.
 
 ## Related projects
 

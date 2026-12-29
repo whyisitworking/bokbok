@@ -70,6 +70,8 @@ jobs:
         run: |
           scripts/make-licences.sh --check
           scripts/check-copies.sh
+      - name: The models can be downloaded from where the packages look for them
+        run: scripts/check-downloads.sh
       - name: The Swift library is made from these sources
         run: scripts/library-sources.sh --check
 

@@ -86,6 +86,12 @@ network disable
 try offline
 try assets
 network enable
+seconds=0
+until device shell ping -c 1 -W 2 10.0.2.2 > /dev/null 2>&1; do # it takes a moment
+    [ "$seconds" -lt 60 ] || fail "the emulator has no network again after a minute"
+    sleep 2
+    seconds=$((seconds + 2))
+done
 try chatterbox-online
 network disable
 try chatterbox-offline

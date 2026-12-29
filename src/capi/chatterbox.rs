@@ -341,6 +341,21 @@ mod tests {
         }
     }
 
+    /// An app that asks for the mark must not get speech without it, nor the other way round.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_watermark_switch_has_the_right_direction() {
+        let tts = Handle::new();
+        for on in [false, true] {
+            // SAFETY: alive.
+            assert_eq!(unsafe { bb_chatterbox_set_watermark(tts.0, on.into()) }, 0);
+            assert_eq!(tts.start(c"Hi."), 0);
+            let mut expected = ChatterboxTts::open(model()).unwrap().watermark(on);
+            let expected = expected.stream("Hi.", None).unwrap().next().unwrap().unwrap();
+            assert!(tts.next().1 == expected.samples(), "{on}");
+        }
+    }
+
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn a_newer_text_and_every_setting_end_the_text() {

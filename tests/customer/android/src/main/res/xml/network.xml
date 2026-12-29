@@ -2,6 +2,6 @@
 <!-- For the server that run.sh starts on this computer, which an emulator sees as 10.0.2.2. -->
 <network-security-config>
     <domain-config cleartextTrafficPermitted="true">
-        <domain>10.0.2.2</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
     </domain-config>
 </network-security-config>

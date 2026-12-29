@@ -90,7 +90,7 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - **13 ms** to compute "Hello there." with pico on the phone's GPU. nano takes 27 ms, and 214 ms in ONNX Runtime
 - **118×** real time with pico, the smallest model: a minute of speech in half a second
 - **Less than half the memory** of ONNX Runtime with nano on the CPU
-- **1.6 MB** of native code in an Android app, plus the model
+- **2.2 MB** of native code in an Android app, plus the model
 - **No ML framework.** Its own engine in Rust, down to the [matrix kernels and shaders](#how-it-works)
 - **Offline.** The words never have to leave the phone
 - **4 models, up to 28 voices,** and you can [mix your own](#what-you-can-do)
