@@ -26,6 +26,7 @@ cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
 [ "$cargo_version" = "$version" ] || fail "Cargo.toml has version $cargo_version, not $version. Change one of them"
 scripts/check-copies.sh
 scripts/make-licences.sh --check
+! grep -q "^chatterbox-revision 0*$" scripts/models.txt || fail "scripts/models.txt has no revision for Chatterbox Nano yet"
 sources=$(scripts/library-sources.sh)
 
 # RUSTUP_TOOLCHAIN, or a Rust that does not come from rustup, goes before rust-toolchain.toml.
@@ -37,6 +38,7 @@ change the version in both files, and run scripts/make-licences.sh"
 
 export BB_MODELS="$root/models"
 scripts/fetch-models.sh
+scripts/fetch-models.sh chatterbox_nano
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
 [ -n "$simulator" ] || fail "the tests for iOS need an iPhone simulator. Add one in Xcode > Settings > Components"
@@ -50,7 +52,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/bokbok/build.gradle.kts)
 GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" src/accel/vulkan/shaders/build.sh --check ||
     fail "the compiled shaders for the GPU do not match their sources, or NDK $ndk is not installed"
-(cd android && ./gradlew testDebugUnitTest)
+(cd android && ./gradlew testDebugUnitTest -Pbokbok.allModels)
 scripts/make-maven.sh "$version"
 
 # The Swift library. Built first, because the Swift tests use it.
@@ -60,6 +62,11 @@ scripts/build-xcframework.sh
 cargo test --release --locked
 BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
 BB_REQUIRE_GPU=1 cargo test --release --locked --features metal # needs macOS 26
+# Chatterbox Nano with its model, as the Android package is built. The comparisons with PyTorch need the probes and the
+# files of reference/chatterbox, see docs/development.md.
+cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
+BB_ACCELERATE=0 cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
+cargo test --release --locked --features chatterbox,vulkan --lib capi::chatterbox -- --include-ignored
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
 xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios

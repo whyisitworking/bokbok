@@ -36,7 +36,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo fmt --check
-          for feature in "" vulkan metal probes; do
+          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,vulkan,probes; do
             cargo clippy --release --locked --all-targets --features "$feature" -- -D warnings
           done
           cargo doc --locked --no-deps --document-private-items --features metal
@@ -44,7 +44,7 @@ jobs:
         run: |
           oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
           rustup toolchain install "$oldest" --profile minimal
-          for feature in "" vulkan metal; do
+          for feature in "" vulkan metal chatterbox chatterbox,vulkan; do
             cargo "+$oldest" check --locked --features "$feature"
           done
       - uses: ./.github/actions/models
@@ -52,6 +52,8 @@ jobs:
         run: |
           cargo test --release --locked --no-fail-fast
           BB_ACCELERATE=0 cargo test --release --locked --no-fail-fast # the kernels that phones use
+          # Without its model, which is large: scripts/release.sh tests with it.
+          cargo test --release --locked --no-fail-fast --features chatterbox
       - name: Notices, and what is written in several places
         run: |
           scripts/make-licences.sh --check
@@ -70,7 +72,7 @@ jobs:
       # Without a GPU, this tests what happens when there is none. Mesa's software renderer is no substitute: it takes
       # minutes for each test, and rounds differently.
       - name: Tests
-        run: cargo test --release --locked --no-fail-fast --features vulkan
+        run: cargo test --release --locked --no-fail-fast --features chatterbox,vulkan
 
   swift:
     name: Swift

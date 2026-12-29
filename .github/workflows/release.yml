@@ -105,6 +105,8 @@ jobs:
         run: |
           cargo test --release --locked --no-fail-fast
           BB_ACCELERATE=0 cargo test --release --locked --no-fail-fast # the kernels that phones use
+          # Without its model, which is large: scripts/release.sh tests with it.
+          cargo test --release --locked --no-fail-fast --features chatterbox
       - name: Android, without a device
         working-directory: android
         run: ./gradlew testDebugUnitTest

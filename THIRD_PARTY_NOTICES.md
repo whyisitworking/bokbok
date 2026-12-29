@@ -21,6 +21,21 @@ package. It was written from that package's observable output only, without its 
 | `src/fe/misaki/hints.rs` | misaki 0.9.4, `misaki/en.py` (`G2P.preprocess`) | Apache-2.0 (`licenses/Apache-2.0-misaki.txt`) | © hexgrad | Ported to Rust, without the flags for numbers. |
 | `src/tts/speech.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
 
+### Chatterbox Nano
+
+Only in the Android package. All of it is written anew in Rust, after the Python code below.
+
+| Our files | Derived from | Licence | Copyright |
+|---|---|---|---|
+| `src/chatterbox/`: the order of the work, `text.rs`, `sampling.rs`, `language.rs`, `speaking.rs` | [Chatterbox](https://github.com/resemble-ai/chatterbox) `tts_turbo.py`, `models/t3` | MIT (`licenses/MIT-Chatterbox.txt`) | © 2025 Resemble AI |
+| `src/chatterbox/watermark.rs` | [Perth](https://github.com/resemble-ai/perth), `perth_net_implicit` | MIT (`licenses/MIT-Perth.txt`) | © 2025 Resemble AI |
+| `src/chatterbox/encoder.rs`, `attention.rs` | Chatterbox `models/s3gen/transformer`, from [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) and [WeNet](https://github.com/wenet-e2e/wenet), which modified [ESPnet](https://github.com/espnet/espnet) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`, the same text for WeNet, and `licenses/Apache-2.0-ESPnet.txt`) | © 2024 Alibaba Inc; 2020-2021 Mobvoi Inc.; 2019 Shigeki Karita; 2020 Johns Hopkins University |
+| `src/chatterbox/decoder.rs`, `vulkan/decoder.rs` and its shaders | Chatterbox `models/s3gen/decoder.py`, `flow.py`, `flow_matching.py`, from CosyVoice, and `models/s3gen/matcha`, from [Matcha-TTS](https://github.com/shivammehta25/Matcha-TTS) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`); MIT (`licenses/MIT-Matcha-TTS.txt`) | © 2024 Alibaba Inc; 2023 Shivam Mehta |
+| `src/chatterbox/vocoder.rs`, `excitation.rs`, `vulkan/vocoder.rs` and its shaders | Chatterbox `models/s3gen/hifigan.py` and `f0_predictor.py`, from CosyVoice, which modified [HiFi-GAN](https://github.com/jik876/hifi-gan), [ParallelWaveGAN](https://github.com/kan-bayashi/ParallelWaveGAN) and [BigVGAN](https://github.com/NVIDIA/BigVGAN), and uses [snake](https://github.com/EdwardDixon/snake) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`); MIT (`licenses/MIT-HiFi-GAN.txt`, `MIT-ParallelWaveGAN.txt`, `MIT-BigVGAN.txt`, `MIT-snake.txt`) | © 2024 Alibaba Inc; 2020 Jungil Kong; 2020 Tomoki Hayashi; 2024 NVIDIA CORPORATION; 2020 Edward Dixon |
+
+The model files `chatterbox_nano.ktw` and `chatterbox_nano.cbv` hold the weights and the voice of
+[ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano), and Perth's: MIT, © 2025 Resemble AI.
+
 ## Crates linked into the library
 
 These are linked in by the `vulkan` feature, so in the Android package. The Swift package does not link them.

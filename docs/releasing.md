@@ -33,6 +33,7 @@ left to change after an edit of `scripts/models.txt` or `rust-toolchain.toml`.
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
    checksum, so from here on keep the one in `dist`.
+   It also needs the two files of Chatterbox Nano, and downloads them if they are missing.
 2. **Test on Android and try the files as a customer would.** All but the second line need a running emulator, the
    oldest and the newest Android in turn for the first. If a phone is connected too, `ANDROID_SERIAL` keeps the tests
    off it:

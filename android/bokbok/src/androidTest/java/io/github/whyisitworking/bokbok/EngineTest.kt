@@ -459,7 +459,14 @@ class EngineTest {
 
     @Test fun isSupported() = assertTrue(BokbokTts.isSupported)
 
-    @Test fun licences() = assertTrue("Apache License" in BokbokTts.licences(context))
+    @Test fun licences() {
+        val text = BokbokTts.licences(context)
+        val names = listOf(
+            "Apache License", "Chatterbox", "Perth", "CosyVoice", "WeNet", "ESPnet", "Matcha-TTS", "HiFi-GAN",
+            "Resemble AI", "Mobvoi",
+        )
+        assertEquals(emptyList<String>(), names.filter { it !in text })
+    }
 
     // Helpers
 
