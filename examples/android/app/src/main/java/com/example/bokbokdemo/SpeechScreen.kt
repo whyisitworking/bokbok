@@ -65,11 +65,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.ChatterboxMethod
 import io.github.whyisitworking.bokbok.SpeechResult
 import kotlin.math.roundToInt
 import kotlin.time.DurationUnit
 
 private val Accelerator.label get() = if (this == Accelerator.CPU) "CPU" else "GPU"
+
+private val ChatterboxMethod.label get() = when (this) {
+    ChatterboxMethod.FAST -> "Fast"
+    ChatterboxMethod.BALANCED -> "Balanced"
+    ChatterboxMethod.ORIGINAL -> "Original"
+}
 
 @Composable
 fun SpeechScreen(model: SpeechModel) {
@@ -136,42 +143,64 @@ private fun SpeechText(model: SpeechModel) {
 
 @Composable
 private fun Options(model: SpeechModel) {
-    val request = model.request
     Section {
         VoiceRow(model)
-        RowDivider()
-        OptionRow("Speed") {
-            Slider(
-                value = request.speed,
-                onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
-                valueRange = 0.7f..2f,
-                enabled = model.isReady,
-                modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
-            )
-            Text("%.1f×".format(request.speed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val isChatterbox = model.model?.isChatterbox == true
+        if (!isChatterbox) {
+            RowDivider()
+            SpeedRow(model)
         }
         RowDivider()
         OptionRow("Runs on") {
-            SingleChoiceSegmentedButtonRow(Modifier.padding(start = 48.dp).weight(1f)) {
-                Accelerator.entries.forEachIndexed { index, accelerator ->
-                    SegmentedButton(
-                        selected = model.accelerator == accelerator,
-                        onClick = { model.choose(accelerator) },
-                        shape = SegmentedButtonDefaults.itemShape(index, Accelerator.entries.size),
-                        enabled = model.canChooseOptions,
-                        icon = {},
-                    ) { Text(accelerator.label) }
-                }
-            }
+            Choice(Accelerator.entries, model.options.accelerator, { it.label }, model.canChooseOptions, model::choose)
         }
         RowDivider()
-        OptionRow("Fast mode", "Tiny differences in the sound") {
-            Switch(
-                checked = model.isFast,
-                onCheckedChange = model::chooseFast,
-                enabled = model.canChooseOptions,
-                modifier = Modifier.semantics { contentDescription = "Fast mode" },
-            )
+        if (isChatterbox) {
+            OptionRow("Method") {
+                Choice(ChatterboxMethod.entries, model.options.method, { it.label }, model.canChooseOptions, model::choose)
+            }
+        } else {
+            OptionRow("Fast mode", "Tiny differences in the sound") {
+                Switch(
+                    checked = model.options.isFast,
+                    onCheckedChange = model::chooseFast,
+                    enabled = model.canChooseOptions,
+                    modifier = Modifier.semantics { contentDescription = "Fast mode" },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedRow(model: SpeechModel) {
+    val request = model.request
+    OptionRow("Speed") {
+        Slider(
+            value = request.speed,
+            onValueChange = { model.request = request.copy(speed = (it * 10).roundToInt() / 10f) },
+            valueRange = 0.7f..2f,
+            enabled = model.isReady,
+            modifier = Modifier.weight(1f).padding(horizontal = 16.dp).semantics { contentDescription = "Speed" },
+        )
+        Text("%.1f×".format(request.speed), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** One of a few, side by side. */
+@Composable
+private fun <T> RowScope.Choice(
+    all: List<T>, selected: T, label: (T) -> String, isEnabled: Boolean, onSelect: (T) -> Unit,
+) {
+    SingleChoiceSegmentedButtonRow(Modifier.padding(start = if (all.size > 2) 16.dp else 48.dp).weight(1f)) {
+        all.forEachIndexed { index, one ->
+            SegmentedButton(
+                selected = one == selected,
+                onClick = { onSelect(one) },
+                shape = SegmentedButtonDefaults.itemShape(index, all.size),
+                enabled = isEnabled,
+                icon = {},
+            ) { Text(label(one), maxLines = 1) }
         }
     }
 }
