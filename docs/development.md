@@ -8,7 +8,7 @@ How to build the Rust library for a device, how it is made, and how to test it. 
 | Folder | Contents |
 |---|---|
 | `src`, `tests` | The library in Rust, its command-line tools (`src/bin`) and its tests |
-| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it |
+| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it, [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) for Chatterbox Nano |
 | `swift`, `Package.swift` | The Swift package |
 | `android` | The two Kotlin libraries |
 | `examples` | A demo app for iOS and one for Android |
@@ -144,7 +144,7 @@ code.
 
 ### Chatterbox Nano
 
-Not released yet. It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
+It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
 memory and the device code with the other models, and nothing else.
 
 - **Language model:** int8, always on the CPU, up to four pieces side by side. Speech tokens are chosen one after the
@@ -159,6 +159,8 @@ memory and the device code with the other models, and nothing else.
 - **When the CPU steps in:** for a piece that the GPU has no memory for, for all after three such pieces in a row, and
   for all after an error or a failed self-test. A piece then starts again with the same random numbers. The CPU's
   matrices and tables are dropped while the GPU is in use, as both together would need too much memory.
+- **The watermark:** added on the CPU at the end, after the words have been timed. A file without its weights does not
+  open, so that nobody takes unmarked speech for marked.
 - **Cached voices:** `cache_folder` keeps what the language model computes from a voice, 7.4 MB. Raise `VERSION` in
   `prefix_file.rs` when that changes.
 
@@ -189,6 +191,10 @@ The last line is for Macs: it tests the kernels that phones use instead of Apple
 | `BB_KERNEL=lane`, `dup` | Forces one of the two single-precision kernels |
 
 The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
+
+**Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano`, then the same with `--features chatterbox,vulkan` and
+`-- --include-ignored`. The comparison with PyTorch also needs `probes` and [what these scripts
+make](../reference/chatterbox/README.md).
 
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)

@@ -5,11 +5,17 @@ import android.media.AudioManager
 import android.util.Log
 import io.github.whyisitworking.bokbok.BokbokModel
 import io.github.whyisitworking.bokbok.BokbokTts
+import io.github.whyisitworking.bokbok.ChatterboxModel
+import io.github.whyisitworking.bokbok.ChatterboxTts
+import io.github.whyisitworking.bokbok.SpeechPiece
+import io.github.whyisitworking.bokbok.SpeechResult
+import io.github.whyisitworking.bokbok.SpokenWord
 import io.github.whyisitworking.bokbok.download.download
 import io.github.whyisitworking.bokbok.download.isDownloaded
 import io.github.whyisitworking.bokbok.fromAssets
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.net.URL
@@ -37,6 +43,7 @@ class CustomerActivity : Activity() {
     }
 
     private suspend fun speak(mode: String?): String {
+        if (mode?.startsWith("chatterbox") == true) return speakWithChatterbox(mode)
         val model = BokbokModel.PICO
         val files = when (mode) {
             "online" -> {
@@ -51,20 +58,47 @@ class CustomerActivity : Activity() {
             "assets" -> model.fromAssets(this)
             else -> error("unknown mode $mode")
         }
+        return silently {
+            BokbokTts.open(this, files).use { tts ->
+                use(tts::stream, { text, onWord -> tts.speak(text, onWord = onWord) }, tts::stop)
+            }
+        }
+    }
+
+    /** From the server of run.sh, or without a network. */
+    private suspend fun speakWithChatterbox(mode: String): String {
+        val model = ChatterboxModel.NANO
+        val isOnline = mode == "chatterbox-online"
+        check(isOnline || !hasNetwork()) { "there is a network, so this would prove nothing" }
+        check(model.isDownloaded(this) != isOnline) { "the model should be there only for the second run" }
+        val files = if (isOnline) model.download(this, intent.getStringExtra("source")!!) else model.download(this)
+        return silently {
+            ChatterboxTts.open(this, files).use { tts ->
+                val made = use({ tts.stream(it) }, { text, onWord -> tts.speak(text, onWord = onWord) }, tts::stop)
+                "$made, on the ${tts.accelerator} (${tts.acceleratorProblem})"
+            }
+        }
+    }
+
+    private suspend fun silently(speak: suspend () -> String): String {
         val audio = getSystemService(AudioManager::class.java)
         val volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
         try {
-            return BokbokTts.open(this, files).use { use(it) }
+            return speak()
         } finally {
             audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
         }
     }
 
-    private suspend fun use(tts: BokbokTts): String {
+    /** With the functions that both engines have. */
+    private suspend fun use(
+        stream: (String) -> Flow<SpeechPiece>, speak: suspend (String, ((SpokenWord) -> Unit)?) -> SpeechResult,
+        stop: () -> Unit,
+    ): String {
         var samples = 0
         val written = mutableListOf<String>()
-        tts.stream(SENTENCE).collect { piece ->
+        stream(SENTENCE).collect { piece ->
             samples += piece.samples.size
             piece.words.forEach { written += SENTENCE.substring(it.source) }
         }
@@ -74,18 +108,18 @@ class CustomerActivity : Activity() {
 
         val called = TimeSource.Monotonic.markNow()
         val heard = mutableListOf<String>()
-        val spoken = tts.speak(SENTENCE) { heard += it.text }.audio
+        val spoken = speak(SENTENCE) { heard += it.text }.audio
         val speaking = called.elapsedNow()
         check(heard == written) { "speak gave the words $heard" }
         check(spoken > 1.seconds && speaking >= spoken) { "speak took $speaking for $spoken of audio" }
 
         val untilStop = 3.seconds
         val stopping = runBlocking {
-            val speech = async { tts.speak("$SENTENCE ".repeat(20)) }
+            val speech = async { speak("$SENTENCE ".repeat(20), null) }
             delay(untilStop)
             check(speech.isActive) { "the long text ended before stop" }
             val stopped = TimeSource.Monotonic.markNow()
-            tts.stop()
+            stop()
             speech.await()
             stopped.elapsedNow()
         }

@@ -203,6 +203,7 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 | KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
 | KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
 | Kokoro-82M | 28 | 364 MB | The widest choice of voices |
+| [Chatterbox Nano](docs/apps.md#chatterbox-nano) | 1 | 494 MB | The most expression. Android only, with the GPU |
 
 <details>
 <summary>Which one, and why the files are this large</summary>
@@ -299,6 +300,7 @@ x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](do
 [Apache-2.0](LICENSE). Apps must also show the [third-party notices](THIRD_PARTY_NOTICES.md), which the packages
 [return as a text](docs/apps.md#speaking).
 
-The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS) and, for Kokoro,
-[hexgrad](https://github.com/hexgrad/kokoro). This is an independent port, not a release of either. There are
+The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS), for Kokoro by
+[hexgrad](https://github.com/hexgrad/kokoro), and for Chatterbox Nano by [Resemble
+AI](https://github.com/resemble-ai/chatterbox). This is an independent port, not a release of any of them. There are
 [other Rust ports](docs/apps.md#related-projects) too.

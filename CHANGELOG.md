@@ -5,6 +5,10 @@ here.
 
 ## Unreleased
 
+- Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It
+  has a download of its own, of 494 MB. Its speech carries a watermark, which can be switched off.
+- C and Rust: the same engine, with `--features chatterbox`. `bokbok_chatterbox.h` is its header.
+- Kotlin: `UnsupportedDevice` says what the device lacks.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
 - C: functions that nothing used are gone: `bb_frontend_*`, `bb_ctx_get_accelerator`, `bb_ctx_get_precision`,
   `bb_ctx_pin`, `bb_ctx_set_accelerator`, `bb_ctx_trim`, `bb_profile` and `bb_voices_count`. Rust still has all of it.
