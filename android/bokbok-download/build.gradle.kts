@@ -17,6 +17,7 @@ android {
         unitTests.all {
             val models = providers.environmentVariable("BB_MODELS").getOrElse("models")
             it.systemProperty("bokbok.models", rootProject.file("..").resolve(models).path)
+            it.systemProperty("bokbok.allModels", providers.gradleProperty("bokbok.allModels").isPresent)
         }
     }
 }

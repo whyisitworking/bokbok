@@ -238,7 +238,7 @@ class ModelStoreTest {
     /** As on a full disk. */
     @Test fun writeFailsHalfway() = test {
         val server = serve()
-        val full = ModelStore(root, "r1", mapOf(PICO to (pico + shared).map { it.file }), openPartial = ::SmallDisk)
+        val full = ModelStore(root, "r1", mapOf(PICO to (pico + shared).map { it.file }), ::modelFiles, openPartial = ::SmallDisk)
         assertDownloadFails("No space") { full.download(PICO, server.url) }
         // What was written is good.
         assertEquals(250_000, size("r1/pico.ktw.part"))
@@ -337,7 +337,7 @@ class ModelStoreTest {
         val digest = MessageDigest.getInstance("SHA-256")
         val whole = measureTime { repeat(size / block.size) { digest.update(block) } }
         val file = ModelFile("pico.ktw", size.toLong(), hex(digest.digest()))
-        val store = ModelStore(root, "r1", mapOf(PICO to listOf(file)), freeSpace = { Long.MAX_VALUE })
+        val store = ModelStore(root, "r1", mapOf(PICO to listOf(file)), ::modelFiles, freeSpace = { Long.MAX_VALUE })
         val server = serve()
         write(ByteArray(0), "r1/pico.ktw.part")
         RandomAccessFile(File(root, "r1/pico.ktw.part"), "rw").use { it.setLength(size.toLong()) }
@@ -771,7 +771,7 @@ class ModelStoreTest {
         files: Map<BokbokModel, List<Fake>> =
             mapOf(NANO to nano, PICO to pico, MINI to mini, KOKORO to kokoro).mapValues { it.value + shared },
         freeSpace: Long = Long.MAX_VALUE, timeout: Duration = 30.seconds,
-    ) = ModelStore(root, revision, files.mapValues { (_, fakes) -> fakes.map { it.file } }, timeout) { freeSpace }
+    ) = ModelStore(root, revision, files.mapValues { (_, fakes) -> fakes.map { it.file } }, ::modelFiles, timeout) { freeSpace }
 
     private fun write(data: ByteArray, path: String) =
         File(root, path).apply { parentFile!!.mkdirs() }.writeBytes(data)

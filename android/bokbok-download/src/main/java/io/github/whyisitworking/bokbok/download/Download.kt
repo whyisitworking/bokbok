@@ -80,7 +80,12 @@ public suspend fun BokbokModel.deleteDownload(context: Context): Unit =
     withContext(Dispatchers.IO) { store(context) }.deleteDownload(this)
 
 /** One for each folder, since a store knows the downloads that are under way. */
-private val stores = ConcurrentHashMap<File, ModelStore>()
+private val stores = ConcurrentHashMap<File, ModelStore<BokbokModel, BokbokModelFiles>>()
 
-private fun store(context: Context) =
-    stores.computeIfAbsent(File(context.noBackupFilesDir, "bokbok")) { ModelStore(it, REVISION, RELEASED_FILES) }
+private fun store(context: Context) = store(context.noBackupFilesDir)
+
+/** In the app's [folder] for files without a backup. */
+internal fun store(folder: File): ModelStore<BokbokModel, BokbokModelFiles> =
+    stores.computeIfAbsent(File(folder, "bokbok")) { ModelStore(it, REVISION, RELEASED_FILES, ::modelFiles) }
+
+internal fun modelFiles(folder: File, model: BokbokModel) = BokbokModelFiles(File(folder, model.name.lowercase()))

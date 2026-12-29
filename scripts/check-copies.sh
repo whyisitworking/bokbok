@@ -38,13 +38,19 @@ same Rust 1 THIRD_PARTY_NOTICES.md "s/.*standard library of Rust $number.*/\1/p"
 revision=$(sed -n 's/^revision //p' scripts/models.txt)
 swift=swift/Sources/Bokbok/ReleasedFiles.swift
 kotlin=android/bokbok-download/src/main/java/io/github/whyisitworking/bokbok/download/ReleasedFiles.kt
+chatterbox=${kotlin%/*}/ReleasedChatterboxFiles.kt
 for copy in $swift $kotlin docs/apps.md; do
     [ "$(grep -oE '\<[0-9a-f]{40}\>' "$copy")" = "$revision" ] || wrong "$copy should name the revision $revision, once"
 done
-for copy in $swift $kotlin; do
+revision=$(sed -n 's/^chatterbox-revision //p' scripts/models.txt)
+[ "$(grep -oE '\<[0-9a-f]{40}\>' "$chatterbox")" = "$revision" ] ||
+    wrong "$chatterbox should name the revision $revision, once"
+for copy in $swift $kotlin $chatterbox; do
     # Name, size and sum, in this order, whatever stands around them.
-    found=$(tr -d '_\n' < "$copy" | grep -oE '"[a-z]+\.kt[a-z]"[^"]*"[0-9a-f]{64}"' || true)
-    listed=$(grep -E '^[0-9a-f]{64} ' scripts/models.txt | tr -d _)
+    found=$(tr -d '_\n' < "$copy" | grep -oE '"[a-z]+\.(kt[a-z]|cbv)"[^"]*"[0-9a-f]{64}"' || true)
+    section=1,/^chatterbox-revision/p
+    [ "$copy" != "$chatterbox" ] || section='/^chatterbox-revision/,$p'
+    listed=$(sed -n "$section" scripts/models.txt | grep -E '^[0-9a-f]{64} ' | tr -d _)
     [ "$(echo "$found" | sed -E 's/^"([^"]*)"[^0-9]*([0-9]+)[^"]*"(.*)"$/\3 \2 \1/' | sort)" = \
         "$(echo "$listed" | tr -s ' ' | sort)" ] || wrong "$copy does not have the files of scripts/models.txt"
 done

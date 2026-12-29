@@ -1,8 +1,6 @@
 package io.github.whyisitworking.bokbok.download
 
 import io.github.whyisitworking.bokbok.BokbokException
-import io.github.whyisitworking.bokbok.BokbokModel
-import io.github.whyisitworking.bokbok.BokbokModelFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -44,18 +42,22 @@ internal data class ModelFile(val name: String, val size: Long, val sha256: Stri
  * The unit of work is a transfer, which brings one file. Every `download` waits for one transfer after another, and
  * calls that need the same file wait for the same one. A transfer that nobody waits for is abandoned.
  *
+ * Nothing else may be in [root], since folders that belong to none of the [files] are deleted.
+ *
+ * @param filesIn What [download] returns for a model whose files are in this folder.
  * @param timeout How long the server may say nothing.
  */
-internal class ModelStore(
+internal class ModelStore<M, F>(
     private val root: File,
     private val revision: String,
-    private val files: Map<BokbokModel, List<ModelFile>>,
+    private val files: Map<M, List<ModelFile>>,
+    private val filesIn: (File, M) -> F,
     private val timeout: Duration = 30.seconds,
     private val openPartial: (File, append: Boolean) -> OutputStream = ::FileOutputStream,
     private val freeSpace: (File) -> Long = File::getUsableSpace,
 ) {
     /** One call of [download]. */
-    private class Call(val model: BokbokModel, val job: Job)
+    private inner class Call(val model: M, val job: Job)
 
     private inner class Transfer(file: ModelFile, source: String) {
         val job = scope.async(start = CoroutineStart.LAZY) { run(this@Transfer, file, source) }
@@ -89,9 +91,9 @@ internal class ModelStore(
 
     // What is there
 
-    fun downloadSize(model: BokbokModel): Long = files.getValue(model).sumOf { it.size }
+    fun downloadSize(model: M): Long = files.getValue(model).sumOf { it.size }
 
-    fun isDownloaded(model: BokbokModel): Boolean = files.getValue(model).all(::isPresent)
+    fun isDownloaded(model: M): Boolean = files.getValue(model).all(::isPresent)
 
     /** By name and size. The checksum was compared before the file got its name. */
     private fun isPresent(file: ModelFile) = final(file).length() == file.size
@@ -106,8 +108,8 @@ internal class ModelStore(
     // Downloading
 
     suspend fun download(
-        model: BokbokModel, source: String, onProgress: (DownloadProgress) -> Unit = {},
-    ): BokbokModelFiles = withContext(Dispatchers.IO) {
+        model: M, source: String, onProgress: (DownloadProgress) -> Unit = {},
+    ): F = withContext(Dispatchers.IO) {
         // The job is that of this block only, so that `deleteDownload` can cancel it.
         val call = Call(model, currentCoroutineContext().job)
         synchronized(lock) { calls += call }
@@ -121,7 +123,7 @@ internal class ModelStore(
                     isDownloaded(model).also { if (it) complete(call) }
                 }
             } while (!isComplete)
-            BokbokModelFiles(File(folder, model.name.lowercase()))
+            filesIn(folder, model)
         } catch (e: IOException) {
             call.job.ensureActive()
             throw BokbokException.Download(e.message ?: e.toString(), e)
@@ -322,7 +324,7 @@ internal class ModelStore(
     // Deleting
 
     /** Ends the downloads of the model with [CancellationException]. */
-    suspend fun deleteDownload(model: BokbokModel): Unit = withContext(Dispatchers.IO) {
+    suspend fun deleteDownload(model: M): Unit = withContext(Dispatchers.IO) {
         deleting.withLock {
             // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
             deleteDamaged(files.getValue(model).filter { it.name !in ownNames(model) })
@@ -351,7 +353,7 @@ internal class ModelStore(
         throw BokbokException.Storage(e.toString(), e)
     }
 
-    private fun deleteFiles(model: BokbokModel) = try {
+    private fun deleteFiles(model: M) = try {
         val othersNeedShared = calls.any { it.model != model && it.job.isActive } ||
             others(model).keys.any { other -> (oldFolders() + folder).any { hasOwn(it, other) } }
         val names = if (othersNeedShared) ownNames(model) else files.getValue(model).map { it.name }
@@ -365,14 +367,14 @@ internal class ModelStore(
         throw BokbokException.Storage(e.toString(), e)
     }
 
-    private fun others(model: BokbokModel) = files.filterKeys { it != model }
+    private fun others(model: M) = files.filterKeys { it != model }
 
     /** The names of the files that no other model uses. */
-    private fun ownNames(model: BokbokModel) =
+    private fun ownNames(model: M) =
         files.getValue(model).map { it.name } - others(model).values.flatten().map { it.name }.toSet()
 
     /** Whether something of the model is there, apart from what others use too. */
-    private fun hasOwn(folder: File, model: BokbokModel) =
+    private fun hasOwn(folder: File, model: M) =
         ownNames(model).any { File(folder, it).exists() || File(folder, "$it.part").exists() }
 
     private fun delete(folder: File, name: String) {
@@ -409,7 +411,7 @@ internal class ModelStore(
      * Keeps the own files of other models. Files are moved between the folders, so a shared one may be in a folder
      * without any of these: [keepsShared] says whether another model still needs it.
      */
-    private fun removeOldRevisions(model: BokbokModel, keepsShared: Boolean) {
+    private fun removeOldRevisions(model: M, keepsShared: Boolean) {
         val shared = files.getValue(model).map { it.name } - ownNames(model).toSet()
         for (folder in oldFolders()) {
             val isUsed = others(model).keys.any { hasOwn(folder, it) } ||

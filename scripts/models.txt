@@ -12,3 +12,9 @@ revision 8cb18b33b15fb17d4943ba6b1e1ab46e2100ef07
 a921b825b855d099451399af8a682f53e2870298bdff5f80b658013cd15e27a3   5745184 mini_en.ktv
 09ff7d780c2ada4c4e2ee495937239f2ac268c00b8e16659523b7dd66488b630 324604736 kokoro.ktw
 98e7822b8f9b39fd96a39532ad9fb72858a62b93b2cc797228c7d2ff69d02ca0  14681424 kokoro_en.ktv
+
+# Chatterbox Nano, for the package for Android only. It has a revision of its own: with a new one, a model that somebody
+# has downloaded counts as missing. scripts/fetch-models.sh downloads it only when it is named.
+chatterbox-revision 0000000000000000000000000000000000000000
+636290b2748b366b3de4cbc0cd107a868661606ba9610c312ea4fdecd1c42ed4 494047232 chatterbox_nano.ktw
+199700adf24470fd341717834771dfed05ccc4e38a0ab1b649b6bfdacfbd11f4    165440 chatterbox_nano.cbv

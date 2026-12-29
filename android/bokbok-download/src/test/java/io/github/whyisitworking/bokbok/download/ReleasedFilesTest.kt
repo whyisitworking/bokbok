@@ -1,7 +1,9 @@
 package io.github.whyisitworking.bokbok.download
 
 import io.github.whyisitworking.bokbok.BokbokModel
+import io.github.whyisitworking.bokbok.ChatterboxModel
 import org.junit.Assert.assertEquals
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.security.DigestInputStream
@@ -27,9 +29,27 @@ class ReleasedFilesTest {
         }
     }
 
+    @Test fun chatterboxNano() {
+        assertEquals(
+            listOf("chatterbox_nano.ktw", "chatterbox_nano.cbv"),
+            RELEASED_CHATTERBOX_FILES.getValue(ChatterboxModel.NANO).map { it.name },
+        )
+        assertEquals(494, ChatterboxModel.NANO.downloadSize / 1_000_000)
+    }
+
     /** The models that the other tests use are those of the release. */
-    @Test fun hashes() {
-        for (file in RELEASED_FILES.values.flatten().toSet()) {
+    @Test fun hashes() = check(RELEASED_FILES.values.flatten().toSet())
+
+    /** Its files are large, so they need not be there, except for a release. */
+    @Test fun hashesOfChatterbox() {
+        val files = RELEASED_CHATTERBOX_FILES.values.flatten()
+        val isRelease = System.getProperty("bokbok.allModels").toBoolean()
+        assumeTrue("its files", isRelease || files.all { File(System.getProperty("bokbok.models")!!, it.name).exists() })
+        check(files)
+    }
+
+    private fun check(files: Collection<ModelFile>) {
+        for (file in files) {
             val model = File(System.getProperty("bokbok.models")!!, file.name)
             val digest = MessageDigest.getInstance("SHA-256")
             val size = DigestInputStream(model.inputStream(), digest).use { input ->
