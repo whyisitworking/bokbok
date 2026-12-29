@@ -152,7 +152,6 @@ impl Layer {
     }
 
     /// Outputs, inputs and taps.
-    #[cfg(any(test, vulkan))]
     pub fn shape(&self) -> [usize; 3] {
         [self.outputs, self.inputs, self.taps]
     }

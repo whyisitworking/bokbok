@@ -28,6 +28,7 @@ from convert import TIMING_HEADS
 from source import load
 from texts import TEXTS
 from timing import SETTINGS, times, words
+from watermark import mark
 from transformers.generation.logits_process import (LogitsProcessorList, RepetitionPenaltyLogitsProcessor,
                                                     TemperatureLogitsWarper, TopKLogitsWarper, TopPLogitsWarper)
 
@@ -205,6 +206,7 @@ def case(original: Original, name: str, text: str, seed: int) -> dict[str, torch
     out["mel.fast"] = original.spectrogram(all_tokens, noise, [0.0, 1.0], False)
     out["mel.fast.frozen"] = original.spectrogram(all_tokens, noise, [0.0, 1.0], True)
     out["sound"] = original.sound(out["mel.original"], out)
+    out["marked"] = mark(original.model.watermarker.perth_net.encoder, out["sound"])
     return out
 
 

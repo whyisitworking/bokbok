@@ -6,8 +6,8 @@
 `mixed`, what apps use, has the language model's matrices in int8 and the sound part's weights in half precision.
 `fp32` has everything in single precision, to compare with PyTorch.
 
-Tensors keep their PyTorch names, after `t3.` (text to speech tokens), `flow.` (tokens to spectrogram) and `voc.`
-(spectrogram to sound). What differs from the original's state dict:
+Tensors keep their PyTorch names, after `t3.` (text to speech tokens), `flow.` (tokens to spectrogram), `voc.`
+(spectrogram to sound) and `perth.` (the watermark). What differs from the original's state dict:
 
 * weight norm is removed by PyTorch's own code, and GPT-2's `Conv1D` is transposed to [out, in];
 * queries, keys and values are one matrix, `...qkv`;
@@ -87,6 +87,8 @@ def tensors(model) -> dict[str, np.ndarray]:
             all_[f"voc.ups.{i}.phase.{phase}.weight"] = weight[:, :, phase::rate][:, :, ::-1].transpose(1, 0, 2)
         down = all_[f"voc.source_downs.{i}.weight"]
         all_[f"voc.source_downs.{i}.weight"] = down.reshape(len(down), -1)
+    for i, layer in enumerate(model.watermarker.perth_net.encoder.layers):
+        all_[f"perth.{i}.weight"], all_[f"perth.{i}.bias"] = (x.detach().numpy() for x in (layer.conv.weight, layer.conv.bias))
     return {**fused(all_), **step_embeddings(model.s3gen.flow.decoder.estimator)}
 
 

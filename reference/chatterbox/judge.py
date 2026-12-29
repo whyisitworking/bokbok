@@ -108,7 +108,7 @@ def make_engine(name: str, method: str, seeds: list[int], shard: str, program: P
     # Where Homebrew has Vulkan on a Mac. macOS takes this variable away from what a script starts.
     environment.setdefault("DYLD_FALLBACK_LIBRARY_PATH", "/usr/local/lib")
     # The program fails if the CPU has to do the GPU's work.
-    options = {"gpu": ["--gpu"], "noise": ["--noise", "1"]}.get(way, [])
+    options = {"gpu": ["--gpu"], "noise": ["--noise", "1"], "marked": ["--watermark"]}.get(way, [])
     for number, seed, path in work(SETS[name], seeds, folder, shard):
         text, dump, sound = SETS[name][number], path.with_suffix(".dump"), path.with_suffix(".part")
         subprocess.run([program, ROOT / "models/chatterbox_nano", text, sound,
@@ -524,9 +524,24 @@ PAIRS = {"wrong": (2, 2), "likeness": (0.005, 0.005), "seconds": (0, 0), "pitch"
          "height": (0.8, 1.3), "level": (0.3, 0.3), "clear": (1.7, 3.3), "tone": (0.3, 0.3), "moment": (0.6, 1.1)}
 
 
+def marked(folders: list[Path]) -> bool:
+    """Whether Resemble's own detector finds the mark in every clip of the folders that end with `-marked`, and in no other."""
+    import perth
+    detector, good = perth.PerthImplicitWatermarker(), True
+    for folder in folders:
+        has_mark, found = folder.name.endswith("-marked"), {}
+        for path in sorted(folder.glob("*.wav")):
+            samples, rate = soundfile.read(path, dtype="float32")
+            found[path.stem] = float(np.mean(detector.get_watermark(samples, sample_rate=rate, round=False)))
+        wrong = {name: value for name, value in found.items() if (value < 0.95 if has_mark else value > 0.1)}
+        print(f"{folder.name}: {len(found)} clips, {min(found.values()):.3f} to {max(found.values()):.3f}, wrong: {wrong}")
+        good &= bool(found) and not wrong
+    return good
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["original", "engine", "flattened", "buzzing", "measure", "verdict"])
+    parser.add_argument("what", choices=["original", "engine", "flattened", "buzzing", "measure", "verdict", "watermark"])
     parser.add_argument("names", nargs="+")
     parser.add_argument("--shard", default="0/1")
     parser.add_argument("--method", choices=["fast", "balanced", "original"], default="balanced")
@@ -535,6 +550,7 @@ def main() -> None:
     way.add_argument("--neon", dest="way", action="store_const", const="neon", default="", help="speak as on Android")
     way.add_argument("--gpu", dest="way", action="store_const", const="gpu", help="the sound part on the GPU")
     way.add_argument("--noise", dest="way", action="store_const", const="noise", help="other noise in the vocoder")
+    way.add_argument("--marked", dest="way", action="store_const", const="marked", help="with the watermark")
     parser.add_argument("--of", default="original")
     parser.add_argument("--same-words", action="store_true")
     parser.add_argument("--seeds")
@@ -542,6 +558,8 @@ def main() -> None:
     options = parser.parse_args()
     if options.what == "measure":
         return measure([CLIPS / name for name in options.names], options.shard)
+    if options.what == "watermark":
+        raise SystemExit(0 if marked([CLIPS / name for name in options.names]) else 1)
     if options.what == "verdict":
         chosen = [seeds and numbers(seeds) for seeds in (options.seeds, options.against)]
         raise SystemExit(0 if verdict(*options.names, *chosen, options.same_words) else 1)

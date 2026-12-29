@@ -118,7 +118,19 @@ fn chatterbox_uses_the_device_only() {
 #[test]
 fn the_engines_do_not_know_each_other() {
     assert_apart("chatterbox", &[&MODELS[..], &TYPES].concat());
-    for place in ["model", "fe", "tts", "accel", "capi", "synthesizer.rs", "voices.rs"] {
+    // `capi/chatterbox.rs` is its C interface, and `capi/mod.rs` names that file.
+    for place in [
+        "model",
+        "fe",
+        "tts",
+        "accel",
+        "capi/lowlevel.rs",
+        "capi/probes.rs",
+        "capi/speaking.rs",
+        "capi/tts.rs",
+        "synthesizer.rs",
+        "voices.rs",
+    ] {
         assert_apart(place, &["chatterbox"]);
     }
 }

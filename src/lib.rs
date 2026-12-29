@@ -78,7 +78,7 @@ pub mod weights;
 pub use accel::allocated_bytes;
 pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
-#[cfg(all(feature = "chatterbox", feature = "probes"))]
+#[cfg(feature = "chatterbox")]
 pub use chatterbox::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 pub(crate) use error::check;
 pub use error::{Error, Result};

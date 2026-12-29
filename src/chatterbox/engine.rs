@@ -10,8 +10,10 @@ use super::timing::times;
 use super::tokenizer::Tokenizer;
 use super::vocoder::Vocoder;
 use super::voice::{Voice, Voices};
+use super::watermark::Watermark;
 use crate::accel::Accelerator;
 use crate::audio::SAMPLE_RATE;
+use crate::cpu;
 #[cfg(feature = "probes")]
 use crate::cpu::pin_current_thread;
 use crate::error::{Error, Result};
@@ -59,6 +61,10 @@ pub struct ChatterboxTts {
     weights: PathBuf,
     method: Method,
     seed: u64,
+    watermark: Watermark,
+    marks: bool,
+    /// Counts what would make the rest of a text sound different from its beginning.
+    changes: u64,
     ready: Option<Ready>,
     /// Which weights these are. Files from before there was such a record have none.
     identity: Option<[u8; IDENTITY]>,
@@ -83,7 +89,22 @@ impl std::fmt::Debug for ChatterboxTts {
     }
 }
 
+/// What such a CPU lacks to compute the model.
+fn lacking(fp16: bool, dotprod: bool) -> Option<&'static str> {
+    match (fp16, dotprod) {
+        (false, _) => Some("half-precision arithmetic (ARMv8.2)"),
+        (_, false) => Some("int8 dot products (ARMv8.2)"),
+        _ => None,
+    }
+}
+
 impl ChatterboxTts {
+    /// Whether this CPU can compute the model: some phones from before 2018 cannot. [`open`](Self::open) then returns
+    /// [`Error::UnsupportedCpu`].
+    pub fn is_supported() -> bool {
+        lacking(cpu::has_fp16(), cpu::has_dotprod()).is_none()
+    }
+
     /// Opens the model of this name: for `models/chatterbox_nano`, the files `chatterbox_nano.ktw` and
     /// `chatterbox_nano.cbv` in `models`. They must not change while the engine exists.
     pub fn open(model: impl AsRef<Path>) -> Result<Self> {
@@ -98,7 +119,14 @@ impl ChatterboxTts {
 
     /// Opens a model from files anywhere: weights (`.ktw`) and voices (`.cbv`).
     pub fn open_files(weights: impl AsRef<Path>, voices: impl AsRef<Path>) -> Result<Self> {
-        let (path, voices_path) = (weights.as_ref().to_owned(), voices.as_ref());
+        Self::open_on(weights.as_ref(), voices.as_ref(), lacking(cpu::has_fp16(), cpu::has_dotprod()))
+    }
+
+    fn open_on(weights: &Path, voices_path: &Path, lacking: Option<&'static str>) -> Result<Self> {
+        if let Some(what) = lacking {
+            return Err(Error::UnsupportedCpu(what));
+        }
+        let path = weights.to_owned();
         let weights = Weights::open(&path)?;
         let voices = Voices::load(voices_path)?;
         if voices.names().is_empty() {
@@ -106,11 +134,12 @@ impl ChatterboxTts {
         }
         let parts = || {
             let (tokenizer, language) = (Tokenizer::new(&weights)?, Language::new(&weights)?);
-            Ok::<_, Error>((tokenizer, language, Decoder::new(&weights)?, Vocoder::new(&weights)?))
+            let networks = Networks { decoder: Decoder::new(&weights)?, vocoder: Vocoder::new(&weights)? };
+            Ok::<_, Error>((tokenizer, language, networks, Watermark::new(&weights)?))
         };
-        let (tokenizer, language, decoder, vocoder) = parts().map_err(|e| e.in_file(&path))?;
+        let (tokenizer, language, networks, watermark) = parts().map_err(|e| e.in_file(&path))?;
         let identity = weights.raw("identity").ok().and_then(|bytes| (*bytes).try_into().ok());
-        let sound = Sound::new(Networks { decoder, vocoder });
+        let sound = Sound::new(networks);
         let rt = Runtime::new(THREADS)?;
         let (method, seed) = (Method::Balanced, 0);
         Ok(Self {
@@ -123,6 +152,9 @@ impl ChatterboxTts {
             weights: path,
             method,
             seed,
+            watermark,
+            marks: true,
+            changes: 0,
             ready: None,
             identity,
             cache_folder: None,
@@ -135,11 +167,16 @@ impl ChatterboxTts {
 
     /// How many threads to compute with, counting the caller's. The default is 2.
     pub fn threads(mut self, threads: usize) -> Result<Self> {
+        self.set_threads(threads)?;
+        Ok(self)
+    }
+
+    pub(crate) fn set_threads(&mut self, threads: usize) -> Result<()> {
         self.rt.pool = ThreadPool::new(threads)?;
         if let Some(rt) = &mut self.sound_rt {
             rt.pool = ThreadPool::new(threads)?;
         }
-        Ok(self)
+        Ok(())
     }
 
     /// Where to keep what is computed from each voice, 7.5 MB, so that it is there at once the next time. The folder is
@@ -148,26 +185,53 @@ impl ChatterboxTts {
     /// **These files are as private as the voices:** whoever has one can speak with that voice. Name a folder that only
     /// the app can read, and empty it when a voice is deleted.
     pub fn cache_folder(mut self, folder: impl AsRef<Path>) -> Self {
-        self.cache_folder = Some(folder.as_ref().to_owned()).filter(|folder| !folder.as_os_str().is_empty());
+        self.set_cache_folder(folder.as_ref());
         self
+    }
+
+    pub(crate) fn set_cache_folder(&mut self, folder: &Path) {
+        self.cache_folder = Some(folder.to_owned()).filter(|folder| !folder.as_os_str().is_empty());
+        self.changes += 1;
+    }
+
+    /// Whether the speech has Perth, a mark by Resemble AI that is hard to hear, and by which software can tell that no
+    /// person spoke. It does by default.
+    pub fn watermark(mut self, on: bool) -> Self {
+        self.set_watermark(on);
+        self
+    }
+
+    pub(crate) fn set_watermark(&mut self, on: bool) {
+        self.marks = on;
+        self.changes += 1;
     }
 
     /// The default is [`ChatterboxMethod::Balanced`].
     pub fn method(mut self, method: ChatterboxMethod) -> Self {
+        self.set_method(method);
+        self
+    }
+
+    pub(crate) fn set_method(&mut self, method: ChatterboxMethod) {
         self.method = match method {
             ChatterboxMethod::Fast => Method::Fast,
             ChatterboxMethod::Balanced => Method::Balanced,
             ChatterboxMethod::Original => Method::Original,
         };
-        self
+        self.changes += 1;
     }
 
     /// Computes the sound part on `accelerator`. What it cannot do, the CPU does:
     /// [`accelerator_failure`](Self::accelerator_failure) then says why. The default is [`Accelerator::Cpu`].
     pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
+        self.set_accelerator(accelerator);
+        self
+    }
+
+    pub(crate) fn set_accelerator(&mut self, accelerator: Accelerator) {
         self.sound.open(&mut self.rt, accelerator);
         self.share_out();
-        self
+        self.changes += 1;
     }
 
     /// Gives the sound part threads and memory of its own if an accelerator is in use, and takes them back otherwise.
@@ -208,6 +272,7 @@ impl ChatterboxTts {
             // The memory of the old one first.
             self.ready = None;
             self.sound.forget();
+            self.changes += 1;
             let prefix = self.prefix(&voice);
             self.ready = Some(Ready { voice, prefix });
         }
@@ -242,13 +307,23 @@ impl ChatterboxTts {
     }
 
     fn stream_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxStream<'_>> {
+        let reading = self.begin_side_by_side(text, voice, width)?;
+        Ok(ChatterboxStream { tts: self, reading })
+    }
+
+    /// As [`stream`](Self::stream), for those who cannot borrow the engine for so long.
+    pub(crate) fn begin(&mut self, text: &str, voice: Option<&str>) -> Result<ChatterboxReading> {
+        self.begin_side_by_side(text, voice, WIDTH)
+    }
+
+    fn begin_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxReading> {
         self.rt.start_profile();
         self.sound_rt.iter_mut().for_each(Runtime::start_profile);
         let voice = voice.unwrap_or(&self.voices.names()[0]).to_owned();
         self.prepare(&voice)?;
         self.rt.stage_done("voice");
         let speaking = Speaking::new(pieces(&self.tokenizer, text), self.seed, width);
-        Ok(ChatterboxStream { tts: self, speaking, text: text.to_owned(), start: 0 })
+        Ok(ChatterboxReading { speaking, text: text.to_owned(), start: 0, changes: self.changes })
     }
 
     /// Says given speech tokens, for a text in tokens, piece by piece. The model computes as always, so that this is as
@@ -259,8 +334,8 @@ impl ChatterboxTts {
         let (texts, said): (Vec<_>, Vec<_>) = script.into_iter().unzip();
         let mut stream = self.stream("", None)?;
         let pieces = texts.into_iter().map(|tokens| Piece { tokens, words: Vec::new() }).collect();
-        stream.speaking = Speaking::new(pieces, stream.tts.seed, WIDTH);
-        stream.speaking.script = Some(said);
+        stream.reading.speaking = Speaking::new(pieces, stream.tts.seed, WIDTH);
+        stream.reading.speaking.script = Some(said);
         Ok(stream)
     }
 
@@ -277,6 +352,7 @@ impl ChatterboxTts {
     }
 
     /// Measures the stages from the next text on.
+    #[cfg(any(test, feature = "probes"))]
     #[doc(hidden)]
     pub fn set_profiling(&mut self, profiling: bool) {
         self.rt.set_profiling(profiling);
@@ -284,6 +360,7 @@ impl ChatterboxTts {
     }
 
     /// Has the CPU's vocoder use other noise, to judge what chance does.
+    #[cfg(any(test, feature = "probes"))]
     #[doc(hidden)]
     pub fn set_noise(&mut self, seed: u64) {
         self.sound.noise = Some(seed);
@@ -298,18 +375,21 @@ impl ChatterboxTts {
 
     /// Milliseconds of every stage since the text began. With an accelerator, the language model works at the same time
     /// as the others.
+    #[cfg(any(test, feature = "probes"))]
     #[doc(hidden)]
     pub fn stage_times(&self) -> Vec<(&'static str, f64)> {
         [Some(&self.rt), self.sound_rt.as_ref()].into_iter().flatten().flat_map(Runtime::stage_times).copied().collect()
     }
 
     /// The most working memory that was in use at once, in bytes.
+    #[cfg(any(test, feature = "probes"))]
     #[doc(hidden)]
     pub fn peak_bytes(&self) -> usize {
         self.rt.scratch.peak_bytes() + self.sound_rt.as_ref().map_or(0, |rt| rt.scratch.peak_bytes())
     }
 
     /// Bytes that the accelerator holds.
+    #[cfg(any(test, feature = "probes"))]
     #[doc(hidden)]
     pub fn accelerator_bytes(&self) -> usize {
         self.sound.accelerator_bytes()
@@ -374,7 +454,7 @@ impl ChatterboxTts {
         text: &str,
         piece: &Piece,
         spoken: &Spoken,
-        samples: Vec<f32>,
+        mut samples: Vec<f32>,
         start: usize,
     ) -> Result<Speech> {
         if !samples.iter().all(|x| x.is_finite()) {
@@ -387,6 +467,10 @@ impl ChatterboxTts {
         });
         let words = words.collect();
         self.rt.stage_done("words");
+        // Only now, as the words are found by how quiet the sound is between them.
+        if self.marks {
+            self.watermark.mark(&mut self.rt, &mut samples);
+        }
         Ok(Speech { samples, start, words })
     }
 }
@@ -394,15 +478,21 @@ impl ChatterboxTts {
 /// The pieces of a text, from [`ChatterboxTts::stream`].
 pub struct ChatterboxStream<'a> {
     tts: &'a mut ChatterboxTts,
+    reading: ChatterboxReading,
+}
+
+/// A text that is being spoken, without the engine. It ends when the engine is told to speak in another way.
+pub(crate) struct ChatterboxReading {
     speaking: Speaking,
     text: String,
     /// Samples before the next piece.
     start: usize,
+    changes: u64,
 }
 
 impl std::fmt::Debug for ChatterboxStream<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChatterboxStream").field("text", &self.text).finish_non_exhaustive()
+        f.debug_struct("ChatterboxStream").field("text", &self.reading.text).finish_non_exhaustive()
     }
 }
 
@@ -425,7 +515,17 @@ impl ChatterboxStream<'_> {
     /// As [`Iterator::next`], with all details.
     #[doc(hidden)]
     pub fn next_piece(&mut self) -> Option<Result<ChatterboxPiece>> {
-        let Self { tts, speaking, text, start } = self;
+        self.reading.next(self.tts)
+    }
+}
+
+impl ChatterboxReading {
+    /// Speaks the next piece.
+    pub fn next(&mut self, tts: &mut ChatterboxTts) -> Option<Result<ChatterboxPiece>> {
+        if self.changes != tts.changes {
+            return None;
+        }
+        let Self { speaking, text, start, .. } = self;
         let prefix = &tts.ready.as_ref()?.prefix;
         tts.rt.continue_profile();
         #[cfg(feature = "probes")]
@@ -522,7 +622,7 @@ mod tests {
         tts.prepare("original").unwrap();
         calls.lock().unwrap().clear();
         let mut stream = tts.stream(TEXT, None).unwrap();
-        stream.speaking.hooks.log = Some(calls.clone());
+        stream.reading.speaking.hooks.log = Some(calls.clone());
         let piece = stream.next_piece().unwrap().unwrap();
         let calls = calls.lock().unwrap();
         let passes = calls.iter().position(|call| *call != "pass").unwrap();
@@ -538,10 +638,14 @@ mod tests {
         backend.panics = true;
         let mut tts = with(backend);
         let mut stream = tts.stream(TEXT, None).unwrap();
-        let spoken =
-            stream.speaking.next(&mut stream.tts.rt, &stream.tts.language, &stream.tts.ready.as_ref().unwrap().prefix);
+        let spoken = stream.reading.speaking.next(
+            &mut stream.tts.rt,
+            &stream.tts.language,
+            &stream.tts.ready.as_ref().unwrap().prefix,
+        );
         let start = Instant::now();
-        let result = catch_unwind(AssertUnwindSafe(|| stream.tts.sound(&spoken.unwrap(), &mut stream.speaking)));
+        let result =
+            catch_unwind(AssertUnwindSafe(|| stream.tts.sound(&spoken.unwrap(), &mut stream.reading.speaking)));
         assert_eq!(result.unwrap_err().downcast_ref::<String>().unwrap(), "make_room panics");
         assert!(start.elapsed().as_secs_f32() < 1.0, "{:?}", start.elapsed());
     }
@@ -644,6 +748,123 @@ mod tests {
         // Else the voice would lie in whatever folder the app runs in.
         assert_eq!(open().cache_folder("").cache_folder, None);
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_reading_gives_the_same_samples_as_a_stream() {
+        let mut tts = open();
+        let expected: Vec<_> = tts.stream(TEXT, None).unwrap().map(|speech| speech.unwrap()).collect();
+        let mut reading = tts.begin(TEXT, None).unwrap();
+        let found: Vec<_> = std::iter::from_fn(|| reading.next(&mut tts)).map(|piece| piece.unwrap().speech).collect();
+        assert!(expected.len() > 2 && found == expected);
+        assert!(reading.next(&mut tts).is_none());
+    }
+
+    #[test]
+    fn an_unsupported_cpu_is_an_error() {
+        for (fp16, dotprod, named) in [(false, true, "half-precision"), (true, false, "dot product")] {
+            // Before it looks for the files, which are not there.
+            let error = ChatterboxTts::open_on("none.ktw".as_ref(), "none.cbv".as_ref(), lacking(fp16, dotprod));
+            let error = error.unwrap_err();
+            assert!(matches!(error, Error::UnsupportedCpu(_)) && error.kind() == 1, "{error}");
+            assert!(error.to_string().contains(named), "{error}");
+        }
+        assert_eq!(lacking(true, true), None);
+    }
+
+    /// An engine with the voices `original` and `second`, which are the same but for the prompt.
+    fn with_two_voices(name: &str) -> (ChatterboxTts, PathBuf) {
+        let mut tts = open();
+        let original = tts.voices.voice("original").unwrap();
+        let mut second = tts.voices.voice("original").unwrap();
+        second.name = "second".to_owned();
+        second.prompt.truncate(second.prompt.len() / 2);
+        let path = temporary(name);
+        Voice::write_all(&[original, second], &path).unwrap();
+        tts.voices = Voices::load(&path).unwrap();
+        (tts, path)
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn what_changes_the_voice_ends_a_reading() {
+        let (mut tts, path) = with_two_voices("two-voices.cbv");
+        assert_eq!(tts.voices(), ["original", "second"]);
+        let short = "Something else.";
+        let expected = [Some("original"), Some("second")]
+            .map(|voice| tts.stream(short, voice).unwrap().collect::<Result<Vec<_>>>().unwrap());
+        assert!(expected[0] != expected[1]);
+        type Change = fn(&mut ChatterboxTts);
+        let changes: [(&str, Change); 6] = [
+            ("voice", |tts| tts.prepare("second").unwrap()),
+            ("watermark", |tts| tts.set_watermark(true)),
+            ("folder", |tts| tts.set_cache_folder(Path::new(""))),
+            ("method", |tts| tts.set_method(ChatterboxMethod::Fast)),
+            ("accelerator", |tts| tts.set_accelerator(Accelerator::Cpu)),
+            ("text", |tts| drop(tts.begin("Hi.", Some("second")).unwrap())),
+        ];
+        for (name, change) in changes {
+            let mut reading = tts.begin(TEXT, Some("original")).unwrap();
+            assert!(reading.next(&mut tts).unwrap().is_ok());
+            change(&mut tts);
+            assert!(reading.next(&mut tts).is_none(), "{name}");
+            tts.set_method(ChatterboxMethod::default());
+            for (voice, expected) in ["original", "second"].into_iter().zip(&expected) {
+                let found = tts.stream(short, Some(voice)).unwrap().collect::<Result<Vec<_>>>().unwrap();
+                assert!(found == *expected, "{name}, then {voice}");
+            }
+        }
+        // What changes nothing lets it go on.
+        let mut reading = tts.begin(TEXT, Some("original")).unwrap();
+        assert!(reading.next(&mut tts).unwrap().is_ok());
+        tts.prepare("Original").unwrap();
+        assert!(tts.prepare("nobody").is_err());
+        assert!(reading.next(&mut tts).unwrap().is_ok());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn white_space_is_not_spoken() {
+        let mut tts = open();
+        for text in ["", " ", "\n\t", "\u{a0}"] {
+            assert!(tts.stream(text, None).unwrap().next().is_none(), "{text:?}");
+        }
+        assert!(tts.stream("", Some("nobody")).is_err());
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn the_watermark_changes_the_sound_only() {
+        let speak = |tts: &mut ChatterboxTts| tts.stream(TEXT, None).unwrap().collect::<Result<Vec<_>>>().unwrap();
+        let mut tts = open();
+        let marked = speak(&mut tts);
+        tts.set_watermark(false);
+        let plain = speak(&mut tts);
+        assert_eq!(marked.len(), plain.len());
+        for (marked, plain) in marked.iter().zip(&plain) {
+            assert_eq!((marked.words(), marked.samples().len()), (plain.words(), plain.samples().len()));
+            let mut expected = plain.samples().to_vec();
+            assert!(marked.samples() != expected);
+            tts.watermark.mark(&mut tts.rt, &mut expected);
+            assert!(marked.samples() == expected);
+        }
+    }
+
+    /// Nobody may believe that speech is marked when it is not.
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_file_without_the_watermark_does_not_open() {
+        let mut file = std::fs::read(model("chatterbox_nano.ktw")).unwrap();
+        let name = b"perth.0.weight\0";
+        let at = file.windows(name.len()).position(|bytes| bytes == name).unwrap();
+        file[at] = b'x';
+        let path = temporary("unmarked.ktw");
+        std::fs::write(&path, file).unwrap();
+        let error = ChatterboxTts::open_files(&path, model("chatterbox_nano.cbv")).unwrap_err().to_string();
+        std::fs::remove_file(path).unwrap();
+        assert!(error.contains("perth.0.weight"), "{error}");
     }
 
     #[cfg(vulkan)]

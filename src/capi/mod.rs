@@ -1,5 +1,5 @@
 //! The C API for Kotlin, Swift and everything else: `bokbok.h` declares the simple one, which most apps need, and
-//! `bokbok_lowlevel.h` the parts behind it.
+//! `bokbok_lowlevel.h` the parts behind it. `bokbok_chatterbox.h` is for Chatterbox Nano.
 //!
 //! Every function here checks its pointers for null and reports errors through `bb_last_error`. No panic
 //! crosses the boundary. What cannot be checked is the caller's side of the contract, which the headers spell
@@ -8,9 +8,12 @@
 //!
 //! New contexts take options from the environment, for tests and measurements: `BB_PRECISION=fp16` or `fast`,
 //! `BB_ACCELERATOR=gpu`, and `BB_PIPELINE=0` or `1` to forbid or force overlapped batches.
+#[cfg(feature = "chatterbox")]
+mod chatterbox;
 mod lowlevel;
 #[cfg(feature = "probes")]
 mod probes;
+mod speaking;
 mod tts;
 
 use crate::accel::Accelerator;

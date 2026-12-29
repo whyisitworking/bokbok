@@ -172,6 +172,7 @@ impl Sound {
     }
 
     /// What the GPU holds.
+    #[cfg_attr(not(any(test, feature = "probes")), allow(dead_code))] // only for measuring
     pub fn accelerator_bytes(&self) -> usize {
         self.backend.as_ref().map_or(0, |backend| backend.bytes())
     }

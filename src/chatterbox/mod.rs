@@ -1,12 +1,12 @@
 //! Chatterbox Nano: a language model writes speech tokens for the text, and a second network turns them into sound.
 //!
 //! It shares the numeric parts of the library with the other models, and nothing else: `tests/boundary.rs` checks that.
-#![cfg_attr(not(feature = "probes"), allow(dead_code))] // public without `probes` when its interface is final
 mod attention;
 mod decoder;
 mod encoder;
 mod engine;
 mod excitation;
+mod fft;
 mod language;
 mod layers;
 #[rustfmt::skip] // generated
@@ -22,8 +22,9 @@ mod vocoder;
 mod voice;
 #[cfg(vulkan)]
 mod vulkan;
+mod watermark;
 
-#[cfg(feature = "probes")]
+pub(crate) use engine::ChatterboxReading;
 pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 
 #[cfg(test)]

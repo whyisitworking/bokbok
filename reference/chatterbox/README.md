@@ -28,6 +28,7 @@ cargo test --release --features chatterbox,probes -- --include-ignored
 | `source.py` | loads the original, after checking its files |
 | `convert.py` | the converter; says how the tensors are stored |
 | `goldens.py` | runs the original part by part and saves its results, with the random numbers it used |
+| `watermark.py` | the watermark at 24 kHz, as the library adds it |
 | `letters.py` | writes `src/chatterbox/letters.rs`: letters and numbers as the original's tokenizer sees them |
 | `timing.py` | word times in Python, which the library's are compared with |
 | `texts.py` | 60 texts, and 14 long ones |

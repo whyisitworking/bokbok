@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str =
     "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|balanced|original] [--seed N] \
 [--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
-[--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ]
+[--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ] [--watermark]
 MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
 --noise has the CPU's vocoder use other noise.
@@ -19,6 +19,7 @@ With --gpu it is an error if the CPU makes the sound of any piece, unless --allo
 --tokens speaks what a file says instead of choosing: a line for every piece, text tokens, a bar and speech tokens, all
 separated by spaces. TEXT is ignored then. --dump writes both kinds of tokens.
 --cpus 7,6,4,5 fixes the language model's threads to the first half of the CPUs and the sound part's to the second.
+--watermark marks the speech, which this program does not do by itself, to compare it with the original.
 --pitch gives the GPU's sound this pitch, to measure what that takes.
 --memory prints the most memory that was in use at once, and when. Only on Linux and Android.";
 
@@ -41,6 +42,7 @@ struct Options {
     cpus: Vec<usize>,
     memory: bool,
     pitch: Option<f32>,
+    watermark: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Error>> {
@@ -70,6 +72,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             "--tokens" => options.tokens = Some(value()?),
             "--cpus" => options.cpus = value()?.split(',').map(str::parse).collect::<Result<_, _>>()?,
             "--memory" => options.memory = true,
+            "--watermark" => options.watermark = true,
             "--pitch" => options.pitch = Some(value()?.parse()?),
             option if option.starts_with("--") => return Err(format!("unknown option {option}").into()),
             _ => options.positional.push(arg),
@@ -149,7 +152,7 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     let [model, text, output] = &options.positional[..] else { return Err(USAGE.into()) };
     watch.note("opening");
     let begin = Instant::now();
-    let mut tts = ChatterboxTts::open(model)?.method(options.method);
+    let mut tts = ChatterboxTts::open(model)?.method(options.method).watermark(options.watermark);
     if let Some(threads) = options.threads {
         tts = tts.threads(threads)?;
     }

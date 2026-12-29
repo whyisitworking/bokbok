@@ -46,11 +46,11 @@ struct Char {
     source: Option<usize>,
 }
 
-/// Cuts a text into pieces that the model can speak at once.
+/// Cuts a text into pieces that the model can speak at once: none if there is only white space. The original says "You
+/// need to add some text for me to talk." for an empty text, which would surprise in an app.
 pub(super) fn pieces(tokenizer: &Tokenizer, text: &str) -> Vec<Piece> {
-    if text.is_empty() {
-        let words = Vec::new();
-        return vec![Piece { words, ..read(tokenizer, "You need to add some text for me to talk.", 0) }];
+    if text.trim().is_empty() {
+        return Vec::new();
     }
     let tags: Vec<_> = tokenizer.tags().map(|(_, text)| text.clone()).collect();
     cuts(text, &tags).into_iter().map(|part| read(tokenizer, &text[part.clone()], part.start)).collect()
@@ -317,13 +317,11 @@ mod tests {
 
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
-    fn an_empty_text_speaks_the_originals_sentence() {
+    fn white_space_has_no_pieces() {
         let tokenizer = tokenizer();
-        let [piece] = &pieces(&tokenizer, "")[..] else { panic!() };
-        assert_eq!(piece.tokens, read(&tokenizer, "You need to add some text for me to talk.", 0).tokens);
-        assert!(piece.words.is_empty());
-        let [piece] = &pieces(&tokenizer, " \n ")[..] else { panic!() };
-        assert_eq!((&*piece.tokens, piece.words.len()), (&[13][..], 0));
+        for text in ["", " ", " \n ", "\u{a0}"] {
+            assert!(pieces(&tokenizer, text).is_empty(), "{text:?}");
+        }
     }
 
     #[test]

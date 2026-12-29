@@ -128,20 +128,30 @@ impl Voice {
     /// Writes a pack with this voice alone.
     #[cfg(test)]
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
-        let integers = |tokens: &[u32]| tokens.iter().map(|&token| token as i32).collect::<Vec<_>>();
-        let (prompt, clip) = (integers(&self.prompt), integers(&self.clip));
-        let line = |text: &str| text.replace(['\n', '\r'], " ");
-        let notes = format!("origin={}\nlicence={}", line(&self.origin), line(&self.licence));
-        let parts = [
-            ("speaker", Values::Floats(&self.speaker)),
-            ("prompt", Values::Integers(&prompt)),
-            ("clip", Values::Integers(&clip)),
-            ("clip_mel", Values::Floats(&self.clip_mel)),
-            ("clip_speaker", Values::Floats(&self.clip_speaker)),
-            ("notes", Values::Bytes(notes.as_bytes())),
-        ];
+        Self::write_all(std::slice::from_ref(self), path)
+    }
+
+    #[cfg(test)]
+    pub fn write_all(voices: &[Self], path: impl AsRef<Path>) -> Result<()> {
         let mut records = vec![("format".to_owned(), Values::Integers(&[FORMAT]))];
-        records.extend(parts.map(|(part, values)| (format!("{}.{part}", self.name), values)));
+        let integers = |tokens: &[u32]| tokens.iter().map(|&token| token as i32).collect::<Vec<_>>();
+        let line = |text: &str| text.replace(['\n', '\r'], " ");
+        let owned = voices.iter().map(|voice| {
+            let notes = format!("origin={}\nlicence={}", line(&voice.origin), line(&voice.licence));
+            (integers(&voice.prompt), integers(&voice.clip), notes)
+        });
+        let owned: Vec<_> = owned.collect();
+        for (voice, (prompt, clip, notes)) in voices.iter().zip(&owned) {
+            let parts = [
+                ("speaker", Values::Floats(&voice.speaker)),
+                ("prompt", Values::Integers(prompt)),
+                ("clip", Values::Integers(clip)),
+                ("clip_mel", Values::Floats(&voice.clip_mel)),
+                ("clip_speaker", Values::Floats(&voice.clip_speaker)),
+                ("notes", Values::Bytes(notes.as_bytes())),
+            ];
+            records.extend(parts.map(|(part, values)| (format!("{}.{part}", voice.name), values)));
+        }
         weights::write(path.as_ref(), &records)
     }
 }

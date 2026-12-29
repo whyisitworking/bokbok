@@ -1,4 +1,5 @@
 //! The simple API, `bb_tts_*`: an engine that turns text into speech.
+use super::speaking::{BbWord, Latest};
 use super::{accelerator, c_string, export, free, guard, into_handle, null, path, precision, text};
 use crate::accel::Accelerator;
 use crate::speech::Speech;
@@ -11,39 +12,7 @@ pub struct BbTts {
     tts: BokbokTts,
     voices: Vec<CString>,
     reading: Option<Reading>,
-    /// The latest piece, which the caller may still be looking at.
-    speech: Speech,
-    /// Its words, whose texts are in `word_texts`.
-    words: Vec<BbWord>,
-    word_texts: Vec<CString>,
-}
-
-impl BbTts {
-    fn set_speech(&mut self, speech: Speech) {
-        self.words.clear();
-        self.word_texts = speech.words().iter().map(|word| c_string(word.text())).collect();
-        self.words.extend(speech.words().iter().zip(&self.word_texts).map(|(word, text)| {
-            let (source, samples) = (word.source(), word.samples());
-            BbWord {
-                text: text.as_ptr(),
-                text_start: source.start as i64,
-                text_end: source.end as i64,
-                start: samples.start as i64,
-                end: samples.end as i64,
-            }
-        }));
-        self.speech = speech;
-    }
-}
-
-/// `bb_word` in the header.
-#[repr(C)]
-pub struct BbWord {
-    text: *const c_char,
-    text_start: i64,
-    text_end: i64,
-    start: i64,
-    end: i64,
+    latest: Latest,
 }
 
 #[no_mangle]
@@ -57,14 +26,7 @@ pub unsafe extern "C" fn bb_tts_open(model: *const c_char, n_threads: c_int) -> 
         }
         let tts = options.open(model)?;
         let voices = tts.voices().names().map(c_string).collect();
-        Ok(into_handle(BbTts {
-            tts,
-            voices,
-            reading: None,
-            speech: Speech::default(),
-            words: Vec::new(),
-            word_texts: Vec::new(),
-        }))
+        Ok(into_handle(BbTts { tts, voices, reading: None, latest: Latest::default() }))
     })
 }
 
@@ -157,13 +119,13 @@ pub unsafe extern "C" fn bb_tts_next(tts: *mut BbTts, samples: *mut *const f32, 
     guard(-1, || {
         // SAFETY: by the header's contract.
         let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
-        tts.set_speech(Speech::default());
+        tts.latest.set(Speech::default());
         // Put back only after success, so that neither an error nor a panic is followed by more of the text.
         let Some(mut reading) = tts.reading.take() else { return Ok(0) };
         let Some(speech) = reading.next(&mut tts.tts) else { return Ok(0) };
-        tts.set_speech(speech?);
+        tts.latest.set(speech?);
         tts.reading = Some(reading);
-        publish(tts.speech.samples());
+        publish(tts.latest.samples());
         Ok(1)
     })
 }
@@ -173,7 +135,7 @@ pub unsafe extern "C" fn bb_tts_words(tts: *const BbTts, n_words: *mut c_int) ->
     // SAFETY: by the header's contract.
     let tts = unsafe { tts.as_ref() };
     // SAFETY: by the header's contract.
-    unsafe { export(tts.map(|tts| &tts.words[..]), n_words) }
+    unsafe { export(tts.map(|tts| tts.latest.words()), n_words) }
 }
 
 #[cfg(test)]
