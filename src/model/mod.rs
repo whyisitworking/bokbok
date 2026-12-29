@@ -6,7 +6,7 @@
 //!                          └─ pitch, energy ─────────┴─ Decoder ── Generator ── waveform
 //! ```
 //!
-//! Each module is a type that loads its weights, checking their shapes, and runs on a [`Runtime`](crate::runtime::Runtime). Comments on
+//! Each module is a type that loads its weights, checking their shapes, and runs on a [`Runtime`]. Comments on
 //! rounding refer to the PyTorch original (`kittentts2_tiny` in the KittenTTS repository): the order of
 //! operations follows it wherever that decides the result.
 mod bert;
