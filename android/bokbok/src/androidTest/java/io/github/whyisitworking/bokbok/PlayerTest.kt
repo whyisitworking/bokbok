@@ -835,7 +835,7 @@ class PlayerTest {
     private fun open(
         player: Player, model: SpeechModel, interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
     ): BokbokTts {
-        val engine = Engine(model, listOf("one"), null, Executors.newSingleThreadExecutor())
+        val engine = Engine(model, listOf("one"), Executors.newSingleThreadExecutor())
         return BokbokTts(engine, interruptions) { player }.also { opened += it }
     }
 

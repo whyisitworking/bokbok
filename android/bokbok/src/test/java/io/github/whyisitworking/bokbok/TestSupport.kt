@@ -47,8 +47,13 @@ internal class Setup(scope: CoroutineScope, interruptions: InterruptionBehavior 
     /** For the next speeches. When there is none left, they get one that plays everything at once. */
     private val prepared = ConcurrentLinkedQueue<FakeOutput>()
 
-    private val thread = Executors.newSingleThreadExecutor { Thread(it, "engine") }
-    val tts = BokbokTts(Engine(model, listOf("one", "two"), null, thread), interruptions) {
+    private fun newThread() = Executors.newSingleThreadExecutor { Thread(it, "engine") }
+    val tts = BokbokTts(Engine(model, listOf("one", "two"), newThread()), interruptions) {
+        (prepared.poll() ?: FakeOutput()).also { outputs += it }
+    }
+
+    /** Another engine for the same model and outputs, with the rules of [ChatterboxTts]. */
+    val chatterbox = ChatterboxTts(Engine(model, listOf("one", "two"), newThread(), ::checkedPlainVoice), interruptions) {
         (prepared.poll() ?: FakeOutput()).also { outputs += it }
     }
 
@@ -58,6 +63,7 @@ internal class Setup(scope: CoroutineScope, interruptions: InterruptionBehavior 
         watchers.forEach { it.cancel() }
         model.release()
         tts.close()
+        chatterbox.close()
     }
 }
 
@@ -67,6 +73,7 @@ internal class FakeModel : SpeechModel {
     @Volatile var gpuPieces = IntRange.EMPTY
     @Volatile var failAt: Int? = null
     @Volatile var sample = 0f
+    @Volatile override var acceleratorProblem: String? = null
     val computed = AtomicInteger()
 
     /** Whether it has come to the piece of [holdAt]. */

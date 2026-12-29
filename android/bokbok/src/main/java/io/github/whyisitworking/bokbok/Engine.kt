@@ -23,6 +23,9 @@ internal interface SpeechModel {
     /** The one in use. */
     val accelerator: Accelerator
 
+    /** Why the GPU is not in use although it was asked for. */
+    val acceleratorProblem: String? get() = null
+
     fun start(text: String, voice: String?, speed: Float)
 
     /** Null at the end. */
@@ -42,11 +45,14 @@ internal class Engine(
     private val model: SpeechModel,
     /** The first is the default. */
     val voices: List<String>,
-    val acceleratorProblem: String?,
     private val thread: ExecutorService,
+    /** The library's spelling of a voice that somebody asks for, among [voices]. Throws if there is none. */
+    private val checkVoice: (String, List<String>) -> String = ::checkedVoice,
 ) {
     /** The one in use. The CPU takes over if the GPU fails. */
     @Volatile var accelerator = model.accelerator
+        private set
+    @Volatile var acceleratorProblem = model.acceleratorProblem
         private set
 
     /** One text to speak. Aloud, if there is a [speech]. */
@@ -84,7 +90,7 @@ internal class Engine(
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw BokbokException.Closed()
         if (speed !in SPEEDS) throw BokbokException.SpeedOutOfRange(speed)
-        val known = voice?.let { checkedVoice(it, voices) }
+        val known = voice?.let { checkVoice(it, voices) }
 
         val request = Request(speech)
         val old = synchronized(lock) {
@@ -115,6 +121,7 @@ internal class Engine(
             val (speech, computing) = measureTimedValue { model.next() }
             if (speech == null) return@onThread null
             accelerator = model.accelerator
+            acceleratorProblem = model.acceleratorProblem
             Piece(speech, computing, accelerator)
         }
         if (piece == null) synchronized(lock) { if (request === newest) over = true }
@@ -225,10 +232,11 @@ internal class Engine(
     }
 
     companion object {
-        /** Cancelling returns at once. What has been opened by then is freed. */
-        suspend fun open(
-            files: BokbokModelFiles, threads: Int, precision: Precision, accelerator: Accelerator,
-        ): Engine {
+        /**
+         * Opens an engine with [load], which gets its thread and runs on it. Cancelling returns at once. What has been
+         * opened by then is freed.
+         */
+        suspend fun open(load: (ExecutorService) -> Engine): Engine {
             val thread = Executors.newSingleThreadExecutor { work ->
                 Thread({
                     Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) // someone is waiting to hear it
@@ -239,7 +247,7 @@ internal class Engine(
                 thread.execute {
                     runCatching {
                         if (!call.isActive) throw CancellationException()
-                        load(files, threads, precision, accelerator, thread)
+                        load(thread)
                     }.onSuccess { engine ->
                         call.resume(engine) { _, unused, _ -> unused.close() }
                     }.onFailure {
@@ -249,56 +257,36 @@ internal class Engine(
                 }
             }
         }
-
-        private fun load(
-            files: BokbokModelFiles, threads: Int, precision: Precision, wanted: Accelerator, thread: ExecutorService,
-        ): Engine {
-            if (!Native.loaded) throw BokbokException.UnsupportedDevice()
-            files.check()
-            // More than 64 would be an error.
-            val tts = Native.open(files.path.path.toByteArray(), threads.coerceIn(1, 64))
-            if (tts == 0L) throw files.modelError(lastError(), Native.lastErrorKind())
-            try {
-                val voices = generateSequence(0) { it + 1 }.map { Native.voiceName(tts, it) }
-                    .takeWhile { it != null }.map { it!!.decodeToString() }.toList()
-                if (Native.setPrecision(tts, precision.native) < 0) throw BokbokException.Engine(lastError())
-                val problem = when {
-                    wanted == Accelerator.CPU -> null
-                    acceleratorOf(Native.setAccelerator(tts, wanted.native)) == wanted -> null
-                    else -> lastError()
-                }
-                return Engine(NativeModel(tts, files), voices, problem, thread)
-            } catch (e: Throwable) {
-                Native.free(tts)
-                throw e
-            }
-        }
     }
 }
 
-private class NativeModel(private val tts: Long, private val files: BokbokModelFiles) : SpeechModel {
+/** What the models of the library have in common. The functions with `native` are the calls themselves. */
+internal abstract class NativeModel(private val files: ModelFiles) : SpeechModel {
     /** The one that is being read. */
     private var sent = SentText("")
 
-    override val accelerator get() = acceleratorOf(Native.getAccelerator(tts))
+    protected abstract fun nativeStart(text: ByteArray, voice: ByteArray?, speed: Float): Int
+    protected abstract fun nativeNext(piece: Array<FloatArray?>): Int
+    protected abstract fun nativeWordTexts(): ByteArray
+    protected abstract fun nativeWordPlaces(): LongArray
 
-    override fun start(text: String, voice: String?, speed: Float) {
+    final override fun start(text: String, voice: String?, speed: Float) {
         val sent = SentText(text)
-        if (Native.start(tts, sent.utf8, voice?.toByteArray(), speed) < 0) throw BokbokException.Engine(lastError())
+        if (nativeStart(sent.utf8, voice?.toByteArray(), speed) < 0) throw BokbokException.Engine(lastError())
         this.sent = sent
     }
 
-    override fun next(): SpeechPiece? {
+    final override fun next(): SpeechPiece? {
         val piece = arrayOfNulls<FloatArray>(1)
-        val status = Native.next(tts, piece)
+        val status = nativeNext(piece)
         if (status < 0) throw files.modelError(lastError(), Native.lastErrorKind())
         return if (status == 0) null else SpeechPiece(piece[0]!!, words())
     }
 
     /** Those of the latest piece. The library forgets them with the next one. */
     private fun words(): List<SpokenWord> {
-        val texts = Native.wordTexts(tts)
-        val places = Native.wordPlaces(tts)
+        val texts = nativeWordTexts()
+        val places = nativeWordPlaces()
         var from = 0
         return List(places.size / 4) { i ->
             var end = from
@@ -309,12 +297,49 @@ private class NativeModel(private val tts: Long, private val files: BokbokModelF
             SpokenWord(text, source, places[4 * i + 2], places[4 * i + 3])
         }
     }
+}
 
+private class BokbokNativeModel(
+    private val tts: Long, files: ModelFiles, override val acceleratorProblem: String?,
+) : NativeModel(files) {
+    override val accelerator get() = acceleratorOf(Native.getAccelerator(tts))
+    override fun nativeStart(text: ByteArray, voice: ByteArray?, speed: Float) = Native.start(tts, text, voice, speed)
+    override fun nativeNext(piece: Array<FloatArray?>) = Native.next(tts, piece)
+    override fun nativeWordTexts() = Native.wordTexts(tts)
+    override fun nativeWordPlaces() = Native.wordPlaces(tts)
     override fun free() = Native.free(tts)
 }
 
+/** For [Engine.open]. */
+internal fun loadBokbok(
+    files: ModelFiles, threads: Int, precision: Precision, wanted: Accelerator, thread: ExecutorService,
+): Engine {
+    if (!Native.loaded) throw BokbokException.UnsupportedDevice()
+    files.check()
+    // More than 64 would be an error.
+    val tts = Native.open(files.path.path.toByteArray(), threads.coerceIn(1, 64))
+    if (tts == 0L) throw files.modelError(lastError(), Native.lastErrorKind())
+    try {
+        val voices = voiceNames { Native.voiceName(tts, it) }
+        if (Native.setPrecision(tts, precision.native) < 0) throw BokbokException.Engine(lastError())
+        val problem = when {
+            wanted == Accelerator.CPU -> null
+            acceleratorOf(Native.setAccelerator(tts, wanted.native)) == wanted -> null
+            else -> lastError()
+        }
+        return Engine(BokbokNativeModel(tts, files, problem), voices, thread)
+    } catch (e: Throwable) {
+        Native.free(tts)
+        throw e
+    }
+}
+
+/** All that [name] gives before the first null. */
+internal fun voiceNames(name: (Int) -> ByteArray?): List<String> =
+    generateSequence(0) { it + 1 }.map(name).takeWhile { it != null }.map { it!!.decodeToString() }.toList()
+
 /** The library keeps its last error per thread, so this follows the call that failed. */
-private fun lastError() = Native.lastError().decodeToString().removePrefix("bokbok: ")
+internal fun lastError() = Native.lastError().decodeToString().removePrefix("bokbok: ")
 
 /**
  * A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them. It would find the
@@ -349,10 +374,10 @@ private val Precision.native
         Precision.FAST -> 2
     }
 
-private val Accelerator.native
+internal val Accelerator.native
     get() = when (this) {
         Accelerator.CPU -> 0
         Accelerator.GPU -> 1
     }
 
-private fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU
+internal fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU
