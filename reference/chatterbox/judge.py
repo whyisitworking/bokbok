@@ -2,7 +2,7 @@
 and everything here compares averages, because no two seeds give the same speech.
 
     judge.py original SET SEEDS [--shard I/N]                    clips of the original, for example for seeds 0-9
-    judge.py engine SET SEEDS [--method balanced|original] [--neon|--gpu|--noise]     clips of `target/release/chatterbox_probe`
+    judge.py engine SET SEEDS [--method fast|original] [--neon|--gpu|--noise]     clips of `target/release/chatterbox_probe`
     judge.py flattened SET SEEDS                                 the original's with 15% less movement in the pitch
     judge.py buzzing SET SEEDS [--of WHO]                        the original's, or others, with a faint buzz
     judge.py measure FOLDER... [--shard I/N]                     what follows is measured once per clip
@@ -529,7 +529,7 @@ def main() -> None:
     parser.add_argument("what", choices=["original", "engine", "flattened", "buzzing", "measure", "verdict"])
     parser.add_argument("names", nargs="+")
     parser.add_argument("--shard", default="0/1")
-    parser.add_argument("--method", choices=["fast", "balanced", "original"], default="fast")
+    parser.add_argument("--method", choices=["fast", "balanced", "original"], default="balanced")
     parser.add_argument("--program", type=Path, default=ROOT / "target/release/chatterbox_probe")
     way = parser.add_mutually_exclusive_group()
     way.add_argument("--neon", dest="way", action="store_const", const="neon", default="", help="speak as on Android")

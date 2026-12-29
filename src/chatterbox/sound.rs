@@ -361,14 +361,17 @@ pub(super) struct SelfTest {
     voice: Voice,
     tokens: Vec<u32>,
     noise: Tensor,
-    mel: Tensor,
+    /// By each of [`METHODS`](Self::METHODS).
+    mels: [Tensor; 2],
     excitation: Vec<f32>,
-    /// With this excitation, and with stored noise.
+    /// Of the first one, with this excitation and with stored noise.
     spectra: [Tensor; 2],
 }
 
 #[cfg(any(test, vulkan))]
 impl SelfTest {
+    /// Together they use all that the GPU has for the decoder.
+    const METHODS: [Method; 2] = [Method::Fast, Method::Balanced];
     /// No multiples of anything in the shaders.
     const TOKENS: usize = 25;
     const CLIP: usize = 26;
@@ -402,31 +405,41 @@ impl SelfTest {
         };
         let tokens = tokens(Self::TOKENS);
         let noise = decoder.noise(rt, &voice, tokens.len(), &mut random);
-        let clip = decoder.clip(rt, &voice, Method::Fast);
-        let mel = decoder.run(rt, &voice, Some(&clip), &tokens, Method::Fast, &noise);
+        let mels = Self::METHODS.map(|method| {
+            let clip = decoder.clip(rt, &voice, method);
+            decoder.run(rt, &voice, Some(&clip), &tokens, method, &noise)
+        });
+        let mel = &mels[0];
         let excitation = vocoder.excitation(rt, &vec![0.0; mel.len()], &mut random);
         let stored = vocoder.looped(rt, Self::START, mel.len());
-        let spectra = [&excitation, &stored].map(|excitation| vocoder.spectrum(rt, &mel, excitation));
-        Self { voice, tokens, noise, mel, excitation, spectra }
+        let spectra = [&excitation, &stored].map(|excitation| vocoder.spectrum(rt, mel, excitation));
+        Self { voice, tokens, noise, mels, excitation, spectra }
     }
 
-    fn ratios(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<[f64; 3]> {
-        backend.prepare(rt, networks, &self.voice, Method::Fast)?;
-        backend.make_room(&self.voice, self.tokens.len(), Method::Fast)?;
-        let mel = backend.spectrogram(rt, networks, &self.voice, &self.tokens, Method::Fast, &self.noise)?;
+    fn ratios(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<[f64; 4]> {
+        let mut spectrogram = |method, expected| {
+            backend.prepare(rt, networks, &self.voice, method)?;
+            backend.make_room(&self.voice, self.tokens.len(), method)?;
+            let mel = backend.spectrogram(rt, networks, &self.voice, &self.tokens, method, &self.noise)?;
+            Ok::<_, Error>(ratio(expected, &mel, 0))
+        };
+        let [fast, balanced] = [0, 1].map(|i| spectrogram(Self::METHODS[i], &self.mels[i]));
+        let (fast, balanced) = (fast?, balanced?);
+        let mel = &self.mels[0];
         let mut spectrum = |source| {
-            backend.start_spectrum(rt, networks, &self.mel, source)?;
-            backend.finish_spectrum(rt, networks, &self.mel, source)
+            backend.start_spectrum(rt, networks, mel, source)?;
+            backend.finish_spectrum(rt, networks, mel, source)
         };
         let [fresh, stored] = [spectrum(Source::Fresh(&self.excitation))?, spectrum(Source::Stored(Self::START))?];
         let inner = Self::EDGE * stored.len() / mel.len();
-        Ok([ratio(&self.mel, &mel, 0), ratio(&self.spectra[0], &fresh, 0), ratio(&self.spectra[1], &stored, inner)])
+        let [by_fresh, by_stored] = &self.spectra;
+        Ok([fast, balanced, ratio(by_fresh, &fresh, 0), ratio(by_stored, &stored, inner)])
     }
 
     fn check(&self, rt: &mut Runtime, networks: &Networks, backend: &mut dyn Backend) -> Result<()> {
         let ratios = self.ratios(rt, networks, backend)?;
         let [mel, spectrum] = Self::MIN_RATIO;
-        for (ratio, least) in ratios.into_iter().zip([mel, spectrum, spectrum]) {
+        for (ratio, least) in ratios.into_iter().zip([mel, mel, spectrum, spectrum]) {
             // False for a ratio that is not a number.
             let correct = ratio >= least;
             check!(correct, "the GPU computes wrong results for Chatterbox Nano ({ratio:.0} dB)");
@@ -648,7 +661,7 @@ pub(super) mod tests {
             noise: &Tensor,
         ) -> Result<Tensor> {
             let result = self.0.spectrogram(rt, networks, voice, tokens, method, noise)?;
-            Ok(self.off(0, result))
+            Ok(self.off(if method == Method::Balanced { 3 } else { 0 }, result))
         }
         fn start_spectrum(&mut self, rt: &mut Runtime, own: &Networks, mel: &Tensor, source: Source) -> Result<()> {
             self.0.start_spectrum(rt, own, mel, source)
@@ -684,13 +697,13 @@ pub(super) mod tests {
     fn a_gpu_that_computes_nonsense_is_not_used() {
         let (mut rt, networks, _) = load();
         let mut sound = Sound::new(networks);
-        for wrong in 0..4 {
+        for wrong in 0..5 {
             let backend = Wrong(Pretender::new(("", 0, false)).0, wrong);
             let error = sound.open_with(&mut rt, |_, _| Ok(Box::new(backend))).err().map(|error| error.to_string());
             match error {
-                None => assert!(wrong == 3 && sound.accelerator() == Accelerator::Gpu, "{wrong}"),
+                None => assert!(wrong == 4 && sound.accelerator() == Accelerator::Gpu, "{wrong}"),
                 Some(error) => {
-                    assert!(wrong < 3 && error.contains("wrong results for Chatterbox Nano"), "{wrong}: {error}");
+                    assert!(wrong < 4 && error.contains("wrong results for Chatterbox Nano"), "{wrong}: {error}");
                     assert_eq!(sound.accelerator(), Accelerator::Cpu);
                 }
             }

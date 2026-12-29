@@ -33,11 +33,12 @@ const SILENCE: [u32; 3] = [4299; 3];
 /// How [`ChatterboxTts`] makes sound from what the language model says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ChatterboxMethod {
-    /// One step from noise to the spectrogram, with the voice's clip computed beforehand.
-    #[default]
+    /// One step from noise to the spectrogram, with the voice's clip computed beforehand. The quickest, but now and then a
+    /// sound comes out rough.
     Fast,
     /// Two steps as the original, but with the voice's clip computed beforehand: between the other two in speed. It keeps about
     /// 120 MB for that, and the fast one 60 MB.
+    #[default]
     Balanced,
     /// Two steps, as the original.
     Original,
@@ -111,7 +112,7 @@ impl ChatterboxTts {
         let identity = weights.raw("identity").ok().and_then(|bytes| (*bytes).try_into().ok());
         let sound = Sound::new(Networks { decoder, vocoder });
         let rt = Runtime::new(THREADS)?;
-        let (method, seed) = (Method::Fast, 0);
+        let (method, seed) = (Method::Balanced, 0);
         Ok(Self {
             rt,
             sound_rt: None,
@@ -151,7 +152,7 @@ impl ChatterboxTts {
         self
     }
 
-    /// The default is [`ChatterboxMethod::Fast`].
+    /// The default is [`ChatterboxMethod::Balanced`].
     pub fn method(mut self, method: ChatterboxMethod) -> Self {
         self.method = match method {
             ChatterboxMethod::Fast => Method::Fast,
@@ -596,6 +597,13 @@ mod tests {
             assert_eq!(chosen.tokens, given.tokens);
             assert_eq!(chosen.speech.samples.len(), given.speech.samples.len());
         }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn two_steps_are_the_default() {
+        assert_eq!(ChatterboxMethod::default(), ChatterboxMethod::Balanced);
+        assert_eq!(open().method, open().method(ChatterboxMethod::default()).method);
     }
 
     #[test]
