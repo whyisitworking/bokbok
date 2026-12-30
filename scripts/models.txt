@@ -15,6 +15,6 @@ a921b825b855d099451399af8a682f53e2870298bdff5f80b658013cd15e27a3   5745184 mini_
 
 # Chatterbox Nano, for the package for Android only. It has a revision of its own: with a new one, a model that somebody
 # has downloaded counts as missing. scripts/fetch-models.sh downloads it only when it is named.
-chatterbox-revision 0000000000000000000000000000000000000000
+chatterbox-revision edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba
 636290b2748b366b3de4cbc0cd107a868661606ba9610c312ea4fdecd1c42ed4 494047232 chatterbox_nano.ktw
 199700adf24470fd341717834771dfed05ccc4e38a0ab1b649b6bfdacfbd11f4    165440 chatterbox_nano.cbv

@@ -6,7 +6,7 @@ import io.github.whyisitworking.bokbok.ChatterboxModel
  * The commit of the repository on Hugging Face that has the files below. Not the one of the other models: theirs would
  * count as missing after an update of the app if it changed.
  */
-internal const val CHATTERBOX_REVISION = "0000000000000000000000000000000000000000"
+internal const val CHATTERBOX_REVISION = "edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba"
 internal const val DEFAULT_CHATTERBOX_SOURCE = "https://huggingface.co/gareeeb/bokbok/resolve/$CHATTERBOX_REVISION/tts/"
 
 /** The files of this release. Keep each on a line of its own, so that a script can compare them with other lists. */
