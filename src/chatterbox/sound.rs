@@ -69,12 +69,6 @@ pub(super) trait Backend: Send {
         mel: &Tensor,
         source: Source,
     ) -> Result<Tensor>;
-    /// Called after a text. It can now do what would hold up speech, and must keep the voice that was prepared.
-    fn rest(&mut self, _: &mut Runtime, _: &Networks, _: &Voice) {}
-    /// After an error: whether that was only a lack of memory, so that the next piece may go better.
-    fn may_recover(&self) -> bool {
-        false
-    }
     /// Everything it holds.
     fn bytes(&self) -> usize;
     /// Gives back the working memory.
@@ -219,13 +213,6 @@ impl Sound {
         }
     }
 
-    /// For the end of a text with this voice.
-    pub fn rest(&mut self, rt: &mut Runtime, voice: &Voice) {
-        if let Some(backend) = &mut self.backend {
-            backend.rest(rt, &self.networks, voice);
-        }
-    }
-
     fn backend_forgets(&mut self) {
         if let (Some(backend), Some(_)) = (&mut self.backend, self.prepared.take()) {
             backend.forget();
@@ -359,14 +346,6 @@ impl Sound {
     fn or_give_up<T>(&mut self, result: Result<T>) -> Option<T> {
         match result {
             Ok(value) => Some(value),
-            Err(_)
-                if self.lacks + 1 < PATIENCE && self.backend.as_ref().is_some_and(|backend| backend.may_recover()) =>
-            {
-                self.lacks += 1;
-                // The voice is prepared again with the next piece.
-                self.backend_forgets();
-                None
-            }
             Err(error) => {
                 (self.backend, self.prepared) = (None, None);
                 self.failure = Some(error.to_string());
@@ -519,8 +498,6 @@ pub(super) mod tests {
         /// How many calls of that name go well before.
         pub after: usize,
         pub panics: bool,
-        /// See [`Backend::may_recover`].
-        pub recovers: bool,
         /// The call that goes wrong, how often it does, and whether it then gives nonsense instead of an error.
         fails: (&'static str, usize, bool),
         calls: Arc<Mutex<Vec<&'static str>>>,
@@ -530,15 +507,7 @@ pub(super) mod tests {
         pub fn new(fails: (&'static str, usize, bool)) -> (Box<Self>, Arc<Mutex<Vec<&'static str>>>) {
             let calls = Arc::default();
             (
-                Box::new(Self {
-                    clip: None,
-                    room: 1400,
-                    after: 0,
-                    panics: false,
-                    recovers: false,
-                    fails,
-                    calls: Arc::clone(&calls),
-                }),
+                Box::new(Self { clip: None, room: 1400, after: 0, panics: false, fails, calls: Arc::clone(&calls) }),
                 calls,
             )
         }
@@ -621,15 +590,6 @@ pub(super) mod tests {
                 }
             };
             self.result("finish_spectrum", spectrum)
-        }
-
-        fn rest(&mut self, _: &mut Runtime, _: &Networks, voice: &Voice) {
-            assert!(!voice.name.is_empty());
-            self.goes_wrong("rest");
-        }
-
-        fn may_recover(&self) -> bool {
-            self.recovers
         }
 
         fn bytes(&self) -> usize {
@@ -929,25 +889,6 @@ pub(super) mod tests {
             }
         }
         assert_eq!(sound.failure(), None);
-    }
-
-    #[test]
-    #[ignore = "needs the files of reference/chatterbox"]
-    fn what_may_recover_costs_one_piece_only() {
-        let (mut rt, networks, voice) = load();
-        let mut sound = Sound::new(networks);
-        for call in ["spectrogram", "start_spectrum", "finish_spectrum"] {
-            for failures in 1..=3 {
-                let mut backend = Pretender::new((call, failures, false)).0;
-                backend.recovers = true;
-                sound.set_backend(backend);
-                let mut by = || sound.run(&mut rt, &voice, &babble(5), Method::Balanced, Random::new(SEED, 0)).1;
-                let by: [_; 4] = std::array::from_fn(|_| by() == Accelerator::Gpu);
-                let expected = [[false, true, true, true], [false, false, true, true], [false; 4]];
-                assert_eq!(by, expected[failures - 1], "{call}, {failures}");
-                assert_eq!(sound.accelerator() == Accelerator::Cpu, failures == 3, "{call}, {failures}");
-            }
-        }
     }
 
     #[test]

@@ -714,21 +714,7 @@ impl Gpu {
         self.state().late
     }
 
-    /// Whether it can do no more work, for whatever reason.
-    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
-    pub fn has_failed(&self) -> bool {
-        self.state().failed
-    }
-
-    /// Whether it does nothing now that memory is needed for. If so, what was dropped meanwhile is free. Does not wait.
-    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
-    pub fn is_done(&self) -> bool {
-        let state = &mut *self.state();
-        self.look_again(state);
-        !state.busy || state.asks
-    }
-
-    /// Whether it does nothing at all, so that its device can go. Does not wait.
+    /// Whether it does nothing now. If so, what was dropped meanwhile is free. Does not wait.
     #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
     pub fn is_idle(&self) -> bool {
         let state = &mut *self.state();
@@ -1147,7 +1133,7 @@ mod tests {
         let buffer = Arc::new(gpu.buffer(4096, Placement::Upload, false).unwrap());
         for _ in 0..2 {
             assert!(!gpu.gets_a_turn(Duration::from_millis(1)).unwrap());
-            assert!(gpu.is_done() && gpu.may_free() && !gpu.is_late());
+            assert!(!gpu.is_idle() && gpu.may_free() && !gpu.is_late());
         }
         drop(buffer);
         assert!(gpu.state().left.is_empty());
@@ -1160,7 +1146,7 @@ mod tests {
             assert!(gpu.gets_a_turn(PATIENCE).unwrap());
         }
         std::thread::sleep(Duration::from_millis(100));
-        assert!(other.is_done() && !other.state().asks && !other.state().busy);
+        assert!(other.is_idle() && !other.state().asks && !other.state().busy);
         other.state().asks = true;
         other.submit(&[], PATIENCE).unwrap();
         assert!(!other.state().asks);
@@ -1169,11 +1155,11 @@ mod tests {
         // Work that is given up does need its memory, until it is done after all.
         game.store(1, Ordering::Relaxed);
         gpu.submit(&[], Duration::ZERO).unwrap();
-        assert!(gpu.wait().is_err() && gpu.is_late() && !gpu.is_done());
+        assert!(gpu.wait().is_err() && gpu.is_late() && !gpu.is_idle());
         assert!(gpu.gets_a_turn(PATIENCE).is_err());
         game.store(usize::MAX, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(100));
-        assert!(gpu.is_done() && gpu.wait().is_err());
+        assert!(gpu.is_idle() && gpu.wait().is_err());
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);

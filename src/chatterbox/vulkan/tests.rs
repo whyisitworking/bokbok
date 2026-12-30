@@ -216,10 +216,10 @@ fn the_gpu_can_be_opened_beside_a_game() {
     }
 }
 
-/// The memory of what was given up comes back too.
+/// The memory of what was given up comes back once the GPU is done with it.
 #[test]
 #[ignore = "needs the files of reference/chatterbox"]
-fn after_a_game_the_priority_is_low_again() {
+fn a_change_of_priority_costs_memory_only_for_a_while() {
     let _gpu = share_gpu();
     // Before the piece, or in the middle of it.
     for after in [0, 3] {
@@ -233,93 +233,24 @@ fn after_a_game_the_priority_is_low_again() {
             let mel = gpu.spectrogram(rt, &networks, &voice, &tokens, Method::Balanced, &noise).unwrap();
             gpu.start_spectrum(rt, &networks, &mel, Source::Stored(0)).unwrap();
             let spectrum = gpu.finish_spectrum(rt, &networks, &mel, Source::Stored(0)).unwrap();
-            let all = spectrum.rows().flatten().copied().collect::<Vec<_>>();
-            all
+            spectrum.rows().flatten().copied().collect::<Vec<_>>()
         };
         let priority = |gpu: &VulkanSound| gpu.work.as_ref().unwrap().device.gpu.priority();
         let expected = speak(&mut gpu, &mut rt);
-        gpu.rest(&mut rt, &networks, &voice);
         let calm = gpu.bytes();
-        assert!(priority(&gpu) == Priority::Low && !gpu.hurries);
+        assert!(priority(&gpu) == Priority::Low && gpu.stuck.is_none());
 
         game.store(after, Ordering::Relaxed);
         assert!(speak(&mut gpu, &mut rt) == expected);
-        assert!(priority(&gpu) == Priority::Normal && gpu.stuck.len() == usize::from(after > 0));
-        gpu.rest(&mut rt, &networks, &voice);
-        assert!(priority(&gpu) == Priority::Normal && gpu.scout.is_some(), "the game goes on");
+        assert!(priority(&gpu) == Priority::Normal && gpu.stuck.is_some());
+        // An open question for a turn holds nothing.
+        assert_eq!(gpu.bytes() > calm, after > 0);
 
         game.store(usize::MAX, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(200));
-        gpu.rest(&mut rt, &networks, &voice);
-        assert!(priority(&gpu) == Priority::Low && gpu.stuck.is_empty() && gpu.scout.is_none());
-        assert!(gpu.work.as_ref().unwrap().clip.is_some(), "the voice is ready");
         assert!(speak(&mut gpu, &mut rt) == expected);
-        assert_eq!(gpu.bytes(), calm);
-
-        // Whenever it gets in the way again, it takes longer to go back.
-        let mut texts = Vec::new();
-        for _ in 0..3 {
-            game.store(3, Ordering::Relaxed);
-            assert!(speak(&mut gpu, &mut rt) == expected);
-            game.store(usize::MAX, Ordering::Relaxed);
-            std::thread::sleep(Duration::from_millis(200));
-            texts.push((1..).find(|_| {
-                gpu.rest(&mut rt, &networks, &voice);
-                priority(&gpu) == Priority::Low
-            }));
-        }
-        assert_eq!(texts, [Some(2), Some(4), Some(8)]);
-        gpu.rest(&mut rt, &networks, &voice);
-        assert_eq!(gpu.next_stay, 0, "a whole text went well");
-
-        // As if there had been no memory to open it again.
-        gpu.is_new = true;
-        assert!(gpu.judged::<()>(Err(Error::new("no memory"))).is_err() && gpu.work.is_none());
-        assert!(gpu.may_recover() && gpu.make_room(&voice, 40, Method::Balanced).is_ok());
-        assert!(speak(&mut gpu, &mut rt) == expected);
-
-        // A piece was finished, so that another error is no lack of memory.
-        assert!(!gpu.may_recover());
-
-        // What is stuck when it is dropped goes with the next one that is opened.
-        gpu.rest(&mut rt, &networks, &voice);
-        while gpu.hurries {
-            gpu.rest(&mut rt, &networks, &voice);
-        }
-        game.store(3, Ordering::Relaxed);
-        assert!(speak(&mut gpu, &mut rt) == expected);
-        let stuck = Arc::downgrade(&gpu.stuck[0]);
-        drop(gpu);
-        assert_eq!(stuck.strong_count(), 1);
-        game.store(usize::MAX, Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(200));
-        VulkanSound::open(&mut rt, &networks).unwrap();
-        assert_eq!(stuck.strong_count(), 0);
+        assert!(gpu.stuck.is_none() && gpu.bytes() == calm);
     }
-}
-
-/// If normal priority gets no turn either, there is nothing left to try. The memory is not lost.
-#[test]
-#[ignore = "needs the files of reference/chatterbox"]
-fn a_gpu_that_fails_at_normal_priority_too_is_given_up() {
-    let _gpu = share_gpu();
-    let game = beside_a_game();
-    let (mut rt, networks, voice) = load();
-    let mut gpu = VulkanSound::open(&mut rt, &networks).unwrap();
-    gpu.prepare(&mut rt, &networks, &voice, Method::Balanced).unwrap();
-    gpu.hurry(&mut rt, &networks).unwrap();
-    let second = Arc::clone(&gpu.work.as_ref().unwrap().device.gpu);
-    second.lost_part.store(1, Ordering::Relaxed);
-    let noise = networks.decoder.noise(&rt, &voice, 20, &mut Random::new(7, 0));
-    assert!(gpu.spectrogram(&mut rt, &networks, &voice, &babble(20), Method::Balanced, &noise).is_err());
-    assert!(second.has_failed() && !gpu.may_recover());
-    let second = {
-        let weak = Arc::downgrade(&second);
-        drop(second);
-        weak
-    };
-    drop((gpu, game));
-    assert_eq!(second.strong_count(), 0);
 }
 
 #[test]
@@ -443,17 +374,13 @@ fn speed_of_opening() {
         is_healthy(&sound);
     }
     drop(sound);
-    let (mut rt, networks, voice) = load();
-    let game = beside_a_game();
+    let (mut rt, networks, _) = load();
     let mut gpu = VulkanSound::open(&mut rt, &networks).unwrap();
-    gpu.prepare(&mut rt, &networks, &voice, Method::Balanced).unwrap();
     for _ in 0..3 {
         let start = std::time::Instant::now();
-        gpu.hurry(&mut rt, &networks).unwrap();
-        let hurried = start.elapsed();
-        gpu.rest(&mut rt, &networks, &voice);
-        println!("to normal priority in {hurried:.0?}, back with the voice in {:.0?}", start.elapsed() - hurried);
-        assert!(!gpu.hurries && game.load(Ordering::Relaxed) > 0);
+        let old = Arc::clone(&gpu.work.as_ref().unwrap().device.gpu);
+        gpu.hurry(old, &mut rt, &networks).unwrap();
+        println!("to normal priority in {:.0?}", start.elapsed());
     }
 }
 
