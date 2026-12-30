@@ -16,7 +16,8 @@ use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use decoder::{GpuClip, GpuDecoder};
 use kernels::Device;
-use std::sync::Arc;
+use std::cell::Cell;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use vocoder::GpuVocoder;
 
@@ -35,17 +36,25 @@ const MOMENT: Duration = Duration::from_millis(100);
 /// never lets the GPU rest, low priority gets no turn at all. Then the work begins anew at normal priority, and goes back
 /// after a text when there is time again.
 pub(super) struct VulkanSound {
-    /// Nothing if it was given up and could not be opened again.
+    /// Nothing if it could not be opened again. The next piece tries once more.
     work: Option<Work>,
     /// The method for which the voice was prepared. After a change of priority, `work` may not have the clip yet.
     prepared: Option<Method>,
     /// Whether `work` has normal priority because low priority got no turn.
     hurries: bool,
+    /// Texts that are still to end before it may go back.
+    stay: u32,
+    /// `stay` for the next time: more each time, until a whole text gets by at low priority. Otherwise a GPU that answers
+    /// questions but is too slow for work would change with every text.
+    next_stay: u32,
     /// Asks for a turn at low priority meanwhile.
     scout: Option<Arc<Gpu>>,
-    /// Given up while the GPU had some of its work, which needs the memory until it is done.
-    stuck: Vec<Work>,
+    /// Given up while the GPU had some of the work, which needs its memory until it is done.
+    stuck: Vec<Arc<Gpu>>,
 }
+
+/// What was `stuck` when its owner was dropped. The next one to be opened looks after it.
+static ORPHANS: Mutex<Vec<Arc<Gpu>>> = Mutex::new(Vec::new());
 
 /// Everything on one opened GPU, whose priority is fixed.
 struct Work {
@@ -88,19 +97,20 @@ impl Work {
 
 impl VulkanSound {
     pub fn open(rt: &mut Runtime, networks: &Networks) -> Result<Self> {
-        let mut new = Self { work: None, prepared: None, hurries: false, scout: None, stuck: Vec::new() };
+        ORPHANS.lock().unwrap_or_else(PoisonError::into_inner).retain(|gpu| !gpu.is_done());
+        let mut new =
+            Self { work: None, prepared: None, hurries: false, stay: 0, next_stay: 0, scout: None, stuck: Vec::new() };
         let gpu = Gpu::open(Priority::Low)?;
         // Before there is any memory to lose.
         if gpu.priority() == Priority::Low && !gpu.gets_a_turn(TURN)? {
             new.scout = Some(gpu);
             new.hurry(rt, networks)?;
-            return Ok(new);
-        }
-        match Work::open(Arc::clone(&gpu), rt, networks) {
-            Ok(work) => new.work = Some(work),
+        } else if let Err(error) = new.open_work(Arc::clone(&gpu), rt, networks) {
             // The vocoder's noise is computed here.
-            Err(_) if gpu.priority() == Priority::Low && gpu.is_late() => new.hurry(rt, networks)?,
-            Err(error) => return Err(error),
+            if gpu.priority() == Priority::Normal || !gpu.is_late() {
+                return Err(error);
+            }
+            new.hurry(rt, networks)?;
         }
         Ok(new)
     }
@@ -109,19 +119,43 @@ impl VulkanSound {
         self.work.as_mut().ok_or_else(|| Error::new("the GPU could not be opened again"))
     }
 
+    fn open_work(&mut self, gpu: Arc<Gpu>, rt: &mut Runtime, networks: &Networks) -> Result<()> {
+        let opened = Work::open(Arc::clone(&gpu), rt, networks);
+        match opened {
+            Ok(work) => self.work = Some(work),
+            Err(error) => {
+                self.leave(gpu);
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// For a GPU whose work was dropped: keeps it if it is not done with that.
+    fn leave(&mut self, gpu: Arc<Gpu>) {
+        if !gpu.is_done() {
+            self.stuck.push(gpu);
+        }
+    }
+
     /// Goes on at normal priority.
     fn hurry(&mut self, rt: &mut Runtime, networks: &Networks) -> Result<()> {
         if let Some(old) = self.work.take() {
-            if old.device.gpu.is_done() {
-                // Its memory is free from here on, before more is needed.
-                self.scout = Some(Arc::clone(&old.device.gpu)).filter(|gpu| !gpu.is_late());
+            let gpu = Arc::clone(&old.device.gpu);
+            // Its memory is free from here on, before more is needed, unless the GPU has some of the work.
+            drop(old);
+            if gpu.is_late() {
+                self.leave(gpu);
             } else {
-                self.stuck.push(old);
+                self.scout = Some(gpu);
             }
         }
-        self.hurries = true;
-        self.work = Some(Work::open(Gpu::open(Priority::Normal)?, rt, networks)?);
-        Ok(())
+        if !self.hurries {
+            self.hurries = true;
+            self.stay = self.next_stay;
+            self.next_stay = (2 * self.next_stay + 1).min(15);
+        }
+        self.open_work(Gpu::open(Priority::Normal)?, rt, networks)
     }
 
     /// Does this once there is a turn, and again at normal priority if it takes too long.
@@ -131,8 +165,13 @@ impl VulkanSound {
         networks: &Networks,
         run: impl Fn(&mut Work, &mut Runtime) -> Result<T>,
     ) -> Result<T> {
-        let gpu = &self.work()?.device.gpu;
-        if gpu.priority() == Priority::Low && !gpu.gets_a_turn(TURN)? {
+        self.stuck.retain(|gpu| !gpu.is_done());
+        let is_ready = match &self.work {
+            None => false,
+            Some(work) if work.device.gpu.priority() == Priority::Normal => true,
+            Some(work) => !work.is_late() && work.device.gpu.gets_a_turn(TURN)?,
+        };
+        if !is_ready {
             self.hurry(rt, networks)?;
         }
         let result = run(self.work()?, rt);
@@ -163,6 +202,15 @@ impl VulkanSound {
     }
 }
 
+impl Drop for VulkanSound {
+    fn drop(&mut self) {
+        // Not what they leave alone: the GPU must be done with it first.
+        self.work = None;
+        let left = self.stuck.drain(..).chain(self.scout.take()).filter(|gpu| !gpu.is_idle());
+        ORPHANS.lock().unwrap_or_else(PoisonError::into_inner).extend(left);
+    }
+}
+
 impl Backend for VulkanSound {
     fn takes(&self, frames: usize) -> bool {
         frames <= ROOM
@@ -171,7 +219,8 @@ impl Backend for VulkanSound {
     fn make_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<()> {
         let kept = if method.prepares() { voice.kept() } else { 0 };
         let all = voice.clip.len() + tokens;
-        let Work { decoder, vocoder, device, .. } = self.work()?;
+        // Without it, there will be room when it is opened again.
+        let Some(Work { decoder, vocoder, device, .. }) = &mut self.work else { return Ok(()) };
         decoder.make_room(device, FRAMES * (all - kept), FRAMES * all)?;
         vocoder.make_room(device, FRAMES * tokens)
     }
@@ -198,13 +247,21 @@ impl Backend for VulkanSound {
         noise: &Tensor,
     ) -> Result<Tensor> {
         check!(self.prepared == Some(method) || !method.prepares(), "no voice was prepared for this method");
-        self.in_turn(rt, networks, |work, rt| {
+        let without_clip = Cell::new(false);
+        let mel = self.in_turn(rt, networks, |work, rt| {
             if method.prepares() && work.clip.is_none() {
+                without_clip.set(true);
                 work.prepare(rt, networks, voice, method)?;
+                without_clip.set(false);
             }
             let Work { decoder, clip, device, .. } = work;
             decoder.run(rt, device, &networks.decoder, voice, clip.as_ref(), tokens, method, noise)
-        })
+        });
+        if without_clip.get() {
+            // There was no memory for it, as if there had been none to open the GPU.
+            self.work = None;
+        }
+        mel
     }
 
     fn start_spectrum(&mut self, rt: &mut Runtime, networks: &Networks, mel: &Tensor, source: Source) -> Result<()> {
@@ -237,25 +294,39 @@ impl Backend for VulkanSound {
         finished
     }
 
-    fn rest(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) -> Result<()> {
-        self.stuck.retain(|work| !work.device.gpu.is_done());
-        if !self.hurries || !self.has_time() {
-            return Ok(());
+    fn rest(&mut self, rt: &mut Runtime, networks: &Networks, voice: &Voice) {
+        self.stuck.retain(|gpu| !gpu.is_done());
+        if !self.hurries {
+            self.next_stay = 0;
+            return;
         }
-        let Some(gpu) = self.scout.take() else { return Ok(()) };
+        if self.stay > 0 {
+            self.stay -= 1;
+            return;
+        }
+        if !self.has_time() {
+            return;
+        }
+        let Some(gpu) = self.scout.take() else { return };
         // The memory of the old one first.
         self.work = None;
         self.hurries = false;
-        match Work::open(gpu, rt, networks) {
-            Ok(work) => self.work = Some(work),
-            Err(_) => self.hurry(rt, networks)?,
+        // Whatever goes wrong here, the next piece tries it again, and says so.
+        if self.open_work(gpu, rt, networks).is_err() {
+            _ = self.hurry(rt, networks);
         }
-        // Now, and not when the next text waits for it.
-        self.prepared.map_or(Ok(()), |method| self.prepare(rt, networks, voice, method))
+        if let Some(method) = self.prepared {
+            // Now, and not when the next text waits for it.
+            _ = self.in_turn(rt, networks, |work, rt| work.prepare(rt, networks, voice, method));
+        }
+    }
+
+    fn may_recover(&self) -> bool {
+        self.work.is_none()
     }
 
     fn bytes(&self) -> usize {
-        self.work.iter().chain(&self.stuck).map(Work::bytes).sum()
+        self.work.as_ref().map_or(0, Work::bytes) + self.stuck.iter().map(|gpu| gpu.left_bytes()).sum::<usize>()
     }
 
     fn trim(&mut self) {

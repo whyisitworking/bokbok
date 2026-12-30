@@ -144,11 +144,27 @@ fn lost_work_is_noticed() {
     assert!(noticed >= submissions + 3, "{noticed} of {submissions}");
 }
 
+struct Playing(Game);
+
+impl std::ops::Deref for Playing {
+    type Target = Game;
+    fn deref(&self) -> &Game {
+        &self.0
+    }
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        self.0.store(usize::MAX, Ordering::Relaxed);
+        GAME.set(None);
+    }
+}
+
 /// Beside a game that lets the GPU rest until it is told otherwise.
-fn beside_a_game() -> Game {
+fn beside_a_game() -> Playing {
     let game = Game::new(usize::MAX.into());
     GAME.set(Some(Arc::clone(&game)));
-    game
+    Playing(game)
 }
 
 /// A game that takes the GPU for itself changes neither the sound nor what makes it, wherever in a piece it begins.
@@ -190,7 +206,8 @@ fn the_gpu_can_be_opened_beside_a_game() {
     let _gpu = share_gpu();
     // At once, or during the test of the GPU.
     for after in [0, 1, 4, 9] {
-        beside_a_game().store(after, Ordering::Relaxed);
+        let game = beside_a_game();
+        game.store(after, Ordering::Relaxed);
         let (mut rt, networks, voice) = load();
         let mut sound = Sound::new(networks);
         sound.open(&mut rt, Accelerator::Gpu);
@@ -221,23 +238,59 @@ fn after_a_game_the_priority_is_low_again() {
         };
         let priority = |gpu: &VulkanSound| gpu.work.as_ref().unwrap().device.gpu.priority();
         let expected = speak(&mut gpu, &mut rt);
-        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        gpu.rest(&mut rt, &networks, &voice);
         let calm = gpu.bytes();
         assert!(priority(&gpu) == Priority::Low && !gpu.hurries);
 
         game.store(after, Ordering::Relaxed);
         assert!(speak(&mut gpu, &mut rt) == expected);
         assert!(priority(&gpu) == Priority::Normal && gpu.stuck.len() == usize::from(after > 0));
-        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        gpu.rest(&mut rt, &networks, &voice);
         assert!(priority(&gpu) == Priority::Normal && gpu.scout.is_some(), "the game goes on");
 
         game.store(usize::MAX, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(200));
-        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        gpu.rest(&mut rt, &networks, &voice);
         assert!(priority(&gpu) == Priority::Low && gpu.stuck.is_empty() && gpu.scout.is_none());
         assert!(gpu.work.as_ref().unwrap().clip.is_some(), "the voice is ready");
         assert!(speak(&mut gpu, &mut rt) == expected);
         assert_eq!(gpu.bytes(), calm);
+
+        // Whenever it gets in the way again, it takes longer to go back.
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            game.store(3, Ordering::Relaxed);
+            assert!(speak(&mut gpu, &mut rt) == expected);
+            game.store(usize::MAX, Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(200));
+            texts.push((1..).find(|_| {
+                gpu.rest(&mut rt, &networks, &voice);
+                priority(&gpu) == Priority::Low
+            }));
+        }
+        assert_eq!(texts, [Some(2), Some(4), Some(8)]);
+        gpu.rest(&mut rt, &networks, &voice);
+        assert_eq!(gpu.next_stay, 0, "a whole text went well");
+
+        // As if there had been no memory to open it again.
+        gpu.work = None;
+        assert!(gpu.may_recover() && gpu.make_room(&voice, 40, Method::Balanced).is_ok());
+        assert!(speak(&mut gpu, &mut rt) == expected);
+
+        // What is stuck when it is dropped goes with the next one that is opened.
+        gpu.rest(&mut rt, &networks, &voice);
+        while gpu.hurries {
+            gpu.rest(&mut rt, &networks, &voice);
+        }
+        game.store(3, Ordering::Relaxed);
+        assert!(speak(&mut gpu, &mut rt) == expected);
+        let stuck = Arc::downgrade(&gpu.stuck[0]);
+        drop(gpu);
+        assert_eq!(stuck.strong_count(), 1);
+        game.store(usize::MAX, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        VulkanSound::open(&mut rt, &networks).unwrap();
+        assert_eq!(stuck.strong_count(), 0);
     }
 }
 
@@ -370,7 +423,7 @@ fn speed_of_opening() {
         let start = std::time::Instant::now();
         gpu.hurry(&mut rt, &networks).unwrap();
         let hurried = start.elapsed();
-        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        gpu.rest(&mut rt, &networks, &voice);
         println!("to normal priority in {hurried:.0?}, back with the voice in {:.0?}", start.elapsed() - hurried);
         assert!(!gpu.hurries && game.load(Ordering::Relaxed) > 0);
     }

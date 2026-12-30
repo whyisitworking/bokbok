@@ -65,6 +65,8 @@ pub struct ChatterboxTts {
     marks: bool,
     /// Counts what would make the rest of a text sound different from its beginning.
     changes: u64,
+    /// Whether there was a piece since the sound part last [rested](Sound::rest).
+    is_tired: bool,
     ready: Option<Ready>,
     /// Which weights these are. Files from before there was such a record have none.
     identity: Option<[u8; IDENTITY]>,
@@ -155,6 +157,7 @@ impl ChatterboxTts {
             watermark,
             marks: true,
             changes: 0,
+            is_tired: false,
             ready: None,
             identity,
             cache_folder: None,
@@ -320,6 +323,8 @@ impl ChatterboxTts {
         self.rt.start_profile();
         self.sound_rt.iter_mut().for_each(Runtime::start_profile);
         let voice = voice.unwrap_or(&self.voices.names()[0]).to_owned();
+        // If nobody wanted to hear the last text to its end.
+        self.rest();
         self.prepare(&voice)?;
         self.rt.stage_done("voice");
         let speaking = Speaking::new(pieces(&self.tokenizer, text), self.seed, width);
@@ -397,10 +402,12 @@ impl ChatterboxTts {
 
     /// For the end of a text.
     fn rest(&mut self) {
-        if let Some(ready) = &self.ready {
-            self.sound.rest(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice);
+        if let Some(ready) = self.ready.as_ref().filter(|_| self.is_tired) {
+            let rt = self.sound_rt.as_mut().unwrap_or(&mut self.rt);
+            self.sound.rest(rt, &ready.voice);
+            rt.scratch.end_round();
         }
-        self.share_out();
+        self.is_tired = false;
     }
 
     /// The sound of a piece, and what computed it. With an accelerator in use, the language model goes on with the
@@ -545,6 +552,7 @@ impl ChatterboxReading {
         #[cfg(feature = "probes")]
         tts.cpus.iter().for_each(|[_, sound]| _ = pin_current_thread(sound[0]));
         tts.rt.stage_done("language");
+        tts.is_tired = true;
         let (samples, accelerator) = tts.sound(&spoken, speaking);
         let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, samples, *start);
         let piece = speech.map(|speech| {
@@ -614,11 +622,13 @@ mod tests {
         }
         assert!(pieces > 1, "{pieces}");
         assert_eq!(rests(), 1);
-        // If that fails, the CPU speaks the next text.
-        let mut tts = with(Pretender::new(("rest", 1, false)).0);
-        assert_eq!(all(&mut tts, "Yes.")[0].3, Accelerator::Gpu);
-        assert!(tts.accelerator_failure().unwrap().contains("rest failed"));
-        assert_eq!(all(&mut tts, "Yes.")[0].3, Accelerator::Cpu);
+        // Then the next one begins with it.
+        assert!(tts.stream(TEXT, None).unwrap().next().is_some());
+        assert_eq!(rests(), 1);
+        tts.stream("Yes.", None).unwrap();
+        assert_eq!(rests(), 2);
+        tts.stream("Yes.", None).unwrap();
+        assert_eq!(rests(), 2, "nothing was said");
     }
 
     fn overlapping_changes_nothing_in(mut tts: ChatterboxTts) {

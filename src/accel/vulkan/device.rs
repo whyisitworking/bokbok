@@ -105,10 +105,24 @@ struct State {
     late: bool,
     /// Whether what was submitted only asks for a turn, and so uses nothing but what is here.
     asks: bool,
-    /// Set once something could not be freed. The device it was made from must then stay too.
-    abandoned: bool,
+    /// What was dropped while the GPU could still be using it. Destroyed once that is over.
+    left: Vec<Left>,
     /// When to give up on the submission.
     deadline: Instant,
+}
+
+/// The handles of something that was dropped. Null ones are allowed.
+enum Left {
+    Buffer {
+        raw: vk::Buffer,
+        memory: vk::DeviceMemory,
+        texels: Option<vk::BufferView>,
+        size: usize,
+        #[cfg(feature = "probes")]
+        allocated: usize,
+    },
+    Texels(vk::BufferView),
+    Kernel(vk::Pipeline, vk::PipelineLayout, vk::DescriptorSetLayout),
 }
 
 /// Where a buffer is best kept.
@@ -312,7 +326,7 @@ impl Gpu {
                     failed: false,
                     late: false,
                     asks: false,
-                    abandoned: false,
+                    left: Vec::new(),
                     deadline: Instant::now(),
                 }),
                 memory: instance.get_physical_device_memory_properties(physical),
@@ -534,6 +548,7 @@ impl Gpu {
     /// As [`submit`](Self::submit), when the GPU has nothing of this device to do.
     fn start(&self, state: &mut State, steps: &[Dispatch], patience: Duration) -> Result<()> {
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
+        state.asks = false;
         #[cfg(test)]
         let [lost_steps, lost] = self.next_loss();
         #[cfg(test)]
@@ -699,7 +714,7 @@ impl Gpu {
         self.state().late
     }
 
-    /// Whether it does nothing now that memory is needed for. Does not wait.
+    /// Whether it does nothing now that memory is needed for. If so, what was dropped meanwhile is free. Does not wait.
     #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
     pub fn is_done(&self) -> bool {
         let state = &mut *self.state();
@@ -707,7 +722,22 @@ impl Gpu {
         !state.busy || state.asks
     }
 
-    /// What the GPU was given up on may have come to an end since.
+    /// Whether it does nothing at all, so that its device can go. Does not wait.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn is_idle(&self) -> bool {
+        let state = &mut *self.state();
+        self.look_again(state);
+        !state.busy
+    }
+
+    /// Bytes of the buffers that were dropped, but that the GPU may still be using.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn left_bytes(&self) -> usize {
+        let size = |left: &Left| if let Left::Buffer { size, .. } = left { *size } else { 0 };
+        self.state().left.iter().map(size).sum()
+    }
+
+    /// What the GPU was given up on may have come to an end since. Then nothing needs what was dropped.
     fn look_again(&self, state: &mut State) {
         #[cfg(test)]
         if self.is_starved() {
@@ -717,6 +747,52 @@ impl Gpu {
             // SAFETY: the fence is this object's own.
             let status = unsafe { self.device.get_fence_status(state.fence) };
             state.busy = !matches!(status, Ok(true) | Err(vk::Result::ERROR_DEVICE_LOST));
+            state.asks &= state.busy;
+        }
+        if !state.busy {
+            // SAFETY: the GPU is done, and whoever had these handles is gone.
+            state.left.drain(..).for_each(|left| unsafe { self.destroy(left) });
+        }
+    }
+
+    /// Destroys what was dropped, now or when the GPU is done.
+    ///
+    /// # Safety
+    /// The handles must be this device's, and nobody else may use them any more.
+    unsafe fn give_back(&self, left: Left) {
+        if self.may_free() {
+            // SAFETY: the GPU is done with what only the caller had, and by this function's contract.
+            unsafe { self.destroy(left) };
+        } else {
+            self.state().left.push(left);
+        }
+    }
+
+    /// # Safety
+    /// The handles must be this device's, and neither the GPU nor anybody else may use them any more.
+    unsafe fn destroy(&self, left: Left) {
+        let device = &self.device;
+        // SAFETY: by this function's contract. Null handles are ignored.
+        unsafe {
+            match left {
+                Left::Buffer { raw, memory, texels, .. } => {
+                    if let Some(view) = texels {
+                        device.destroy_buffer_view(view, None);
+                    }
+                    device.destroy_buffer(raw, None);
+                    device.free_memory(memory, None);
+                }
+                Left::Texels(view) => device.destroy_buffer_view(view, None),
+                Left::Kernel(pipeline, layout, set) => {
+                    device.destroy_pipeline(pipeline, None);
+                    device.destroy_pipeline_layout(layout, None);
+                    device.destroy_descriptor_set_layout(set, None);
+                }
+            }
+        }
+        #[cfg(feature = "probes")]
+        if let Left::Buffer { allocated, .. } = left {
+            ALLOCATED.fetch_sub(allocated, Ordering::Relaxed);
         }
     }
 
@@ -773,7 +849,6 @@ impl Gpu {
         if self.wait_for(state).is_err() {
             self.look_again(state);
         }
-        state.abandoned |= state.busy;
         !state.busy
     }
 }
@@ -784,7 +859,7 @@ impl Drop for Gpu {
             // An open question for a turn needs the device, although nothing else.
             let state = &mut *self.state();
             self.look_again(state);
-            !state.busy && !state.abandoned
+            !state.busy
         };
         if is_free {
             // SAFETY: the GPU is idle, and whatever was made from this device held an `Arc` to it, so is gone.
@@ -912,41 +987,30 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
-            // SAFETY: the GPU is done with it, and these handles are this buffer's own; null ones are ignored.
-            unsafe {
-                if let Some(view) = self.texels {
-                    self.gpu.device.destroy_buffer_view(view, None);
-                }
-                self.gpu.device.destroy_buffer(self.raw, None);
-                self.gpu.device.free_memory(self.memory, None);
-                #[cfg(feature = "probes")]
-                ALLOCATED.fetch_sub(self.allocated, Ordering::Relaxed);
-            }
-        }
+        let left = Left::Buffer {
+            raw: self.raw,
+            memory: self.memory,
+            texels: self.texels,
+            size: self.size,
+            #[cfg(feature = "probes")]
+            allocated: self.allocated,
+        };
+        // SAFETY: these handles are this buffer's own.
+        unsafe { self.gpu.give_back(left) };
     }
 }
 
 impl Drop for Texels {
     fn drop(&mut self) {
-        let gpu = &self.buffer.gpu;
-        if gpu.may_free() {
-            // SAFETY: the GPU is done with it, and the view is this object's own.
-            unsafe { gpu.device.destroy_buffer_view(self.raw, None) };
-        }
+        // SAFETY: the view is this object's own.
+        unsafe { self.buffer.gpu.give_back(Left::Texels(self.raw)) };
     }
 }
 
 impl Drop for Kernel {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
-            // SAFETY: the GPU is done with it, and these handles are this kernel's own; null ones are ignored.
-            unsafe {
-                self.gpu.device.destroy_pipeline(self.pipeline, None);
-                self.gpu.device.destroy_pipeline_layout(self.layout, None);
-                self.gpu.device.destroy_descriptor_set_layout(self.set, None);
-            }
-        }
+        // SAFETY: these handles are this kernel's own.
+        unsafe { self.gpu.give_back(Left::Kernel(self.pipeline, self.layout, self.set)) };
     }
 }
 
@@ -1080,12 +1144,20 @@ mod tests {
             assert!(gpu.is_done() && gpu.may_free() && !gpu.is_late());
         }
         drop(buffer);
-        assert!(!gpu.state().abandoned);
+        assert!(gpu.state().left.is_empty());
+        // The turn comes when nobody waits for it. What follows is work again, and not another question.
+        let other = Gpu::open(Priority::Low).unwrap();
+        assert!(!other.gets_a_turn(Duration::ZERO).unwrap());
         // The game is over: the same question gets its answer, and then there can be work.
         game.store(usize::MAX, Ordering::Relaxed);
         for _ in 0..2 {
             assert!(gpu.gets_a_turn(PATIENCE).unwrap());
         }
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(other.is_done() && !other.state().asks && !other.state().busy);
+        other.state().asks = true;
+        other.submit(&[], PATIENCE).unwrap();
+        assert!(!other.state().asks);
         gpu.submit(&[], PATIENCE).unwrap();
         gpu.wait().unwrap();
         // Work that is given up does need its memory, until it is done after all.
@@ -1096,7 +1168,6 @@ mod tests {
         game.store(usize::MAX, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(100));
         assert!(gpu.is_done() && gpu.wait().is_err());
-        GAME.set(None);
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -1212,11 +1283,13 @@ mod tests {
         assert!(start.elapsed().as_millis() < 100, "waits only once");
 
         // That the drops freed nothing, only the validation layer can tell. The device must outlive what they left.
-        assert!(gpu.state().abandoned);
+        assert_eq!(gpu.left_bytes(), 66 * 16);
+        assert_eq!(gpu.state().left.len(), 2);
 
         // As if it had finished after all.
         gpu.state().busy = false;
         assert!(gpu.may_free() && gpu.wait().is_err(), "can be freed, but not used");
+        assert!(gpu.state().left.is_empty());
     }
 
     #[test]
