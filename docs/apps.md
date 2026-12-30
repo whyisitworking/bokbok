@@ -264,8 +264,11 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
   count the model file, which is mapped: up to 370 MB of it was in memory too, and the system can drop that at any time.
 - **Heat slows it down.** At 35 °C a text of two minutes was spoken at 12 to 13 times real time, at 49 °C at 6.4 times. A
   sentence of 6 seconds took 0.9 s, and 1.8 s at 49 °C.
-- **Beside a game that never lets the GPU rest, speech has long gaps.** Nano gives way to everything that draws, so that
-  scrolling stays smooth. In our test it got no turn at all, and the CPU spoke at 0.5 to 0.8 times real time.
+- **A game that never lets the GPU rest loses frames.** Nano gives way to everything that draws, so that scrolling stays
+  smooth. If it gets no turn within a second, it goes on with normal priority until you open it again. In our test, a
+  text of two minutes was then spoken without gaps at 6.5 times real time, and the load drew 15 to 20 frames a second
+  instead of 27 to 34. While a list scrolled after that, a fifth of its frames came late. Opening beside the load took 8 s
+  instead of 2.
 - **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
   and `deleteDownload` deletes it together with the model.
 - **One voice, one speed, no mixes,** and English only.

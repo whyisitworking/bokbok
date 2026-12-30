@@ -66,6 +66,10 @@ Measured on 2026-12-30 on a OnePlus 13 with a Snapdragon 8 Elite, on the GPU, wi
 The most memory in use was 571 MB, and 507 MB with `FAST`. That leaves out the mapped model file, of which up to 370 MB
 were in memory too. While a list scrolled, 1 of 1571 frames came late.
 
+Beside a load that never lets the GPU rest, at 37 °C, Nano changed to normal priority. The sentence of 6.1 seconds then ran
+at 3.5×, and the text of two minutes at 6.5×, without a pause. The load drew 20 and 15 frames a second beside them, instead
+of 34 and 27. After the load, still at normal priority, 52 of 263 frames came late while a list scrolled.
+
 ### iPhone
 
 Times faster than real time, on an iPhone 14 Pro in standard mode, which is the quickest there.
