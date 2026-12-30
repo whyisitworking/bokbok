@@ -268,7 +268,7 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
   smooth. If it gets no turn within a second, it goes on with normal priority until you open it again. In our test, a
   text of two minutes was then spoken without gaps at 6.5 times real time, and the load drew 15 to 20 frames a second
   instead of 27 to 34. While a list scrolled after that, a fifth of its frames came late. Opening beside the load took 8 s
-  instead of 2.
+  instead of 2. If the load begins while Nano speaks, the change needs about 300 MB more for a while.
 - **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
   and `deleteDownload` deletes it together with the model.
 - **One voice, one speed, no mixes,** and English only.
