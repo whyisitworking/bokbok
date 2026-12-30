@@ -69,6 +69,10 @@ pub(super) trait Backend: Send {
         mel: &Tensor,
         source: Source,
     ) -> Result<Tensor>;
+    /// Called after a text. It can now do what would hold up speech, and must keep the voice that was prepared.
+    fn rest(&mut self, _: &mut Runtime, _: &Networks, _: &Voice) -> Result<()> {
+        Ok(())
+    }
     /// Everything it holds.
     fn bytes(&self) -> usize;
     /// Gives back the working memory.
@@ -210,6 +214,14 @@ impl Sound {
         }
         if self.backend.is_none() {
             self.prepare_on_the_cpu(rt, voice, method);
+        }
+    }
+
+    /// For the end of a text with this voice.
+    pub fn rest(&mut self, rt: &mut Runtime, voice: &Voice) {
+        if let Some(backend) = &mut self.backend {
+            let rested = backend.rest(rt, &self.networks, voice);
+            self.or_give_up(rested);
         }
     }
 
@@ -590,6 +602,12 @@ pub(super) mod tests {
                 }
             };
             self.result("finish_spectrum", spectrum)
+        }
+
+        fn rest(&mut self, _: &mut Runtime, _: &Networks, voice: &Voice) -> Result<()> {
+            assert!(!voice.name.is_empty());
+            check!(!self.goes_wrong("rest"), "rest failed");
+            Ok(())
         }
 
         fn bytes(&self) -> usize {

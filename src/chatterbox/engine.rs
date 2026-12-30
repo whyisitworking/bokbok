@@ -395,6 +395,14 @@ impl ChatterboxTts {
         self.sound.accelerator_bytes()
     }
 
+    /// For the end of a text.
+    fn rest(&mut self) {
+        if let Some(ready) = &self.ready {
+            self.sound.rest(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice);
+        }
+        self.share_out();
+    }
+
     /// The sound of a piece, and what computed it. With an accelerator in use, the language model goes on with the
     /// pieces of `ahead` in the meantime.
     fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> (Vec<f32>, Accelerator) {
@@ -530,7 +538,10 @@ impl ChatterboxReading {
         tts.rt.continue_profile();
         #[cfg(feature = "probes")]
         tts.cpus.iter().for_each(|[language, _]| _ = pin_current_thread(language[0]));
-        let spoken = speaking.next(&mut tts.rt, &tts.language, prefix)?;
+        let Some(spoken) = speaking.next(&mut tts.rt, &tts.language, prefix) else {
+            tts.rest();
+            return None;
+        };
         #[cfg(feature = "probes")]
         tts.cpus.iter().for_each(|[_, sound]| _ = pin_current_thread(sound[0]));
         tts.rt.stage_done("language");
@@ -587,6 +598,27 @@ mod tests {
         let mut stream = tts.stream(text, None).unwrap();
         let pieces = std::iter::from_fn(|| stream.next_piece());
         pieces.map(|piece| piece.unwrap()).map(|p| (p.speech, p.tokens, p.shares, p.accelerator)).collect()
+    }
+
+    #[test]
+    #[ignore = "needs a converted model"]
+    fn the_backend_rests_after_a_text_and_not_before() {
+        let (backend, calls) = Pretender::new(("", 0, false));
+        let mut tts = with(backend);
+        let rests = || calls.lock().unwrap().iter().filter(|call| **call == "rest").count();
+        let mut pieces = 0;
+        for piece in tts.stream(TEXT, None).unwrap() {
+            piece.unwrap();
+            pieces += 1;
+            assert_eq!(rests(), 0, "after piece {pieces}");
+        }
+        assert!(pieces > 1, "{pieces}");
+        assert_eq!(rests(), 1);
+        // If that fails, the CPU speaks the next text.
+        let mut tts = with(Pretender::new(("rest", 1, false)).0);
+        assert_eq!(all(&mut tts, "Yes.")[0].3, Accelerator::Gpu);
+        assert!(tts.accelerator_failure().unwrap().contains("rest failed"));
+        assert_eq!(all(&mut tts, "Yes.")[0].3, Accelerator::Cpu);
     }
 
     fn overlapping_changes_nothing_in(mut tts: ChatterboxTts) {

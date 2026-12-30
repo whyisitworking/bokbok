@@ -8,7 +8,7 @@ use super::kernels::{
     attend, causal, copy, halve, linear, linear_add, norm, read, write, Active, AttentionRoom, Axis, Device, Distances,
     GpuLayer, GpuNorm, Heads, Kernels, NormKind, Place, Stretch,
 };
-use super::{patience, ROOM};
+use super::ROOM;
 use crate::accel::vulkan::device::{Buffer, Dispatch, Placement};
 use crate::check;
 use crate::error::Result;
@@ -388,7 +388,7 @@ impl GpuDecoder {
         for time in times.clone() {
             recorder.decoder(time, &self.project[usize::from(method == Method::Fast)], time + 1 == times.end);
         }
-        let done = device.run(&recorder.steps, patience(len));
+        let done = device.run(&recorder.steps, device.patience(len));
         drop(recorder);
         let [mut mel, mut last] = [(); 2].map(|()| Tensor::new(&rt.scratch, BANDS, len));
         if done.is_ok() {

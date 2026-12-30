@@ -8,7 +8,7 @@ use super::super::vocoder::LOOP;
 use super::kernels::tests::Cost;
 use super::*;
 use crate::accel::tests::{alone_on_gpu, share_gpu};
-use crate::accel::vulkan::device::Gpu;
+use crate::accel::vulkan::device::{Game, Gpu, GAME};
 use crate::accel::Accelerator;
 use std::cell::RefCell;
 use std::sync::atomic::Ordering;
@@ -18,7 +18,7 @@ use std::sync::Arc;
 fn sound() -> (Runtime, Sound, Voice, Arc<Gpu>) {
     let (mut rt, networks, voice) = load();
     let backend = VulkanSound::open(&mut rt, &networks).unwrap();
-    let gpu = Arc::clone(&backend.device.gpu);
+    let gpu = Arc::clone(&backend.work.as_ref().unwrap().device.gpu);
     let mut sound = Sound::new(networks);
     sound.set_backend(Box::new(backend));
     (rt, sound, voice, gpu)
@@ -144,6 +144,103 @@ fn lost_work_is_noticed() {
     assert!(noticed >= submissions + 3, "{noticed} of {submissions}");
 }
 
+/// Beside a game that lets the GPU rest until it is told otherwise.
+fn beside_a_game() -> Game {
+    let game = Game::new(usize::MAX.into());
+    GAME.set(Some(Arc::clone(&game)));
+    game
+}
+
+/// A game that takes the GPU for itself changes neither the sound nor what makes it, wherever in a piece it begins.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn a_game_does_not_silence_the_gpu() {
+    let _gpu = share_gpu();
+    let game = beside_a_game();
+    // Two windows of the vocoder.
+    let tokens = babble(160);
+    let speak = |rt: &mut Runtime, sound: &mut Sound, voice: &Voice| {
+        sound.run(rt, voice, &tokens, Method::Balanced, Random::new(7, 0))
+    };
+    let (mut rt, mut calm, voice, _) = sound();
+    let expected = speak(&mut rt, &mut calm, &voice);
+    assert_eq!(expected.1, Accelerator::Gpu);
+    drop(calm);
+    for after in 0.. {
+        let (mut rt, mut sound, voice, _) = sound();
+        game.store(after, Ordering::Relaxed);
+        let found = speak(&mut rt, &mut sound, &voice);
+        is_healthy(&sound);
+        assert!(found == expected, "after {after} submissions");
+        if game.swap(usize::MAX, Ordering::Relaxed) > 0 {
+            // There were not so many.
+            assert!(after > 5, "{after}");
+            break;
+        }
+        // It lasts, and so does the way out.
+        game.store(0, Ordering::Relaxed);
+        assert!(speak(&mut rt, &mut sound, &voice) == expected, "the piece after, {after}");
+        game.store(usize::MAX, Ordering::Relaxed);
+    }
+}
+
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn the_gpu_can_be_opened_beside_a_game() {
+    let _gpu = share_gpu();
+    // At once, or during the test of the GPU.
+    for after in [0, 1, 4, 9] {
+        beside_a_game().store(after, Ordering::Relaxed);
+        let (mut rt, networks, voice) = load();
+        let mut sound = Sound::new(networks);
+        sound.open(&mut rt, Accelerator::Gpu);
+        is_healthy(&sound);
+        assert_eq!(sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0)).1, Accelerator::Gpu);
+    }
+}
+
+/// The memory of what was given up comes back too.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn after_a_game_the_priority_is_low_again() {
+    let _gpu = share_gpu();
+    // Before the piece, or in the middle of it.
+    for after in [0, 3] {
+        let game = beside_a_game();
+        let (mut rt, networks, voice) = load();
+        let mut gpu = VulkanSound::open(&mut rt, &networks).unwrap();
+        gpu.prepare(&mut rt, &networks, &voice, Method::Balanced).unwrap();
+        let tokens = babble(40);
+        let noise = networks.decoder.noise(&rt, &voice, tokens.len(), &mut Random::new(7, 0));
+        let speak = |gpu: &mut VulkanSound, rt: &mut Runtime| {
+            let mel = gpu.spectrogram(rt, &networks, &voice, &tokens, Method::Balanced, &noise).unwrap();
+            gpu.start_spectrum(rt, &networks, &mel, Source::Stored(0)).unwrap();
+            let spectrum = gpu.finish_spectrum(rt, &networks, &mel, Source::Stored(0)).unwrap();
+            let all = spectrum.rows().flatten().copied().collect::<Vec<_>>();
+            all
+        };
+        let priority = |gpu: &VulkanSound| gpu.work.as_ref().unwrap().device.gpu.priority();
+        let expected = speak(&mut gpu, &mut rt);
+        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        let calm = gpu.bytes();
+        assert!(priority(&gpu) == Priority::Low && !gpu.hurries);
+
+        game.store(after, Ordering::Relaxed);
+        assert!(speak(&mut gpu, &mut rt) == expected);
+        assert!(priority(&gpu) == Priority::Normal && gpu.stuck.len() == usize::from(after > 0));
+        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        assert!(priority(&gpu) == Priority::Normal && gpu.scout.is_some(), "the game goes on");
+
+        game.store(usize::MAX, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        assert!(priority(&gpu) == Priority::Low && gpu.stuck.is_empty() && gpu.scout.is_none());
+        assert!(gpu.work.as_ref().unwrap().clip.is_some(), "the voice is ready");
+        assert!(speak(&mut gpu, &mut rt) == expected);
+        assert_eq!(gpu.bytes(), calm);
+    }
+}
+
 #[test]
 #[ignore = "needs the files of reference/chatterbox"]
 fn a_piece_of_40_seconds_is_the_cpus_and_the_next_the_gpus() {
@@ -264,6 +361,19 @@ fn speed_of_opening() {
         println!("opened in {opened:.0?}, voice in {:.0?}", start.elapsed() - opened);
         is_healthy(&sound);
     }
+    drop(sound);
+    let (mut rt, networks, voice) = load();
+    let game = beside_a_game();
+    let mut gpu = VulkanSound::open(&mut rt, &networks).unwrap();
+    gpu.prepare(&mut rt, &networks, &voice, Method::Balanced).unwrap();
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        gpu.hurry(&mut rt, &networks).unwrap();
+        let hurried = start.elapsed();
+        gpu.rest(&mut rt, &networks, &voice).unwrap();
+        println!("to normal priority in {hurried:.0?}, back with the voice in {:.0?}", start.elapsed() - hurried);
+        assert!(!gpu.hurries && game.load(Ordering::Relaxed) > 0);
+    }
 }
 
 /// Of a sentence of 7.3 seconds, to compare with the trial's figures.
@@ -303,7 +413,7 @@ fn speed_of_every_kind_of_step() {
         }
         // The second run counts: in the first, the GPU has yet to get up to speed.
         for _ in 0..2 {
-            gpu.device.costs.0 = Some(RefCell::default());
+            gpu.work.as_mut().unwrap().device.costs.0 = Some(RefCell::default());
             let tokens = babble(184);
             let noise = own.decoder.noise(&rt, &voice, tokens.len(), &mut Random::new(7, 0));
             let mel = gpu.spectrogram(&mut rt, &own, &voice, &tokens, method, &noise).unwrap();
@@ -311,7 +421,8 @@ fn speed_of_every_kind_of_step() {
             gpu.finish_spectrum(&mut rt, &own, &mel, Source::Stored(0)).unwrap();
             rt.scratch.end_round();
         }
-        let mut costs: Vec<_> = gpu.device.costs.0.take().unwrap().into_inner().into_iter().collect();
+        let mut costs: Vec<_> =
+            gpu.work.as_mut().unwrap().device.costs.0.take().unwrap().into_inner().into_iter().collect();
         costs.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
         let all: f64 = costs.iter().map(|(_, cost)| cost.seconds).sum();
         println!("{method:?}: {:.1} ms for all kinds", all * 1e3);

@@ -4,7 +4,6 @@ use super::super::sound::Source;
 use super::super::vocoder::{self, Vocoder, BINS, DILATIONS, LOOP};
 use super::super::voice::BANDS;
 use super::kernels::{self, Device, GpuLayer};
-use super::patience;
 use crate::accel::vulkan::device::{Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Push};
 use crate::check;
 use crate::error::{Error, Result};
@@ -415,7 +414,7 @@ impl GpuVocoder {
             let mut recorder = Recorder { vocoder: self, work, steps: Vec::new() };
             record(&mut recorder, i, len);
             recorder.copy(&work.streams[0], &out, groups, len);
-            device.run(&recorder.steps, patience(frames))?;
+            device.run(&recorder.steps, device.patience(frames))?;
             drop(recorder);
             let mut stream = Tensor::new(&rt.scratch, 4 * groups, len);
             kernels::read(rt, &mut out, HALO, stride(len), &mut stream);
@@ -548,8 +547,8 @@ impl GpuVocoder {
         let mut recorder = Recorder { vocoder: self, work: &work, steps: Vec::new() };
         recorder.all(frames, start);
         #[cfg(test)]
-        device.measure(&recorder.steps, patience(frames), |kernel| self.kernels.name(kernel))?;
-        let submitted = device.gpu.submit(&recorder.steps, patience(frames));
+        device.measure(&recorder.steps, device.patience(frames), |kernel| self.kernels.name(kernel))?;
+        let submitted = device.gpu.submit(&recorder.steps, device.patience(frames));
         drop(recorder);
         self.work = Some(work);
         submitted

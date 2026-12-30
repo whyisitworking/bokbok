@@ -1,5 +1,6 @@
 //! The shaders, and one function for each kind of step.
 use super::super::attention::{Relative, HEAD, HEADS, WIDTH};
+use super::super::decoder::FRAMES;
 use crate::accel::vulkan::device::{
     Binding, Buffer, Dispatch, Gpu, Kernel, Kind, Placement, Priority, Push, Texels, MAX_DISPATCHES,
 };
@@ -142,16 +143,29 @@ pub struct AttentionRoom {
 }
 
 impl Device {
+    #[cfg(test)]
     pub fn open() -> Result<Self> {
-        // Speech is made ahead of time and can wait. At normal priority, a list that scrolled meanwhile was late with
-        // a fifth of its frames on an Adreno 830; at low priority with none, and speech without a list took as long.
-        let gpu = Gpu::open(Priority::Low)?;
+        Self::new(Gpu::open(Priority::Normal)?)
+    }
+
+    pub fn new(gpu: Arc<Gpu>) -> Result<Self> {
         Ok(Self {
             kernels: Kernels::new(&gpu)?,
             gpu,
             #[cfg(test)]
             costs: tests::Costs::default(),
         })
+    }
+
+    /// How long to wait for the GPU, once for each submission of a piece of so many frames. It may be busy drawing. At low
+    /// priority there is something better to do than to wait: see [`VulkanSound`](super::VulkanSound).
+    pub fn patience(&self, frames: usize) -> Duration {
+        const TOKENS_PER_SECOND: usize = 25;
+        let speech = Duration::from_secs_f64(frames as f64 / (FRAMES * TOKENS_PER_SECOND) as f64);
+        match self.gpu.priority() {
+            Priority::Low => Duration::from_secs(1) + speech / 8,
+            Priority::Normal => Duration::from_secs(10) + speech / 2,
+        }
     }
 
     /// Does all of it, in as many submissions as it takes, and waits. None of these may take longer than `patience`.
