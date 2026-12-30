@@ -50,6 +50,22 @@ times in standard mode, and to 57 times on the GPU with overlapping pieces. Koko
 Raw data: [2026-12-24](../benchmarks/snapdragon-8-elite_2026-12-24.jsonl),
 [2026-12-23](../benchmarks/snapdragon-8-elite_2026-12-23.jsonl).
 
+### Chatterbox Nano on Android
+
+Measured on 2026-12-30 on a OnePlus 13 with a Snapdragon 8 Elite, on the GPU, with the watermark, and while charging.
+`BALANCED` unless it says otherwise. The phone had already limited its fast cores to 1.69 GHz at 35 °C, and to 1.02 at 49.
+
+| | 35 °C | 49 °C |
+|---|---|---|
+| A sentence of 6.1 seconds | 7.0 to 8.4× | 3.3 to 3.4× |
+| A sentence of 7.3 seconds | 7.1 to 7.7× | |
+| A text of two minutes | 12.4 to 12.9× | 6.4×, for ten minutes without a pause |
+| The same with `FAST` | 14.1× | |
+| First sound of that text | 0.76 to 0.91 s | 1.8 s |
+
+The most memory in use was 571 MB, and 507 MB with `FAST`. That leaves out the mapped model file, of which up to 370 MB
+were in memory too. While a list scrolled, 1 of 1571 frames came late.
+
 ### iPhone
 
 Times faster than real time, on an iPhone 14 Pro in standard mode, which is the quickest there.

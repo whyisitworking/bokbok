@@ -260,8 +260,12 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
 
 - **Phones:** 64-bit Arm with ARMv8.2, half precision and dot products. `ChatterboxTts.isSupported` tells. It has only
   been tried on a OnePlus 13, whose Snapdragon 8 Elite is fast.
-- **Memory:** up to 508 MB on that phone, with the GPU and `FAST`. The other two methods keep twice as much
-  of the voice, so expect about 60 MB more with them. We have not measured that on a phone yet.
+- **Memory:** up to 571 MB on that phone with the GPU and `BALANCED`, and about 60 MB less with `FAST`. That does not
+  count the model file, which is mapped: up to 370 MB of it was in memory too, and the system can drop that at any time.
+- **Heat slows it down.** At 35 °C a text of two minutes was spoken at 12 to 13 times real time, at 49 °C at 6.4 times. A
+  sentence of 6 seconds took 0.9 s, and 1.8 s at 49 °C.
+- **Beside a game that never lets the GPU rest, speech has long gaps.** Nano gives way to everything that draws, so that
+  scrolling stays smooth. In our test it got no turn at all, and the CPU spoke at 0.5 to 0.8 times real time.
 - **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
   and `deleteDownload` deletes it together with the model.
 - **One voice, one speed, no mixes,** and English only.
