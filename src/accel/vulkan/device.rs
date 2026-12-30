@@ -714,6 +714,12 @@ impl Gpu {
         self.state().late
     }
 
+    /// Whether it can do no more work, for whatever reason.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn has_failed(&self) -> bool {
+        self.state().failed
+    }
+
     /// Whether it does nothing now that memory is needed for. If so, what was dropped meanwhile is free. Does not wait.
     #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
     pub fn is_done(&self) -> bool {

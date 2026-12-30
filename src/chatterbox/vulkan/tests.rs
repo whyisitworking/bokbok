@@ -273,9 +273,13 @@ fn after_a_game_the_priority_is_low_again() {
         assert_eq!(gpu.next_stay, 0, "a whole text went well");
 
         // As if there had been no memory to open it again.
-        gpu.work = None;
+        gpu.is_new = true;
+        assert!(gpu.judged::<()>(Err(Error::new("no memory"))).is_err() && gpu.work.is_none());
         assert!(gpu.may_recover() && gpu.make_room(&voice, 40, Method::Balanced).is_ok());
         assert!(speak(&mut gpu, &mut rt) == expected);
+
+        // A piece was finished, so that another error is no lack of memory.
+        assert!(!gpu.may_recover());
 
         // What is stuck when it is dropped goes with the next one that is opened.
         gpu.rest(&mut rt, &networks, &voice);
@@ -292,6 +296,30 @@ fn after_a_game_the_priority_is_low_again() {
         VulkanSound::open(&mut rt, &networks).unwrap();
         assert_eq!(stuck.strong_count(), 0);
     }
+}
+
+/// If normal priority gets no turn either, there is nothing left to try. The memory is not lost.
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn a_gpu_that_fails_at_normal_priority_too_is_given_up() {
+    let _gpu = share_gpu();
+    let game = beside_a_game();
+    let (mut rt, networks, voice) = load();
+    let mut gpu = VulkanSound::open(&mut rt, &networks).unwrap();
+    gpu.prepare(&mut rt, &networks, &voice, Method::Balanced).unwrap();
+    gpu.hurry(&mut rt, &networks).unwrap();
+    let second = Arc::clone(&gpu.work.as_ref().unwrap().device.gpu);
+    second.lost_part.store(1, Ordering::Relaxed);
+    let noise = networks.decoder.noise(&rt, &voice, 20, &mut Random::new(7, 0));
+    assert!(gpu.spectrogram(&mut rt, &networks, &voice, &babble(20), Method::Balanced, &noise).is_err());
+    assert!(second.has_failed() && !gpu.may_recover());
+    let second = {
+        let weak = Arc::downgrade(&second);
+        drop(second);
+        weak
+    };
+    drop((gpu, game));
+    assert_eq!(second.strong_count(), 0);
 }
 
 #[test]
