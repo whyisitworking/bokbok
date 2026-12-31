@@ -235,6 +235,7 @@ everything: a download of 494 MB, more memory, and in practice the GPU. It is by
 AI](https://huggingface.co/ResembleAI/chatterbox-nano).
 
 ```kotlin
+import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.ChatterboxModel
 import io.github.whyisitworking.bokbok.ChatterboxTts
 import io.github.whyisitworking.bokbok.download.download
@@ -242,7 +243,7 @@ import io.github.whyisitworking.bokbok.download.download
 if (ChatterboxTts.isSupported) { // not on older processors
     // Downloads 494 MB the first time: ask the user before.
     val files = ChatterboxModel.NANO.download(context) { println(it.fraction) }
-    ChatterboxTts.open(context, files).use { tts -> tts.speak("Hello from Chatterbox.") }
+    ChatterboxTts.open(context, files, Accelerator.GPU).use { tts -> tts.speak("Hello from Chatterbox.") }
 }
 ```
 
@@ -255,7 +256,8 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
 | `method = ChatterboxMethod.BALANCED` | The default. Shapes the sound in two steps |
 | `method = ChatterboxMethod.FAST` | In one step. Quicker, but now and then a sound comes out rough: about every 5 minutes in our test, against every 12 with `BALANCED` |
 | `method = ChatterboxMethod.ORIGINAL` | As the original program computes it. The slowest |
-| `accelerator = Accelerator.GPU` | The default here. If the GPU cannot be used, the CPU speaks, and `acceleratorProblem` says why |
+| `accelerator` | Always for you to choose: `Accelerator.GPU` or `Accelerator.CPU` |
+| `cpuFallback = false` | The default. With `true`, the CPU speaks if the GPU cannot, see [below](#gpu) |
 | `watermark = true` | The default, see [below](#the-watermark) |
 
 - **Phones:** 64-bit Arm with ARMv8.2, half precision and dot products. `ChatterboxTts.isSupported` tells. It has only
@@ -283,7 +285,7 @@ The speech carries [Perth](https://github.com/resemble-ai/perth), a mark by Rese
 detector finds it, so software can tell that no person spoke. To leave it out:
 
 ```kotlin
-val tts = ChatterboxTts.open(context, files, watermark = false)
+val tts = ChatterboxTts.open(context, files, Accelerator.GPU, watermark = false)
 ```
 
 Some markets have rules on marking speech that a computer made. Following them is up to the maker of the app. The other
@@ -492,15 +494,21 @@ import io.github.whyisitworking.bokbok.Precision
 val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)
 ```
 
-- **It is safe to ask for.** Where there is no suitable GPU, or if it fails in the middle of a text, the CPU does the
-  work. `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
+- **You decide what happens without it.** Where there is no suitable GPU, `open` throws
+  `BokbokException.AcceleratorFailed`, and so does speaking if the GPU fails in the middle of a text. You can then open the
+  engine again with `Accelerator.CPU`, or tell the user.
+- **Chatterbox Nano can also refuse a single sentence** without `cpuFallback`: when memory is short, or when the sentence
+  is too long for the GPU. That is more than 28 s, the voice's own recording of up to 10 s included. The error is the
+  same, its message says which, and the engine can still speak other texts.
+- **Or let the CPU take over,** with `cpuFallback = true`: the speech goes on, but can be several times slower.
+  `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
 - **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro took 1 s
   on a warm phone.
 - **`fast` mode gains most.** There, the text model of longer pieces runs on the GPU too.
 - **Try it on your phones.** On a Snapdragon 8 Elite, the only phone tested, it was [twice as fast](results.md#gpu) as
   the CPU with nano, and 5 times with Kokoro. Short texts gain little or nothing, it takes more memory, and battery use
   has not been measured.
-- **Emulators** usually have no real GPU, so the CPU does the work there. Try the GPU on a phone.
+- **Emulators** usually have no real GPU, so use the CPU there. Try the GPU on a phone.
 
 iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be [built for the
 GPU](development.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs with macOS 26.

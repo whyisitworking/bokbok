@@ -88,8 +88,8 @@ impl BokbokTts {
         self.synthesizer.precision()
     }
 
-    /// The accelerator in use. Not the one asked for if this device or build cannot use that, or if it failed on the
-    /// way.
+    /// The accelerator in use. Not the one asked for if that failed on the way, or if the CPU
+    /// [took over](Builder::cpu_fallback).
     pub fn accelerator(&self) -> Accelerator {
         self.synthesizer.accelerator()
     }
@@ -131,6 +131,16 @@ impl BokbokTts {
         self.synthesizer.set_accelerator(accelerator)
     }
 
+    pub(crate) fn cpu_fallback(&self) -> bool {
+        self.options.cpu_fallback
+    }
+
+    /// The C API's way to change this after opening.
+    pub(crate) fn set_cpu_fallback(&mut self, allowed: bool) {
+        self.options.cpu_fallback = allowed;
+        self.synthesizer.set_cpu_fallback(allowed);
+    }
+
     /// The C API's way to change the precision after opening.
     pub(crate) fn set_precision(&mut self, precision: Precision) {
         self.options.precision = precision;
@@ -152,12 +162,19 @@ pub struct Builder {
     threads: usize,
     precision: Precision,
     accelerator: Accelerator,
+    cpu_fallback: bool,
     seed: u64,
 }
 
 impl Default for Builder {
     fn default() -> Self {
-        Self { threads: DEFAULT_THREADS, precision: Precision::Exact, accelerator: Accelerator::Cpu, seed: 0 }
+        Self {
+            threads: DEFAULT_THREADS,
+            precision: Precision::Exact,
+            accelerator: Accelerator::Cpu,
+            cpu_fallback: false,
+            seed: 0,
+        }
     }
 }
 
@@ -176,12 +193,20 @@ impl Builder {
     }
 
     /// The hardware for the heaviest part of the work. The default is [`Accelerator::Cpu`]. Where another cannot be
-    /// used, the CPU does the work instead: [`BokbokTts::accelerator`] tells.
+    /// used, opening fails with [`Error::Accelerator`], and so does speaking if it fails later. An app can then open the
+    /// model again with the CPU, or have [`cpu_fallback`](Self::cpu_fallback) do that by itself.
     ///
     /// A GPU takes a few tenths of a second to prepare when the model is opened. Its speech differs from the CPU's
     /// inaudibly.
     pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
         self.accelerator = accelerator;
+        self
+    }
+
+    /// Whether the CPU takes over, also in the middle of a text, if the [accelerator](Self::accelerator) cannot do the
+    /// work: [`BokbokTts::accelerator`] then tells. Off by default, since the CPU can be several times slower.
+    pub fn cpu_fallback(mut self, allowed: bool) -> Self {
+        self.cpu_fallback = allowed;
         self
     }
 
@@ -240,8 +265,11 @@ impl Builder {
         synthesizer.set_precision(self.precision);
         synthesizer.set_seed(self.seed);
         synthesizer.set_max_frames(PIECE_FRAMES);
-        // Slower speech beats none.
-        let _ = synthesizer.set_accelerator(self.accelerator);
+        synthesizer.set_cpu_fallback(self.cpu_fallback);
+        let opened = synthesizer.set_accelerator(self.accelerator);
+        if !self.cpu_fallback {
+            opened?;
+        }
         Ok(BokbokTts { synthesizer, voices, frontend, language, model, weights, options: self.clone() })
     }
 }

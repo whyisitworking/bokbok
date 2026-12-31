@@ -283,7 +283,9 @@ impl Model {
         let text = self.text_encoder.run(rt, &tokens);
         rt.stage_done("text_encoder");
         rt.observe("t_en", &text);
-        let accelerated = if started { offload.finish_text(rt) } else { None };
+        let accelerated = if started { offload.finish_text(rt)? } else { None };
+        // It may have failed to start.
+        offload.check()?;
         let bert = accelerated.unwrap_or_else(|| self.bert.run(rt, &tokens));
         rt.stage_done("albert");
         rt.observe_transposed("bert", &bert);
@@ -330,10 +332,15 @@ impl Model {
     }
 
     /// Finishes what [`Model::start_render`] started with the same `offload`.
-    pub(crate) fn finish_render(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Vec<f32> {
+    pub(crate) fn finish_render(
+        &self,
+        rt: &mut Runtime,
+        offload: &mut Offload,
+        rendering: Rendering,
+    ) -> Result<Vec<f32>> {
         rt.continue_profile();
-        let wav = self.generator.finish(rt, offload, rendering);
+        let wav = self.generator.finish(rt, offload, rendering)?;
         rt.observe_slice("wav", &wav, &[wav.len()]);
-        wav
+        Ok(wav)
     }
 }

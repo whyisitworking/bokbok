@@ -167,6 +167,31 @@ fn the_cpu_takes_over_wherever_an_accelerator_fails() {
     }
 }
 
+#[test]
+fn without_a_fallback_the_failure_is_an_error() {
+    let Some(model) = model("pico.ktw") else { return };
+    for threads in [1, 6] {
+        let mut synthesizer = Synthesizer::new(Arc::clone(&model), threads).unwrap();
+        synthesizer.set_precision(Precision::Fastest);
+        for failure in [Failure::Start, Failure::Finish, Failure::StartText, Failure::FinishText] {
+            for at in 0..2 {
+                let label = format!("{failure:?} {at}, {threads} threads");
+                synthesizer.set_backend(Box::new(Pretend::failing(&model, failure, at)));
+                synthesizer.set_cpu_fallback(false);
+                let (delivered, spoken) = batch(&mut synthesizer, &chunks());
+                let error = delivered.unwrap_err();
+                assert!(matches!(&error, Error::Accelerator(why) if why == failure.message()), "{label}: {error}");
+                assert!(spoken.len() <= at + 1, "{label}: {} spoken", spoken.len());
+                let again = synthesizer.synthesize(chunks()[0], 1.0);
+                assert!(matches!(again, Err(Error::Accelerator(_))), "{label}: still an error");
+                // The app decides what comes next.
+                synthesizer.set_accelerator(Accelerator::Cpu).unwrap();
+                assert_eq!(batch(&mut synthesizer, &chunks()).0.unwrap(), TEXTS.len(), "{label}");
+            }
+        }
+    }
+}
+
 fn pretend(model: &Arc<Model>) -> Box<Pretend> {
     Box::new(Pretend::failing(model, Failure::Start, usize::MAX))
 }
@@ -446,6 +471,10 @@ fn a_text_too_long_for_the_accelerator_does_not_end_its_use() {
     assert!(batch(&mut synthesizer, &chunks).1 == expected);
     assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
     assert_eq!(starts.load(Ordering::Relaxed), short);
+    // Without the CPU, it has to be split.
+    synthesizer.set_cpu_fallback(false);
+    assert!(matches!(synthesizer.synthesize(chunks[1], 1.0), Err(Error::TooLong)));
+    assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
 }
 
 /// Says that all went well, and returns something else.

@@ -26,7 +26,8 @@ public enum class Accelerator {
     /**
      * The graphics processor, through Vulkan. Faster on some phones, but takes more memory: with nano and
      * [Precision.FAST], 183 MB at the peak instead of 150 MB. In that mode it also computes the text model for longer
-     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU takes over.
+     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU
+     * takes over only if you allow it, with `cpuFallback`.
      */
     GPU,
 }
@@ -53,12 +54,12 @@ public class BokbokTts internal constructor(
     public val voices: List<String> get() = engine.voices
 
     /**
-     * What is in use now. Turns into [Accelerator.CPU] if the GPU fails on the way. If only a single piece is too long
-     * for the GPU, the CPU does that one, and this still says [Accelerator.GPU].
+     * What is in use now. With `cpuFallback`, it turns into [Accelerator.CPU] if the GPU fails on the way. If only a
+     * single piece is too long for the GPU, the CPU then does that one, and this still says [Accelerator.GPU].
      */
     public val accelerator: Accelerator get() = engine.accelerator
 
-    /** Why the GPU could not be used when opening, or null if it could or was not asked for. */
+    /** With `cpuFallback`: why the GPU could not be used when opening, or null if it could or was not asked for. */
     public val acceleratorProblem: String? get() = engine.acceleratorProblem
 
     /**
@@ -210,8 +211,8 @@ public class BokbokTts internal constructor(
 
         /**
          * Opens a model. Throws [BokbokException.UnsupportedDevice], [BokbokException.ModelMissing],
-         * [BokbokException.ModelDamaged], or [BokbokException.Engine] if the system lacks something, such as memory.
-         * The files are probably good then.
+         * [BokbokException.ModelDamaged], [BokbokException.AcceleratorFailed], or [BokbokException.Engine] if the
+         * system lacks something, such as memory. The files are probably good then.
          *
          * Call it directly, from any thread: it does not block. Inside `withContext`, cancelling at the last moment
          * could lose an engine that has just been opened, and its memory with it.
@@ -221,7 +222,8 @@ public class BokbokTts internal constructor(
          * @param threads How many threads compute, 1 to 64. As many as there are fast cores is best, usually two.
          * @param precision The trade between speed and fidelity.
          * @param accelerator What does the heaviest part of the work. Preparing the GPU takes some tenths of a second.
-         * If it cannot be used, the CPU is, and [acceleratorProblem] says why.
+         * @param cpuFallback Whether the CPU does what the GPU cannot, also in the middle of a text: [accelerator] and
+         * [acceleratorProblem] then tell. Without it, you get [BokbokException.AcceleratorFailed] and decide what to do.
          * @param managesAudioFocus Whether [speak] requests the audio focus, which lowers the sound of other apps, and
          * gives it back at the end. Turn it off if the app does this itself, for example because it also plays music.
          * Then the app also has to pause when headphones are unplugged, of which Android tells it with
@@ -237,9 +239,10 @@ public class BokbokTts internal constructor(
             accelerator: Accelerator = Accelerator.CPU,
             managesAudioFocus: Boolean = true,
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+            cpuFallback: Boolean = false,
         ): BokbokTts {
             val app = context.applicationContext // so that no activity is kept
-            val engine = Engine.open { loadBokbok(files.files, threads, precision, accelerator, it) }
+            val engine = Engine.open { loadBokbok(files.files, threads, precision, accelerator, cpuFallback, it) }
             return BokbokTts(engine, interruptions) { Player(app, managesAudioFocus) }
         }
     }

@@ -20,7 +20,12 @@ fn models() -> Option<PathBuf> {
 }
 
 fn open(name: &str, threads: usize, accelerator: Accelerator) -> Option<BokbokTts> {
-    let tts = BokbokTts::builder().threads(threads).accelerator(accelerator).open(models()?.join(name)).unwrap();
+    let tts = BokbokTts::builder()
+        .threads(threads)
+        .cpu_fallback(true)
+        .accelerator(accelerator)
+        .open(models()?.join(name))
+        .unwrap();
     if accelerator == Accelerator::Gpu {
         assert_on_gpu(tts.accelerator());
     }
@@ -33,7 +38,8 @@ fn assert_on_gpu(in_use: Accelerator) {
     static EXPECTED: OnceLock<Accelerator> = OnceLock::new();
     let expected = *EXPECTED.get_or_init(|| {
         let Some(models) = models() else { return Accelerator::Cpu };
-        let tts = BokbokTts::builder().accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap();
+        let tts =
+            BokbokTts::builder().cpu_fallback(true).accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap();
         assert!(!gpu_required() || tts.accelerator() == Accelerator::Gpu, "no GPU");
         tts.accelerator()
     });
@@ -123,7 +129,8 @@ fn an_abandoned_stream_leaves_no_trace() {
     let text = "Other words entirely, but many of them. ".repeat(30);
     // In the fastest precision, nano's text model is on the GPU too.
     for (name, precision) in [("pico", Precision::Exact), ("nano", Precision::Fastest)] {
-        let builder = BokbokTts::builder().threads(2).precision(precision).accelerator(Accelerator::Gpu);
+        let builder =
+            BokbokTts::builder().threads(2).precision(precision).cpu_fallback(true).accelerator(Accelerator::Gpu);
         let open = || builder.clone().open(models.join(name)).unwrap();
         let after =
             "Hello again, and this time it is one sentence that is so long, with so many more words than it needs, \
@@ -197,6 +204,7 @@ fn batches_equal_single_chunks_in_every_mode() {
             let open = || {
                 let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 4).unwrap();
                 synthesizer.set_precision(precision);
+                synthesizer.set_cpu_fallback(true);
                 let _ = synthesizer.set_accelerator(Accelerator::Gpu);
                 if let Some(overlap) = overlap {
                     synthesizer.set_overlap(overlap);
@@ -225,6 +233,7 @@ fn switching_back_and_forth_changes_nothing_else() {
     let chunk = parts.chunks()[0];
     let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 3).unwrap();
     let mut speak = |accelerator| {
+        synthesizer.set_cpu_fallback(true);
         let _ = synthesizer.set_accelerator(accelerator);
         synthesizer.set_seed(1);
         let spoken = synthesizer.synthesize(chunk, 1.0).unwrap();
@@ -247,6 +256,7 @@ fn a_text_that_is_too_long_fails_and_the_next_one_works() {
     let Some(parts) = Parts::load() else { return };
     let mut synthesizer = Synthesizer::new(Arc::clone(&parts.model), 4).unwrap();
     synthesizer.set_precision(Precision::Fastest);
+    synthesizer.set_cpu_fallback(true);
     let _ = synthesizer.set_accelerator(Accelerator::Gpu);
     let longest = *parts.chunks().iter().max_by_key(|chunk| chunk.tokens.len()).unwrap();
     assert!(matches!(synthesizer.synthesize(longest, 0.1), Err(bokbok::Error::TooLong)));
@@ -280,6 +290,7 @@ fn the_fastest_precision_keeps_the_timing_to_a_frame() {
         let mut exact = Synthesizer::new(Arc::clone(&model), 4).unwrap();
         let mut fastest = Synthesizer::new(model, 4).unwrap();
         fastest.set_precision(Precision::Fastest);
+        fastest.set_cpu_fallback(true);
         let _ = fastest.set_accelerator(Accelerator::Gpu);
         let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
         for text in TEXTS.iter().copied().chain([&*long_text()]) {
@@ -302,7 +313,7 @@ fn the_fastest_precision_sounds_the_same_in_pieces_and_with_any_number_of_thread
     let text = long_text();
     let open = |threads| {
         let builder = BokbokTts::builder().threads(threads).precision(Precision::Fastest);
-        builder.accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap()
+        builder.cpu_fallback(true).accelerator(Accelerator::Gpu).open(models.join("pico")).unwrap()
     };
     let mut first = open(2);
     let expected = first.synthesize(&*text).unwrap();

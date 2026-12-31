@@ -57,24 +57,29 @@ class ChatterboxTest {
 
     /** Whichever it is, there is a reason if it is not the one that was asked for. */
     @Test fun speaksOnTheGpuOrSaysWhyNot() = test {
-        ChatterboxTts.open(context, files).use { tts ->
+        var hasGpu = false
+        ChatterboxTts.open(context, files, Accelerator.GPU, cpuFallback = true).use { tts ->
             Log.i("BokbokTest", "Chatterbox Nano: ${tts.accelerator}, problem: ${tts.acceleratorProblem}")
-            assertEquals(tts.accelerator == Accelerator.GPU, tts.acceleratorProblem == null)
+            hasGpu = tts.accelerator == Accelerator.GPU
+            assertEquals(hasGpu, tts.acceleratorProblem == null)
             assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
         }
+        // Without the fallback, nobody else decides.
+        val strict = runCatching { ChatterboxTts.open(context, files, Accelerator.GPU).close() }.exceptionOrNull()
+        if (hasGpu) assertNull(strict) else assertTrue("$strict", strict is BokbokException.AcceleratorFailed)
     }
 
     @Test fun badFiles() = test {
         val folder = File(context.cacheDir, "bad-chatterbox").apply { deleteRecursively(); mkdirs() }
         try {
             val bad = ChatterboxModelFiles(File(folder, "chatterbox_nano"))
-            val missing = assertThrows<BokbokException.ModelMissing> { ChatterboxTts.open(context, bad) }
+            val missing = assertThrows<BokbokException.ModelMissing> { ChatterboxTts.open(context, bad, Accelerator.CPU) }
             assertEquals("chatterbox_nano.ktw", missing.file)
             File(folder, "chatterbox_nano.cbv").writeBytes(File("${files.path}.cbv").readBytes())
             RandomAccessFile("${files.path}.ktw", "r").use { file ->
                 File(folder, "chatterbox_nano.ktw").writeBytes(ByteArray(1 shl 20).also { file.readFully(it) })
             }
-            val damaged = assertThrows<BokbokException.ModelDamaged> { ChatterboxTts.open(context, bad) }
+            val damaged = assertThrows<BokbokException.ModelDamaged> { ChatterboxTts.open(context, bad, Accelerator.CPU) }
             assertTrue("${damaged.message}", "chatterbox_nano.ktw" in damaged.message!!)
         } finally {
             folder.deleteRecursively()

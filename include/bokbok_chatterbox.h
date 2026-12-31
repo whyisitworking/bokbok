@@ -40,12 +40,16 @@ BB_API int bb_chatterbox_set_watermark(bb_chatterbox* t, int on);
 /* Where to keep what is computed of a voice, so that it is there at once the next time. An existing folder of the app's
  * own. NULL, the default, keeps nothing. */
 BB_API int bb_chatterbox_set_cache_folder(bb_chatterbox* t, const char* folder);
-/* BB_ACCELERATOR_*. The CPU is the default. Returns the one that is in use now, or -1 for an unknown number. If the GPU
- * cannot be used, the CPU is, and bb_chatterbox_accelerator_problem says why. */
+/* BB_ACCELERATOR_*. The CPU is the default. Returns the one that is in use now, or -1. With the kind
+ * BB_ERROR_ACCELERATOR, the GPU cannot be used; speaking then fails until you set another, or allow the CPU to take over
+ * with bb_chatterbox_set_cpu_fallback. */
 BB_API int bb_chatterbox_set_accelerator(bb_chatterbox* t, int accelerator);
+/* Whether the CPU does what the GPU was asked to do and cannot, also in the middle of a text: 1, or 0, the default, as the
+ * CPU can be several times slower. Set it before the accelerator, and set that again after a change. This does not end
+ * the current text. Returns 0, or -1. */
+BB_API int bb_chatterbox_set_cpu_fallback(bb_chatterbox* t, int allowed);
 BB_API int bb_chatterbox_get_accelerator(const bb_chatterbox* t);
-/* Why the GPU was wanted and is not in use; NULL if there is no problem. It can also fail in the middle of a text, which
- * the CPU then goes on with. Valid until the next call with t that is not one of the getters. */
+/* Why the GPU was wanted and is not in use; NULL if there is no problem. It can also fail in the middle of a text. Valid until the next call with t that is not one of the getters. */
 BB_API const char* bb_chatterbox_accelerator_problem(const bb_chatterbox* t);
 
 /* ---- voices ---- the first is the default */
@@ -57,9 +61,12 @@ BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
 
 /* ---- speech ---- */
 /* Begins a text, which replaces the current one. voice: NULL for the default. There are no mixes. A text without anything
- * but white space is silent. After an error, the current text goes on. */
+ * but white space is silent. After an error, the current text goes on, unless preparing another
+ * voice had begun. */
 BB_API int bb_chatterbox_start(bb_chatterbox* t, const char* utf8_text, const char* voice);
 /* As bb_tts_next: the next piece, 24 kHz mono, but up to 41 s long. It is that long only when the model loses its way.
+ * The GPU takes up to 28 s, the voice's own recording of up to 10 s included. Without bb_chatterbox_set_cpu_fallback, a
+ * longer piece is an error of the kind BB_ERROR_ACCELERATOR, as is a lack of memory; the GPU can still speak other texts.
  * Returns 1, 0 at the end of the text, or -1, which also ends it. */
 BB_API int bb_chatterbox_next(bb_chatterbox* t, const float** samples, int64_t* n_samples);
 /* As bb_tts_words. The words are as they were written, and their times are estimates: in our test, the word shown was

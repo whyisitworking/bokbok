@@ -42,12 +42,12 @@ public class ChatterboxTts internal constructor(
     /** The names of the voices. The first is the default. */
     public val voices: List<String> get() = engine.voices
 
-    /** What is in use now. Turns into [Accelerator.CPU] if the GPU fails on the way. */
+    /** What is in use now. With `cpuFallback`, it turns into [Accelerator.CPU] if the GPU fails on the way. */
     public val accelerator: Accelerator get() = engine.accelerator
 
     /**
-     * Why the GPU is not in use although it was asked for, or null if there is no such problem. It can also fail later,
-     * while it speaks: the CPU then goes on with the text.
+     * With `cpuFallback`: why the GPU is not in use although it was asked for, or null if there is no such problem. It can
+     * also fail later, while it speaks: the CPU then goes on with the text.
      */
     public val acceleratorProblem: String? get() = engine.acceleratorProblem
 
@@ -124,9 +124,11 @@ public class ChatterboxTts internal constructor(
          *
          * @param context Any context of the app.
          * @param files Where the model is.
+         * @param accelerator What shapes the sound. On phones, the CPU is several times slower than the GPU and may be too
+         * slow to speak without gaps.
          * @param method The trade between speed and sound.
-         * @param accelerator What shapes the sound. If the GPU cannot be used, the CPU is, and [acceleratorProblem] says
-         * why.
+         * @param cpuFallback Whether the CPU does what the GPU cannot, also in the middle of a text: [accelerator] and
+         * [acceleratorProblem] then tell. Without it, you get [BokbokException.AcceleratorFailed] and decide what to do.
          * @param watermark Whether the speech has Perth, a mark by Resemble AI that is hard to hear, and by which software
          * can tell that no person spoke.
          * @param interruptions What calls, other apps and unplugged headphones do to [speak].
@@ -135,16 +137,19 @@ public class ChatterboxTts internal constructor(
         public suspend fun open(
             context: Context,
             files: ChatterboxModelFiles,
+            accelerator: Accelerator,
             method: ChatterboxMethod = ChatterboxMethod.BALANCED,
-            accelerator: Accelerator = Accelerator.GPU,
             watermark: Boolean = true,
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
             managesAudioFocus: Boolean = true,
+            cpuFallback: Boolean = false,
         ): ChatterboxTts {
             val app = context.applicationContext // so that no activity is kept
             // Not in the folder of the downloads, which deletes what it does not know.
             val prepared = File(app.noBackupFilesDir, "bokbok-chatterbox-voices")
-            val engine = Engine.open { loadChatterbox(files.files, method, accelerator, watermark, prepared, it) }
+            val engine = Engine.open {
+                loadChatterbox(files.files, method, accelerator, cpuFallback, watermark, prepared, it)
+            }
             return ChatterboxTts(engine, interruptions) { Player(app, managesAudioFocus) }
         }
     }

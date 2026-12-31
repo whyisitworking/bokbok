@@ -33,6 +33,9 @@ class ModelErrorTest {
         assertSame(BokbokException.Engine(noThread), files.modelError(noThread, OTHER))
     }
 
+    @Test fun theGpuIsNotTheModel() =
+        assertSame(BokbokException.AcceleratorFailed("no GPU"), files.modelError("no GPU", ERROR_ACCELERATOR))
+
     private fun assertSame(expected: BokbokException, actual: BokbokException) {
         assertEquals(expected.javaClass, actual.javaClass)
         assertEquals(expected.message, actual.message)

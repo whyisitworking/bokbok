@@ -90,6 +90,10 @@ pub(super) struct Sound {
     #[cfg(test)]
     pub pitch: Option<Vec<f32>>,
     failure: Option<String>,
+    /// What was asked for.
+    wanted: Accelerator,
+    /// Whether the CPU may do what the GPU was asked to do.
+    pub cpu_fallback: bool,
     /// In Hz, to measure what a piece with a pitch takes.
     #[cfg(feature = "probes")]
     pub steady_pitch: Option<f32>,
@@ -110,6 +114,8 @@ impl Sound {
             #[cfg(test)]
             pitch: None,
             failure: None,
+            wanted: Accelerator::Cpu,
+            cpu_fallback: false,
             #[cfg(feature = "probes")]
             steady_pitch: None,
             noise: None,
@@ -117,10 +123,11 @@ impl Sound {
         }
     }
 
-    /// Moves to `accelerator`. If that fails, everything stays on the CPU, and [`failure`](Self::failure) says why.
-    pub fn open(&mut self, rt: &mut Runtime, accelerator: Accelerator) {
+    /// Moves to `accelerator`. If that fails, [`failure`](Self::failure) says why. The CPU then does everything if it
+    /// may; otherwise this is an error, and so is all speech until the next call.
+    pub fn open(&mut self, rt: &mut Runtime, accelerator: Accelerator) -> Result<()> {
         // The memory of the last one first.
-        (self.backend, self.failure, self.lacks) = (None, None, 0);
+        (self.backend, self.failure, self.lacks, self.wanted) = (None, None, 0, accelerator);
         self.forget();
         if accelerator != Accelerator::Cpu {
             #[cfg(vulkan)]
@@ -132,6 +139,15 @@ impl Sound {
             // All of it: from now on the sound part has another runtime.
             rt.scratch.trim();
         }
+        self.check()
+    }
+
+    /// Fails if the GPU that was asked for is not in use and the CPU may not take over.
+    fn check(&self) -> Result<()> {
+        if self.wanted == Accelerator::Cpu || self.backend.is_some() || self.cpu_fallback {
+            return Ok(());
+        }
+        Err(Error::Accelerator(self.failure.clone().unwrap_or_default()))
     }
 
     /// Moves to a new backend, if that computes the right things. The CPU does its half of the test before the backend
@@ -153,6 +169,7 @@ impl Sound {
     #[cfg(test)]
     pub fn set_backend(&mut self, backend: Box<dyn Backend>) {
         (self.backend, self.lacks) = (Some(backend), 0);
+        (self.wanted, self.cpu_fallback) = (Accelerator::Gpu, true);
         self.prepared = None;
         self.networks.trim();
     }
@@ -188,12 +205,13 @@ impl Sound {
     }
 
     /// Computes what all pieces with this voice have in common, unless that is done.
-    pub fn prepare(&mut self, rt: &mut Runtime, voice: &Voice, method: Method) {
+    pub fn prepare(&mut self, rt: &mut Runtime, voice: &Voice, method: Method) -> Result<()> {
+        self.check()?;
         if !method.prepares() {
             // This method has no use for them.
             self.clip = None;
             self.backend_forgets();
-            return;
+            return Ok(());
         }
         if let (Some(backend), true) = (&mut self.backend, self.prepared != Some(method)) {
             // The backend drops the last one first.
@@ -205,12 +223,13 @@ impl Sound {
             }
             match prepared {
                 Ok(()) => self.prepared = Some(method),
-                Err(error) => self.lacks_memory(error),
+                Err(error) => self.lacks_memory(error)?,
             }
         }
         if self.backend.is_none() {
             self.prepare_on_the_cpu(rt, voice, method);
         }
+        Ok(())
     }
 
     fn backend_forgets(&mut self) {
@@ -235,37 +254,53 @@ impl Sound {
         tokens: &[u32],
         method: Method,
         random: Random,
-    ) -> (Vec<f32>, Accelerator) {
-        self.prepare(rt, voice, method);
-        if (self.prepared == Some(method) || !method.prepares()) && self.has_room(voice, tokens.len(), method) {
+    ) -> Result<(Vec<f32>, Accelerator)> {
+        self.prepare(rt, voice, method)?;
+        if (self.prepared == Some(method) || !method.prepares()) && self.has_room(voice, tokens.len(), method)? {
             let samples = self.accelerated(rt, voice, tokens, method, random.clone());
-            if let Some(samples) = self.or_give_up(samples).flatten() {
+            if let Err(Error::Accelerator(_)) = &samples {
+                // From `lacks_memory`: only this text is lost.
+                return samples.map(|_| unreachable!());
+            }
+            if let Some(samples) = self.or_give_up(samples)?.flatten() {
                 self.lacks = 0;
-                return (samples, Accelerator::Gpu);
+                return Ok((samples, Accelerator::Gpu));
             }
         }
-        (self.on_the_cpu(rt, voice, tokens, method, random), Accelerator::Cpu)
+        Ok((self.on_the_cpu(rt, voice, tokens, method, random), Accelerator::Cpu))
     }
 
-    fn has_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> bool {
+    fn has_room(&mut self, voice: &Voice, tokens: usize, method: Method) -> Result<bool> {
         let frames = FRAMES * (voice.clip.len() + tokens);
-        let Some(backend) = self.backend.as_mut().filter(|backend| backend.takes(frames)) else { return false };
+        let Some(backend) = &mut self.backend else { return Ok(false) };
+        if !backend.takes(frames) {
+            if self.cpu_fallback {
+                return Ok(false);
+            }
+            return Err(Error::Accelerator("a sentence is too long for the GPU".to_owned()));
+        }
         let mut room = backend.make_room(voice, tokens, method);
         if room.is_err() {
             backend.trim();
             room = backend.make_room(voice, tokens, method);
         }
-        let Err(error) = room else { return true };
-        self.lacks_memory(error);
-        false
+        let Err(error) = room else { return Ok(true) };
+        self.lacks_memory(error)?;
+        Ok(false)
     }
 
-    /// Leaves one piece to the CPU, or all of them if there was no memory for the last ones either.
-    fn lacks_memory(&mut self, error: Error) {
+    /// Leaves one piece to the CPU, or all of them if there was no memory for the last ones either. If the CPU may not
+    /// take over, this is an error, and the GPU stays in use: there may be memory later.
+    fn lacks_memory(&mut self, error: Error) -> Result<()> {
+        if !self.cpu_fallback {
+            self.backend.iter_mut().for_each(|backend| backend.trim());
+            return Err(Error::Accelerator(error.to_string()));
+        }
         self.lacks += 1;
         if self.lacks == PATIENCE {
-            self.or_give_up::<()>(Err(error));
+            self.or_give_up::<()>(Err(error))?;
         }
+        Ok(())
     }
 
     /// Nothing if there is no memory for the tones.
@@ -301,8 +336,7 @@ impl Sound {
         let excitation = if self.is_voiced { networks.vocoder.excitation(rt, &pitch, &mut random) } else { Vec::new() };
         if self.is_voiced {
             if let Err(error) = backend.make_room_for_tones() {
-                self.lacks_memory(error);
-                return Ok(None);
+                return self.lacks_memory(error).map(|()| None);
             }
         }
         let source = if self.is_voiced { Source::Fresh(&excitation) } else { stored };
@@ -343,13 +377,13 @@ impl Sound {
     }
 
     /// Passes a result on. After an error there is no GPU any more, only the reason.
-    fn or_give_up<T>(&mut self, result: Result<T>) -> Option<T> {
+    fn or_give_up<T>(&mut self, result: Result<T>) -> Result<Option<T>> {
         match result {
-            Ok(value) => Some(value),
+            Ok(value) => Ok(Some(value)),
             Err(error) => {
                 (self.backend, self.prepared) = (None, None);
                 self.failure = Some(error.to_string());
-                None
+                self.check().map(|()| None)
             }
         }
     }
@@ -734,7 +768,7 @@ pub(super) mod tests {
             (&unvoiced, &without, &["stored"]),
         ];
         for (i, (tokens, expected, started)) in pieces.into_iter().enumerate() {
-            let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0));
+            let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0)).unwrap();
             assert!(samples == *expected && by == Accelerator::Gpu, "piece {i}: {:?}", sound.failure());
             assert_eq!(spectra(&calls), started, "piece {i}");
         }
@@ -749,7 +783,7 @@ pub(super) mod tests {
         sound.set_backend(backend);
         for case in CASES {
             let tokens = saved(&golden, case).0;
-            let (_, by) = sound.run(&mut rt, &voice, &tokens, Method::Fast, Random::new(SEED, 0));
+            let (_, by) = sound.run(&mut rt, &voice, &tokens, Method::Fast, Random::new(SEED, 0)).unwrap();
             assert_eq!((by, spectra(&calls)), (Accelerator::Gpu, vec!["stored"]), "{case}");
         }
     }
@@ -808,7 +842,7 @@ pub(super) mod tests {
         sound.set_backend(Box::new(Starts(Arc::clone(&starts))));
         let kinds: Vec<_> = (0..4).flat_map(|seed| (0..4).map(move |piece| (seed, piece))).collect();
         for (seed, piece) in kinds.iter().chain(&kinds) {
-            sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(*seed, *piece));
+            sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(*seed, *piece)).unwrap();
             assert_eq!(sound.failure(), None);
         }
         let starts = std::mem::take(&mut *starts.lock().unwrap());
@@ -828,7 +862,7 @@ pub(super) mod tests {
         // Every method follows every other one, whose clip is not its own.
         for i in [0, 1, 2, 0, 2, 1, 0] {
             let method = METHODS[i].0;
-            let (samples, by) = sound.run(&mut rt, &voice, &tokens, method, Random::new(SEED, 0));
+            let (samples, by) = sound.run(&mut rt, &voice, &tokens, method, Random::new(SEED, 0)).unwrap();
             assert!(samples == expected[i] && by == Accelerator::Cpu, "{method:?}");
         }
         assert_eq!(sound.failure(), None);
@@ -854,7 +888,7 @@ pub(super) mod tests {
             let (backend, calls) = Pretender::new(fails);
             sound.set_backend(backend);
             for piece in 0..2 {
-                let (samples, by) = sound.run(&mut rt, &voice, &tokens, methods[i], Random::new(SEED, 0));
+                let (samples, by) = sound.run(&mut rt, &voice, &tokens, methods[i], Random::new(SEED, 0)).unwrap();
                 assert!(samples == expected[i], "{fails:?}, {:?}, piece {piece}", methods[i]);
                 assert_eq!((by, sound.accelerator()), (Accelerator::Cpu, Accelerator::Cpu));
                 let failure = sound.failure().unwrap();
@@ -879,7 +913,7 @@ pub(super) mod tests {
         backend.room = FRAMES * (voice.clip.len() + 50);
         sound.set_backend(backend);
         for (i, (tokens, expected)) in pieces.iter().zip(expected).enumerate() {
-            let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0));
+            let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(SEED, 0)).unwrap();
             assert!(samples == *expected, "piece {i}");
             assert_eq!(by == Accelerator::Cpu, i == 1, "piece {i}");
             assert_eq!(sound.accelerator(), Accelerator::Gpu);
@@ -893,13 +927,30 @@ pub(super) mod tests {
 
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
+    fn without_a_fallback_a_lack_of_memory_costs_one_piece() {
+        let (mut rt, networks, voice) = load();
+        let mut sound = Sound::new(networks);
+        for (call, lacks) in [("make_room", 2), ("prepare", 2), ("make_room_for_tones", 1)] {
+            let (backend, calls) = Pretender::new((call, lacks, false));
+            sound.set_backend(backend);
+            sound.cpu_fallback = false;
+            sound.pitch = (call == "make_room_for_tones").then(|| vec![200.0; FRAMES * 5]);
+            let mut run = || sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(SEED, 0));
+            assert!(matches!(run(), Err(Error::Accelerator(_))), "{call}");
+            assert_eq!(calls.lock().unwrap().last(), Some(&"trim"), "{call}");
+            assert_eq!(run().unwrap().1, Accelerator::Gpu, "{call}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
     fn no_memory_costs_one_piece_only() {
         let (mut rt, networks, voice) = load();
         let mut sound = Sound::new(networks);
         let mut speak = |call, lacks| {
             sound.set_backend(Pretender::new((call, lacks, false)).0);
             sound.pitch = (call == "make_room_for_tones").then(|| vec![200.0; FRAMES * 5]);
-            let mut by = || sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(SEED, 0)).1;
+            let mut by = || sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(SEED, 0)).unwrap().1;
             let by = [by(), by(), by(), by()].map(|by| by == Accelerator::Gpu);
             (by, sound.accelerator())
         };

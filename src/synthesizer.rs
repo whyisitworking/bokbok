@@ -135,7 +135,7 @@ impl Synthesizer {
         let fast_text = wanted == Precision::Fastest;
         if self.fast_text != fast_text {
             self.fast_text = fast_text;
-            // If the accelerator has stopped working, the CPU goes on, and `accelerator` tells.
+            // If the accelerator has stopped working, the next synthesis finds out.
             let _ = self.offload.set_text(fast_text.then(|| self.model.text_model()));
         }
         let halves = self.halves.iter_mut().flat_map(|halves| halves.iter_mut());
@@ -158,11 +158,17 @@ impl Synthesizer {
     /// Moves the decoder and the bulk of the vocoder to other hardware, which mixes half and single precision whatever
     /// the [`Precision`]. Prepares it right away, which can take a few tenths of a second.
     ///
-    /// Fails if this device or build cannot do it, and leaves the CPU in charge. Should the hardware fail later,
-    /// the CPU takes over in the middle of the synthesis, and keeps the work: [`Synthesizer::accelerator`] tells.
+    /// Fails with [`Error::Accelerator`] if this device or build cannot do it. So does then every synthesis, and also if
+    /// the hardware fails later, until this is called again. With [`cpu_fallback`](Self::set_cpu_fallback), the CPU
+    /// takes over instead, also in the middle of a synthesis, and keeps the work: [`Synthesizer::accelerator`] tells.
     pub fn set_accelerator(&mut self, accelerator: Accelerator) -> Result<()> {
         let bert = self.fast_text.then(|| self.model.text_model());
-        self.offload.open(accelerator, self.model.vocoder_core(), bert)
+        self.offload.open(accelerator, self.model.vocoder_core(), bert).map_err(|e| Error::Accelerator(e.to_string()))
+    }
+
+    /// Whether the CPU does what an [accelerator](Self::set_accelerator) was asked to do and cannot. Off by default.
+    pub fn set_cpu_fallback(&mut self, allowed: bool) {
+        self.offload.cpu_fallback = allowed;
     }
 
     #[cfg(test)]
@@ -266,6 +272,7 @@ impl Synthesizer {
         let test_noise = self.test_noise.take();
         let noise = test_noise.as_deref().map_or(Noise::Seed(self.seed), Noise::Values);
         let (model, runtime, offload) = (&*self.model, &mut self.runtime, &mut self.offload);
+        offload.check()?;
         runtime.scratch.reset_peak();
         let prosody = match ready {
             Some(prosody) => prosody,
@@ -281,7 +288,7 @@ impl Synthesizer {
         let next = next.map(|next| model.predict(runtime, offload, next.tokens, text_started, next.style, speed));
         // Before the accelerator lets go of what it does not want to keep.
         let accelerator_bytes = offload.working_bytes();
-        let samples = model.finish_render(runtime, offload, rendering);
+        let samples = model.finish_render(runtime, offload, rendering)?;
         self.peak_bytes = runtime.scratch.peak_bytes() + accelerator_bytes;
         runtime.scratch.end_round();
         Ok((Audio { samples, durations: prosody.durations }, next))
@@ -327,6 +334,7 @@ impl Synthesizer {
         speed: f32,
         deliver: impl FnOnce(Audio) -> T,
     ) -> Result<(T, Option<Result<Prosody>>)> {
+        self.offload.check()?;
         match next.filter(|_| self.overlaps()) {
             Some(next) if !self.offload.is_active() => {
                 let mut halves = self.take_halves()?;
@@ -371,7 +379,7 @@ impl Synthesizer {
             back.scratch.reset_peak();
             // Only the CPU gets here: with an accelerator, chunks take turns.
             let rendering = model.start_render(back, &mut self.offload, &prosody, chunk.style, Noise::Seed(self.seed));
-            let samples = rendering.map(|rendering| model.finish_render(back, &mut self.offload, rendering));
+            let samples = rendering.and_then(|rendering| model.finish_render(back, &mut self.offload, rendering));
             self.seed = Noise::next_seed(self.seed);
             self.peak_bytes = back.scratch.peak_bytes();
             back.scratch.end_round();
