@@ -21,8 +21,12 @@ struct Bench {
 }
 
 impl Bench {
-    fn new() -> Self {
-        Self { device: Device::open().unwrap(), rt: Runtime::new(4).unwrap(), random: Random::new(7, 0) }
+    /// None without a GPU, unless `BB_REQUIRE_GPU` is set.
+    fn new() -> Option<Self> {
+        let device = Device::open();
+        assert!(device.is_ok() || std::env::var_os("BB_REQUIRE_GPU").is_none());
+        let device = device.inspect_err(|error| eprintln!("skipped: {error}")).ok()?;
+        Some(Self { device, rt: Runtime::new(4).unwrap(), random: Random::new(7, 0) })
     }
 
     fn numbers(&mut self, count: usize, scale: f32) -> Vec<f32> {
@@ -125,7 +129,7 @@ fn convolve(
 #[test]
 fn linear_layers_match() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     let shape = [80, 128, 1];
     let (weights, bias) = (rounded(&b.numbers(80 * 128, 0.1)), b.numbers(80, 1.0));
     let layer = GpuLayer::new(&b.device, &weights, Some(&bias), shape).unwrap();
@@ -163,7 +167,7 @@ fn linear_layers_match() {
 #[test]
 fn causal_convolutions_match() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     for taps in TAPS {
         let (weights, bias) = (rounded(&b.numbers(24 * 16 * taps, 0.2)), b.numbers(24, 1.0));
         let layer = GpuLayer::new(&b.device, &weights, Some(&bias), [24, 16, taps]).unwrap();
@@ -192,7 +196,7 @@ fn causal_convolutions_match() {
 #[test]
 fn norms_match() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     let (gain, offset, extra) = (b.numbers(64, 1.0), b.numbers(64, 0.5), b.numbers(64, 1.0));
     let extra_buffer = b.device.channels(&extra).unwrap();
     for least in [1e-5, 1e-12] {
@@ -233,7 +237,7 @@ fn norms_match() {
 #[test]
 fn copies_match() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     for len in LENGTHS {
         let (axis, x) = (Axis::new(len), b.tensor(32, len, 1.0));
         let (singles, halves) = (b.singles(&x, axis.stride), b.halves(&x, axis.stride));
@@ -318,7 +322,7 @@ fn check_attention(b: &mut Bench, clip: usize, len: usize, scale: f32, relative:
 #[test]
 fn attention_matches() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     for clip in [0, 4, 8, 180, 488] {
         for len in [1, 4, 5, 63, 130, 700] {
             for relative in [false, true] {
@@ -332,7 +336,7 @@ fn attention_matches() {
 #[test]
 fn far_apart_scores_do_not_overflow() {
     let _gpu = share_gpu();
-    let mut b = Bench::new();
+    let Some(mut b) = Bench::new() else { return };
     for relative in [false, true] {
         check_attention(&mut b, 8, 130, 4.0, relative);
     }
