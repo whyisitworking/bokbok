@@ -32,8 +32,9 @@ public abstract class BokbokException internal constructor(message: String, caus
 
     /**
      * The [Accelerator] that was asked for cannot do the work on this device, or has failed in the middle of a text, and
-     * `cpuFallback` is off. To go on, close the engine and open it again, for example with [Accelerator.CPU]. If only the
-     * memory was short, or a sentence too long for the GPU, the engine can still speak other texts.
+     * `cpuFallback` is off. To go on, close the engine and open it again, for example with [Accelerator.CPU]. A
+     * [ChatterboxTts] can still speak other texts if only the memory was short, or a sentence too long for the GPU: more
+     * than 28 s, the voice's own recording of up to 10 s included. The message says so.
      */
     public class AcceleratorFailed internal constructor(message: String) :
         BokbokException("The GPU cannot do the work: $message")

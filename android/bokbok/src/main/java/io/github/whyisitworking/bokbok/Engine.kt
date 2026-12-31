@@ -335,7 +335,9 @@ internal abstract class NativeModel(private val files: ModelFiles) : SpeechModel
 
     final override fun start(text: String, voice: String?, manner: Manner) {
         val sent = SentText(text)
-        if (nativeStart(sent.utf8, voice?.toByteArray(), manner) < 0) throw BokbokException.Engine(lastError())
+        if (nativeStart(sent.utf8, voice?.toByteArray(), manner) < 0) {
+            throw files.modelError(lastError(), Native.lastErrorKind())
+        }
         this.sent = sent
     }
 

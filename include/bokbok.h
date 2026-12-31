@@ -58,8 +58,8 @@ BB_API int bb_last_error_kind(void);
                                 precision mode.
                                 Vulkan (feature `vulkan`, for Android): with BB_PRECISION_FAST also ALBERT, except
                                 for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
-                                texel buffers large enough for 20 s of speech (longer pieces do not fit, see
-                                bb_tts_set_cpu_fallback).
+                                texel buffers large enough for 20 s of speech (longer pieces do not fit:
+                                bb_tts_next splits them, unless the CPU may take over).
                                 Metal (feature `metal`, for Macs): with BB_PRECISION_FAST also ALBERT, for
                                 texts of any length. Needs macOS 26 and a GPU with Metal 4.
                                 Keeps the working memory of up to 30 s of speech (with Vulkan about 170 MB for
@@ -88,12 +88,13 @@ BB_API int bb_tts_set_precision(bb_tts* t, int mode);
  * do it early. */
 BB_API int bb_tts_set_accelerator(bb_tts* t, int accelerator);
 /* Whether the CPU does what the GPU was asked to do and cannot: 1, or 0, the default, as the CPU can be several times
- * slower. Set it before the accelerator. With 1, bb_tts_set_accelerator returns BB_ACCELERATOR_CPU if the GPU cannot be
- * used, and bb_last_error() says why; and if the GPU fails on the way, the speech goes on. Without it, bb_tts_next then
- * returns -1 with the kind BB_ERROR_ACCELERATOR. Returns 0, or -1. */
+ * slower. Set it before the accelerator, and set that again after a change. With 1, bb_tts_set_accelerator returns
+ * BB_ACCELERATOR_CPU if the GPU cannot be used, and bb_last_error() says why; and if the GPU fails on the way, the
+ * speech goes on. Without it, bb_tts_next then returns -1 with the kind BB_ERROR_ACCELERATOR. Returns 0, or -1. */
 BB_API int bb_tts_set_cpu_fallback(bb_tts* t, int allowed);
-/* The one in use, or -1. Turns into BB_ACCELERATOR_CPU if the GPU fails on the way. A GPU that hangs, or is kept busy by
- * others, has failed after about 10 s and a tenth of the piece's duration. To try the GPU again, set it again. */
+/* The one in use, or -1. Turns into BB_ACCELERATOR_CPU if the GPU fails on the way and the CPU may take over. A GPU
+ * that hangs, or is kept busy by others, has failed after about 10 s and a tenth of the piece's duration. To try the GPU
+ * again, set it again. */
 BB_API int bb_tts_get_accelerator(const bb_tts* t);
 /* The voices. The first is the default. The name is NULL if i is out of range. */
 BB_API int bb_tts_voice_count(const bb_tts* t);

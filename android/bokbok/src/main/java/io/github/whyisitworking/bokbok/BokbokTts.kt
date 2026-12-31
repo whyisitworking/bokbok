@@ -26,7 +26,8 @@ public enum class Accelerator {
     /**
      * The graphics processor, through Vulkan. Faster on some phones, but takes more memory: with nano and
      * [Precision.FAST], 183 MB at the peak instead of 150 MB. In that mode it also computes the text model for longer
-     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU takes over.
+     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU
+     * takes over only if you allow it, with `cpuFallback`.
      */
     GPU,
 }
@@ -236,9 +237,9 @@ public class BokbokTts internal constructor(
             threads: Int = 2,
             precision: Precision = Precision.EXACT,
             accelerator: Accelerator = Accelerator.CPU,
-            cpuFallback: Boolean = false,
             managesAudioFocus: Boolean = true,
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+            cpuFallback: Boolean = false,
         ): BokbokTts {
             val app = context.applicationContext // so that no activity is kept
             val engine = Engine.open { loadBokbok(files.files, threads, precision, accelerator, cpuFallback, it) }

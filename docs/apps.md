@@ -552,6 +552,9 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
 - **You decide what happens without it.** Where there is no suitable GPU, `open` throws
   `BokbokException.AcceleratorFailed`, and so does speaking if the GPU fails in the middle of a text. You can then open the
   engine again with `Accelerator.CPU`, or tell the user.
+- **Chatterbox Nano can also refuse a single sentence** without `cpuFallback`: when memory is short, or when the sentence
+  is too long for the GPU. That is more than 28 s, the voice's own recording of up to 10 s included. The error is the
+  same, its message says which, and the engine can still speak other texts.
 - **Or let the CPU take over,** with `cpuFallback = true`: the speech goes on, but can be several times slower.
   `tts.accelerator` says which one is in use, and `tts.acceleratorProblem` why the GPU could not be opened.
 - **Open the engine early.** Preparing the GPU takes about 0.3 s, or up to 0.5 s in `fast` mode. Opening Kokoro took 1 s

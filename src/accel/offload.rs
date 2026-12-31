@@ -15,7 +15,8 @@ pub(crate) struct Offload {
     failure: Option<String>,
     /// What was asked for.
     wanted: Accelerator,
-    /// Whether the CPU may do what the accelerator was asked to do.
+    /// Whether the CPU may do what the accelerator was asked to do. Counts from the next [`open`](Self::open) on for a
+    /// text model that did not work there.
     pub cpu_fallback: bool,
 }
 
@@ -95,7 +96,8 @@ impl Offload {
             if self.cpu_fallback {
                 return Ok(false);
             }
-            return Err(Error::Accelerator("a sentence is too long for the GPU".to_owned()));
+            // Whoever speaks a text splits the sentence then.
+            return Err(Error::TooLong);
         }
         let started = backend.start(rt, core, inputs, style);
         let started = self.or_give_up(started).is_ok();

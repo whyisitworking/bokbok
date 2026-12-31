@@ -438,7 +438,8 @@ class EngineTest {
         for (precision in Precision.entries) {
             val tts = open(precision = precision, accelerator = Accelerator.GPU)
             Log.i("BokbokTest", "$precision: ${tts.accelerator}, problem: ${tts.acceleratorProblem}")
-            if (tts.accelerator == Accelerator.GPU) {
+            val hasGpu = tts.accelerator == Accelerator.GPU
+            if (hasGpu) {
                 assertNull(tts.acceleratorProblem)
             } else {
                 assertFalse(tts.acceleratorProblem.isNullOrBlank())
@@ -446,7 +447,6 @@ class EngineTest {
             val seconds = tts.stream(text).toList().sumOf { it.samples.size } / BokbokTts.SAMPLE_RATE
             assertTrue("$seconds s", seconds > 60)
             Log.i("BokbokTest", "$precision: ended on ${tts.accelerator}")
-            val hasGpu = tts.accelerator == Accelerator.GPU
             tts.close()
             // Without the fallback, nobody else decides.
             val strict = runCatching {

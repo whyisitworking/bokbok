@@ -181,10 +181,10 @@ public class ChatterboxTts internal constructor(
             files: ChatterboxModelFiles,
             accelerator: Accelerator,
             method: ChatterboxMethod? = null,
-            cpuFallback: Boolean = false,
             watermark: Boolean = true,
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
             managesAudioFocus: Boolean = true,
+            cpuFallback: Boolean = false,
         ): ChatterboxTts {
             val app = context.applicationContext // so that no activity is kept
             // Not in the folder of the downloads, which deletes what it does not know.

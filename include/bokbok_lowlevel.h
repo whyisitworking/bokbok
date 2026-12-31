@@ -68,7 +68,7 @@ BB_API size_t bb_peak_scratch_bytes(const bb_ctx* c);
 
 /* A BB_PRECISION_* mode. Returns the one in effect, which depends on the hardware, or -1 for bad arguments. The
  * environment variables BB_PRECISION=fp16|fast and BB_ACCELERATOR=gpu choose for new contexts; the second makes
- * bb_ctx_new fail if there is no GPU to use. */
+ * bb_ctx_new fail if there is no GPU to use, and bb_synthesize if the GPU fails later. */
 BB_API int bb_ctx_set_precision(bb_ctx* c, int mode);
 /* 1 if this CPU has fp16 arithmetic / int8 matrix multiply. */
 BB_API int bb_fp16_supported(void);

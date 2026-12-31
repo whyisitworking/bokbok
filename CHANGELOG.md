@@ -19,8 +19,9 @@ here.
 - Kotlin: `UnsupportedDevice` says what the device lacks.
 - Your app now decides what happens if the GPU cannot be used or fails. Before, the CPU took over by itself. Now that is an
   error, `BokbokException.AcceleratorFailed` in Kotlin, unless you allow it. **To keep the old behaviour,** add
-  `cpuFallback = true` to `BokbokTts.open`, `.cpu_fallback(true)` in Rust, or call `bb_tts_set_cpu_fallback` in C. Apps
-  that do not ask for the GPU need no change.
+  `cpuFallback = true` to `BokbokTts.open`, `.cpu_fallback(true)` in Rust, or call `bb_tts_set_cpu_fallback` in C. With
+  Rust's `Synthesizer`, it is `set_cpu_fallback(true)`. Apps that do not ask for the GPU need no change.
+- Kotlin: code that was compiled against 0.1.0 has to be compiled again, as `BokbokTts.open` has a new parameter.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
 - C: functions that nothing used are gone: `bb_frontend_*`, `bb_ctx_get_accelerator`, `bb_ctx_get_precision`,
   `bb_ctx_pin`, `bb_ctx_set_accelerator`, `bb_ctx_trim`, `bb_profile` and `bb_voices_count`. Rust still has all of it.

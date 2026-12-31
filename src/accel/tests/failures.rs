@@ -471,6 +471,10 @@ fn a_text_too_long_for_the_accelerator_does_not_end_its_use() {
     assert!(batch(&mut synthesizer, &chunks).1 == expected);
     assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
     assert_eq!(starts.load(Ordering::Relaxed), short);
+    // Without the CPU, it has to be split.
+    synthesizer.set_cpu_fallback(false);
+    assert!(matches!(synthesizer.synthesize(chunks[1], 1.0), Err(Error::TooLong)));
+    assert_eq!(synthesizer.accelerator(), Accelerator::Gpu);
 }
 
 /// Says that all went well, and returns something else.

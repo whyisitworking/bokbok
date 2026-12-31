@@ -132,9 +132,9 @@ class ChatterboxTest {
         var hasGpu = false
         ChatterboxTts.open(context, files, Accelerator.GPU, cpuFallback = true).use { tts ->
             Log.i("BokbokTest", "Chatterbox Nano: ${tts.accelerator}, problem: ${tts.acceleratorProblem}")
-            assertEquals(tts.accelerator == Accelerator.GPU, tts.acceleratorProblem == null)
-            assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
             hasGpu = tts.accelerator == Accelerator.GPU
+            assertEquals(hasGpu, tts.acceleratorProblem == null)
+            assertTrue(tts.stream("Hello there.").toList().isNotEmpty())
         }
         // Without the fallback, nobody else decides.
         val strict = runCatching { ChatterboxTts.open(context, files, Accelerator.GPU).close() }.exceptionOrNull()

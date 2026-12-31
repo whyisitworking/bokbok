@@ -150,7 +150,7 @@ with overlapping pieces. With pico it was 1.9 and 2.4 times, and with mini and K
 
 - **Long work goes to the GPU in short parts.** On this phone, 75 seconds of speech as a single job came back unfinished
   6 out of 6 times. In parts it was complete 6 out of 6 times, and 32 seconds took as long either way. If the GPU loses
-  a part, the library notices and the CPU speaks that text instead.
+  a part, the library notices: your app gets an error, or, if it allows that, the CPU speaks the text.
 - **Accuracy:** in `fast` mode both models pass `reduced` for 12 of 12 chunks. In standard mode nano passes `exact` for
   12 of 12, and pico for 4 of 12.
 - **Not tested:** other phones and GPUs, and battery use.
