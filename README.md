@@ -113,7 +113,7 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 Add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.1.0")) // for the package
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.2.0")) // for the package
 .product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
@@ -133,7 +133,7 @@ try await tts.speak("Hello from Swift.")
 The package is on Maven Central:
 
 ```kotlin
-implementation("io.github.whyisitworking:bokbok-download:0.1.0")
+implementation("io.github.whyisitworking:bokbok-download:0.2.0")
 ```
 
 Then, in a coroutine:
@@ -294,7 +294,7 @@ Against the original Python models: how texts are read, and what the speech soun
 | macOS 13.3 or later on Apple silicon | Tested on an M5 |
 | Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
 
-x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](docs/apps.md#limits).
+x86-64 and Windows are not supported. This is version 0.2.0. See the [limits](docs/apps.md#limits).
 
 ## Licence
 

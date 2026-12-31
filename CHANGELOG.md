@@ -3,7 +3,7 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
-## Unreleased
+## 0.2.0, 2027-01-01
 
 - Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It
   has a download of its own, of 494 MB. Its speech carries a watermark, which can be switched off.
