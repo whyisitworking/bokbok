@@ -12,9 +12,10 @@
 
 - Review each change once. Do not review the fixes again.
 - Fix what a user would notice, and anything that harms the sound.
-- List rare cases in the pull request instead of building or testing them.
+- List rare cases in the hand-over instead of building or testing them.
 
 ## Handing over
 
+- Commit finished work straight to `main`, without a pull request.
 - Hand over without waiting for tests that the release runs.
 - Say what ran and what did not.
