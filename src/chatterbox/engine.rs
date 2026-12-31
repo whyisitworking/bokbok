@@ -223,7 +223,7 @@ impl ChatterboxTts {
     }
 
     /// Without this, the model's own voices speak with [`ChatterboxMethod::Balanced`], and
-    /// [added ones](Self::add_voices) with [`ChatterboxMethod::Original`], which is truer to the person.
+    /// [added ones](Self::add_voice) with [`ChatterboxMethod::Original`], which is truer to the person.
     pub fn method(mut self, method: ChatterboxMethod) -> Self {
         self.set_method(Some(method));
         self
@@ -297,28 +297,26 @@ impl ChatterboxTts {
         &self.names
     }
 
-    /// Adds the voices of a file, such as one from a [`ChatterboxCloner`](crate::ChatterboxCloner). The file is read at once and not
-    /// needed any more.
+    /// Adds the voice of a file with only one, such as those of a [`ChatterboxCloner`](crate::ChatterboxCloner). The file
+    /// is read at once and not needed any more.
     ///
-    /// A voice that was added before under the same name is replaced, which ends the text that it speaks. The names of the
+    /// One that was added before under the same name is replaced, which ends the text that it speaks. The names of the
     /// model's own voices are taken. After an error, all is as before.
-    pub fn add_voices(&mut self, path: impl AsRef<Path>) -> Result<()> {
+    pub fn add_voice(&mut self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let file = Voices::load(path)?;
-        if file.names().is_empty() {
-            return Err(Error::new("the file has no voices").in_file(path));
-        }
-        if let Some(name) = file.names().iter().find(|name| is_among(self.voices.names(), name)) {
+        let [name] = file.names() else {
+            return Err(Error::new(format!("the file has {} voices, not one", file.names().len())).in_file(path));
+        };
+        if is_among(self.voices.names(), name) {
             return Err(Error::new(format!("the model has a voice of its own with the name {name:?}")));
         }
-        let voices = file.names().iter().map(|name| file.voice(name)).collect::<Result<Vec<_>>>()?;
-        for voice in voices {
-            if is_among(&self.names, &voice.name) {
-                self.remove_voice(&voice.name)?;
-            }
-            self.names.push(voice.name.clone());
-            self.added.push(voice);
+        let voice = file.voice(name)?;
+        if is_among(&self.names, &voice.name) {
+            self.remove_voice(&voice.name)?;
         }
+        self.names.push(voice.name.clone());
+        self.added.push(voice);
         Ok(())
     }
 
@@ -493,11 +491,11 @@ impl ChatterboxTts {
     fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> (Vec<f32>, Accelerator) {
         #[cfg(feature = "probes")]
         let cpus = self.cpus.clone();
-        let Self { rt, sound_rt, language, sound, method, seed, ready, .. } = self;
+        let Self { rt, sound_rt, language, sound, method, ready, .. } = self;
         let Ready { voice, usual, prefix } = ready.as_ref().expect("a stream begins with a voice");
         let tokens = [&spoken.tokens[..], &SILENCE].concat();
         // Apart from the numbers that chose the tokens.
-        let random = Random::new(!*seed, spoken.piece as u64);
+        let random = Random::new(!ahead.seed, spoken.piece as u64);
         let run = |rt: &mut Runtime| {
             let result = sound.run(rt, voice, &tokens, method.unwrap_or(*usual), random);
             rt.scratch.end_round();
@@ -822,7 +820,7 @@ mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn an_added_voice_speaks_and_a_new_one_replaces_it() {
         let (mut tts, first) = (open(), another("Me", "added.cbv"));
-        tts.add_voices(&first).unwrap();
+        tts.add_voice(&first).unwrap();
         std::fs::remove_file(&first).unwrap();
         assert_eq!(tts.voices(), ["original", "Me"]);
         let before = said(&mut tts, "Hi there.", "me");
@@ -832,22 +830,48 @@ mod tests {
         Voice { name: "ME".to_owned(), ..original.clone() }.write(&second).unwrap();
         let mut reading = tts.begin(TEXT, Some("Original")).unwrap();
         assert!(reading.next(&mut tts).unwrap().is_ok());
-        tts.add_voices(&second).unwrap();
+        tts.add_voice(&second).unwrap();
         assert!(reading.next(&mut tts).unwrap().is_ok());
         assert_eq!(tts.voices(), ["original", "ME"]);
         assert!(said(&mut tts, "Hi there.", "me") != before);
         let mut reading = tts.begin(TEXT, Some("me")).unwrap();
         assert!(reading.next(&mut tts).unwrap().is_ok());
-        tts.add_voices(&second).unwrap();
+        tts.add_voice(&second).unwrap();
         assert!(reading.next(&mut tts).is_none());
         // Refused, and nothing has changed.
         original.write(&second).unwrap();
-        assert!(tts.add_voices(&second).unwrap_err().to_string().contains("of its own"));
+        assert!(tts.add_voice(&second).unwrap_err().to_string().contains("of its own"));
         std::fs::write(&second, b"KTW1").unwrap();
-        assert_eq!(tts.add_voices(&second).unwrap_err().kind(), 3);
+        assert_eq!(tts.add_voice(&second).unwrap_err().kind(), 3);
         std::fs::remove_file(&second).unwrap();
-        assert_eq!(tts.add_voices(&second).unwrap_err().kind(), 2);
+        assert_eq!(tts.add_voice(&second).unwrap_err().kind(), 2);
         assert_eq!(tts.voices(), ["original", "ME"]);
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_file_of_several_voices_is_refused() {
+        let (mut tts, path) = (open(), temporary("several.cbv"));
+        let voices = ["a", "b"].map(|name| Voice { name: name.to_owned(), ..tts.voices.voice("original").unwrap() });
+        Voice::write_all(&voices, &path).unwrap();
+        assert!(tts.add_voice(&path).unwrap_err().to_string().contains("2 voices"));
+        assert_eq!(tts.voices(), ["original"]);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_new_seed_waits_for_the_next_text() {
+        let mut tts = open();
+        let expected = all(&mut tts, TEXT);
+        let mut reading = tts.begin(TEXT, None).unwrap();
+        let mut found = Vec::new();
+        while let Some(piece) = reading.next(&mut tts) {
+            let piece = piece.unwrap();
+            found.push((piece.speech, piece.tokens, piece.shares, piece.accelerator));
+            tts.seed(7);
+        }
+        assert!(found == expected);
     }
 
     #[test]
@@ -856,7 +880,7 @@ mod tests {
         let path = another("Me", "method.cbv");
         let speak = |method: Option<ChatterboxMethod>, voice: &str| {
             let mut tts = open();
-            tts.add_voices(&path).unwrap();
+            tts.add_voice(&path).unwrap();
             tts.set_method(method);
             said(&mut tts, "Hi there.", voice)
         };
@@ -872,7 +896,7 @@ mod tests {
         let (folder, path) = (temporary("removed"), another("Me", "removed.cbv"));
         let mut tts = open().cache_folder(&folder);
         let files = || std::fs::read_dir(&folder).unwrap().count();
-        tts.add_voices(&path).unwrap();
+        tts.add_voice(&path).unwrap();
         tts.prepare("original").unwrap();
         tts.prepare("Me").unwrap();
         assert_eq!(files(), 2);

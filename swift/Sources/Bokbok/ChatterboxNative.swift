@@ -69,10 +69,9 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
 
     func free() { bb_chatterbox_free(tts) }
 
-    /// Returns the name of the voice in the file. Should there be several, which no file from this library has, the
-    /// last.
-    func addVoices(at url: URL) throws -> String {
-        guard bb_chatterbox_add_voices(tts, url.path) == 0 else {
+    /// Returns the name of the voice in the file.
+    func addVoice(at url: URL) throws -> String {
+        guard bb_chatterbox_add_voice(tts, url.path) == 0 else {
             // Not as damage of the model, which an app would download again.
             throw BokbokError.engine(shortened(lastError(), from: [url.lastPathComponent]))
         }
@@ -90,9 +89,12 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
     }
 }
 
-/// As `checkedVoice`, for a model that cannot mix voices.
-private func checkedPlainVoice(_ voice: String, among voices: [String]) throws -> String {
-    guard let known = voices.first(where: { $0.lowercased() == voice.lowercased() }) else {
+/// As `checkedVoice`, for a model that cannot mix voices. The exact name first: the library tells É from é, and an app
+/// can add both.
+func checkedPlainVoice(_ voice: String, among voices: [String]) throws -> String {
+    guard let known = voices.first(where: { isSameVoice($0, voice) })
+        ?? voices.first(where: { $0.lowercased() == voice.lowercased() })
+    else {
         throw BokbokError.unknownVoice(voice)
     }
     return known
@@ -112,6 +114,20 @@ func preparedFolder(in root: URL, for model: URL) throws -> URL {
         try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
     }
     return folder
+}
+
+/// Not `root` itself: an engine that is open goes on writing there, and only `root` is kept out of backups.
+func deletePrepared(in root: URL) throws {
+    guard FileManager.default.fileExists(atPath: root.path) else { return }
+    for name in try FileManager.default.contentsOfDirectory(atPath: root.path) {
+        do { try FileManager.default.removeItem(at: root.appendingPathComponent(name)) } catch CocoaError.fileNoSuchFile {}
+    }
+}
+
+/// As the library compares names: it ignores the case of A to Z only.
+func isSameVoice(_ a: String, _ b: String) -> Bool {
+    func small(_ text: String) -> [UInt8] { text.utf8.map { (65...90).contains($0) ? $0 + 32 : $0 } }
+    return small(a) == small(b)
 }
 
 private extension ChatterboxMethod {

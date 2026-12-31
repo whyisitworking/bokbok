@@ -12,6 +12,12 @@ enum OwnVoices {
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
+    /// What was left if the app was killed while it wrote a voice.
+    static func deleteUnfinished() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension != "cbv" { try? FileManager.default.removeItem(at: file) }
+    }
+
     /// A name can have signs that a file's name cannot.
     static func url(of name: String) -> URL {
         folder.appendingPathComponent(

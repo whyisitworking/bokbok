@@ -162,6 +162,30 @@ extension AllTests { @Suite struct ChatterboxTests {
         }
     }
 
+    /// Whoever has these files can speak with the voices.
+    @Test func deletedPreparedVoicesStayOutOfBackups() throws {
+        let root = folder.url.appendingPathComponent("prepared", isDirectory: true)
+        try deletePrepared(in: root) // nothing there yet
+        try folder.write(Data(count: 10), "model.ktw")
+        let inner = try preparedFolder(in: root, for: folder.url.appendingPathComponent("model.ktw"))
+        try Data(count: 10).write(to: inner.appendingPathComponent("1.prefix"))
+        try deletePrepared(in: root)
+        #expect(folder.names("prepared").isEmpty)
+        // As an engine does that is still open.
+        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+        let values = try URL(fileURLWithPath: root.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
+
+    /// The library ignores the case of A to Z only.
+    @Test func namesThatDifferInAnAccentedCapital() throws {
+        let voices = ["original", "Élise", "élise"]
+        #expect(try checkedPlainVoice("élise", among: voices) == "élise")
+        #expect(try checkedPlainVoice("ÉLISE", among: voices) == "Élise")
+        #expect(try checkedPlainVoice("ORIGINAL", among: voices) == "original")
+        #expect(isSameVoice("Me", "mE") && !isSameVoice("Élise", "élise"))
+    }
+
     /// Each has a folder of its own, since a store deletes what it does not know.
     @Test func whereDownloadsAre() async throws {
         #expect(ChatterboxModel.nano.downloadSize == 494_212_672)

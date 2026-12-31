@@ -20,21 +20,25 @@ class VoiceRecorder {
 
     @Volatile private var isWanted = false
 
+    /** Before [record]. From here on, [stop] counts. */
+    fun prepare() {
+        isWanted = true
+    }
+
     /** Ends [record], which then returns what it has. */
     fun stop() {
         isWanted = false
     }
 
     /**
-     * Records until [stop], or for [MAX_SECONDS]. The app needs the permission `RECORD_AUDIO`.
+     * Records from [prepare] until [stop], or for [MAX_SECONDS]. The app needs the permission `RECORD_AUDIO`.
      *
      * @param onProgress Gets how many seconds there are, and how loud it is now, from 0 to 1. On a background thread.
      * @return Mono, -1 to 1, [SAMPLE_RATE] samples a second.
      */
     @SuppressLint("MissingPermission") // the screen has asked
-    suspend fun record(onProgress: (seconds: Float, level: Float) -> Unit): FloatArray {
-        isWanted = true // here, so that a call of `stop` right after this one counts
-        return withContext(Dispatchers.IO) {
+    suspend fun record(onProgress: (seconds: Float, level: Float) -> Unit): FloatArray =
+        withContext(Dispatchers.IO) {
             val recorder = try {
                 AudioRecord.Builder()
                     // Every phone has this one, and leaves the sound as it is. `UNPROCESSED` is not on every phone, and
@@ -76,7 +80,6 @@ class VoiceRecorder {
                 recorder.release()
             }
         }
-    }
 
     companion object {
         const val SAMPLE_RATE = 48_000

@@ -40,7 +40,7 @@ const LOUDNESS: f64 = -27.0;
 /// let mut cloner = ChatterboxCloner::open("models/chatterbox_nano_clone.ktw")?;
 /// cloner.make_voice(&samples, sample_rate, "me", "me.cbv")?;
 /// let mut tts = ChatterboxTts::open("models/chatterbox_nano")?;
-/// tts.add_voices("me.cbv")?;
+/// tts.add_voice("me.cbv")?;
 /// for speech in tts.stream("Hello there.", Some("me"))? { /* play it */ }
 /// # Ok::<(), bokbok::Error>(())
 /// ```

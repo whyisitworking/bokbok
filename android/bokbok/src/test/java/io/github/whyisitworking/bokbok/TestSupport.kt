@@ -105,7 +105,9 @@ internal class FakeModel : SpeechModel {
     /** The file has the name of the voice, and need not exist. */
     override fun addVoice(file: File): List<String> {
         if (file.name == "damaged") throw BokbokException.Engine("a test")
-        added.removeAll { it.equals(file.name, ignoreCase = true) }
+        // As the library, which ignores the case of A to Z only.
+        fun small(name: String) = name.map { if (it in 'A'..'Z') it + 32 else it }
+        added.removeAll { small(it) == small(file.name) }
         added += file.name
         return VOICES + added
     }

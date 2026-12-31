@@ -243,7 +243,7 @@ private fun VoiceRow(model: SpeechModel, onClone: () -> Unit) {
         fun choose(voice: String) { model.request = model.request.copy(voice = voice) }
         VoicePicker(voices, selected, ::choose, onClose = { isOpen = false }) { onSelect ->
             if (model.model?.isChatterbox == true) {
-                OwnVoices(model.ownVoices, selected, onSelect, model::deleteVoice) {
+                OwnVoices(model.ownVoices, model.damagedVoices, selected, onSelect, model::deleteVoice) {
                     model.stop() // otherwise the microphone would hear it
                     onClone()
                 }

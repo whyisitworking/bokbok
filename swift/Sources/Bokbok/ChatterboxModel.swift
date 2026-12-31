@@ -78,8 +78,9 @@ extension ChatterboxModel {
     /// - Throws: ``BokbokError/storage(_:)`` if a file cannot be deleted.
     public func deleteDownload() async throws {
         try await Self.store.deleteDownload(self)
-        do { try FileManager.default.removeItem(at: ChatterboxNative.preparedVoices) } catch CocoaError.fileNoSuchFile {
-        } catch { throw BokbokError.storage(error.localizedDescription) }
+        do { try deletePrepared(in: ChatterboxNative.preparedVoices) } catch {
+            throw BokbokError.storage(error.localizedDescription)
+        }
     }
 
     static let store = DownloadStore<ChatterboxModel, ChatterboxModelFiles>(

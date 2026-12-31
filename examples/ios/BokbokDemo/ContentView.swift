@@ -32,7 +32,7 @@ struct ContentView: View {
             if let choice = model.model {
                 VoicePicker(
                     voices: choice.voices, own: choice.isChatterbox ? model.ownVoices : [], selection: $model.voice,
-                    delete: model.deleteOwnVoice)
+                    isUsable: model.canSpeak(with:), delete: model.deleteOwnVoice)
             }
         }
         .sheet(isPresented: $showsCloning) { CloneView(model: model) }

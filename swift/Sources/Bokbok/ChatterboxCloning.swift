@@ -69,7 +69,7 @@ public struct ChatterboxCloningFiles: LocalFiles, Equatable {
     /// **Only clone your own voice, or one whose speaker agreed.** Whoever has the file can speak with that voice: keep
     /// it where only the app can read it, and out of backups. Nothing leaves the device.
     ///
-    /// Several calls run one after another. Cancelling the task has no effect once the work has begun.
+    /// Several calls run one after another. Cancelling the task has no effect once it waits or works.
     ///
     /// - Parameters:
     ///   - samples: The recording, one channel, in -1 to 1. It has to be longer than 5 seconds, and 10 to 15 are best:

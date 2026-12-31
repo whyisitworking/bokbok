@@ -78,6 +78,10 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     /** The names of the voices that the user has made. */
     var ownVoices by mutableStateOf(emptyList<String>())
         private set
+
+    /** Those whose files cannot be read. They can only be deleted. */
+    var damagedVoices by mutableStateOf(emptyList<String>())
+        private set
     var isSpeaking by mutableStateOf(false)
         private set
 
@@ -259,11 +263,14 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             voiceFolder.listFiles { file -> file.extension != "cbv" }?.forEach { it.delete() }
             voiceFolder.listFiles { file -> file.extension == "cbv" }.orEmpty().sortedBy { it.lastModified() }
         }
+        damagedVoices = emptyList()
         for (file in files) {
             try {
                 tts.addVoice(file)
             } catch (e: BokbokException.Engine) {
-                error = "The voice ${Uri.decode(file.nameWithoutExtension)} cannot be used. ${e.message}"
+                val name = Uri.decode(file.nameWithoutExtension)
+                damagedVoices += name
+                error = "The voice $name cannot be used. ${e.message}"
             }
         }
     }
@@ -282,22 +289,24 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
             throw e
         }
         noteOwnVoices()
+        damagedVoices -= name // its file has been replaced
         request = request.copy(voice = name)
     }
 
     /** For good. If the voice is speaking, that ends. */
     fun deleteVoice(name: String) {
         val tts = tts ?: return
-        if (name !in ownVoices) return
+        val isDamaged = name in damagedVoices
+        if (name !in ownVoices && !isDamaged) return
         // First, so that a speech that ends early gets no timing.
         if (request.voice == name) request = request.copy(voice = tts.voices.first())
         viewModelScope.launch {
             error = null
             try {
                 // First, since this also deletes what the library has computed of the voice.
-                tts.removeVoice(name)
+                if (!isDamaged) tts.removeVoice(name)
                 val isDeleted = withContext(Dispatchers.IO) { voiceFile(name).delete() }
-                if (!isDeleted) error = "The file of the voice $name could not be deleted."
+                if (isDeleted) damagedVoices -= name else error = "The file of the voice $name could not be deleted."
             } catch (e: BokbokException) {
                 error = e.message
             }

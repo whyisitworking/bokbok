@@ -10,6 +10,8 @@ struct VoicePicker: View {
     /// Those that were made here.
     let own: [String]
     @Binding var selection: String
+    /// Not if its file is damaged. It can only be deleted then.
+    let isUsable: (String) -> Bool
     let delete: (String) -> Void
 
     @State private var doomed: String?
@@ -33,7 +35,7 @@ struct VoicePicker: View {
                         Text("Your own").font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
                         ForEach(own, id: \.self) { name in
                             HStack(spacing: 8) {
-                                pill(name, title: name)
+                                pill(name, title: name).disabled(!isUsable(name))
                                 Button { doomed = name } label: {
                                     Image(systemName: "trash").frame(width: 48, height: 48).contentShape(Rectangle())
                                 }

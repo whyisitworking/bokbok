@@ -20,6 +20,8 @@ use std::fs::File;
 use std::ops::Deref;
 use std::os::fd::AsRawFd;
 use std::path::Path;
+#[cfg(feature = "chatterbox")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 const HEADER: usize = 16;
@@ -264,8 +266,10 @@ pub fn write(path: &Path, records: &[(String, Values)]) -> Result<()> {
     }
     file.resize(start, 0);
     file.extend(data);
+    // Others may write the same file now.
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
     let mut unfinished = path.as_os_str().to_owned();
-    unfinished.push(format!(".{}", std::process::id()));
+    unfinished.push(format!(".{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
     let written = std::fs::write(&unfinished, file).and_then(|()| std::fs::rename(&unfinished, path));
     written.map_err(|source| {
         // Nothing of it is of use, and there may be nothing.
@@ -418,6 +422,24 @@ mod tests {
             file[HEADER + NAME + 32..HEADER + NAME + 40].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
             file.extend(bytes);
         })
+    }
+
+    #[cfg(feature = "chatterbox")]
+    #[test]
+    fn two_can_write_the_same_file_at_once() {
+        let path = std::env::temp_dir().join(format!("bokbok-weights-{}-at-once", std::process::id()));
+        let values = vec![1.5f32; 100_000];
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..50 {
+                        write(&path, &[("x".to_owned(), Values::Floats(&values))]).unwrap();
+                        assert_eq!(Weights::open(&path).unwrap().f32("x", values.len()).unwrap()[99_999], 1.5);
+                    }
+                });
+            }
+        });
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

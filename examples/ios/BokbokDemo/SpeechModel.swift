@@ -136,6 +136,7 @@ final class SpeechModel: ObservableObject {
 
     /// One that cannot be read does not keep the others away.
     private func addOwnVoices(to tts: ChatterboxTTS) async {
+        OwnVoices.deleteUnfinished()
         ownVoices = OwnVoices.names()
         for name in ownVoices {
             do { try await tts.addVoice(OwnVoices.url(of: name)) } catch {
@@ -158,13 +159,16 @@ final class SpeechModel: ObservableObject {
         if voice == name { voice = tts.voices[0] }
         Task {
             do {
-                // Also deletes what was computed of it. If it could not be read, it is not there.
+                // Also deletes what was computed of it. A voice whose file is damaged is not there.
                 if tts.voices.contains(name) { try await tts.removeVoice(name) }
                 try OwnVoices.delete(name)
             } catch { self.error = error.localizedDescription }
             ownVoices = OwnVoices.names()
         }
     }
+
+    /// Whether the engine has it, and not only a file that it cannot read.
+    func canSpeak(with name: String) -> Bool { tts?.voices.contains(name) == true }
 
     // MARK: Speaking
 

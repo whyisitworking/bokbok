@@ -147,6 +147,14 @@ class ChatterboxSpeakTest {
         chatterbox.addVoice(File("élise"))
         chatterbox.speak(SENTENCE, "élise")
         assertEquals("élise", model.starts.last().first)
+
+        val output = prepare(FakeOutput(holdsFinish = true))
+        val speech = async { chatterbox.speak(SENTENCE, "Élise") }
+        output.finishing.await()
+        chatterbox.removeVoice("élise")
+        assertFalse(output.stopped)
+        output.releaseAll()
+        speech.await()
     }
 
     @Test fun changingTheVoiceThatSpeaksEndsItLikeStop() = test {

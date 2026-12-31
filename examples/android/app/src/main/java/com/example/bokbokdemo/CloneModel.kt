@@ -98,6 +98,7 @@ class CloneModel(private val app: Application) : AndroidViewModel(app) {
         seconds = 0f
         level = 0f
         isRecording = true
+        recorder.prepare()
         sound = viewModelScope.launch {
             try {
                 before?.join() // it may still be playing

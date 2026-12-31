@@ -95,14 +95,19 @@ fun VoicePicker(
 /** The voices that the user has made, each with a way to delete it, and the way to make another. */
 @Composable
 fun OwnVoices(
-    names: List<String>, selected: String, onSelect: (String) -> Unit, onDelete: (String) -> Unit, onClone: () -> Unit,
+    names: List<String>, damaged: List<String>, selected: String, onSelect: (String) -> Unit, onDelete: (String) -> Unit,
+    onClone: () -> Unit,
 ) {
     var deleted by remember { mutableStateOf<String?>(null) }
     Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Caption("Your voices", Modifier.padding(start = 16.dp))
-        for (name in names) {
+        for (name in names + damaged) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                VoicePill(name, name == selected, Modifier.weight(1f)) { onSelect(name) }
+                if (name in damaged) {
+                    Text("$name (damaged)", Modifier.weight(1f).padding(horizontal = 16.dp))
+                } else {
+                    VoicePill(name, name == selected, Modifier.weight(1f)) { onSelect(name) }
+                }
                 TextButton(
                     { deleted = name }, Modifier.semantics { contentDescription = "Delete the voice $name" },
                 ) { Text("Delete") }

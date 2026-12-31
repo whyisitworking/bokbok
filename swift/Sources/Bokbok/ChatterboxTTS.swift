@@ -165,7 +165,7 @@ public final class ChatterboxTTS: Sendable {
     ///   model's own voices; ``BokbokError/closed`` after ``close()``; and `CancellationError`.
     public func addVoice(_ url: URL) async throws {
         guard url.isFileURL else { throw BokbokError.engine("\(url) is not a file URL") }
-        try await engine.changeVoices { try ($0 as! ChatterboxNative).addVoices(at: url) }
+        try await engine.changeVoices { try ($0 as! ChatterboxNative).addVoice(at: url) }
     }
 
     /// Forgets an added voice, and deletes what was computed of it. Delete its file yourself.

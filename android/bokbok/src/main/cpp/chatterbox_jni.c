@@ -59,10 +59,10 @@ JNI(jint, prepareDefaultVoice)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tt
     return bb_chatterbox_prepare((bb_chatterbox *)tts, NULL);
 }
 
-JNI(jint, addVoices)(JNIEnv *env, UNUSED jobject self, jlong tts, jbyteArray file) {
+JNI(jint, addVoice)(JNIEnv *env, UNUSED jobject self, jlong tts, jbyteArray file) {
     char *path = copy(env, file);
     if (!path) return -1;
-    int result = bb_chatterbox_add_voices((bb_chatterbox *)tts, path);
+    int result = bb_chatterbox_add_voice((bb_chatterbox *)tts, path);
     free(path);
     return result;
 }

@@ -201,11 +201,11 @@ pub unsafe extern "C" fn bb_chatterbox_prepare(tts: *mut BbChatterbox, voice: *c
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn bb_chatterbox_add_voices(tts: *mut BbChatterbox, voices: *const c_char) -> c_int {
+pub unsafe extern "C" fn bb_chatterbox_add_voice(tts: *mut BbChatterbox, voices: *const c_char) -> c_int {
     // SAFETY: by the header's contract.
     unsafe {
         change(tts, |tts| {
-            let added = tts.tts.add_voices(path(voices)?);
+            let added = tts.tts.add_voice(path(voices)?);
             tts.note_voices();
             added
         })
@@ -378,7 +378,7 @@ mod tests {
             assert_eq!(bb_chatterbox_set_cache_folder(none, ptr::null()), -1);
             assert_eq!(bb_chatterbox_prepare(none, ptr::null()), -1);
             assert_eq!((bb_chatterbox_set_sampling(none, ptr::null()), bb_chatterbox_set_seed(none, 1)), (-1, -1));
-            assert_eq!(bb_chatterbox_add_voices(none, c"me.cbv".as_ptr()), -1);
+            assert_eq!(bb_chatterbox_add_voice(none, c"me.cbv".as_ptr()), -1);
             assert_eq!(bb_chatterbox_remove_voice(none, c"me".as_ptr()), -1);
             let (weights, sample) = (c"none.ktw".as_ptr(), [0.0_f32]);
             let make =
@@ -547,7 +547,7 @@ mod tests {
         let calm = BbSampling { temperature: 0.5, top_p: 0.9, top_k: 50, repetition_penalty: 1.1 };
         // SAFETY: alive.
         unsafe {
-            assert_eq!(bb_chatterbox_add_voices(tts.0, path.as_ptr()), 0, "{}", last_error());
+            assert_eq!(bb_chatterbox_add_voice(tts.0, path.as_ptr()), 0, "{}", last_error());
             std::fs::remove_file(&file).unwrap();
             assert_eq!(bb_chatterbox_voice_count(tts.0), 2);
             assert_eq!(std::ffi::CStr::from_ptr(bb_chatterbox_voice_name(tts.0, 1)), c"Me");
@@ -569,7 +569,7 @@ mod tests {
             assert_eq!(bb_chatterbox_remove_voice(tts.0, c"ME".as_ptr()), 0);
             assert_eq!(bb_chatterbox_voice_count(tts.0), 1);
             assert_eq!((bb_chatterbox_remove_voice(tts.0, c"me".as_ptr()), bb_last_error_kind()), (-1, 4));
-            assert_eq!((bb_chatterbox_add_voices(tts.0, path.as_ptr()), bb_last_error_kind()), (-1, 2));
+            assert_eq!((bb_chatterbox_add_voice(tts.0, path.as_ptr()), bb_last_error_kind()), (-1, 2));
         }
     }
 

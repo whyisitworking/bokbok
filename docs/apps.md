@@ -295,8 +295,7 @@ Nano can speak with a voice that it has heard for a few seconds. **Only clone yo
 agreed,** and let your app say so where people record.
 
 ```kotlin
-import io.github.whyisitworking.bokbok.ChatterboxCloning
-import io.github.whyisitworking.bokbok.download.download
+import io.github.whyisitworking.bokbok.download.ChatterboxCloning
 import io.github.whyisitworking.bokbok.makeVoice
 
 val file = File(context.noBackupFilesDir, "me.cbv")
@@ -316,6 +315,7 @@ url)` and `try await tts.addVoice(url)`.
   `BokbokException.Recording`, in Swift `BokbokError.recording`, and says why.
 - **Voices belong to the engine that they were added to.** Add them again after each opening. Added again under the same
   name, a voice is replaced. `removeVoice` forgets one, and deletes what was computed from it; delete its file yourself.
+  Do both in this order: without the voice, what was computed from it stays until the model is deleted.
 - **Voice files are personal data.** Whoever has one can speak with that voice. Keep them where only your app can read
   them, and out of backups.
 - **The method:** added voices use `ORIGINAL` unless `open` names another one. It is slower than `BALANCED`, and closer to

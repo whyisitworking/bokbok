@@ -184,6 +184,7 @@ impl Sound {
 
     /// Forgets the voice that was prepared.
     pub fn forget(&mut self) {
+        self.backend_forgets();
         (self.prepared, self.is_voiced, self.clip) = (None, false, None);
     }
 
@@ -593,7 +594,7 @@ pub(super) mod tests {
         }
 
         fn bytes(&self) -> usize {
-            0
+            usize::from(self.clip.is_some())
         }
 
         fn trim(&mut self) {
@@ -863,6 +864,18 @@ pub(super) mod tests {
                 assert_eq!(calls.is_empty(), piece == 1, "{fails:?}: {calls:?}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_forgotten_voice_leaves_nothing_in_the_backend() {
+        let (mut rt, networks, voice) = load();
+        let mut sound = Sound::new(networks);
+        sound.set_backend(Pretender::new(("", 0, false)).0);
+        sound.prepare(&mut rt, &voice, Method::Balanced);
+        assert_eq!(sound.accelerator_bytes(), 1);
+        sound.forget();
+        assert_eq!(sound.accelerator_bytes(), 0);
     }
 
     /// Also shows that the backend does the work when nothing fails.

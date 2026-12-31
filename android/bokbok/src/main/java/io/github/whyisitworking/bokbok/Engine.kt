@@ -224,7 +224,7 @@ internal class Engine(
      */
     private fun endSpeechWith(voice: String) {
         val owner = synchronized(lock) {
-            val request = newest?.takeIf { it === started && it.voice.equals(voice, ignoreCase = true) } ?: return
+            val request = newest?.takeIf { it === started && isSameVoice(it.voice, voice) } ?: return
             request.stopped = true
             over = true
             takeOwner()
@@ -447,3 +447,7 @@ internal val Accelerator.native
     }
 
 internal fun acceleratorOf(native: Int) = if (native == Accelerator.GPU.native) Accelerator.GPU else Accelerator.CPU
+
+/** As the library compares names: it ignores the case of A to Z only. */
+private fun isSameVoice(a: String, b: String) = a.length == b.length &&
+    a.indices.all { a[it] == b[it] || (a[it].code < 128 && b[it].code < 128 && a[it].equals(b[it], ignoreCase = true)) }

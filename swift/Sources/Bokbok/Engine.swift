@@ -225,11 +225,12 @@ final class Engine: Sendable {
         if state.withLock({ $0.closed }) { throw BokbokError.closed }
         let result = Result { try change(model) }
         let voices = model.voices()
-        let changed = (try? result.get())?.lowercased()
+        let changed = try? result.get()
         let owner = state.withLock { state -> Owner? in
             state.voices = voices
             // One that has yet to begin does so with the new voices.
-            guard let changed, let newest = state.newest, newest.voice?.lowercased() == changed else { return nil }
+            guard let changed, let newest = state.newest, let voice = newest.voice, isSameVoice(voice, changed)
+            else { return nil }
             newest.stopped = true
             state.over = true
             return state.takeOwner()

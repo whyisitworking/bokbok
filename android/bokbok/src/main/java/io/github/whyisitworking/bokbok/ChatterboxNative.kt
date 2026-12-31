@@ -19,7 +19,7 @@ internal object ChatterboxNative {
     external fun getAccelerator(tts: Long): Int
     external fun acceleratorProblem(tts: Long): ByteArray?
     external fun prepareDefaultVoice(tts: Long): Int
-    external fun addVoices(tts: Long, file: ByteArray): Int
+    external fun addVoice(tts: Long, file: ByteArray): Int
     external fun removeVoice(tts: Long, name: ByteArray): Int
 
     /** With the settings, which count from this text on. */
@@ -41,7 +41,7 @@ private class ChatterboxNativeModel(private val tts: Long, files: ModelFiles) : 
 
     override fun addVoice(file: File): List<String> {
         // Not `ModelDamaged`: it is not the model that has to be downloaded again.
-        if (ChatterboxNative.addVoices(tts, file.path.toByteArray()) < 0) {
+        if (ChatterboxNative.addVoice(tts, file.path.toByteArray()) < 0) {
             throw BokbokException.Engine(lastError().replace(file.path, file.name))
         }
         return chatterboxVoices(tts)

@@ -2,6 +2,7 @@ package com.example.bokbokdemo
 
 import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +47,11 @@ private const val TEXT_TO_READ =
 @Composable
 fun CloneScreen(clone: CloneModel, speech: SpeechModel) {
     BackHandler { clone.close() }
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { clone.stopRecording() }
+    val activity = LocalActivity.current
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        // Not if the phone is only turned.
+        if (activity?.isChangingConfigurations != true) clone.stopRecording()
+    }
     Scaffold(Modifier.imePadding(), bottomBar = { MakeButton(clone, speech) }) { padding ->
         Column(
             Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),

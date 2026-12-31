@@ -24,7 +24,7 @@ pub(super) struct Spoken {
 /// the seed, but not on the others.
 pub(super) struct Speaking {
     pieces: Vec<Piece>,
-    seed: u64,
+    pub seed: u64,
     pub sampling: ChatterboxSampling,
     width: usize,
     /// Pieces that were begun.

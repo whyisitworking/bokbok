@@ -69,10 +69,10 @@ BB_API const char* bb_chatterbox_voice_name(const bb_chatterbox* t, int i);
 /* Computes what is needed of a voice, NULL for the default, so that the first text does not wait for it.
  * Another voice than that of the current text ends it, as the settings do. */
 BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
-/* Adds the voices of a file (.cbv), which is read at once and not needed any more. A voice that was added before under the
- * same name is replaced, which ends the text that it speaks. The names of the model's own voices are taken. The names that
+/* Adds the voice of a file (.cbv) with only one, which is read at once and not needed any more. One that was added before
+ * under the same name is replaced, which ends the text that it speaks. The names of the model's own voices are taken. The names that
  * bb_chatterbox_voice_name gave are no longer valid. */
-BB_API int bb_chatterbox_add_voices(bb_chatterbox* t, const char* path);
+BB_API int bb_chatterbox_add_voice(bb_chatterbox* t, const char* path);
 /* Forgets an added voice, and deletes what the cache folder has of it. Ends the text that it speaks. The names that
  * bb_chatterbox_voice_name gave are no longer valid. */
 BB_API int bb_chatterbox_remove_voice(bb_chatterbox* t, const char* name);
