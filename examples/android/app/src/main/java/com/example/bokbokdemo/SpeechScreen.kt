@@ -317,16 +317,17 @@ private fun Timings(timings: Map<Accelerator, SpeechResult>) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         for (accelerator in Accelerator.entries) {
             val result = timings[accelerator] ?: continue
+            val speedup = result.audio / result.computing
             Box(Modifier.weight(1f)) {
                 Section {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            "%.0f×".format(result.audio / result.computing),
+                            (if (speedup < 10) "%.1f×" else "%.0f×").format(speedup),
                             color = MaterialTheme.colorScheme.primary,
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Bold,
                         )
-                        Caption("faster than real time on the ${accelerator.label}")
+                        Caption("${if (speedup < 1) "" else "faster than "}real time on the ${accelerator.label}")
                         val speech = "%.1f s".format(result.audio.toDouble(DurationUnit.SECONDS))
                         Caption("$speech of speech in %,d ms".format(result.computing.inWholeMilliseconds))
                         Caption("First sound after %,d ms".format(result.firstAudio.inWholeMilliseconds))
