@@ -1,7 +1,7 @@
 //! Chatterbox Nano, `bb_chatterbox_*` in `bokbok_chatterbox.h`.
 use super::speaking::{BbWord, Latest};
 use super::{accelerator, c_string, export, free, guard, into_handle, null, path, text};
-use crate::chatterbox::{ChatterboxMethod, ChatterboxReading, ChatterboxSampling, ChatterboxTts, VoiceCloner};
+use crate::chatterbox::{ChatterboxCloner, ChatterboxMethod, ChatterboxReading, ChatterboxSampling, ChatterboxTts};
 use crate::error::{Error, Result};
 use crate::speech::Speech;
 use std::ffi::{c_char, c_int, CString};
@@ -243,7 +243,7 @@ pub unsafe extern "C" fn bb_chatterbox_make_voice(
         let count = usize::try_from(n_samples).map_err(|_| Error::new("a negative number of samples"))?;
         // SAFETY: by the header's contract.
         let samples = unsafe { std::slice::from_raw_parts(samples, count) };
-        let mut cloner = VoiceCloner::open(weights)?;
+        let mut cloner = ChatterboxCloner::open(weights)?;
         if let Some(threads) = usize::try_from(n_threads).ok().filter(|&n| n > 0) {
             cloner = cloner.threads(threads)?;
         }

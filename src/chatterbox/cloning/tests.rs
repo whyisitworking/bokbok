@@ -14,8 +14,8 @@ fn golden() -> Weights {
     Weights::open(model("chatterbox_nano_clone_golden.ktw")).unwrap()
 }
 
-fn cloner(file: &str) -> VoiceCloner {
-    VoiceCloner::open(model(file)).unwrap().threads(4).unwrap()
+fn cloner(file: &str) -> ChatterboxCloner {
+    ChatterboxCloner::open(model(file)).unwrap().threads(4).unwrap()
 }
 
 fn flat(tensor: &Tensor) -> Vec<f32> {

@@ -1,5 +1,5 @@
 //! Makes a voice from a recording, to compare it with the original's `reference/chatterbox/clone.py`.
-use bokbok::VoiceCloner;
+use bokbok::ChatterboxCloner;
 use std::error::Error;
 use std::time::Instant;
 
@@ -19,7 +19,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let [weights, recording, name, out] = &arguments[..] else { return Err(USAGE.into()) };
     let (samples, rate) = read_wav(&std::fs::read(recording)?).ok_or("not a WAV file with 16 bits or floats")?;
     let begin = Instant::now();
-    let mut cloner = VoiceCloner::open(weights)?;
+    let mut cloner = ChatterboxCloner::open(weights)?;
     cloner.make_voice(&samples, rate, name, out)?;
     let seconds = samples.len() as f64 / f64::from(rate);
     println!("{out}: from {seconds:.1} s of sound, in {:.2} s", begin.elapsed().as_secs_f64());

@@ -161,7 +161,7 @@ memory and the device code with the other models, and nothing else.
   matrices and tables are dropped while the GPU is in use, as both together would need too much memory.
 - **The watermark:** added on the CPU at the end, after the words have been timed. A file without its weights does not
   open, so that nobody takes unmarked speech for marked.
-- **Cloning:** `VoiceCloner` makes a voice file from a recording, on the CPU. Three networks run one after the other: one
+- **Cloning:** `ChatterboxCloner` makes a voice file from a recording, on the CPU. Three networks run one after the other: one
   makes speech tokens, and two say what the voice is like. Their weights are in a file of their own, which speaking does
   not need. The two filters that lead to 16 kHz are different on purpose, as in the original.
 - **Cached voices:** `cache_folder` keeps what the language model computes from a voice, 7.4 MB. Raise `VERSION` in

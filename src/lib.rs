@@ -80,7 +80,7 @@ pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
 #[cfg(feature = "chatterbox")]
 pub use chatterbox::{
-    ChatterboxMethod, ChatterboxPiece, ChatterboxSampling, ChatterboxStream, ChatterboxTts, VoiceCloner,
+    ChatterboxCloner, ChatterboxMethod, ChatterboxPiece, ChatterboxSampling, ChatterboxStream, ChatterboxTts,
 };
 pub(crate) use error::check;
 pub use error::{Error, Result};

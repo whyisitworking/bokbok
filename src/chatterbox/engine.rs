@@ -297,7 +297,7 @@ impl ChatterboxTts {
         &self.names
     }
 
-    /// Adds the voices of a file, such as one from a [`VoiceCloner`](crate::VoiceCloner). The file is read at once and not
+    /// Adds the voices of a file, such as one from a [`ChatterboxCloner`](crate::ChatterboxCloner). The file is read at once and not
     /// needed any more.
     ///
     /// A voice that was added before under the same name is replaced, which ends the text that it speaks. The names of the

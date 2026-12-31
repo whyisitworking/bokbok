@@ -25,7 +25,7 @@ mod voice;
 mod vulkan;
 mod watermark;
 
-pub use cloning::VoiceCloner;
+pub use cloning::ChatterboxCloner;
 pub(crate) use engine::ChatterboxReading;
 pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 pub use sampling::ChatterboxSampling;

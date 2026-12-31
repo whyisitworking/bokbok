@@ -35,9 +35,9 @@ const LOUDNESS: f64 = -27.0;
 ///
 /// ```no_run
 /// # let (samples, sample_rate) = (vec![0.0], 48_000);
-/// use bokbok::{ChatterboxTts, VoiceCloner};
+/// use bokbok::{ChatterboxTts, ChatterboxCloner};
 ///
-/// let mut cloner = VoiceCloner::open("models/chatterbox_nano_clone.ktw")?;
+/// let mut cloner = ChatterboxCloner::open("models/chatterbox_nano_clone.ktw")?;
 /// cloner.make_voice(&samples, sample_rate, "me", "me.cbv")?;
 /// let mut tts = ChatterboxTts::open("models/chatterbox_nano")?;
 /// tts.add_voices("me.cbv")?;
@@ -47,7 +47,7 @@ const LOUDNESS: f64 = -27.0;
 ///
 /// **Only clone your own voice, or one whose speaker agreed.** Recordings and voice files are personal data: whoever has
 /// the file can speak with that voice, and what was said is still in it, as speech tokens.
-pub struct VoiceCloner {
+pub struct ChatterboxCloner {
     rt: Runtime,
     path: PathBuf,
     spectrograms: Spectrograms,
@@ -56,9 +56,9 @@ pub struct VoiceCloner {
     encoder: VoiceEncoder,
 }
 
-impl std::fmt::Debug for VoiceCloner {
+impl std::fmt::Debug for ChatterboxCloner {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("VoiceCloner").field("weights", &self.path).finish_non_exhaustive()
+        f.debug_struct("ChatterboxCloner").field("weights", &self.path).finish_non_exhaustive()
     }
 }
 
@@ -72,7 +72,7 @@ struct Signals {
     all_low: Vec<f32>,
 }
 
-impl VoiceCloner {
+impl ChatterboxCloner {
     /// The sample rates that recordings may have.
     pub const SAMPLE_RATES: RangeInclusive<u32> = 8_000..=192_000;
 
@@ -158,7 +158,7 @@ fn check_name(name: &str) -> Result<()> {
 
 impl Signals {
     fn new(samples: &[f32], sample_rate: u32) -> Result<Self> {
-        let rates = VoiceCloner::SAMPLE_RATES;
+        let rates = ChatterboxCloner::SAMPLE_RATES;
         check!(
             rates.contains(&sample_rate),
             "a sample rate of {sample_rate}, not {} to {}",
