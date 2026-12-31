@@ -15,7 +15,7 @@ here.
 - Chatterbox Nano: the default method depends on the voice: `BALANCED` for the model's own, as before, and `ORIGINAL` for
   added ones, which is truer to the person.
 - Swift: the library adds about 0.6 MB more to an app, also to one that does not use Chatterbox Nano.
-- Android: the native library has grown from 1.6 to 2.2 MB, also for apps that do not use Chatterbox Nano.
+- Android: the native library has grown from 1.6 to 2.4 MB, also for apps that do not use Chatterbox Nano.
 - Kotlin: `UnsupportedDevice` says what the device lacks.
 - Your app now decides what happens if the GPU cannot be used or fails. Before, the CPU took over by itself. Now that is an
   error, `BokbokException.AcceleratorFailed` in Kotlin, unless you allow it. **To keep the old behaviour,** add
