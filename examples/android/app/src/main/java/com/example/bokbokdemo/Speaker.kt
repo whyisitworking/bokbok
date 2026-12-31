@@ -53,13 +53,14 @@ enum class Model(val title: String, private val bokbok: BokbokModel?) {
             val precision = if (options.isFast) Precision.FAST else Precision.EXACT
             return BokbokSpeaker(BokbokTts.open(
                 context, files, precision = precision, accelerator = options.accelerator,
-                interruptions = InterruptionBehavior.PAUSE,
+                cpuFallback = true, interruptions = InterruptionBehavior.PAUSE,
             ))
         }
         val files = ChatterboxModel.NANO.download(context, onProgress = onProgress)
         onDownloaded()
         return ChatterboxSpeaker(ChatterboxTts.open(
-            context, files, options.method, options.accelerator, interruptions = InterruptionBehavior.PAUSE,
+            context, files, options.accelerator, options.method, cpuFallback = true,
+            interruptions = InterruptionBehavior.PAUSE,
         ))
     }
 }

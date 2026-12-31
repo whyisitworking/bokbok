@@ -34,6 +34,9 @@ class ModelErrorTest {
         assertSame(BokbokException.Engine(noThread), files.modelError(noThread, OTHER))
     }
 
+    @Test fun theGpuIsNotTheModel() =
+        assertSame(BokbokException.AcceleratorFailed("no GPU"), files.modelError("no GPU", ERROR_ACCELERATOR))
+
     @Test fun makingAVoice() {
         val cloning = ChatterboxCloningFiles(File("/a: b/clone.ktw"))
         val voice = File("/voices/me.cbv")

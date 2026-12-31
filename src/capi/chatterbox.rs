@@ -154,9 +154,19 @@ pub unsafe extern "C" fn bb_chatterbox_set_accelerator(tts: *mut BbChatterbox, n
     guard(-1, || {
         // SAFETY: by the header's contract.
         let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
-        tts.tts.set_accelerator(accelerator(number)?);
+        let changed = tts.tts.set_accelerator(accelerator(number)?);
         tts.note_problem();
+        changed?;
         Ok(tts.tts.accelerator_in_use() as c_int)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_set_cpu_fallback(tts: *mut BbChatterbox, allowed: c_int) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        unsafe { tts.as_mut() }.ok_or_else(null)?.tts.set_cpu_fallback(allowed != 0);
+        Ok(0)
     })
 }
 
@@ -375,6 +385,7 @@ mod tests {
             assert_eq!(bb_chatterbox_start(none, c"Hi.".as_ptr(), ptr::null()), -1);
             assert_eq!((bb_chatterbox_set_method(none, 0), bb_chatterbox_set_watermark(none, 0)), (-1, -1));
             assert_eq!((bb_chatterbox_set_accelerator(none, 0), bb_chatterbox_get_accelerator(none)), (-1, -1));
+            assert_eq!(bb_chatterbox_set_cpu_fallback(none, 1), -1);
             assert_eq!(bb_chatterbox_set_cache_folder(none, ptr::null()), -1);
             assert_eq!(bb_chatterbox_prepare(none, ptr::null()), -1);
             assert_eq!((bb_chatterbox_set_sampling(none, ptr::null()), bb_chatterbox_set_seed(none, 1)), (-1, -1));
@@ -583,6 +594,12 @@ mod tests {
         // SAFETY: alive.
         unsafe {
             assert!(bb_chatterbox_accelerator_problem(tts.0).is_null());
+            if bb_chatterbox_set_accelerator(tts.0, 1) < 0 {
+                assert_eq!(bb_last_error_kind(), 8);
+                assert!(!bb_chatterbox_accelerator_problem(tts.0).is_null());
+                assert!(bb_chatterbox_start(tts.0, c"Hi.".as_ptr(), ptr::null()) < 0 && bb_last_error_kind() == 8);
+            }
+            assert_eq!(bb_chatterbox_set_cpu_fallback(tts.0, 1), 0);
             let in_use = bb_chatterbox_set_accelerator(tts.0, 1);
             assert_eq!(bb_chatterbox_get_accelerator(tts.0), in_use);
             assert_eq!(bb_chatterbox_accelerator_problem(tts.0).is_null(), in_use == 1);

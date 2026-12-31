@@ -57,12 +57,23 @@ pub unsafe extern "C" fn bb_tts_set_accelerator(tts: *mut BbTts, number: c_int) 
         let tts = unsafe { tts.as_mut() }.ok_or_else(null)?;
         let wanted = accelerator(number)?;
         // Known by now, whatever comes of it: the CPU can always be used.
-        in_use = Accelerator::Cpu as c_int;
+        if tts.tts.cpu_fallback() {
+            in_use = Accelerator::Cpu as c_int;
+        }
         tts.tts.set_accelerator(wanted)?;
         in_use = wanted as c_int;
         Ok(())
     });
     in_use
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_tts_set_cpu_fallback(tts: *mut BbTts, allowed: c_int) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        unsafe { tts.as_mut() }.ok_or_else(null)?.tts.set_cpu_fallback(allowed != 0);
+        Ok(0)
+    })
 }
 
 #[no_mangle]
@@ -155,6 +166,7 @@ mod tests {
             assert_eq!(bb_tts_next(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()), -1);
             assert_eq!(bb_tts_start(ptr::null_mut(), c"Hi.".as_ptr(), ptr::null(), 1.0), -1);
             assert_eq!((bb_tts_set_accelerator(ptr::null_mut(), 1), bb_tts_get_accelerator(ptr::null())), (-1, -1));
+            assert_eq!(bb_tts_set_cpu_fallback(ptr::null_mut(), 1), -1);
             bb_tts_free(ptr::null_mut());
         }
     }
@@ -237,6 +249,12 @@ mod tests {
             let tts = bb_tts_open(path.as_ptr(), 2);
             assert!(!tts.is_null(), "{}", last_error());
             assert_eq!(bb_tts_get_accelerator(tts), 0, "the default");
+            if bb_tts_set_accelerator(tts, 1) < 0 {
+                assert!(!required && bb_last_error_kind() == 8, "{}", last_error());
+                assert_eq!(bb_tts_start(tts, c"Hi.".as_ptr(), ptr::null(), 1.0), 0);
+                assert_eq!((bb_tts_next(tts, ptr::null_mut(), ptr::null_mut()), bb_last_error_kind()), (-1, 8));
+            }
+            assert_eq!((bb_tts_set_accelerator(tts, 0), bb_tts_set_cpu_fallback(tts, 1)), (0, 0));
             for unknown in [-1, 2, c_int::MAX] {
                 assert_eq!(bb_tts_set_accelerator(tts, unknown), -1);
                 assert_eq!(last_error(), "bokbok: unknown accelerator");

@@ -17,6 +17,10 @@ here.
 - Swift: the library adds about 0.6 MB more to an app, also to one that does not use Chatterbox Nano.
 - Android: the native library has grown from 1.6 to 2.2 MB, also for apps that do not use Chatterbox Nano.
 - Kotlin: `UnsupportedDevice` says what the device lacks.
+- Your app now decides what happens if the GPU cannot be used or fails. Before, the CPU took over by itself. Now that is an
+  error, `BokbokException.AcceleratorFailed` in Kotlin, unless you allow it. **To keep the old behaviour,** add
+  `cpuFallback = true` to `BokbokTts.open`, `.cpu_fallback(true)` in Rust, or call `bb_tts_set_cpu_fallback` in C. Apps
+  that do not ask for the GPU need no change.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
 - C: functions that nothing used are gone: `bb_frontend_*`, `bb_ctx_get_accelerator`, `bb_ctx_get_precision`,
   `bb_ctx_pin`, `bb_ctx_set_accelerator`, `bb_ctx_trim`, `bb_profile` and `bb_voices_count`. Rust still has all of it.

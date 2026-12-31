@@ -41,6 +41,7 @@ BB_API int bb_last_error_kind(void);
 #define BB_ERROR_SPEED 5         /* the speed is out of range */
 #define BB_ERROR_TOO_LONG 6      /* more than BB_MAX_FRAMES in one bb_synthesize (bokbok_lowlevel.h) */
 #define BB_ERROR_RECORDING 7     /* no voice can be made from the recording (bokbok_chatterbox.h) */
+#define BB_ERROR_ACCELERATOR 8   /* the GPU cannot do the work, and the CPU was not allowed to take over */
 
 /* ---- precision ----
  * No mode is refused: what the CPU has no instructions for runs in a more exact one. On Apple's CPUs (Accelerate) every
@@ -57,8 +58,8 @@ BB_API int bb_last_error_kind(void);
                                 precision mode.
                                 Vulkan (feature `vulkan`, for Android): with BB_PRECISION_FAST also ALBERT, except
                                 for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
-                                texel buffers large enough for 20 s of speech (longer pieces that do not fit run on
-                                the CPU).
+                                texel buffers large enough for 20 s of speech (longer pieces do not fit, see
+                                bb_tts_set_cpu_fallback).
                                 Metal (feature `metal`, for Macs): with BB_PRECISION_FAST also ALBERT, for
                                 texts of any length. Needs macOS 26 and a GPU with Metal 4.
                                 Keeps the working memory of up to 30 s of speech (with Vulkan about 170 MB for
@@ -81,13 +82,18 @@ BB_API void bb_tts_free(bb_tts* t);
 /* A BB_PRECISION_* mode. Returns the mode in effect, which depends on the hardware, or -1. Ends the
  * current text. */
 BB_API int bb_tts_set_precision(bb_tts* t, int mode);
-/* What does the heaviest part of the work: a BB_ACCELERATOR_*. Returns the one in use from now on, or -1
- * for bad arguments. If that is BB_ACCELERATOR_CPU though you asked for another, bb_last_error() says why. The
- * current text goes on. Preparing the GPU takes a few tenths of a second, so do it early. */
+/* What does the heaviest part of the work: a BB_ACCELERATOR_*. Returns the one in use from now on, or -1. With the kind
+ * BB_ERROR_ACCELERATOR, the GPU cannot be used; every bb_tts_next then fails until you set another, or allow the CPU to
+ * take over with bb_tts_set_cpu_fallback. The current text goes on. Preparing the GPU takes a few tenths of a second, so
+ * do it early. */
 BB_API int bb_tts_set_accelerator(bb_tts* t, int accelerator);
-/* The one in use, or -1. Turns into BB_ACCELERATOR_CPU if the GPU fails on the way; the speech goes on. A
- * GPU that hangs, or is kept busy by others, is given up after about 10 s and a tenth of the piece's duration;
- * then the CPU does the piece. To try the GPU again, set it again. */
+/* Whether the CPU does what the GPU was asked to do and cannot: 1, or 0, the default, as the CPU can be several times
+ * slower. Set it before the accelerator. With 1, bb_tts_set_accelerator returns BB_ACCELERATOR_CPU if the GPU cannot be
+ * used, and bb_last_error() says why; and if the GPU fails on the way, the speech goes on. Without it, bb_tts_next then
+ * returns -1 with the kind BB_ERROR_ACCELERATOR. Returns 0, or -1. */
+BB_API int bb_tts_set_cpu_fallback(bb_tts* t, int allowed);
+/* The one in use, or -1. Turns into BB_ACCELERATOR_CPU if the GPU fails on the way. A GPU that hangs, or is kept busy by
+ * others, has failed after about 10 s and a tenth of the piece's duration. To try the GPU again, set it again. */
 BB_API int bb_tts_get_accelerator(const bb_tts* t);
 /* The voices. The first is the default. The name is NULL if i is out of range. */
 BB_API int bb_tts_voice_count(const bb_tts* t);

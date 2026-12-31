@@ -446,7 +446,13 @@ class EngineTest {
             val seconds = tts.stream(text).toList().sumOf { it.samples.size } / BokbokTts.SAMPLE_RATE
             assertTrue("$seconds s", seconds > 60)
             Log.i("BokbokTest", "$precision: ended on ${tts.accelerator}")
+            val hasGpu = tts.accelerator == Accelerator.GPU
             tts.close()
+            // Without the fallback, nobody else decides.
+            val strict = runCatching {
+                BokbokTts.open(context, pico(), precision = precision, accelerator = Accelerator.GPU).close()
+            }.exceptionOrNull()
+            if (hasGpu) assertNull(strict) else assertTrue("$strict", strict is BokbokException.AcceleratorFailed)
         }
     }
 
@@ -473,7 +479,7 @@ class EngineTest {
     private suspend fun open(
         files: BokbokModelFiles = pico(), precision: Precision = Precision.EXACT,
         accelerator: Accelerator = Accelerator.CPU,
-    ): BokbokTts = BokbokTts.open(context, files, precision = precision, accelerator = accelerator)
+    ): BokbokTts = BokbokTts.open(context, files, precision = precision, accelerator = accelerator, cpuFallback = true)
         .also { synchronized(opened) { opened += it } }
 
     /** A coroutine that reads a text, has its short first piece and is computing the long second one. */

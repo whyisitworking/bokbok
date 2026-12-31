@@ -33,6 +33,8 @@ pub enum Error {
     TooLong,
     /// A recording from which no voice can be made. Here is why, such as that it is too short.
     UnusableRecording(String),
+    /// The accelerator that was asked for cannot do the work, and the CPU was not allowed to take over. Here is why.
+    Accelerator(String),
     /// This CPU lacks something that the model needs. Here is what, such as half-precision arithmetic.
     UnsupportedCpu(&'static str),
     /// Anything else, as a message.
@@ -58,6 +60,7 @@ impl Error {
             Self::InvalidSpeed(_) => 5,
             Self::TooLong => 6,
             Self::UnusableRecording(_) => 7,
+            Self::Accelerator(_) => 8,
         }
     }
 
@@ -82,7 +85,9 @@ impl fmt::Display for Error {
             Self::InvalidSpeed(speed) => write!(f, "speed {speed} is out of range"),
             Self::TooLong => f.write_str("speech too long for one call: split the text into shorter chunks"),
             Self::UnsupportedCpu(what) => write!(f, "this CPU has no {what}, which the model needs"),
-            Self::UnusableRecording(message) | Self::Other(message) => f.write_str(message),
+            Self::Accelerator(message) | Self::UnusableRecording(message) | Self::Other(message) => {
+                f.write_str(message)
+            }
         }
     }
 }

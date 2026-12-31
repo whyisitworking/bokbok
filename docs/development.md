@@ -65,9 +65,10 @@ it:
 
 - **What runs there:** the decoder and the vocoder's convolutions. With the precision `Fastest` also ALBERT, the text
   model: through Vulkan for texts from 100 tokens, and through Metal for all.
-- **If the GPU cannot do it,** the CPU does: if something above is missing, if a short self-test at the start gives
-  wrong results, or if the GPU fails in the middle of a text. If it hangs, the CPU waits for about 10 s and a tenth of
-  the piece's duration first. `BokbokTts::accelerator` tells which is in use.
+- **If the GPU cannot do it,** you get an error: if something above is missing, if a short self-test at the start gives
+  wrong results, or if the GPU fails in the middle of a text. If it hangs, that takes about 10 s and a tenth of the
+  piece's duration. With `cpu_fallback(true)` or `bb_tts_set_cpu_fallback`, the CPU does the work instead, and
+  `BokbokTts::accelerator` tells which is in use.
 - **Vulkan** is loaded at run time, so an app with it also starts on phones without. After changing a shader in
   `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
 - **Metal** needs no build tools: macOS compiles the `.metal` files in `src/accel/metal` when the engine opens. The
