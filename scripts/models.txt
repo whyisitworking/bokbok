@@ -20,5 +20,5 @@ chatterbox-revision edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba
 199700adf24470fd341717834771dfed05ccc4e38a0ab1b649b6bfdacfbd11f4    165440 chatterbox_nano.cbv
 
 # What makes a voice from a recording, for Chatterbox Nano. Again a revision of its own. Only by name, too.
-clone-revision 0000000000000000000000000000000000000000
+clone-revision 76b5da0eb18b4019118d42a4cad1a91e0758d2c9
 6ed82141d7dfcbd24820c186eec2f75e630351f757155fecd69a80cc5556b599 268290816 chatterbox_nano_clone.ktw
