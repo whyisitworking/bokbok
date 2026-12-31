@@ -26,7 +26,8 @@ public enum class Accelerator {
     /**
      * The graphics processor, through Vulkan. Faster on some phones, but takes more memory: with nano and
      * [Precision.FAST], 183 MB at the peak instead of 150 MB. In that mode it also computes the text model for longer
-     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU takes over.
+     * texts. [BokbokModel.MINI] and [BokbokModel.KOKORO] need it to be fast enough. If it fails, the CPU
+     * takes over only if you allow it, with `cpuFallback`.
      */
     GPU,
 }

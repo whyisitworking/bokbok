@@ -337,7 +337,7 @@ impl ChatterboxTts {
         self.prepare(&voice)?;
         self.rt.stage_done("voice");
         let speaking = Speaking::new(pieces(&self.tokenizer, text), self.seed, width);
-        Ok(ChatterboxReading { speaking, text: text.to_owned(), start: 0, changes: self.changes })
+        Ok(ChatterboxReading { speaking, text: text.to_owned(), start: 0, changes: self.changes, is_over: false })
     }
 
     /// Says given speech tokens, for a text in tokens, piece by piece. The model computes as always, so that this is as
@@ -502,6 +502,8 @@ pub(crate) struct ChatterboxReading {
     /// Samples before the next piece.
     start: usize,
     changes: u64,
+    /// After an error.
+    is_over: bool,
 }
 
 impl std::fmt::Debug for ChatterboxStream<'_> {
@@ -534,11 +536,17 @@ impl ChatterboxStream<'_> {
 }
 
 impl ChatterboxReading {
-    /// Speaks the next piece.
+    /// Speaks the next piece. An error is the last thing that comes.
     pub fn next(&mut self, tts: &mut ChatterboxTts) -> Option<Result<ChatterboxPiece>> {
-        if self.changes != tts.changes {
+        if self.is_over || self.changes != tts.changes {
             return None;
         }
+        let piece = self.speak(tts);
+        self.is_over = matches!(piece, Some(Err(_)));
+        piece
+    }
+
+    fn speak(&mut self, tts: &mut ChatterboxTts) -> Option<Result<ChatterboxPiece>> {
         let Self { speaking, text, start, .. } = self;
         let prefix = &tts.ready.as_ref()?.prefix;
         tts.rt.continue_profile();
@@ -715,6 +723,7 @@ mod tests {
             }
             let error = stream.next_piece().unwrap().err().unwrap();
             assert!(matches!(&error, Error::Accelerator(reason) if reason.contains(call)), "{call}: {error}");
+            assert!(stream.next_piece().is_none(), "{call}");
             drop(stream);
             // Broken for good, unless it only lacked memory.
             let next = tts.stream("Hi.", None).map(|mut stream| stream.next_piece().unwrap().is_ok());

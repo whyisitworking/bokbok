@@ -61,9 +61,12 @@ BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
 
 /* ---- speech ---- */
 /* Begins a text, which replaces the current one. voice: NULL for the default. There are no mixes. A text without anything
- * but white space is silent. After an error, the current text goes on. */
+ * but white space is silent. After an error, the current text goes on, unless preparing another
+ * voice had begun. */
 BB_API int bb_chatterbox_start(bb_chatterbox* t, const char* utf8_text, const char* voice);
 /* As bb_tts_next: the next piece, 24 kHz mono, but up to 41 s long. It is that long only when the model loses its way.
+ * The GPU takes up to 28 s, the voice's own recording of up to 10 s included. Without bb_chatterbox_set_cpu_fallback, a
+ * longer piece is an error of the kind BB_ERROR_ACCELERATOR, as is a lack of memory; the GPU can still speak other texts.
  * Returns 1, 0 at the end of the text, or -1, which also ends it. */
 BB_API int bb_chatterbox_next(bb_chatterbox* t, const float** samples, int64_t* n_samples);
 /* As bb_tts_words. The words are as they were written, and their times are estimates: in our test, the word shown was

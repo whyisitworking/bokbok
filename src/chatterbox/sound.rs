@@ -258,9 +258,8 @@ impl Sound {
         self.prepare(rt, voice, method)?;
         if (self.prepared == Some(method) || !method.prepares()) && self.has_room(voice, tokens.len(), method)? {
             let samples = self.accelerated(rt, voice, tokens, method, random.clone());
-            if let (Err(Error::Accelerator(_)), Some(backend)) = (&samples, &mut self.backend) {
-                // From `lacks_memory`: only this piece is lost.
-                backend.trim();
+            if let Err(Error::Accelerator(_)) = &samples {
+                // From `lacks_memory`: only this text is lost.
                 return samples.map(|_| unreachable!());
             }
             if let Some(samples) = self.or_give_up(samples)?.flatten() {
@@ -294,6 +293,7 @@ impl Sound {
     /// take over, this is an error, and the GPU stays in use: there may be memory later.
     fn lacks_memory(&mut self, error: Error) -> Result<()> {
         if !self.cpu_fallback {
+            self.backend.iter_mut().for_each(|backend| backend.trim());
             return Err(Error::Accelerator(error.to_string()));
         }
         self.lacks += 1;
@@ -931,11 +931,13 @@ pub(super) mod tests {
         let (mut rt, networks, voice) = load();
         let mut sound = Sound::new(networks);
         for (call, lacks) in [("make_room", 2), ("prepare", 2), ("make_room_for_tones", 1)] {
-            sound.set_backend(Pretender::new((call, lacks, false)).0);
+            let (backend, calls) = Pretender::new((call, lacks, false));
+            sound.set_backend(backend);
             sound.cpu_fallback = false;
             sound.pitch = (call == "make_room_for_tones").then(|| vec![200.0; FRAMES * 5]);
             let mut run = || sound.run(&mut rt, &voice, &babble(5), Method::Fast, Random::new(SEED, 0));
             assert!(matches!(run(), Err(Error::Accelerator(_))), "{call}");
+            assert_eq!(calls.lock().unwrap().last(), Some(&"trim"), "{call}");
             assert_eq!(run().unwrap().1, Accelerator::Gpu, "{call}");
         }
     }
