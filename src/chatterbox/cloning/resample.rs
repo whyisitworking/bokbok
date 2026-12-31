@@ -14,7 +14,8 @@ pub(super) fn resample(x: &[f32], from: usize, to: usize) -> Vec<f32> {
     // Kaiser's formulas for the length and the shape of the window.
     let reach = (QUIETER - 7.95) / (14.36 * ratio * (1.0 - PASSED));
     let shape = 0.1102 * (QUIETER - 8.7);
-    let window = |d: f64| bessel(shape * (1.0 - (d / reach).powi(2)).max(0.0).sqrt()) / bessel(shape);
+    let highest = bessel(shape);
+    let window = |d: f64| bessel(shape * (1.0 - (d / reach).powi(2)).max(0.0).sqrt()) / highest;
     convert(x, from, to, reach, |d| cutoff * sinc(cutoff * d) * window(d))
 }
 

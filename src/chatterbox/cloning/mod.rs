@@ -99,12 +99,11 @@ impl VoiceCloner {
     /// `samples` are mono, from -1 to 1. There have to be more than 5 seconds of one person, without music or echo; 10 to
     /// 15 are best. What comes later only refines what the voice is like, not how it speaks.
     pub fn make_voice(&mut self, samples: &[f32], sample_rate: u32, name: &str, path: impl AsRef<Path>) -> Result<()> {
-        check!(
-            !name.is_empty() && !name.contains(char::is_control),
-            "a voice needs a name, without control characters"
-        );
+        check_name(name)?;
         let signals = Signals::new(samples, sample_rate)?;
-        self.listen(&signals, name)?.write(path)
+        let voice = self.listen(&signals, name);
+        self.rt.scratch.trim();
+        voice?.write(path)
     }
 
     fn listen(&mut self, signals: &Signals, name: &str) -> Result<Voice> {
@@ -124,7 +123,6 @@ impl VoiceCloner {
         clip.truncate(mel.len() / 2);
         let clip_mel: Vec<f32> = mel.rows().flat_map(|row| &row[..2 * clip.len()]).copied().collect();
         debug_assert_eq!(clip_mel.len(), BANDS * 2 * clip.len());
-        rt.scratch.trim();
         let voice = Voice {
             name: name.to_owned(),
             origin: "A recording of the speaker".to_owned(),
@@ -137,6 +135,13 @@ impl VoiceCloner {
         };
         voice.checked()
     }
+}
+
+fn check_name(name: &str) -> Result<()> {
+    const LONGEST: usize = 64;
+    check!(!name.is_empty() && !name.contains(char::is_control), "a voice needs a name, without control characters");
+    check!(name.len() <= LONGEST, "the name has {} bytes in UTF-8, but {LONGEST} are the most", name.len());
+    Ok(())
 }
 
 impl Signals {

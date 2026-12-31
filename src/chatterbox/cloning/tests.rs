@@ -221,6 +221,49 @@ fn a_recording_becomes_a_voice_file() {
 }
 
 #[test]
+fn names_have_to_fit_the_file() {
+    for good in ["me", "Zoë", &"x".repeat(64)] {
+        check_name(good).unwrap();
+        let voice = Voice {
+            name: good.to_owned(),
+            origin: String::new(),
+            licence: String::new(),
+            speaker: vec![0.0; 256],
+            prompt: vec![0],
+            clip: vec![0; 10],
+            clip_mel: vec![0.0; 20 * BANDS],
+            clip_speaker: vec![0.0; 192],
+        };
+        let path = temporary("name.cbv");
+        voice.write(&path).unwrap();
+        assert_eq!(Voices::load(&path).unwrap().names(), [good]);
+        std::fs::remove_file(path).unwrap();
+    }
+    for bad in ["", "a\nb", "a\0b", &"मे".repeat(11)] {
+        assert!(check_name(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn long_recordings_need_no_more_memory() {
+    let (golden, mut cloner) = (golden(), cloner(APPS));
+    let mel = tensor(&golden, "long.ve.mel");
+    let repeated = |times: usize| {
+        Tensor::from_rows(&crate::tensor::Scratch::new(), mel.channels(), times * mel.len(), |c, row| {
+            row.chunks_exact_mut(mel.len()).for_each(|part| part.copy_from_slice(mel.row(c)));
+        })
+    };
+    let mut peak = |times: usize| {
+        cloner.rt.scratch.reset_peak();
+        let speaker = cloner.encoder.run(&mut cloner.rt, &repeated(times));
+        assert!(cosine(&floats(&golden, "long.voice.speaker"), &speaker) > 0.99);
+        cloner.rt.scratch.peak_bytes()
+    };
+    assert_eq!(peak(4), peak(12));
+}
+
+#[test]
 fn useless_recordings_are_refused() {
     #[track_caller]
     fn refused(samples: &[f32], rate: u32, why: &str) {

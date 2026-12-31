@@ -6,6 +6,7 @@ use crate::kernels::{lstm_steps, Residual};
 use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::{View, Weights};
+use std::ops::Range;
 
 /// Units of a layer, and numbers that describe a voice.
 const UNITS: usize = 256;
@@ -14,6 +15,8 @@ const PIECE: usize = 160;
 const NEXT: usize = 77;
 /// The last piece may lack a fifth of its steps, which are zeros then.
 const ENOUGH: usize = PIECE * 4 / 5;
+/// Pieces at a time, so that a long recording does not need more memory.
+const BATCH: usize = 32;
 
 pub(super) struct VoiceEncoder {
     /// For every layer what goes into the gates, and what the step before adds: `[from][gate * unit]`.
@@ -34,10 +37,21 @@ impl VoiceEncoder {
 
     pub fn run(&self, rt: &mut Runtime, mel: &Tensor) -> Vec<f32> {
         let pieces = pieces(mel.len());
+        let mut sum = vec![0.0; UNITS];
+        for first in (0..pieces).step_by(BATCH) {
+            self.add(rt, mel, first..pieces.min(first + BATCH), &mut sum);
+        }
+        normal(sum)
+    }
+
+    /// Adds what these pieces say to `sum`.
+    fn add(&self, rt: &mut Runtime, mel: &Tensor, range: Range<usize>, sum: &mut [f32]) {
+        let pieces = range.len();
         // One piece after the other.
         let mut x = Tensor::from_rows(&rt.scratch, mel.channels(), pieces * PIECE, |band, row| {
             for (i, piece) in row.as_chunks_mut::<PIECE>().0.iter_mut().enumerate() {
-                let known = &mel.row(band)[i * NEXT..mel.len().min(i * NEXT + PIECE)];
+                let start = (range.start + i) * NEXT;
+                let known = &mel.row(band)[start..mel.len().min(start + PIECE)];
                 piece[..known.len()].copy_from_slice(known);
                 piece[known.len()..].fill(0.0);
             }
@@ -68,12 +82,10 @@ impl VoiceEncoder {
         });
         let mut projected = Tensor::new(&rt.scratch, UNITS, pieces);
         self.project.run(rt, &last, &mut projected, 1, 0, Residual::None);
-        let mut sum = vec![0.0; UNITS];
         for piece in 0..pieces {
             let voice = normal(projected.rows().map(|row| row[piece].max(0.0)).collect());
             sum.iter_mut().zip(voice).for_each(|(sum, x)| *sum += x);
         }
-        normal(sum)
     }
 }
 
@@ -104,7 +116,10 @@ pub(super) fn trimmed(x: &[f32]) -> Result<&[f32]> {
     let is_heard = |power: &f64| power.max(1e-10) > least;
     let ends = powers.iter().position(is_heard).zip(powers.iter().rposition(is_heard));
     let heard = ends.map_or(&x[..0], |(first, last)| &x[first * HOP..x.len().min((last + 1) * HOP)]);
-    check!(heard.len() >= super::LOW, "less than a second of the recording is not silent");
+    check!(
+        heard.len() >= super::LOW,
+        "all but less than a second of the recording is much quieter than its loudest sound"
+    );
     Ok(heard)
 }
 
