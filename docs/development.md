@@ -195,7 +195,7 @@ The last line is for Macs: it tests the kernels that phones use instead of Apple
 
 The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
 
-**Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano`, then the same with `--features chatterbox,vulkan` and
+**Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano chatterbox_nano_clone`, then the same with `--features chatterbox,vulkan` and
 `-- --include-ignored`. The comparison with PyTorch also needs `probes` and [what these scripts
 make](../reference/chatterbox/README.md).
 

@@ -7,7 +7,14 @@ const USAGE: &str = "usage: clone_probe WEIGHTS RECORDING.wav NAME OUT.cbv
 WEIGHTS is a file like models/chatterbox_nano_clone.ktw. The recording is a WAV file with samples of 16 bits or floats. On a
 Mac, afconvert -f WAVE -d LEI16 makes one from other formats. Only clone your own voice, or one whose speaker agreed.";
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() {
+    if let Err(error) = run() {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let [weights, recording, name, out] = &arguments[..] else { return Err(USAGE.into()) };
     let (samples, rate) = read_wav(&std::fs::read(recording)?).ok_or("not a WAV file with 16 bits or floats")?;

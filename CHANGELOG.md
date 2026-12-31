@@ -8,8 +8,12 @@ here.
 - Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It
   has a download of its own, of 494 MB. Its speech carries a watermark, which can be switched off.
 - C and Rust: the same engine, with `--features chatterbox`. `bokbok_chatterbox.h` is its header.
-- Rust: `VoiceCloner` makes a voice for Chatterbox Nano from a recording of more than 5 seconds, on the device. It needs a
-  weights file of its own, of 268 MB, which is not published yet.
+- Chatterbox Nano speaks with your own voice: a recording of more than 5 seconds becomes a voice file, on the device. It
+  needs one more download, of 268 MB. See the [app guide](docs/apps.md#your-own-voice).
+- Swift: Chatterbox Nano, as `ChatterboxTTS` and `ChatterboxModel`, on the CPU. For iPhones with an A13 or later, and Macs.
+- Chatterbox Nano: a seed, and settings for how freely it chooses. The defaults are as before.
+- Chatterbox Nano: the default method depends on the voice: `BALANCED` for the model's own, as before, and `ORIGINAL` for
+  added ones, which is truer to the person.
 - Android: the native library has grown from 1.6 to 2.2 MB, also for apps that do not use Chatterbox Nano.
 - Kotlin: `UnsupportedDevice` says what the device lacks.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
