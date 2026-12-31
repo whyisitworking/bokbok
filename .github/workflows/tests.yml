@@ -1,7 +1,8 @@
 # Tests every push to main and every pull request, as far as that works without a phone.
 #
 # Not tested here, but by scripts/release.sh or by hand before a release (docs/releasing.md): the GPU, the sound output of
-# the Swift package, and the androidTest folders, which need an emulator or a phone.
+# the Swift package, and the androidTest folders, which need an emulator or a phone. The comparison with the original
+# models (reference/README.md) is for changes to the sound or the reading.
 name: Tests
 
 on:
@@ -29,23 +30,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Format and lints
+      - run: rustup toolchain install # the one of rust-toolchain.toml
+      - name: Format, lints and documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
         run: |
-          rustup component add rustfmt clippy
           cargo fmt --check
-          for feature in "" vulkan metal; do
+          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,vulkan,probes; do
             cargo clippy --release --locked --all-targets --features "$feature" -- -D warnings
           done
-      - name: Models
-        run: scripts/fetch-models.sh
+          cargo doc --locked --no-deps --document-private-items --features metal
+      - name: The oldest Rust that Cargo.toml allows
+        run: |
+          oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$oldest" --profile minimal
+          for feature in "" vulkan metal chatterbox chatterbox,vulkan; do
+            cargo "+$oldest" check --locked --features "$feature"
+          done
+      - uses: ./.github/actions/models
       - name: Tests
-        env:
-          BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
           cargo test --release --locked --no-fail-fast
           BB_ACCELERATE=0 cargo test --release --locked --no-fail-fast # the kernels that phones use
-      - name: Notices
-        run: scripts/make-licences.sh --check
+          # Without its model, which is large: scripts/release.sh tests with it.
+          cargo test --release --locked --no-fail-fast --features chatterbox
+      - name: Notices, and what is written in several places
+        run: |
+          scripts/make-licences.sh --check
+          scripts/check-copies.sh
+
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: ./.github/actions/models
+      # Without a GPU, this tests what happens when there is none. Mesa's software renderer is no substitute: it takes
+      # minutes for each test, and rounds differently.
+      - name: Tests
+        run: cargo test --release --locked --no-fail-fast --features chatterbox,vulkan
 
   swift:
     name: Swift
@@ -55,10 +82,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Models
-        run: scripts/fetch-models.sh
+      - uses: ./.github/actions/models
       - name: Library
         run: |
+          rustup toolchain install
           rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
           scripts/build-xcframework.sh
       - name: Tests
@@ -67,6 +94,10 @@ jobs:
         run: BB_MODELS="$PWD/models" swift test
       - name: Build for iPhones
         run: xcodebuild build -scheme Bokbok -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
+      - name: The demo builds
+        run: |
+          xcodebuild build -project examples/ios/BokbokDemo.xcodeproj -scheme BokbokDemo \
+            -destination generic/platform=iOS CODE_SIGNING_ALLOWED=NO
 
   android:
     name: Android, without a device
@@ -76,22 +107,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rust, JDK and CMake
-        run: |
-          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
-          if [ -z "$rust" ]; then
-            echo "::error::THIRD_PARTY_NOTICES.md does not name a version of Rust"
-            exit 1
-          fi
-          rustup toolchain install "$rust" --profile minimal --target aarch64-linux-android
-          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_25_arm64" >> "$GITHUB_ENV"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" < <(yes) > /dev/null
-      - name: Models # the tests for devices contain one
-        run: scripts/fetch-models.sh
+      - uses: ./.github/actions/android-tools
+      - uses: ./.github/actions/models # the tests for devices contain one
       - name: Tests and lint
         working-directory: android
         run: ./gradlew testDebugUnitTest lint
       - name: The tests for devices compile
         working-directory: android
         run: ./gradlew assembleDebugAndroidTest
+      - name: The demo builds
+        working-directory: examples/android
+        run: ./gradlew assembleDebug
+      - name: The compiled shaders match their sources
+        run: |
+          ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/bokbok/build.gradle.kts)
+          GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" src/accel/vulkan/shaders/build.sh --check

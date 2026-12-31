@@ -2,7 +2,8 @@
 //!
 //! It exists so that the front end makes exactly the same splits and substitutions as its Python
 //! reference; it also covers the few features of the `regex` module that misaki's subtokenizer uses
-//! ([`Dialect::Regex`]).
+//! ([`Dialect::Regex`]). Syntax that none of the front end's patterns has is an error: back-references, named groups,
+//! flags in a pattern, conditions, and `re.MULTILINE` and `re.DOTALL`.
 //!
 //! The structure is CPython's. `parse` builds the tree of `re/_parser.py` (with its prefix factoring and
 //! branch-to-set rewrites), `compile` follows `re/_compiler.py` (including the IGNORECASE rules), and
@@ -37,15 +38,11 @@ pub enum Dialect {
     Regex,
 }
 
-/// Compilation options: `re`'s flags and the dialect.
+/// Compilation options.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// `re.IGNORECASE`
     pub ignore_case: bool,
-    /// `re.DOTALL`
-    pub dot_all: bool,
-    /// `re.MULTILINE`
-    pub multi_line: bool,
     /// The pattern's syntax.
     pub dialect: Dialect,
 }
@@ -82,34 +79,19 @@ impl Regex {
         self.program.group_count
     }
 
-    /// `re.search(text)`: the span of the leftmost match. Cheaper than [`captures_at`](Self::captures_at).
+    /// `re.search(text)`: the span of the leftmost match.
     pub fn find(&self, text: &[char]) -> Option<Range<usize>> {
         Matcher::new(&self.program, text).search(0, Accept::Any)
     }
 
-    /// `re.search(text, start)`: the leftmost match from `start` on, with its groups.
-    pub fn captures_at<'t>(&self, text: &'t [char], start: usize) -> Option<Captures<'t>> {
-        let mut matcher = Matcher::new(&self.program, text);
-        let span = matcher.search(start.min(text.len()), Accept::Any)?;
-        Some(Captures::new(text, span, &matcher))
-    }
-
     /// `re.match(text, start)`: a match that begins exactly at `start`.
     pub fn match_at<'t>(&self, text: &'t [char], start: usize) -> Option<Captures<'t>> {
-        self.anchored(text, start.min(text.len()), Accept::Any)
-    }
-
-    /// `re.fullmatch(text)`
-    pub fn full_match<'t>(&self, text: &'t [char]) -> Option<Captures<'t>> {
-        self.anchored(text, 0, Accept::WholeText)
-    }
-
-    fn anchored<'t>(&self, text: &'t [char], start: usize, accept: Accept) -> Option<Captures<'t>> {
+        let start = start.min(text.len());
         if text.len() - start < self.program.min_width {
             return None;
         }
         let mut matcher = Matcher::new(&self.program, text);
-        let end = matcher.match_from(start, accept)?;
+        let end = matcher.match_from(start, Accept::Any)?;
         Some(Captures::new(text, start..end, &matcher))
     }
 
@@ -262,7 +244,7 @@ mod tests {
     fn groups_keep_the_last_iteration() {
         let regex = Regex::new("(?:(a)|(b))+").unwrap();
         let text = chars("ab");
-        let captures = regex.captures_at(&text, 0).unwrap();
+        let captures = regex.match_at(&text, 0).unwrap();
         assert_eq!((captures.group_span(1), captures.group_span(2)), (Some(0..1), Some(1..2)));
     }
 
@@ -284,8 +266,30 @@ mod tests {
     #[test]
     fn bad_patterns_are_errors() {
         let deep = "(".repeat(100_000);
-        for pattern in ["(", ")", "a**", "[z-a]", r"\1", "(?<=a*)b", "(?P<x>a)(?P<x>b)", "a{2,1}", &deep] {
+        for pattern in ["(", ")", "a**", "[z-a]", "(?<=a*)b", "a{2,1}", "(?", &deep] {
             assert!(Regex::new(pattern).is_err(), "{}", &pattern[..pattern.len().min(20)]);
         }
+    }
+
+    #[test]
+    fn unsupported_syntax_is_an_error() {
+        for pattern in [
+            r"(a)\1",
+            r"\101",
+            r"[\0]",
+            "(?P<x>a)",
+            "(?<x>a)",
+            "(?i)a",
+            "a(?u)",
+            "(?i:a)",
+            "(a)(?(1)b)",
+            "(?#a)",
+            "(?>a)",
+            "a*+",
+        ] {
+            let error = Regex::new(pattern).err().unwrap().to_string();
+            assert!(error.contains("not supported"), "{pattern}: {error}");
+        }
+        assert_eq!(spans(r"(?u)\w", "é!ä"), [0..1, 2..3]);
     }
 }

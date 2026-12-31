@@ -1,12 +1,14 @@
 # Android demo
 
-A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the four
+A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the five
 models in the list, where its row shows the progress of the download. Then type a text, pick a voice and a speed, and
 press Speak, the button that stays at the bottom. The word that is heard is highlighted in the text. You can pause the
 speech, and a call, another app that takes the sound, or unplugged headphones pause it too.
 
 "Runs on" switches between the CPU and the GPU. Afterwards a card slides in for each, with a large figure for how many
 times faster than real time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
+
+Chatterbox Nano has its own engine, and other options: no speed, three methods, and the GPU unless you choose the CPU.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
 
@@ -23,7 +25,7 @@ Set `ANDROID_HOME`, or write `sdk.dir=…` into `android/local.properties` as we
 library from this repository, and looks for the SDK in both places. Then open `examples/android` in Android Studio and
 press Run.
 
-The app contains no model. Choosing one, of 55 to 364 MB, downloads it from
+The app contains no model. Choosing one, of 55 to 494 MB, downloads it from
 [Hugging Face](https://huggingface.co/gareeeb/bokbok). After that it works offline.
 
 To measure speed, use the release build, which is 2.9 MB and shrunk by R8:
@@ -44,12 +46,13 @@ this repository.
 | File | Contents |
 |---|---|
 | [`SpeechModel.kt`](app/src/main/java/com/example/bokbokdemo/SpeechModel.kt) | Downloads and opens a model, speaks, pauses and stops |
+| [`Speaker.kt`](app/src/main/java/com/example/bokbokdemo/Speaker.kt) | The two engines behind one interface, since the app offers both |
 | [`ModelList.kt`](app/src/main/java/com/example/bokbokdemo/ModelList.kt) | The list of models, and the download |
 | [`VoicePicker.kt`](app/src/main/java/com/example/bokbokdemo/VoicePicker.kt) | The voices to choose from |
 | [`SpeechScreen.kt`](app/src/main/java/com/example/bokbokdemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 | [`Theme.kt`](app/src/main/java/com/example/bokbokdemo/Theme.kt) | The colours, and the cards |
 
-Fast mode and the GPU are chosen when the model is opened, so changing one closes the engine and opens another. The library
+Fast mode, the method and the GPU are chosen when the model is opened, so changing one closes the engine and opens another. The library
 reaches the GPU through Vulkan. If that cannot be used, the CPU speaks and the app says why. If it fails in the middle of a
 text, the CPU takes over and no new timing is shown.
 

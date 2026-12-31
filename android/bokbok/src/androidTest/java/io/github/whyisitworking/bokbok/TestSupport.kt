@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeout
-import org.junit.Assert.fail
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
 
@@ -30,14 +29,3 @@ internal fun large(model: BokbokModel) =
 /** Fails rather than hangs. */
 internal fun test(body: suspend CoroutineScope.() -> Unit) =
     runBlocking { withTimeout(2.minutes) { supervisorScope { body() } } }
-
-internal suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
-    try {
-        body()
-    } catch (e: Throwable) {
-        if (e is E) return e
-        throw e
-    }
-    fail("${E::class.simpleName} expected")
-    error("not reached")
-}

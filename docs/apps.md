@@ -3,7 +3,8 @@
 There is a package for Swift and one for Kotlin. They speak a text aloud, save it as a WAV file or return its samples,
 and download the voice model if you ask them to. The speech is made on the device, in English only.
 
-[Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Long texts](#long-texts) ·
+[Swift](#swift) · [Kotlin](#kotlin) · [Speaking](#speaking) · [Models](#models) · [Chatterbox Nano](#chatterbox-nano) ·
+[Long texts](#long-texts) ·
 [Captions](#captions) · [GPU](#gpu) · [Precision](#precision) · [C](#c) · [Convert the models
 yourself](#convert-the-models-yourself) · [Pronunciation](#pronunciation-hints) · [Limits](#limits) · [Related
 projects](#related-projects)
@@ -226,6 +227,67 @@ import io.github.whyisitworking.bokbok.fromAssets
 
 val files = BokbokModel.NANO.fromAssets(context)
 ```
+
+## Chatterbox Nano
+
+A second engine, for Android only so far. It speaks with more expression than the models above, and needs more of
+everything: a download of 494 MB, more memory, and in practice the GPU. It is by [Resemble
+AI](https://huggingface.co/ResembleAI/chatterbox-nano).
+
+```kotlin
+import io.github.whyisitworking.bokbok.ChatterboxModel
+import io.github.whyisitworking.bokbok.ChatterboxTts
+import io.github.whyisitworking.bokbok.download.download
+
+if (ChatterboxTts.isSupported) { // not on older processors
+    // Downloads 494 MB the first time: ask the user before.
+    val files = ChatterboxModel.NANO.download(context) { println(it.fraction) }
+    ChatterboxTts.open(context, files).use { tts -> tts.speak("Hello from Chatterbox.") }
+}
+```
+
+Speaking, pausing, streaming, saving, [captions](#captions), errors, [downloading](#downloading) and [models inside the
+app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` and `BokbokModel`. Its two files are
+`chatterbox_nano.ktw` and `chatterbox_nano.cbv`. This is different:
+
+| Option of `ChatterboxTts.open` | |
+|---|---|
+| `method = ChatterboxMethod.BALANCED` | The default. Shapes the sound in two steps |
+| `method = ChatterboxMethod.FAST` | In one step. Quicker, but now and then a sound comes out rough: about every 5 minutes in our test, against every 12 with `BALANCED` |
+| `method = ChatterboxMethod.ORIGINAL` | As the original program computes it. The slowest |
+| `accelerator = Accelerator.GPU` | The default here. If the GPU cannot be used, the CPU speaks, and `acceleratorProblem` says why |
+| `watermark = true` | The default, see [below](#the-watermark) |
+
+- **Phones:** 64-bit Arm with ARMv8.2, half precision and dot products. `ChatterboxTts.isSupported` tells. It has only
+  been tried on a OnePlus 13, whose Snapdragon 8 Elite is fast.
+- **Memory:** up to 571 MB on that phone with the GPU and `BALANCED`, and about 60 MB less with `FAST`. That does not
+  count the model file, which is mapped: up to 370 MB of it was in memory too, and the system can drop that at any time.
+- **Heat slows it down.** At 35 °C a text of two minutes was spoken at 12 to 13 times real time, at 49 °C at 6.4 times. A
+  sentence of 6 seconds took 0.9 s, and 1.8 s at 49 °C.
+- **A game that never lets the GPU rest loses frames.** Nano gives way to everything that draws, so that scrolling stays
+  smooth. If it gets no turn within a second, it goes on with normal priority until you open it again. In our test, a
+  text of two minutes was then spoken without gaps at 6.5 times real time, and the load drew 15 to 20 frames a second
+  instead of 27 to 34. While a list scrolled after that, a fifth of its frames came late. Opening beside the load took 8 s
+  instead of 2. If the load begins while Nano speaks, the change needs about 300 MB more for a while.
+- **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
+  and `deleteDownload` deletes it together with the model.
+- **One voice, one speed, no mixes,** and English only.
+- **Word times are estimates,** taken from where the model looks in the text while it speaks. Compared with a speech
+  recogniser's alignment, the word shown was the one heard 88.5% of the time. Half of the words began within 41 ms of the
+  time given, and nine in ten within 163 ms.
+- **It can misspeak,** as the original does: now and then it repeats, drops or changes a word.
+
+### The watermark
+
+The speech carries [Perth](https://github.com/resemble-ai/perth), a mark by Resemble AI that is hard to hear. Their
+detector finds it, so software can tell that no person spoke. To leave it out:
+
+```kotlin
+val tts = ChatterboxTts.open(context, files, watermark = false)
+```
+
+Some markets have rules on marking speech that a computer made. Following them is up to the maker of the app. The other
+models of this library add no mark.
 
 ## Long texts
 
@@ -465,7 +527,7 @@ one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measur
 
 For other languages, [build the library](development.md#build) and download nano as in the
 [quick start](../README.md#quick-start). Seven functions are all that most apps need.
-[`bokbok.h`](../include/bokbok.h) describes them, and the parts behind them for more control.
+[`bokbok.h`](../include/bokbok.h) describes them. For phoneme tokens of your own there is [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h).
 
 ```c
 #include <stdio.h>
@@ -496,6 +558,8 @@ cc say.c -Iinclude -Ltarget/release -lbokbok -o say
 
 - `bb_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
 - Keep the three files of a model next to each other: `bb_tts_open` finds them all from the one path.
+- [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) is for [Chatterbox Nano](#chatterbox-nano). It needs a library
+  built with `--features chatterbox`, and `vulkan` besides for the GPU.
 - Each call of `bb_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
 - Ship [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and the texts in
   [`licenses`](../licenses) with the app.
@@ -540,10 +604,11 @@ raises its stress. The other models do not know them: there, spell a name the wa
   among themselves, by up to 9 dB.
 - Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as
   "No.", as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
+- [Chatterbox Nano](#chatterbox-nano) is not in the Swift package yet, and has limits of its own.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these
   models.
-- Speech is computed in pieces that usually last up to 20 seconds, and at most 31. On the CPU, memory grows by about 4
-  MB for each second in a piece, or 12 MB with mini and Kokoro.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31, or 41 with Chatterbox Nano. On the CPU, memory grows by about 4
+  MB for each second in a piece, or 12 MB with mini and Kokoro. That was not measured with Chatterbox Nano.
 
 ## Related projects
 

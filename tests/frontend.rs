@@ -3,16 +3,22 @@
 //!
 //! The tests need the converted `en_frontend.ktf`, see `testing.rs`.
 use bokbok::fe::{Frontend, Source};
+use bokbok::Model;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 use std::path::PathBuf;
 use testing::models_with;
 
 #[path = "../src/testing.rs"]
 mod testing;
 
-/// The texts with their expected output, picked by `tools/make_frontend_fixture.py`.
+/// The texts with their expected output, picked by `reference/make_fixture.py`.
 const GOLDENS: &str = include_str!("data/frontend.txt");
 /// The same for Kokoro, and some hints.
 const KOKORO_GOLDENS: &str = include_str!("data/frontend_kokoro.txt");
+/// What apps get from Kokoro where that is not what its package gives. Our own output, and not Python's: see
+/// `kokoro_reads_for_apps_as_recorded`.
+const KOKORO_APP_RECORD: &str = include_str!("data/frontend_kokoro_app.txt");
 
 fn data_file() -> Option<PathBuf> {
     Some(models_with(&["en_frontend.ktf"])?.join("en_frontend.ktf"))
@@ -61,6 +67,77 @@ fn output_is_the_same_as_in_python() {
         frontend.read_like_kokoro();
     }
 }
+
+/// For apps, Kokoro reads in chunks of up to 350 phonemes instead of 510, and "10km" as "ten" instead of "one zero".
+/// No Python does that, so there is nothing to compare with: this only finds changes. The file has the texts for which
+/// the output is not that of [`KOKORO_GOLDENS`].
+///
+/// If a change is meant, `BB_RECORD=1 cargo test --release --test frontend` writes the file again.
+#[test]
+fn kokoro_reads_for_apps_as_recorded() {
+    let Some(models) = models_with(&["en_frontend.ktf", "kokoro.ktw"]) else { return };
+    let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
+    frontend.set_model(&Model::load(models.join("kokoro.ktw")).unwrap());
+
+    let package: HashMap<_, _> = goldens(KOKORO_GOLDENS).into_iter().map(|golden| (golden.text, golden)).collect();
+    // Some texts are only in the first file, since Python leaves out the end of their long words.
+    let texts = goldens(KOKORO_GOLDENS).into_iter().chain(goldens(GOLDENS)).map(|golden| golden.text);
+    let mut seen = HashSet::new();
+    let mut record = KOKORO_APP_HEADER.to_string();
+    for text in texts.filter(|text| seen.insert(*text)) {
+        let result = frontend.run(text.as_bytes()).unwrap();
+        let is_same = |golden: &Golden| result.chunks == golden.chunks && result.tokens == golden.tokens;
+        if package.get(text).is_some_and(is_same) {
+            continue;
+        }
+        writeln!(record, "\ntext: {text}").unwrap();
+        for (phonemes, tokens) in result.chunks.iter().zip(&result.tokens) {
+            let tokens: Vec<String> = tokens.iter().map(i32::to_string).collect();
+            writeln!(record, "phonemes: {phonemes}\ntokens: {}", tokens.join(" ")).unwrap();
+        }
+    }
+    if std::env::var_os("BB_RECORD").is_some() {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/frontend_kokoro_app.txt");
+        std::fs::write(file, record).unwrap();
+        return;
+    }
+    // Line by line, to show only where the first difference is.
+    for (number, (line, recorded)) in (1..).zip(record.lines().zip(KOKORO_APP_RECORD.lines())) {
+        assert_eq!(line, recorded, "line {number} of the record");
+    }
+    assert_eq!(record.len(), KOKORO_APP_RECORD.len());
+}
+
+/// Reading like Kokoro's package differs from reading for apps in both of these texts.
+#[test]
+fn only_the_last_choice_of_a_model_counts() {
+    let Some(models) = models_with(&["en_frontend.ktf", "kokoro.ktw"]) else { return };
+    let kokoro = Model::load(models.join("kokoro.ktw")).unwrap();
+    let texts = ["A 10km run".to_string(), "and a word ".repeat(60)];
+    let read = |choose: &dyn Fn(&mut Frontend)| {
+        let mut frontend = Frontend::load(models.join("en_frontend.ktf")).unwrap();
+        choose(&mut frontend);
+        texts.each_ref().map(|text| frontend.run(text.as_bytes()).unwrap().chunks)
+    };
+    let (app, package) = (read(&|f| f.set_model(&kokoro)), read(&|f| f.read_like_kokoro()));
+    assert!(app[0] != package[0] && app[1] != package[1]);
+    let set_model_last = |f: &mut Frontend| {
+        f.read_like_kokoro();
+        f.set_model(&kokoro);
+    };
+    let package_last = |f: &mut Frontend| {
+        f.set_model(&kokoro);
+        f.read_like_kokoro();
+    };
+    assert_eq!(read(&set_model_last), app);
+    assert_eq!(read(&package_last), package);
+}
+
+const KOKORO_APP_HEADER: &str = "\
+# Texts that Kokoro reads differently in apps than in its Python package, with their phonemes and token ids.
+# This is the library's own output, and not Python's. Do not edit: `BB_RECORD=1 cargo test --release --test frontend`
+# writes it.
+";
 
 #[test]
 fn hints_belong_to_their_words() {

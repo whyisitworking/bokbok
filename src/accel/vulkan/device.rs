@@ -9,12 +9,14 @@
 use crate::check;
 use crate::error::{Error, Result};
 use ash::vk;
+use std::cell::Cell;
 use std::ffi::CStr;
 use std::ops::Range;
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+#[cfg(any(test, feature = "probes"))]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The system's Vulkan library. Never unloaded: a driver may have threads, and after a hang still has work.
@@ -44,12 +46,46 @@ impl From<vk::Result> for Error {
     }
 }
 
-/// An opened GPU. To be used from one thread at a time, along with all that is made from it; only
-/// [`Gpu::kernel`] may run on several at once.
+/// An opened GPU. Threads that share it take turns to submit and to wait, but can make buffers and kernels at the same
+/// time.
 pub struct Gpu {
     device: ash::Device,
     instance: ash::Instance,
     memory: vk::PhysicalDeviceMemoryProperties,
+    max_texels: usize,
+    max_range: usize,
+    priority: Priority,
+    state: Mutex<State>,
+    /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
+    #[cfg(test)]
+    pub lost_steps: AtomicUsize,
+    /// How many submissions to do in full before these two take effect.
+    #[cfg(test)]
+    pub lose_after: AtomicUsize,
+    /// The part of the next submission to leave out, counted from 1, although those after it run.
+    #[cfg(test)]
+    pub lost_part: AtomicUsize,
+    /// In place of [`PART`].
+    #[cfg(test)]
+    pub part: AtomicU64,
+    /// See [`Game`].
+    #[cfg(test)]
+    game: Option<Game>,
+}
+
+/// A game that some tests pretend is running. Every submission of low priority counts down, and at zero, none gets done
+/// any more, the last one included.
+#[cfg(test)]
+pub type Game = Arc<AtomicUsize>;
+
+#[cfg(test)]
+thread_local! {
+    /// For what this thread opens at low priority from now on, as if the driver had priorities.
+    pub static GAME: std::cell::RefCell<Option<Game>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The submission, and what it is made with. Vulkan leaves it to its caller that only one thread at a time uses these.
+struct State {
     queue: vk::Queue,
     commands: vk::CommandPool,
     /// One for each part of a submission.
@@ -57,29 +93,36 @@ pub struct Gpu {
     /// The GPU sets one at the end of each part.
     ends: Vec<vk::Event>,
     /// How many parts the last submission has.
-    parts: AtomicUsize,
+    parts: usize,
     /// Signalled after the last part.
     fence: vk::Fence,
     descriptors: vk::DescriptorPool,
-    max_texels: usize,
-    max_range: usize,
     /// Whether the GPU may still be using what was submitted.
-    busy: AtomicBool,
+    busy: bool,
     /// Set when a submission failed or took too long. Nothing more is submitted then.
-    failed: AtomicBool,
-    /// Set once something could not be freed. The device it was made from must then stay too.
-    abandoned: AtomicBool,
+    failed: bool,
+    /// Whether the last wait was given up because it took too long.
+    late: bool,
+    /// Whether what was submitted only asks for a turn, and so uses nothing but what is here.
+    asks: bool,
+    /// What was dropped while the GPU could still be using it. Destroyed once that is over.
+    left: Vec<Left>,
     /// When to give up on the submission.
-    deadline: Mutex<Instant>,
-    /// How many steps to leave out at the end of the next submission, as if the driver had cancelled it.
-    #[cfg(test)]
-    pub lost_steps: AtomicUsize,
-    /// The part of the next submission to leave out, counted from 1, although those after it run.
-    #[cfg(test)]
-    pub lost_part: AtomicUsize,
-    /// In place of [`PART`].
-    #[cfg(test)]
-    pub part: AtomicU64,
+    deadline: Instant,
+}
+
+/// The handles of something that was dropped. Null ones are allowed.
+enum Left {
+    Buffer {
+        raw: vk::Buffer,
+        memory: vk::DeviceMemory,
+        texels: Option<vk::BufferView>,
+        size: usize,
+        #[cfg(feature = "probes")]
+        allocated: usize,
+    },
+    Texels(vk::BufferView),
+    Kernel(vk::Pipeline, vk::PipelineLayout, vk::DescriptorSetLayout),
 }
 
 /// Where a buffer is best kept.
@@ -103,14 +146,24 @@ pub struct Buffer {
     size: usize,
     /// Null for [`Placement::Device`].
     host: *mut u8,
+    /// Bytes of `memory`.
+    #[cfg(feature = "probes")]
+    allocated: usize,
 }
+
+/// Bytes that all buffers have together.
+#[cfg(feature = "probes")]
+pub static ALLOCATED: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: `host` is the only field that is not `Send` by itself, and it points to memory that this buffer owns.
 unsafe impl Send for Buffer {}
+// SAFETY: as above; a shared `Buffer` gives no access to the contents at all.
+unsafe impl Sync for Buffer {}
 
-/// Halves inside a [`Buffer`], for shaders to read as elements of four.
+/// Halves inside a [`Buffer`], for shaders to read as elements of four. Shares the buffer, so that this stays alive,
+/// and so that nobody can write to it any more.
 pub struct Texels {
-    gpu: Arc<Gpu>,
+    buffer: Arc<Buffer>,
     raw: vk::BufferView,
 }
 
@@ -169,15 +222,26 @@ pub struct Dispatch<'a> {
     pub products: usize,
 }
 
+/// Whose work the GPU does first, when several programs want it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Priority {
+    Normal,
+    /// All others', such as the drawing of the screen. As `Normal` where the driver has no priorities.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    Low,
+}
+
 /// A physical device that can do what the shaders need.
 struct Candidate {
     device: vk::PhysicalDevice,
     family: u32,
     limits: vk::PhysicalDeviceLimits,
+    /// See [`low_priority_extension`].
+    low_priority: Option<&'static CStr>,
 }
 
 impl Gpu {
-    pub fn open() -> Result<Arc<Self>> {
+    pub fn open(priority: Priority) -> Result<Arc<Self>> {
         let entry = match ENTRY.get() {
             Some(entry) => entry,
             None => {
@@ -197,60 +261,88 @@ impl Gpu {
                     info.flags(vk::InstanceCreateFlags::ENUMERATE_PORTABILITY_KHR).enabled_extension_names(&portable);
             }
             let instance = entry.create_instance(&info, None)?;
-            Self::open_device(&instance).map(Arc::new).inspect_err(|_| instance.destroy_instance(None))
+            Self::open_device(&instance, priority).map(Arc::new).inspect_err(|_| instance.destroy_instance(None))
         }
     }
 
     /// # Safety
     /// If this fails, the caller must destroy the instance; otherwise it belongs to the result.
-    unsafe fn open_device(instance: &ash::Instance) -> Result<Self> {
+    unsafe fn open_device(instance: &ash::Instance, priority: Priority) -> Result<Self> {
         // SAFETY: throughout, every structure passed is valid for the call and its handles were made just before.
         unsafe {
             let candidates = instance.enumerate_physical_devices()?;
             let suitable = candidates.into_iter().find_map(|device| Candidate::check(instance, device));
-            let Candidate { device: physical, family, limits } =
+            let Candidate { device: physical, family, limits, low_priority } =
                 suitable.ok_or_else(|| Error::new("no GPU with the features needed"))?;
             let priorities = [1.0];
-            let queues =
-                [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities)];
-            let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
-            let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
-            let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
-            let mut extensions = vec![ash::khr::shader_float16_int8::NAME.as_ptr()];
-            if cfg!(target_vendor = "apple") {
-                extensions.push(ash::khr::portability_subset::NAME.as_ptr());
-            }
-            let mut info = vk::DeviceCreateInfo::default()
-                .queue_create_infos(&queues)
-                .enabled_extension_names(&extensions)
-                .push_next(&mut storage)
-                .push_next(&mut halves);
-            if cfg!(target_vendor = "apple") {
-                info = info.push_next(&mut portability);
-            }
-            let device = instance.create_device(physical, &info, None)?;
+            let create = |low_priority: Option<&CStr>| {
+                let mut queue =
+                    vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&priorities);
+                let mut low = vk::DeviceQueueGlobalPriorityCreateInfoKHR::default()
+                    .global_priority(vk::QueueGlobalPriorityKHR::LOW);
+                let mut storage = vk::PhysicalDevice16BitStorageFeatures::default().storage_buffer16_bit_access(true);
+                let mut halves = vk::PhysicalDeviceShaderFloat16Int8Features::default().shader_float16(true);
+                let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default().events(true);
+                let mut extensions = vec![ash::khr::shader_float16_int8::NAME.as_ptr()];
+                if cfg!(target_vendor = "apple") {
+                    extensions.push(ash::khr::portability_subset::NAME.as_ptr());
+                }
+                if let Some(extension) = low_priority {
+                    extensions.push(extension.as_ptr());
+                    queue = queue.push_next(&mut low);
+                }
+                let queues = [queue];
+                let mut info = vk::DeviceCreateInfo::default()
+                    .queue_create_infos(&queues)
+                    .enabled_extension_names(&extensions)
+                    .push_next(&mut storage)
+                    .push_next(&mut halves);
+                if cfg!(target_vendor = "apple") {
+                    info = info.push_next(&mut portability);
+                }
+                instance.create_device(physical, &info, None)
+            };
+            // What the driver granted in the end.
+            let granted = Cell::new(Priority::Normal);
+            let device = or_without(low_priority.filter(|_| priority == Priority::Low), |extension| {
+                granted.set(if extension.is_some() { Priority::Low } else { Priority::Normal });
+                create(extension)
+            })?;
+            #[cfg(test)]
+            let game = GAME.with_borrow(|game| game.clone().filter(|_| priority == Priority::Low));
+            #[cfg(test)]
+            granted.set(if game.is_some() { Priority::Low } else { granted.get() });
 
             let mut gpu = Self {
-                queue: device.get_device_queue(family, 0),
-                commands: vk::CommandPool::null(),
-                buffers: Vec::new(),
-                ends: Vec::new(),
-                parts: AtomicUsize::new(0),
-                fence: vk::Fence::null(),
-                descriptors: vk::DescriptorPool::null(),
+                state: Mutex::new(State {
+                    queue: device.get_device_queue(family, 0),
+                    commands: vk::CommandPool::null(),
+                    buffers: Vec::new(),
+                    ends: Vec::new(),
+                    parts: 0,
+                    fence: vk::Fence::null(),
+                    descriptors: vk::DescriptorPool::null(),
+                    busy: false,
+                    failed: false,
+                    late: false,
+                    asks: false,
+                    left: Vec::new(),
+                    deadline: Instant::now(),
+                }),
                 memory: instance.get_physical_device_memory_properties(physical),
                 max_texels: limits.max_texel_buffer_elements as usize,
                 max_range: limits.max_storage_buffer_range as usize,
-                busy: AtomicBool::new(false),
-                failed: AtomicBool::new(false),
-                abandoned: AtomicBool::new(false),
-                deadline: Mutex::new(Instant::now()),
+                priority: granted.get(),
                 #[cfg(test)]
                 lost_steps: AtomicUsize::new(0),
+                #[cfg(test)]
+                lose_after: AtomicUsize::new(0),
                 #[cfg(test)]
                 lost_part: AtomicUsize::new(0),
                 #[cfg(test)]
                 part: AtomicU64::new(PART),
+                #[cfg(test)]
+                game,
                 device,
                 instance: instance.clone(),
             };
@@ -271,16 +363,18 @@ impl Gpu {
             .map(|ty| vk::DescriptorPoolSize { ty, descriptor_count: MAX_BINDINGS });
         let pool = vk::DescriptorPoolCreateInfo::default().max_sets(MAX_DISPATCHES).pool_sizes(&sizes);
         let commands = vk::CommandPoolCreateInfo::default().queue_family_index(family);
+        let Self { device, state, .. } = self;
+        let state = state.get_mut().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: valid structures, and each handle belongs to `self` from when it exists.
         unsafe {
-            self.commands = self.device.create_command_pool(&commands, None)?;
-            let info = vk::CommandBufferAllocateInfo::default().command_pool(self.commands);
-            self.buffers = self.device.allocate_command_buffers(&info.command_buffer_count(MAX_PARTS as u32))?;
+            state.commands = device.create_command_pool(&commands, None)?;
+            let info = vk::CommandBufferAllocateInfo::default().command_pool(state.commands);
+            state.buffers = device.allocate_command_buffers(&info.command_buffer_count(MAX_PARTS as u32))?;
             for _ in 0..MAX_PARTS {
-                self.ends.push(self.device.create_event(&vk::EventCreateInfo::default(), None)?);
+                state.ends.push(device.create_event(&vk::EventCreateInfo::default(), None)?);
             }
-            self.fence = self.device.create_fence(&vk::FenceCreateInfo::default(), None)?;
-            self.descriptors = self.device.create_descriptor_pool(&pool, None)?;
+            state.fence = device.create_fence(&vk::FenceCreateInfo::default(), None)?;
+            state.descriptors = device.create_descriptor_pool(&pool, None)?;
         }
         Ok(())
     }
@@ -288,14 +382,25 @@ impl Gpu {
     /// # Safety
     /// The GPU must be idle, whatever was made from this device gone, and the device not used again.
     unsafe fn destroy_device(&self) {
+        let state = self.state();
         // SAFETY: by this function's contract. Null handles are ignored.
         unsafe {
-            self.device.destroy_descriptor_pool(self.descriptors, None);
-            self.device.destroy_fence(self.fence, None);
-            self.ends.iter().for_each(|&end| self.device.destroy_event(end, None));
-            self.device.destroy_command_pool(self.commands, None);
+            self.device.destroy_descriptor_pool(state.descriptors, None);
+            self.device.destroy_fence(state.fence, None);
+            state.ends.iter().for_each(|&end| self.device.destroy_event(end, None));
+            self.device.destroy_command_pool(state.commands, None);
             self.device.destroy_device(None);
         }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What it was opened with, or `Normal` if the driver has no priorities.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn priority(&self) -> Priority {
+        self.priority
     }
 
     /// Whether shaders can read this many elements of four halves from one buffer.
@@ -328,12 +433,19 @@ impl Gpu {
                 texels: None,
                 size,
                 host: std::ptr::null_mut(),
+                #[cfg(feature = "probes")]
+                allocated: 0,
             };
             let needs = self.device.get_buffer_memory_requirements(raw);
             let info = vk::MemoryAllocateInfo::default()
                 .allocation_size(needs.size)
                 .memory_type_index(self.memory_type(needs.memory_type_bits, placement)?);
             buffer.memory = self.device.allocate_memory(&info, None)?;
+            #[cfg(feature = "probes")]
+            {
+                buffer.allocated = needs.size as usize;
+                ALLOCATED.fetch_add(buffer.allocated, Ordering::Relaxed);
+            }
             self.device.bind_buffer_memory(raw, buffer.memory, 0)?;
             if placement != Placement::Device {
                 let whole = vk::MemoryMapFlags::empty();
@@ -344,13 +456,6 @@ impl Gpu {
             }
             Ok(buffer)
         }
-    }
-
-    /// Halves in part of a buffer, given in bytes. The buffer must outlive them, and not be written to while a
-    /// submission uses them.
-    pub fn texels(self: &Arc<Self>, buffer: &Buffer, part: Range<usize>) -> Result<Texels> {
-        check!(part.end <= buffer.size && buffer.texels.is_some(), "not a part of the texels");
-        Ok(Texels { gpu: Arc::clone(self), raw: self.view(buffer.raw, part)? })
     }
 
     fn view(&self, buffer: vk::Buffer, part: Range<usize>) -> Result<vk::BufferView> {
@@ -434,49 +539,77 @@ impl Gpu {
 
     /// Starts to do the work, one step after another. If it takes longer than `patience`, it has failed.
     pub fn submit(&self, steps: &[Dispatch], patience: Duration) -> Result<()> {
-        self.wait()?;
+        // Held to the end, so that no other thread submits in between and this one's work goes unwatched.
+        let state = &mut *self.state();
+        self.wait_for(state)?;
+        self.start(state, steps, patience)
+    }
+
+    /// As [`submit`](Self::submit), when the GPU has nothing of this device to do.
+    fn start(&self, state: &mut State, steps: &[Dispatch], patience: Duration) -> Result<()> {
         check!(steps.len() <= MAX_DISPATCHES as usize, "too many steps");
+        state.asks = false;
         #[cfg(test)]
-        let steps = &steps[..steps.len().saturating_sub(self.lost_steps.swap(0, Ordering::Relaxed))];
+        let [lost_steps, lost] = self.next_loss();
+        #[cfg(test)]
+        let steps = &steps[..steps.len().saturating_sub(lost_steps)];
         #[cfg(not(test))]
         let limit = PART;
         #[cfg(test)]
-        let (limit, lost) = (self.part.load(Ordering::Relaxed), self.lost_part.swap(0, Ordering::Relaxed));
+        let limit = self.part.load(Ordering::Relaxed);
         let parts = parts(steps, limit);
         let device = &self.device;
-        // SAFETY: the GPU is idle after the wait, so the pools, the events and the fence can be reset. The handles
-        // belong to objects that are alive now, and that wait for the GPU before they free anything. Bindings match the
-        // kernels' layouts, as `bind` checks.
+        // SAFETY: the GPU is idle after the wait, and no other thread has the state, so the pools, the events and the
+        // fence can be reset. The other handles belong to objects that are alive now, and that wait for the GPU before
+        // they free anything. Bindings match the kernels' layouts, as `bind` checks.
         unsafe {
-            device.reset_descriptor_pool(self.descriptors, vk::DescriptorPoolResetFlags::empty())?;
+            device.reset_descriptor_pool(state.descriptors, vk::DescriptorPoolResetFlags::empty())?;
             // Also ends a recording that an error cut short.
-            device.reset_command_pool(self.commands, vk::CommandPoolResetFlags::empty())?;
-            for ((&steps, &commands), &end) in parts.iter().zip(&self.buffers).zip(&self.ends) {
+            device.reset_command_pool(state.commands, vk::CommandPoolResetFlags::empty())?;
+            for ((&steps, &commands), &end) in parts.iter().zip(&state.buffers).zip(&state.ends) {
                 device.reset_event(end)?;
-                self.record(steps, commands, end)?;
+                self.record(steps, state.descriptors, commands, end)?;
             }
-            device.reset_fences(&[self.fence])?;
-            self.parts.store(parts.len(), Ordering::Relaxed);
-            for (i, commands) in self.buffers[..parts.len()].chunks(1).enumerate() {
+            device.reset_fences(&[state.fence])?;
+            state.parts = parts.len();
+            for (i, commands) in state.buffers[..parts.len()].chunks(1).enumerate() {
                 #[cfg(test)]
                 let commands = if i + 1 == lost { &[] } else { commands };
-                let fence = if i + 1 == parts.len() { self.fence } else { vk::Fence::null() };
+                let fence = if i + 1 == parts.len() { state.fence } else { vk::Fence::null() };
                 let submitted =
-                    device.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(commands)], fence);
-                self.failed.store(submitted.is_err(), Ordering::Relaxed);
+                    device.queue_submit(state.queue, &[vk::SubmitInfo::default().command_buffers(commands)], fence);
+                state.failed = submitted.is_err();
                 // The parts before may still run, and nothing will tell when they end.
                 let is_lost = submitted == Err(vk::Result::ERROR_DEVICE_LOST);
-                self.busy.store(!is_lost && (submitted.is_ok() || i > 0), Ordering::Relaxed);
+                state.busy = !is_lost && (submitted.is_ok() || i > 0);
                 submitted?;
             }
         }
-        *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + patience;
+        state.deadline = Instant::now() + patience;
+        #[cfg(test)]
+        if let Some(game) = self.game.as_ref().filter(|game| game.load(Ordering::Relaxed) > 0) {
+            // One thread submits.
+            game.fetch_sub(1, Ordering::Relaxed);
+        }
         Ok(())
     }
 
+    /// Whether the last submission is one that the [`Game`] left no time for.
+    #[cfg(test)]
+    fn is_starved(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.load(Ordering::Relaxed) == 0)
+    }
+
     /// # Safety
-    /// As for [`Gpu::bind`]. The GPU must not be using `commands` and `end`, which must be this device's.
-    unsafe fn record(&self, steps: &[Dispatch], commands: vk::CommandBuffer, end: vk::Event) -> Result<()> {
+    /// As for [`Gpu::bind`]. The GPU must not be using `commands` and `end`, nor another thread; both must be this
+    /// device's.
+    unsafe fn record(
+        &self,
+        steps: &[Dispatch],
+        descriptors: vk::DescriptorPool,
+        commands: vk::CommandBuffer,
+        end: vk::Event,
+    ) -> Result<()> {
         let device = &self.device;
         // SAFETY: by this function's contract, and valid structures. What a barrier says holds for the parts that are
         // submitted after this one, too.
@@ -487,7 +620,7 @@ impl Gpu {
             )?;
             for step in steps {
                 let (compute, layout) = (vk::PipelineBindPoint::COMPUTE, step.kernel.layout);
-                let set = self.bind(step)?;
+                let set = self.bind(step, descriptors)?;
                 device.cmd_bind_pipeline(commands, compute, step.kernel.pipeline);
                 device.cmd_bind_descriptor_sets(commands, compute, layout, 0, &[set], &[]);
                 device.cmd_push_constants(commands, layout, vk::ShaderStageFlags::COMPUTE, 0, step.push.bytes());
@@ -513,34 +646,156 @@ impl Gpu {
         Ok(())
     }
 
+    /// Of [`Gpu::lost_steps`] and [`Gpu::lost_part`], for the submission that is being made.
+    #[cfg(test)]
+    fn next_loss(&self) -> [usize; 2] {
+        // One thread submits.
+        match self.lose_after.load(Ordering::Relaxed) {
+            0 => [&self.lost_steps, &self.lost_part].map(|lost| lost.swap(0, Ordering::Relaxed)),
+            after => {
+                self.lose_after.store(after - 1, Ordering::Relaxed);
+                [0, 0]
+            }
+        }
+    }
+
     /// Waits for what was submitted, if anything. After a failure, all else fails too.
     pub fn wait(&self) -> Result<()> {
-        check!(!self.failed.load(Ordering::Relaxed), "the GPU has stopped working");
-        if self.busy.load(Ordering::Relaxed) {
-            let deadline = *self.deadline.lock().unwrap_or_else(PoisonError::into_inner);
-            let patience = deadline.saturating_duration_since(Instant::now()).max(LAST_CHANCE);
-            // SAFETY: the fence is this object's own.
-            let result = unsafe { self.device.wait_for_fences(&[self.fence], true, patience.as_nanos() as u64) };
+        self.wait_for(&mut self.state())
+    }
+
+    fn wait_for(&self, state: &mut State) -> Result<()> {
+        check!(!state.failed, "the GPU has stopped working");
+        if state.busy {
+            let patience = state.deadline.saturating_duration_since(Instant::now()).max(LAST_CHANCE);
+            let result = self.wait_for_fence(state, patience);
             // A lost device does nothing any more. Anything else that went wrong says nothing about the work.
-            self.busy.store(!matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST)), Ordering::Relaxed);
+            state.busy = !matches!(result, Ok(()) | Err(vk::Result::ERROR_DEVICE_LOST));
+            state.asks &= state.busy;
+            state.late = result == Err(vk::Result::TIMEOUT);
             // SAFETY: the events are this object's own.
             let ended = |&end: &vk::Event| unsafe { self.device.get_event_status(end) } == Ok(true);
-            let complete = result.is_ok() && self.ends[..self.parts.load(Ordering::Relaxed)].iter().all(ended);
-            self.failed.store(!complete, Ordering::Relaxed);
+            let complete = result.is_ok() && state.ends[..state.parts].iter().all(ended);
+            state.failed = !complete;
             result?;
             check!(complete, "the GPU did not finish its work");
         }
         Ok(())
     }
 
+    fn wait_for_fence(&self, state: &State, patience: Duration) -> ash::prelude::VkResult<()> {
+        // SAFETY: the fence is this object's own.
+        let result = unsafe { self.device.wait_for_fences(&[state.fence], true, patience.as_nanos() as u64) };
+        #[cfg(test)]
+        let result = if self.is_starved() { Err(vk::Result::TIMEOUT) } else { result };
+        result
+    }
+
+    /// Whether the GPU gets to this device's work within `patience`, when it has none yet. If not, the question stays
+    /// open: another call waits for the same turn, while any memory can be freed.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn gets_a_turn(&self, patience: Duration) -> Result<bool> {
+        let state = &mut *self.state();
+        if !state.asks {
+            self.wait_for(state)?;
+            // The end of an empty part is still something for the GPU to do.
+            self.start(state, &[], patience)?;
+            state.asks = true;
+        }
+        if self.wait_for_fence(state, patience) == Err(vk::Result::TIMEOUT) {
+            return Ok(false);
+        }
+        self.wait_for(state).map(|()| true)
+    }
+
+    /// Whether the GPU was given up because it took too long, and not because something went wrong.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn is_late(&self) -> bool {
+        self.state().late
+    }
+
+    /// Whether it does nothing now. If so, what was dropped meanwhile is free. Does not wait.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn is_idle(&self) -> bool {
+        let state = &mut *self.state();
+        self.look_again(state);
+        !state.busy
+    }
+
+    /// Bytes of the buffers that were dropped, but that the GPU may still be using.
+    #[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
+    pub fn left_bytes(&self) -> usize {
+        let size = |left: &Left| if let Left::Buffer { size, .. } = left { *size } else { 0 };
+        self.state().left.iter().map(size).sum()
+    }
+
+    /// What the GPU was given up on may have come to an end since. Then nothing needs what was dropped.
+    fn look_again(&self, state: &mut State) {
+        #[cfg(test)]
+        if self.is_starved() {
+            return;
+        }
+        if state.busy {
+            // SAFETY: the fence is this object's own.
+            let status = unsafe { self.device.get_fence_status(state.fence) };
+            state.busy = !matches!(status, Ok(true) | Err(vk::Result::ERROR_DEVICE_LOST));
+            state.asks &= state.busy;
+        }
+        if !state.busy {
+            // SAFETY: the GPU is done, and whoever had these handles is gone.
+            state.left.drain(..).for_each(|left| unsafe { self.destroy(left) });
+        }
+    }
+
+    /// Destroys what was dropped, now or when the GPU is done.
+    ///
     /// # Safety
-    /// The descriptor pool must have been reset since the GPU last ran, or the sets from before be out of use.
-    unsafe fn bind(&self, step: &Dispatch) -> Result<vk::DescriptorSet> {
+    /// The handles must be this device's, and nobody else may use them any more.
+    unsafe fn give_back(&self, left: Left) {
+        if self.may_free() {
+            // SAFETY: the GPU is done with what only the caller had, and by this function's contract.
+            unsafe { self.destroy(left) };
+        } else {
+            self.state().left.push(left);
+        }
+    }
+
+    /// # Safety
+    /// The handles must be this device's, and neither the GPU nor anybody else may use them any more.
+    unsafe fn destroy(&self, left: Left) {
+        let device = &self.device;
+        // SAFETY: by this function's contract. Null handles are ignored.
+        unsafe {
+            match left {
+                Left::Buffer { raw, memory, texels, .. } => {
+                    if let Some(view) = texels {
+                        device.destroy_buffer_view(view, None);
+                    }
+                    device.destroy_buffer(raw, None);
+                    device.free_memory(memory, None);
+                }
+                Left::Texels(view) => device.destroy_buffer_view(view, None),
+                Left::Kernel(pipeline, layout, set) => {
+                    device.destroy_pipeline(pipeline, None);
+                    device.destroy_pipeline_layout(layout, None);
+                    device.destroy_descriptor_set_layout(set, None);
+                }
+            }
+        }
+        #[cfg(feature = "probes")]
+        if let Left::Buffer { allocated, .. } = left {
+            ALLOCATED.fetch_sub(allocated, Ordering::Relaxed);
+        }
+    }
+
+    /// # Safety
+    /// The descriptor pool must be this device's, and no other thread be using it.
+    unsafe fn bind(&self, step: &Dispatch, descriptors: vk::DescriptorPool) -> Result<vk::DescriptorSet> {
         let kernel = step.kernel;
         check!(step.bindings.iter().map(Binding::kind).eq(kernel.kinds.iter().copied()), "wrong bindings");
         let layouts = [kernel.set];
-        let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.descriptors).set_layouts(&layouts);
-        // SAFETY: a valid structure with live handles.
+        let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(descriptors).set_layouts(&layouts);
+        // SAFETY: a valid structure with live handles, and by this function's contract.
         let set = unsafe { self.device.allocate_descriptor_sets(&info) }?[0];
         for (i, binding) in (0..).zip(&step.bindings) {
             let write = vk::WriteDescriptorSet::default().dst_set(set).dst_binding(i);
@@ -576,23 +831,29 @@ impl Gpu {
         Ok(set)
     }
 
-    /// Waits for the GPU. False if it is still not done, and may go on using its memory.
+    /// Waits for the GPU. False if it is still not done, and may go on using its memory. If true, it has no use any more
+    /// for what the caller alone has access to: other threads may give it new work, but not with that.
     fn may_free(&self) -> bool {
-        if self.wait().is_err() && self.busy.load(Ordering::Relaxed) {
-            // It may have come to an end since it was given up.
-            // SAFETY: the fence is this object's own.
-            let status = unsafe { self.device.get_fence_status(self.fence) };
-            self.busy.store(!matches!(status, Ok(true) | Err(vk::Result::ERROR_DEVICE_LOST)), Ordering::Relaxed);
+        let state = &mut *self.state();
+        if state.asks {
+            return true;
         }
-        let idle = !self.busy.load(Ordering::Relaxed);
-        self.abandoned.fetch_or(!idle, Ordering::Relaxed);
-        idle
+        if self.wait_for(state).is_err() {
+            self.look_again(state);
+        }
+        !state.busy
     }
 }
 
 impl Drop for Gpu {
     fn drop(&mut self) {
-        if self.may_free() && !self.abandoned.load(Ordering::Relaxed) {
+        let is_free = self.may_free() && {
+            // An open question for a turn needs the device, although nothing else.
+            let state = &mut *self.state();
+            self.look_again(state);
+            !state.busy
+        };
+        if is_free {
             // SAFETY: the GPU is idle, and whatever was made from this device held an `Arc` to it, so is gone.
             unsafe {
                 self.destroy_device();
@@ -613,7 +874,7 @@ impl Candidate {
         // Incomplete implementations, as on Macs, may lack events.
         let mut portability = vk::PhysicalDevicePortabilitySubsetFeaturesKHR::default();
         // SAFETY: by this function's contract; the version and extension are checked before what depends on them.
-        let (family, limits) = unsafe {
+        let (family, limits, low_priority) = unsafe {
             let base = instance.get_physical_device_properties(device);
             let extensions = instance.enumerate_device_extension_properties(device).ok()?;
             let has = |name: &CStr| extensions.iter().any(|e| e.extension_name_as_c_str() == Ok(name));
@@ -633,15 +894,28 @@ impl Candidate {
             instance.get_physical_device_features2(device, &mut features);
             let families = instance.get_physical_device_queue_family_properties(device);
             let family = families.iter().position(|family| family.queue_flags.contains(vk::QueueFlags::COMPUTE))?;
-            (family as u32, base.limits)
+            (family as u32, base.limits, low_priority_extension(has))
         };
         let usable = storage.storage_buffer16_bit_access == vk::TRUE
             && halves.shader_float16 == vk::TRUE
             && (portability.events == vk::TRUE || !cfg!(target_vendor = "apple"))
             && subgroups.supported_stages.contains(vk::ShaderStageFlags::COMPUTE)
             && subgroups.supported_operations.contains(vk::SubgroupFeatureFlags::ARITHMETIC);
-        usable.then_some(Self { device, family, limits })
+        usable.then_some(Self { device, family, limits, low_priority })
     }
+}
+
+/// The extension with which a queue can have a low priority. Older drivers have it by its first name.
+fn low_priority_extension(offers: impl Fn(&CStr) -> bool) -> Option<&'static CStr> {
+    [ash::khr::global_priority::NAME, ash::ext::global_priority::NAME].into_iter().find(|name| offers(name))
+}
+
+/// Creates something with this extension, or without it if that fails: a driver may offer priorities and refuse one.
+fn or_without<'a, T>(
+    extension: Option<&'a CStr>,
+    create: impl Fn(Option<&'a CStr>) -> ash::prelude::VkResult<T>,
+) -> ash::prelude::VkResult<T> {
+    create(extension).or_else(|error| if extension.is_some() { create(None) } else { Err(error) })
 }
 
 /// Whether this is Mesa's or Google's software renderer. Android's emulator passes them off as a virtual GPU, with
@@ -656,13 +930,20 @@ impl Buffer {
         self.size
     }
 
+    /// Halves in a part of it, given in bytes.
+    pub fn texels(self: &Arc<Self>, part: Range<usize>) -> Result<Texels> {
+        check!(part.end <= self.size && self.texels.is_some(), "not a part of the texels");
+        Ok(Texels { raw: self.gpu.view(self.raw, part)?, buffer: Arc::clone(self) })
+    }
+
     /// The contents as single-precision numbers, once the GPU is done with them. Empty if only the GPU can see them,
     /// or if it hangs. Borrows the buffer for writing, so that nobody can have the GPU use it meanwhile.
     pub fn singles(&mut self) -> &[f32] {
         let len = if self.host.is_null() || !self.gpu.may_free() { 0 } else { self.size / 4 };
         let start = if len == 0 { std::ptr::dangling() } else { self.host.cast_const().cast() };
         // SAFETY: mapped, `size` bytes long and aligned to more than 4 for as long as the buffer lives. Any bits
-        // are valid, new memory included. The GPU is idle, and cannot be given this buffer while the slice borrows it.
+        // are valid, new memory included. The GPU is done with this buffer, and cannot be given it while the slice
+        // borrows it.
         unsafe { std::slice::from_raw_parts(start, len) }
     }
 
@@ -680,6 +961,14 @@ impl Buffer {
         self.singles_mut().iter_mut().take(len).for_each(|x| *x = f32::NAN);
     }
 
+    /// The contents in pieces of 16 bits, once the GPU is done with them, although others can use the buffer.
+    #[cfg(all(test, feature = "chatterbox"))]
+    pub fn for_tests(&self) -> Vec<u16> {
+        assert!(!self.host.is_null() && self.gpu.may_free());
+        // SAFETY: mapped, and `size` bytes long. The GPU is done, and the tests that share it have their own buffers.
+        unsafe { std::slice::from_raw_parts(self.host.cast_const().cast(), self.size / 2) }.to_vec()
+    }
+
     /// The contents as half-precision numbers, to write.
     pub fn halves_mut(&mut self) -> &mut [u16] {
         let singles = self.singles_mut();
@@ -690,38 +979,30 @@ impl Buffer {
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
-            // SAFETY: the GPU is idle, and these handles are this buffer's own; null ones are ignored.
-            unsafe {
-                if let Some(view) = self.texels {
-                    self.gpu.device.destroy_buffer_view(view, None);
-                }
-                self.gpu.device.destroy_buffer(self.raw, None);
-                self.gpu.device.free_memory(self.memory, None);
-            }
-        }
+        let left = Left::Buffer {
+            raw: self.raw,
+            memory: self.memory,
+            texels: self.texels,
+            size: self.size,
+            #[cfg(feature = "probes")]
+            allocated: self.allocated,
+        };
+        // SAFETY: these handles are this buffer's own.
+        unsafe { self.gpu.give_back(left) };
     }
 }
 
 impl Drop for Texels {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
-            // SAFETY: the GPU is idle, and the view is this object's own.
-            unsafe { self.gpu.device.destroy_buffer_view(self.raw, None) };
-        }
+        // SAFETY: the view is this object's own.
+        unsafe { self.buffer.gpu.give_back(Left::Texels(self.raw)) };
     }
 }
 
 impl Drop for Kernel {
     fn drop(&mut self) {
-        if self.gpu.may_free() {
-            // SAFETY: the GPU is idle, and these handles are this kernel's own; null ones are ignored.
-            unsafe {
-                self.gpu.device.destroy_pipeline(self.pipeline, None);
-                self.gpu.device.destroy_pipeline_layout(self.layout, None);
-                self.gpu.device.destroy_descriptor_set_layout(self.set, None);
-            }
-        }
+        // SAFETY: these handles are this kernel's own.
+        unsafe { self.gpu.give_back(Left::Kernel(self.pipeline, self.layout, self.set)) };
     }
 }
 
@@ -779,10 +1060,11 @@ impl Push {
 
 #[cfg(test)]
 mod tests {
+    use super::super::HALO;
     use super::*;
 
     fn gpu() -> Option<Arc<Gpu>> {
-        let gpu = Gpu::open();
+        let gpu = Gpu::open(Priority::Normal);
         assert!(gpu.is_ok() || std::env::var_os("BB_REQUIRE_GPU").is_none());
         gpu.inspect_err(|error| eprintln!("skipped: {error}")).ok()
     }
@@ -795,6 +1077,89 @@ mod tests {
         for name in [c"Adreno (TM) 830", c"Mali-G715", c"Goldfish GFXStream (Apple M5)", c""] {
             assert!(!names_a_software_renderer(name), "{name:?}");
         }
+    }
+
+    #[test]
+    fn low_priority_has_two_names_and_may_be_missing() {
+        let find = |offered: &[&CStr]| low_priority_extension(|name| offered.contains(&name));
+        let [new, old] = [c"VK_KHR_global_priority", c"VK_EXT_global_priority"];
+        assert_eq!(find(&[c"VK_KHR_swapchain", old, new]), Some(new));
+        assert_eq!(find(&[c"VK_KHR_swapchain", old]), Some(old));
+        assert_eq!(find(&[c"VK_KHR_swapchain"]), None);
+    }
+
+    #[test]
+    fn a_refused_priority_does_not_cost_the_gpu() {
+        let refused = Err(vk::Result::ERROR_NOT_PERMITTED_KHR);
+        let name = Some(c"VK_KHR_global_priority");
+        assert_eq!(or_without(name, |low| if low.is_some() { refused } else { Ok(1) }), Ok(1));
+        assert_eq!(or_without(name, Ok::<_, vk::Result>), Ok(name), "not refused");
+        assert_eq!(or_without::<i32>(name, |_| refused), refused);
+        let calls = std::cell::Cell::new(0);
+        let failing = |_: Option<_>| {
+            calls.set(calls.get() + 1);
+            refused
+        };
+        assert_eq!((or_without::<i32>(None, failing), calls.get()), (refused, 1), "nothing else to try");
+    }
+
+    #[test]
+    fn work_of_low_priority_gets_done() {
+        let _shared = crate::accel::tests::share_gpu();
+        if gpu().is_none() {
+            return;
+        }
+        let gpu = Gpu::open(Priority::Low).unwrap();
+        let kernel = average(&gpu);
+        let mut a = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
+        a.singles_mut().fill(-3.0);
+        let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
+        let all = Binding::AllStorage;
+        gpu.submit(&[step(&kernel, vec![all(&a), all(&a), all(&a), all(&out)])], PATIENCE).unwrap();
+        gpu.wait().unwrap();
+        assert_eq!(out.singles()[4 * HALO], -1.5);
+    }
+
+    #[test]
+    fn a_turn_that_never_comes_holds_no_memory() {
+        let _shared = crate::accel::tests::share_gpu();
+        if gpu().is_none() {
+            return;
+        }
+        let game = Game::new(1.into());
+        GAME.set(Some(Arc::clone(&game)));
+        let gpu = Gpu::open(Priority::Low).unwrap();
+        assert!(gpu.priority() == Priority::Low);
+        let buffer = Arc::new(gpu.buffer(4096, Placement::Upload, false).unwrap());
+        for _ in 0..2 {
+            assert!(!gpu.gets_a_turn(Duration::from_millis(1)).unwrap());
+            assert!(!gpu.is_idle() && gpu.may_free() && !gpu.is_late());
+        }
+        drop(buffer);
+        assert!(gpu.state().left.is_empty());
+        // The turn comes when nobody waits for it. What follows is work again, and not another question.
+        let other = Gpu::open(Priority::Low).unwrap();
+        assert!(!other.gets_a_turn(Duration::ZERO).unwrap());
+        // The game is over: the same question gets its answer, and then there can be work.
+        game.store(usize::MAX, Ordering::Relaxed);
+        for _ in 0..2 {
+            assert!(gpu.gets_a_turn(PATIENCE).unwrap());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(other.is_idle() && !other.state().asks && !other.state().busy);
+        other.state().asks = true;
+        other.submit(&[], PATIENCE).unwrap();
+        assert!(!other.state().asks);
+        gpu.submit(&[], PATIENCE).unwrap();
+        gpu.wait().unwrap();
+        // Work that is given up does need its memory, until it is done after all.
+        game.store(1, Ordering::Relaxed);
+        gpu.submit(&[], Duration::ZERO).unwrap();
+        assert!(gpu.wait().is_err() && gpu.is_late() && !gpu.is_idle());
+        assert!(gpu.gets_a_turn(PATIENCE).is_err());
+        game.store(usize::MAX, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(gpu.is_idle() && gpu.wait().is_err());
     }
 
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -822,11 +1187,11 @@ mod tests {
             assert!(gpu.fits_singles(most) && !gpu.fits_singles(most + 1));
             assert!(gpu.buffer(16 * (most + 1), placement, false).is_err());
         }
-        let plain = gpu.buffer(1024, Placement::Device, false).unwrap();
-        assert!(gpu.texels(&plain, 0..64).is_err(), "made without texels");
-        let texels = gpu.buffer(1024, Placement::Device, true).unwrap();
-        assert!(gpu.texels(&texels, 512..2048).is_err());
-        assert!(gpu.texels(&texels, 512..1024).is_ok());
+        let plain = Arc::new(gpu.buffer(1024, Placement::Device, false).unwrap());
+        assert!(plain.texels(0..64).is_err(), "made without texels");
+        let texels = Arc::new(gpu.buffer(1024, Placement::Device, true).unwrap());
+        assert!(texels.texels(512..2048).is_err());
+        assert!(texels.texels(512..1024).is_ok());
     }
 
     #[test]
@@ -862,7 +1227,8 @@ mod tests {
         submit(&many().skip(1).collect::<Vec<_>>()).unwrap();
         // Zeros in the halo, the leaky average inside.
         let values = out.singles();
-        assert_eq!((values[32 * 4 - 1], values[32 * 4], values[34 * 4 - 1], values[34 * 4]), (0.0, -1.5, -1.5, 0.0));
+        let (start, end) = (4 * HALO, 4 * (HALO + 2));
+        assert_eq!((values[start - 1], values[start], values[end - 1], values[end]), (0.0, -1.5, -1.5, 0.0));
     }
 
     #[test]
@@ -895,8 +1261,8 @@ mod tests {
         let kernel = average(&gpu);
         let mut buffer = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
         // Waiting for a fence that nobody will signal looks just like a hang.
-        gpu.busy.store(true, Ordering::Relaxed);
-        *gpu.deadline.lock().unwrap() = Instant::now() + Duration::from_millis(200);
+        gpu.state().busy = true;
+        gpu.state().deadline = Instant::now() + Duration::from_millis(200);
         let start = Instant::now();
         assert!(gpu.wait().is_err());
         let waited = start.elapsed();
@@ -909,11 +1275,36 @@ mod tests {
         assert!(start.elapsed().as_millis() < 100, "waits only once");
 
         // That the drops freed nothing, only the validation layer can tell. The device must outlive what they left.
-        assert!(gpu.abandoned.load(Ordering::Relaxed));
+        assert_eq!(gpu.left_bytes(), 66 * 16);
+        assert_eq!(gpu.state().left.len(), 2);
 
         // As if it had finished after all.
-        gpu.busy.store(false, Ordering::Relaxed);
+        gpu.state().busy = false;
         assert!(gpu.may_free() && gpu.wait().is_err(), "can be freed, but not used");
+        assert!(gpu.state().left.is_empty());
+    }
+
+    #[test]
+    fn threads_can_share_a_gpu() {
+        let _shared = crate::accel::tests::share_gpu();
+        let Some(gpu) = gpu() else { return };
+        let kernel = average(&gpu);
+        std::thread::scope(|scope| {
+            for i in 1..=4 {
+                let (gpu, kernel) = (&gpu, &kernel);
+                scope.spawn(move || {
+                    for round in 1..=50 {
+                        let value = (i * round) as f32;
+                        let mut a = gpu.buffer(66 * 16, Placement::Upload, false).unwrap();
+                        a.singles_mut().fill(value);
+                        let mut out = gpu.buffer(66 * 16, Placement::Readback, false).unwrap();
+                        let all = Binding::AllStorage;
+                        gpu.submit(&[step(kernel, vec![all(&a), all(&a), all(&a), all(&out)])], PATIENCE).unwrap();
+                        assert_eq!(out.singles()[4 * HALO..4 * (HALO + 2)], [value; 8]);
+                    }
+                });
+            }
+        });
     }
 
     #[test]
@@ -930,13 +1321,15 @@ mod tests {
         let _shared = crate::accel::tests::share_gpu();
         let Some(gpu) = gpu() else { return };
         let kernel = average(&gpu);
-        let buffer = gpu.buffer(4096, Placement::Upload, true).unwrap();
-        let texels = gpu.texels(&buffer, 0..2048).unwrap();
+        let buffer = Arc::new(gpu.buffer(4096, Placement::Upload, true).unwrap());
+        let texels = buffer.texels(0..2048).unwrap();
         let storage = || Binding::AllStorage(&buffer);
         gpu.submit(&[step(&kernel, vec![storage(), storage(), storage(), storage()])], PATIENCE).unwrap();
-        let alive = Arc::downgrade(&gpu);
-        drop((gpu, kernel, buffer, texels));
-        assert_eq!(alive.strong_count(), 0);
+        let (alive, shared) = (Arc::downgrade(&gpu), Arc::downgrade(&buffer));
+        drop((gpu, kernel, buffer));
+        assert!(shared.strong_count() == 1 && alive.strong_count() == 1, "the texels need both");
+        drop(texels);
+        assert_eq!((shared.strong_count(), alive.strong_count()), (0, 0));
     }
 
     #[test]

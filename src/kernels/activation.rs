@@ -140,3 +140,97 @@ pub(crate) fn gelu(pool: &mut ThreadPool, x: &mut Tensor) {
     let mut groups: Vec<_> = x.row_groups_mut(ROWS_PER_TASK).collect();
     pool.for_each_mut(&mut groups, |_, rows| rows.iter_mut().for_each(|row| map_in_place(row, wide, single)));
 }
+
+/// `x = f(x)`, four at a time.
+#[cfg(feature = "chatterbox")]
+fn each(pool: &mut ThreadPool, x: &mut Tensor, f: impl Fn(F32x4) -> F32x4 + Sync) {
+    let single = |x: f32| {
+        let mut out = [0.0; 4];
+        f(F32x4::splat(x)).store(&mut out);
+        out[0]
+    };
+    let mut groups: Vec<_> = x.row_groups_mut(ROWS_PER_TASK).collect();
+    pool.for_each_mut(&mut groups, |_, rows| rows.iter_mut().for_each(|row| map_in_place(row, &f, single)));
+}
+
+/// `x = x tanh(ln(1 + e^x))`.
+#[cfg(feature = "chatterbox")]
+pub(crate) fn mish(pool: &mut ThreadPool, x: &mut Tensor) {
+    let two = F32x4::splat(2.0);
+    each(pool, x, |x| {
+        let e = math::exp(x.clamp(-60.0, 30.0));
+        let p = e * (e + two);
+        x * (p / (p + two))
+    });
+}
+
+/// `x = x / (1 + e^-x)`.
+#[cfg(feature = "chatterbox")]
+pub(crate) fn silu(pool: &mut ThreadPool, x: &mut Tensor) {
+    let one = F32x4::splat(1.0);
+    each(pool, x, |x| x / (one + math::exp(F32x4::splat(0.0) - x)));
+}
+
+/// `x = x Phi(x)`, where `Phi` is the normal distribution: the exact GELU.
+#[cfg(feature = "chatterbox")]
+pub(crate) fn gelu_exact(pool: &mut ThreadPool, x: &mut Tensor) {
+    // Formula 7.1.26 of Abramowitz and Stegun, whose error is below 1.5e-7.
+    const P: f32 = 0.327_591_1;
+    const A: [f32; 5] = [0.254_829_6, -0.284_496_74, 1.421_413_7, -1.453_152, 1.061_405_4];
+    let s = F32x4::splat;
+    each(pool, x, |x| {
+        let z = x.abs() * s(std::f32::consts::FRAC_1_SQRT_2);
+        let t = s(1.0) / s(1.0).add_mul(z, s(P));
+        let series = A[..4].iter().rev().fold(s(A[4]), |sum, a| s(*a).add_mul(t, sum));
+        let erf = s(1.0) - t * series * math::exp(s(0.0) - z * z);
+        s(0.5) * (x + x.abs() * erf)
+    });
+}
+
+/// `x = e^x - 1` below 0.
+#[cfg(feature = "chatterbox")]
+pub(crate) fn elu(pool: &mut ThreadPool, x: &mut Tensor) {
+    let (zero, one) = (F32x4::splat(0.0), F32x4::splat(1.0));
+    each(pool, x, |x| x.less_than(zero).select(math::exp(x) - one, x));
+}
+
+#[cfg(all(test, feature = "chatterbox"))]
+mod tests {
+    use super::*;
+    use crate::tensor::Scratch;
+
+    /// The largest difference from the formula between -20 and 20.
+    fn error(run: impl Fn(&mut ThreadPool, &mut Tensor), exact: impl Fn(f64) -> f64) -> f64 {
+        let input = |c: usize, t: usize| ((c * 1001 + t) as f64 * 0.001 - 20.0) as f32;
+        let mut x = Tensor::from_rows(&Scratch::new(), 40, 1001, |c, row| {
+            row.iter_mut().enumerate().for_each(|(t, x)| *x = input(c, t));
+        });
+        run(&mut ThreadPool::new(3).unwrap(), &mut x);
+        let rows = x.rows().enumerate().flat_map(|(c, row)| row.iter().enumerate().map(move |(t, y)| (c, t, *y)));
+        rows.map(|(c, t, y)| (f64::from(y) - exact(f64::from(input(c, t)))).abs()).fold(0.0, f64::max)
+    }
+
+    /// `erf` by its series, or by its continued fraction far from 0.
+    fn erf(x: f64) -> f64 {
+        if x.abs() > 3.0 {
+            let fraction = (1..60).rev().fold(x.abs(), |f, k| x.abs() + f64::from(k) / 2.0 / f);
+            return (1.0 - (-x * x).exp() / fraction / std::f64::consts::PI.sqrt()).copysign(x);
+        }
+        let mut term = x;
+        let mut sum = x;
+        for n in 1..80 {
+            term *= -x * x / f64::from(n);
+            sum += term / f64::from(2 * n + 1);
+        }
+        sum * 2.0 / std::f64::consts::PI.sqrt()
+    }
+
+    #[test]
+    fn follow_their_formulas() {
+        // Large values are rounded to 1e-6 already.
+        assert!(error(gelu_exact, |x| x * 0.5 * (1.0 + erf(x / 2f64.sqrt()))) < 2e-6);
+        assert!(error(mish, |x| x * x.exp().ln_1p().tanh()) < 2e-6);
+        assert!(error(silu, |x| x / (1.0 + (-x).exp())) < 2e-6);
+        assert!(error(elu, |x| if x < 0.0 { x.exp_m1() } else { x }) < 2e-6);
+    }
+}

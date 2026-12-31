@@ -1,10 +1,10 @@
 //! The generator's excitation signal: nine harmonics of the pitch plus a little noise, like the buzz of vocal
 //! folds and the breath around it.
 use super::layers::Loader;
-use super::Runtime;
 use crate::check;
 use crate::error::Result;
 use crate::math;
+use crate::runtime::Runtime;
 use crate::simd::{map, map_in_place};
 use crate::weights::View;
 use std::sync::OnceLock;

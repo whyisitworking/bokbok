@@ -1,4 +1,4 @@
-//! The KittenTTS 2 network, as used by nano, pico and mini: phoneme tokens in, waveform out.
+//! The network of KittenTTS 2 (nano, pico and mini) and Kokoro: phoneme tokens in, waveform out.
 //!
 //! ```text
 //! tokens ─┬─ TextEncoder ────────────────────────────┐
@@ -14,37 +14,31 @@ mod decoder;
 mod generator;
 mod layers;
 mod prosody;
-mod runtime;
 mod source;
-mod spectral;
 mod text_encoder;
 
 pub(crate) use bert::Bert;
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
 pub(crate) use decoder::DecoderInputs;
-pub(crate) use generator::{CoreInputs, Rendering, VocoderCore};
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+pub(crate) use generator::{CoreInputs, Rendering, VocoderCore, STEPS_PER_FRAME};
+#[cfg(gpu)]
 pub(crate) use generator::{SnakeBlock, SnakeConv, Stage, OUTPUT_SLOPE, UPSAMPLE_SLOPE};
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos")))]
+#[cfg(gpu)]
 pub(crate) use layers::{AdaIn, ConvLayer, ResidualBlock};
-pub(crate) use runtime::{Observer, Runtime};
 pub(crate) use source::Noise;
-#[cfg(any(feature = "vulkan", all(feature = "metal", target_os = "macos"), test))]
-pub(crate) use spectral::BINS;
 
-use crate::accel::Backend;
+use crate::accel::Offload;
 use crate::check;
 use crate::error::{Error, Result};
 use crate::kernels::Conv;
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::Weights;
 use decoder::Decoder;
-use generator::Generator;
-#[cfg(not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))))]
+use generator::{Generator, Magnitude};
+#[cfg(not(gpu))]
 use layers::ConvLayer;
 use layers::{HalfPower, Loader};
 use prosody::ProsodyPredictor;
-use spectral::Magnitude;
 use std::path::Path;
 use text_encoder::TextEncoder;
 
@@ -53,6 +47,11 @@ pub const STYLE_LEN: usize = 256;
 
 /// Waveform samples per duration frame.
 pub const SAMPLES_PER_FRAME: usize = 600;
+
+/// The Fourier transforms at both ends of the generator: points, samples between them, and distinct frequencies.
+const FFT: usize = 20;
+const HOP: usize = 5;
+pub(crate) const BINS: usize = FFT / 2 + 1;
 
 /// Longest utterance in duration frames, 40 to the second: 75 s. The generator keeps whole-utterance tensors
 /// (about 100 KB per frame for nano, 300 KB for mini and Kokoro), so this bounds one call to roughly 300 or 900 MB.
@@ -88,36 +87,24 @@ pub(crate) struct VocoderConfig {
     pub residual_kernels: &'static [usize],
 }
 
-/// Whose Python code decides how English is read.
+/// Which models this is one of. The front end reads differently for each, and the sound is finished differently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reading {
+pub(crate) enum Family {
     KittenTts,
     Kokoro,
 }
 
-/// What goes around the phonemes of a chunk, and what to make of the sound of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Framing {
-    pub reading: Reading,
-    /// Tokens after the last phoneme.
-    pub end_tokens: &'static [i32],
-    /// Whether the silence that the start and end tokens make is cut off and replaced by a fixed pause. Kokoro begins
-    /// to speak up to 0.15 s before its durations say, so its own package leaves the silence in.
-    pub is_trimmed: bool,
-}
-
-impl Framing {
-    pub const KITTEN: Self = Self { reading: Reading::KittenTts, end_tokens: &[10, 0], is_trimmed: true };
-    pub const KOKORO: Self = Self { reading: Reading::Kokoro, end_tokens: &[0], is_trimmed: false };
-
-    /// Files without a record are KittenTTS'.
+impl Family {
+    /// Told by the tokens that end a text. Files without a record of them are KittenTTS'.
     fn load(weights: &Weights) -> Result<Self> {
         if !weights.has("end_tokens") {
-            return Ok(Self::KITTEN);
+            return Ok(Self::KittenTts);
         }
-        let end_tokens = weights.i32("end_tokens")?;
-        let known = [Self::KITTEN, Self::KOKORO].into_iter().find(|known| *known.end_tokens == end_tokens[..]);
-        known.ok_or_else(|| Error::new("unsupported end tokens"))
+        match weights.i32("end_tokens")?[..] {
+            [10, 0] => Ok(Self::KittenTts),
+            [0] => Ok(Self::Kokoro),
+            _ => Err(Error::new("unsupported end tokens")),
+        }
     }
 }
 
@@ -163,7 +150,7 @@ impl Config {
         else {
             return Err(Error::new("bad config record"));
         };
-        check!(style == STYLE_LEN / 2 && fft == spectral::FFT && hop == spectral::HOP, "unsupported model geometry");
+        check!(style == STYLE_LEN / 2 && fft == FFT && hop == HOP, "unsupported model geometry");
         check!(
             sizes.iter().all(|&size| size > 0)
                 && bert_hidden % bert_heads == 0
@@ -200,7 +187,7 @@ impl Config {
 /// A loaded voice model. Cheap to share between threads behind an `Arc`; the weights stay on disk until used.
 pub struct Model {
     config: Config,
-    framing: Framing,
+    family: Family,
     text_encoder: TextEncoder,
     bert: Bert,
     bert_projection: ConvLayer,
@@ -242,7 +229,7 @@ impl Model {
         let loader = Loader::new(weights);
         Ok(Self {
             config,
-            framing: Framing::load(weights)?,
+            family: Family::load(weights)?,
             text_encoder: TextEncoder::load(&loader.scope("te"), &config)?,
             bert: Bert::load(&loader.scope("bert"), &config)?,
             bert_projection: loader.conv("bert_enc", [config.hidden, config.bert_hidden, 1])?,
@@ -251,20 +238,17 @@ impl Model {
         })
     }
 
-    /// Has the `backend` begin with the text model, if it is to run there for these tokens, and returns whether it
+    /// Begins with the text model on an accelerator, if it is to run there for these tokens, and returns whether it
     /// did. The result is for the next [`Model::predict`]. Bad tokens are left for that to complain about.
-    pub(crate) fn start_text(&self, rt: &mut Runtime, backend: &mut Option<Box<dyn Backend>>, tokens: &[i32]) -> bool {
-        let Some(accelerator) = backend.as_mut().filter(|backend| backend.takes_text(tokens.len())) else {
+    pub(crate) fn start_text(&self, rt: &mut Runtime, offload: &mut Offload, tokens: &[i32]) -> bool {
+        if !offload.takes_text(tokens.len()) {
             return false;
-        };
+        }
         let Ok(tokens) = self.checked_tokens(tokens) else { return false };
         rt.continue_profile();
         let x = self.bert.embed(rt, &tokens);
-        let started = accelerator.start_text(rt, &self.bert, &x).is_ok();
+        let started = offload.start_text(rt, &x);
         rt.stage_done("albert_start");
-        if !started {
-            *backend = None;
-        }
         started
     }
 
@@ -276,12 +260,11 @@ impl Model {
     }
 
     /// The first half: how long to hold each token, and at what pitch and energy. `started` is what
-    /// [`Model::start_text`] returned for the same tokens, if it has been called. A `backend` that fails is dropped,
-    /// and the CPU takes over.
+    /// [`Model::start_text`] returned for the same tokens, if it has been called.
     pub(crate) fn predict(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn Backend>>,
+        offload: &mut Offload,
         ids: &[i32],
         started: bool,
         style: &[f32; STYLE_LEN],
@@ -296,17 +279,12 @@ impl Model {
 
         rt.start_profile();
         // First, so that an accelerator is busy while the CPU does the rest.
-        let started = started || self.start_text(rt, backend, ids);
+        let started = started || self.start_text(rt, offload, ids);
         let text = self.text_encoder.run(rt, &tokens);
         rt.stage_done("text_encoder");
         rt.observe("t_en", &text);
-        let accelerated = started.then(|| backend.as_mut()?.finish_text(rt).ok()).flatten();
-        let bert = accelerated.unwrap_or_else(|| {
-            if started {
-                *backend = None;
-            }
-            self.bert.run(rt, &tokens)
-        });
+        let accelerated = if started { offload.finish_text(rt) } else { None };
+        let bert = accelerated.unwrap_or_else(|| self.bert.run(rt, &tokens));
         rt.stage_done("albert");
         rt.observe_transposed("bert", &bert);
         let mut features = Tensor::new(&rt.scratch, self.config.hidden, tokens.len());
@@ -321,9 +299,8 @@ impl Model {
         &self.bert
     }
 
-    /// What the front end and the player need to know of the model.
-    pub(crate) fn framing(&self) -> Framing {
-        self.framing
+    pub(crate) fn family(&self) -> Family {
+        self.family
     }
 
     /// The part of the network that an accelerator always runs.
@@ -331,12 +308,11 @@ impl Model {
         &self.generator.core
     }
 
-    /// Starts the second half, prosody to waveform, and with a `backend` returns before that is done. One that fails
-    /// is dropped, and the CPU takes over.
+    /// Starts the second half, prosody to waveform, and with an accelerator returns before that is done.
     pub(crate) fn start_render(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn Backend>>,
+        offload: &mut Offload,
         prosody: &Prosody,
         style: &[f32; STYLE_LEN],
         noise: Noise,
@@ -350,18 +326,13 @@ impl Model {
         let decoder = self.generator.core.decoder.prepare(rt, &text, &prosody.pitch, &prosody.energy);
         drop(text);
         rt.stage_done("decoder_inputs");
-        self.generator.start(rt, backend, decoder, &prosody.pitch, timbre, noise)
+        self.generator.start(rt, offload, decoder, &prosody.pitch, timbre, noise)
     }
 
-    /// Finishes what [`Model::start_render`] started with the same `backend`.
-    pub(crate) fn finish_render(
-        &self,
-        rt: &mut Runtime,
-        backend: &mut Option<Box<dyn Backend>>,
-        rendering: Rendering,
-    ) -> Vec<f32> {
+    /// Finishes what [`Model::start_render`] started with the same `offload`.
+    pub(crate) fn finish_render(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Vec<f32> {
         rt.continue_profile();
-        let wav = self.generator.finish(rt, backend, rendering);
+        let wav = self.generator.finish(rt, offload, rendering);
         rt.observe_slice("wav", &wav, &[wav.len()]);
         wav
     }

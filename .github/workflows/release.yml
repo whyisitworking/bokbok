@@ -33,7 +33,7 @@ env:
 
 jobs:
   check:
-    name: Version, secrets and notices
+    name: Version, secrets and copies
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,9 +47,8 @@ jobs:
             exit 1
           fi
           rust=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          android=$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)
-          if [ -z "$VERSION" ] || [ "$VERSION" != "$rust" ] || [ "$VERSION" != "$android" ]; then
-            echo "::error::The version asked for is not the one of Cargo.toml ($rust) and android/build.gradle.kts ($android)"
+          if [ -z "$VERSION" ] || [ "$VERSION" != "$rust" ]; then
+            echo "::error::The version asked for is not the one of Cargo.toml ($rust)"
             exit 1
           fi
           tag=$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$VERSION")
@@ -67,8 +66,12 @@ jobs:
             echo "::error::A secret is missing. The top of release.yml names the four, in this order: $FOUND"
             exit 1
           fi
-      - name: Notices
-        run: scripts/make-licences.sh --check
+      - name: Notices, and what is written in several places
+        run: |
+          scripts/make-licences.sh --check
+          scripts/check-copies.sh
+      - name: The models can be downloaded from where the packages look for them
+        run: scripts/check-downloads.sh
       - name: The Swift library is made from these sources
         run: scripts/library-sources.sh --check
 
@@ -98,26 +101,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &tools
-        name: Rust, JDK and CMake
-        run: |
-          rust=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
-          if [ -z "$rust" ]; then
-            echo "::error::THIRD_PARTY_NOTICES.md does not name a version of Rust"
-            exit 1
-          fi
-          rustup toolchain install "$rust" --profile minimal --target aarch64-linux-android
-          echo "RUSTUP_TOOLCHAIN=$rust" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_25_arm64" >> "$GITHUB_ENV"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" < <(yes) > /dev/null
-      - name: Models
-        run: scripts/fetch-models.sh
+      - uses: ./.github/actions/android-tools
+      - uses: ./.github/actions/models
       - name: Rust
-        env:
-          BB_REQUIRE_MODELS: 1 # a test without its model would pass otherwise
         run: |
           cargo test --release --locked --no-fail-fast
           BB_ACCELERATE=0 cargo test --release --locked --no-fail-fast # the kernels that phones use
+          # Without its model, which is large: scripts/release.sh tests with it.
+          cargo test --release --locked --no-fail-fast --features chatterbox
       - name: Android, without a device
         working-directory: android
         run: ./gradlew testDebugUnitTest
@@ -131,7 +122,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - *tools
+      - uses: ./.github/actions/android-tools
       - name: Build and check
         run: scripts/make-maven.sh "$VERSION"
       - name: Keep them for a test

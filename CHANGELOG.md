@@ -3,6 +3,20 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
+## Unreleased
+
+- Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It
+  has a download of its own, of 494 MB. Its speech carries a watermark, which can be switched off.
+- C and Rust: the same engine, with `--features chatterbox`. `bokbok_chatterbox.h` is its header.
+- Android: the native library has grown from 1.6 to 2.2 MB, also for apps that do not use Chatterbox Nano.
+- Kotlin: `UnsupportedDevice` says what the device lacks.
+- C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.
+- C: functions that nothing used are gone: `bb_frontend_*`, `bb_ctx_get_accelerator`, `bb_ctx_get_precision`,
+  `bb_ctx_pin`, `bb_ctx_set_accelerator`, `bb_ctx_trim`, `bb_profile` and `bb_voices_count`. Rust still has all of it.
+- C: `bb_ctx_new` uses 2 threads by default, like `bb_tts_open`, and no longer 4.
+- Kotlin: a failure in the middle of a text can no longer be taken for its end.
+- Swift: error messages no longer begin with the library's name.
+
 ## 0.1.0, 2026-12-25
 
 The first release.

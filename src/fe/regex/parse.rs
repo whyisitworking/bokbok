@@ -1,10 +1,9 @@
-//! Pattern text to parse tree, as `re/_parser.py`.
-use super::ast::{FlagChange, FlagSet, Node, Pattern, Position, Sequence, Width, UNBOUNDED};
+//! Pattern text to parse tree, as `re/_parser.py`, for the syntax that the front end's patterns use. Any other is an
+//! error.
+use super::ast::{Node, Pattern, Position, Sequence, UNBOUNDED};
 use super::class::{Category, ClassItem};
 use super::{syntax_error, Dialect, Options};
 use crate::error::Result;
-use crate::fe::unicode;
-use std::collections::BTreeMap;
 
 /// Parsing, compiling and analysing recurse once per nested group, so nesting is limited. (Matching does
 /// not recurse.)
@@ -12,44 +11,22 @@ const MAX_NESTING: usize = 200;
 
 /// Parses a whole pattern.
 pub fn parse(source: &[char], options: Options) -> Result<Pattern> {
-    let mut parser = Parser {
-        source,
-        position: 0,
-        options,
-        groups: vec![GroupState { width: Width::default(), is_open: false }],
-        names: BTreeMap::new(),
-    };
+    // spaCy asks for Unicode matching in one of its patterns. There is no other mode here.
+    let source = source.strip_prefix(&['(', '?', 'u', ')']).unwrap_or(source);
+    let mut parser = Parser { source, position: 0, dialect: options.dialect, group_count: 0 };
     let body = parser.alternation(0)?;
     if parser.peek().is_some() {
         return syntax_error("unbalanced parenthesis");
     }
-    Ok(Pattern {
-        body,
-        options: parser.options,
-        group_names: parser.names,
-        group_widths: parser.groups.into_iter().map(|group| group.width).collect(),
-    })
-}
-
-/// Whether `name` can name a group. (Close to `str.isidentifier`: letters, underscores, and digits after
-/// the first character.)
-pub fn is_identifier(name: &str) -> bool {
-    let is_start = |c| c == '_' || unicode::is_alpha(c);
-    name.starts_with(is_start) && name.chars().all(|c| is_start(c) || unicode::is_decimal(c))
-}
-
-struct GroupState {
-    width: Width,
-    is_open: bool,
+    Ok(Pattern { body, ignore_case: options.ignore_case, group_count: parser.group_count })
 }
 
 struct Parser<'p> {
     source: &'p [char],
     position: usize,
-    options: Options,
-    /// Entry 0 stands for the whole pattern.
-    groups: Vec<GroupState>,
-    names: BTreeMap<String, usize>,
+    dialect: Dialect,
+    /// Capturing groups so far.
+    group_count: usize,
 }
 
 impl Parser<'_> {
@@ -77,14 +54,6 @@ impl Parser<'_> {
         }
     }
 
-    fn expect_group_end(&mut self) -> Result<()> {
-        if self.eat(')') {
-            Ok(())
-        } else {
-            syntax_error("missing ), unterminated subpattern")
-        }
-    }
-
     /// Reads a non-empty name up to `terminator`.
     fn name(&mut self, terminator: char) -> Result<String> {
         let mut name = String::new();
@@ -95,21 +64,9 @@ impl Parser<'_> {
             }
         }
         if name.is_empty() {
-            return syntax_error("missing group name");
+            return syntax_error("missing name");
         }
         Ok(name)
-    }
-
-    /// Reads up to `max_len` digits below `radix`: their value and how many there were.
-    fn digits(&mut self, radix: u32, max_len: usize) -> (u32, usize) {
-        let (mut value, mut len) = (0, 0);
-        while len < max_len {
-            let Some(digit) = self.peek().and_then(|c| c.to_digit(radix)) else { break };
-            value = value * radix + digit;
-            len += 1;
-            self.position += 1;
-        }
-        (value, len)
     }
 
     // ---- sequences and branches ----
@@ -118,27 +75,24 @@ impl Parser<'_> {
         if depth > MAX_NESTING {
             return syntax_error("pattern nested too deeply");
         }
-        let mut alternatives = vec![self.sequence(depth, depth == 0)?];
+        let mut alternatives = vec![self.sequence(depth)?];
         while self.eat('|') {
-            alternatives.push(self.sequence(depth, false)?);
+            alternatives.push(self.sequence(depth)?);
         }
         Ok(if alternatives.len() == 1 { alternatives.remove(0) } else { simplify_branch(alternatives) })
     }
 
-    /// Parses up to the next `|`, `)` or the end. `may_set_flags`: `(?i)` is allowed as the first item.
-    fn sequence(&mut self, depth: usize, may_set_flags: bool) -> Result<Sequence> {
+    /// Parses up to the next `|`, `)` or the end.
+    fn sequence(&mut self, depth: usize) -> Result<Sequence> {
         let mut sequence = Sequence::new();
         while let Some(c) = self.eat_if(|c| !matches!(c, '|' | ')')) {
             match c {
                 '\\' => sequence.push(self.escape()?),
                 '[' => sequence.push(self.class()?),
-                '(' => {
-                    let may_set_flags = may_set_flags && sequence.is_empty();
-                    sequence.extend(self.group(depth, may_set_flags)?);
-                }
+                '(' => sequence.push(self.group(depth)?),
                 '.' => sequence.push(Node::Any),
-                '^' => sequence.push(Node::At(Position::LineStart)),
-                '$' => sequence.push(Node::At(Position::LineEnd)),
+                '^' => sequence.push(Node::At(Position::TextStart)),
+                '$' => sequence.push(Node::At(Position::LastLineEnd)),
                 '*' => self.repeat(&mut sequence, 0, UNBOUNDED)?,
                 '+' => self.repeat(&mut sequence, 1, UNBOUNDED)?,
                 '?' => self.repeat(&mut sequence, 0, 1)?,
@@ -205,176 +159,36 @@ impl Parser<'_> {
 
     // ---- groups ----
 
-    /// Parses the rest of a `(...)`; comments and global flags leave no node.
-    fn group(&mut self, depth: usize, may_set_flags: bool) -> Result<Option<Node>> {
+    /// Parses the rest of a `(...)`.
+    fn group(&mut self, depth: usize) -> Result<Node> {
         if !self.eat('?') {
-            return self.capturing_group(depth, None).map(Some);
+            self.group_count += 1;
+            let index = Some(self.group_count);
+            return Ok(Node::Group { index, body: self.group_body(depth)? });
         }
-        let node = match self.next("unexpected end of pattern")? {
-            'P' => self.python_extension(depth)?,
-            ':' => self.scoped_group(depth, None)?,
-            '#' => {
-                while self.next("missing ), unterminated comment")? != ')' {}
-                return Ok(None);
-            }
-            '=' => self.look(depth, false, false)?,
-            '!' => self.look(depth, false, true)?,
-            '<' => match self.next("unexpected end of pattern")? {
-                '=' => self.look(depth, true, false)?,
-                '!' => self.look(depth, true, true)?,
-                _ => return syntax_error("unknown extension ?<"),
-            },
-            '(' => self.conditional(depth)?,
-            '>' => return syntax_error("atomic groups are not supported"),
-            c if c == '-' || c.is_ascii_alphabetic() => {
-                let (change, is_global) = self.inline_flags(c)?;
-                if !is_global {
-                    let change = Some(change).filter(|&change| change != FlagChange::default());
-                    self.scoped_group(depth, change)?
-                } else if may_set_flags {
-                    self.options = change.apply(self.options);
-                    return Ok(None);
-                } else {
-                    return syntax_error("global flags not at the start of the expression");
-                }
-            }
-            c => return syntax_error(format!("unknown extension ?{c}")),
-        };
-        Ok(Some(node))
-    }
-
-    /// `(...)` or `(?P<name>...)`
-    fn capturing_group(&mut self, depth: usize, name: Option<String>) -> Result<Node> {
-        let index = self.groups.len();
-        if let Some(name) = name {
-            if self.names.insert(name, index).is_some() {
-                return syntax_error("redefinition of group name");
-            }
+        let is_behind = self.eat('<');
+        match self.next("unexpected end of pattern")? {
+            ':' if !is_behind => Ok(Node::Group { index: None, body: self.group_body(depth)? }),
+            c @ ('=' | '!') => Ok(Node::Look { behind: is_behind, negated: c == '!', body: self.group_body(depth)? }),
+            // named groups, flags, conditions, comments and atomic groups
+            c => syntax_error(format!("(?{}{c} is not supported", if is_behind { "<" } else { "" })),
         }
-        self.groups.push(GroupState { width: Width::default(), is_open: true });
-        let body = self.alternation(depth + 1)?;
-        self.expect_group_end()?;
-        self.groups[index] = GroupState { width: self.width(&body), is_open: false };
-        Ok(Node::Group { index: Some(index), flags: None, body })
     }
 
-    /// `(?:...)` or `(?i:...)`
-    fn scoped_group(&mut self, depth: usize, flags: Option<FlagChange>) -> Result<Node> {
+    fn group_body(&mut self, depth: usize) -> Result<Sequence> {
         let body = self.alternation(depth + 1)?;
-        self.expect_group_end()?;
-        Ok(Node::Group { index: None, flags, body })
-    }
-
-    /// `(?P<name>...)` or `(?P=name)`
-    fn python_extension(&mut self, depth: usize) -> Result<Node> {
-        if self.eat('<') {
-            let name = self.name('>')?;
-            if !is_identifier(&name) {
-                return syntax_error("bad character in group name");
-            }
-            self.capturing_group(depth, Some(name))
-        } else if self.eat('=') {
-            let name = self.name(')')?;
-            let group = self.group_named(&name)?;
-            self.backreference(group)
+        if self.eat(')') {
+            Ok(body)
         } else {
-            syntax_error("unknown extension ?P")
+            syntax_error("missing ), unterminated subpattern")
         }
-    }
-
-    fn look(&mut self, depth: usize, behind: bool, negated: bool) -> Result<Node> {
-        let body = self.alternation(depth + 1)?;
-        self.expect_group_end()?;
-        Ok(Node::Look { behind, negated, body })
-    }
-
-    /// `(?(group)yes|no)`
-    fn conditional(&mut self, depth: usize) -> Result<Node> {
-        let name = self.name(')')?;
-        let group = if is_identifier(&name) {
-            self.group_named(&name)?
-        } else if name.bytes().all(|b| b.is_ascii_digit()) {
-            name.parse().unwrap_or(usize::MAX)
-        } else {
-            return syntax_error("bad character in group name");
-        };
-        if group == 0 {
-            return syntax_error("bad group number");
-        }
-        if depth >= MAX_NESTING {
-            return syntax_error("pattern nested too deeply");
-        }
-        let yes = self.sequence(depth + 1, false)?;
-        let no = if self.eat('|') { Some(self.sequence(depth + 1, false)?) } else { None };
-        if self.peek() == Some('|') {
-            return syntax_error("conditional backref with more than two branches");
-        }
-        self.expect_group_end()?;
-        // the group may be defined inside the branches
-        if group >= self.groups.len() {
-            return syntax_error("invalid group reference");
-        }
-        Ok(Node::Conditional { group, yes, no })
-    }
-
-    /// Parses the letters of `(?ims-ims:` or `(?ims)`; `first` was already read. The second value is true
-    /// for the global form without a group.
-    fn inline_flags(&mut self, first: char) -> Result<(FlagChange, bool)> {
-        let mut change = FlagChange::default();
-        let mut c = first;
-        while !matches!(c, ')' | '-' | ':') {
-            change.on.insert(c)?;
-            c = self.next("missing -, : or )")?;
-        }
-        if c == ')' {
-            return Ok((change, true));
-        }
-        if c == '-' {
-            let mut off = FlagSet::default();
-            c = self.next("missing flag")?;
-            loop {
-                if c == 'u' {
-                    return syntax_error("cannot turn off flag 'u'");
-                }
-                off.insert(c)?;
-                c = self.next("missing :")?;
-                if c == ':' {
-                    break;
-                }
-            }
-            change.off = off;
-        }
-        if change.on.intersects(change.off) {
-            return syntax_error("bad inline flags: flag turned on and off");
-        }
-        Ok((change, false))
-    }
-
-    fn group_named(&self, name: &str) -> Result<usize> {
-        match self.names.get(name) {
-            Some(&group) => Ok(group),
-            None => syntax_error(format!("unknown group name {name}")),
-        }
-    }
-
-    fn backreference(&self, group: usize) -> Result<Node> {
-        match self.groups.get(group) {
-            None => syntax_error(format!("invalid group reference {group}")),
-            Some(state) if state.is_open => syntax_error("cannot refer to an open group"),
-            Some(_) => Ok(Node::Backreference(group)),
-        }
-    }
-
-    fn width(&self, sequence: &[Node]) -> Width {
-        let widths: Vec<Width> = self.groups.iter().map(|group| group.width).collect();
-        Width::of(sequence, &widths)
     }
 
     // ---- escapes and classes ----
 
     /// The escapes that mean the same inside and outside `[...]`.
     fn shared_escape(&mut self, c: char) -> Result<Option<ClassItem>> {
-        let digit = match self.options.dialect {
+        let digit = match self.dialect {
             Dialect::Re => Category::Digit,
             Dialect::Regex => Category::RegexDigit,
         };
@@ -389,7 +203,7 @@ impl Parser<'_> {
             'd' | 'D' => category(digit, c == 'D'),
             's' | 'S' => category(Category::Space, c == 'S'),
             'w' | 'W' => category(Category::Word, c == 'W'),
-            'p' | 'P' if self.options.dialect == Dialect::Regex => category(self.property()?, c == 'P'),
+            'p' | 'P' if self.dialect == Dialect::Regex => category(self.property()?, c == 'P'),
             'x' => ClassItem::Literal(self.hex_escape(2)?),
             'u' => ClassItem::Literal(self.hex_escape(4)?),
             'U' => ClassItem::Literal(self.hex_escape(8)?),
@@ -411,10 +225,17 @@ impl Parser<'_> {
     }
 
     fn hex_escape(&mut self, len: usize) -> Result<u32> {
-        match self.digits(16, len) {
-            (code, read) if read == len && code <= char::MAX.into() => Ok(code),
-            _ => syntax_error("incomplete or out of range escape"),
+        let mut code = 0;
+        for _ in 0..len {
+            let Some(digit) = self.eat_if(|c| c.is_ascii_hexdigit()).and_then(|c| c.to_digit(16)) else {
+                return syntax_error("incomplete escape");
+            };
+            code = code * 16 + digit;
         }
+        if code > char::MAX.into() {
+            return syntax_error("escape out of range");
+        }
+        Ok(code)
     }
 
     /// The rest of an escape outside `[...]`.
@@ -431,23 +252,10 @@ impl Parser<'_> {
             'Z' => Ok(Node::At(Position::TextEnd)),
             'b' => Ok(Node::At(Position::WordBoundary)),
             'B' => Ok(Node::At(Position::NotWordBoundary)),
-            '0' => Ok(Node::Literal(self.digits(8, 2).0)),
-            '1'..='9' => self.numeric_escape(),
+            '0'..='9' => syntax_error("back-references and octal escapes are not supported"),
             _ if c.is_ascii_alphabetic() => syntax_error(format!("bad escape \\{c}")),
             _ => Ok(Node::Literal(c.into())),
         }
-    }
-
-    /// `\1` to `\99`, or three octal digits. The first digit was already read.
-    fn numeric_escape(&mut self) -> Result<Node> {
-        self.position -= 1;
-        let start = self.position;
-        if let (code, 3) = self.digits(8, 3) {
-            return octal_literal(code).map(Node::Literal);
-        }
-        self.position = start;
-        let (group, _) = self.digits(10, 2);
-        self.backreference(group as usize)
     }
 
     /// The rest of a `[...]`.
@@ -497,27 +305,17 @@ impl Parser<'_> {
         }
         match c {
             'b' => Ok(ClassItem::Literal(0x08)),
-            '0'..='7' => {
-                self.position -= 1;
-                octal_literal(self.digits(8, 3).0).map(ClassItem::Literal)
-            }
+            '0'..='9' => syntax_error("octal escapes are not supported"),
             _ if c.is_ascii_alphanumeric() => syntax_error(format!("bad escape \\{c}")),
             _ => Ok(ClassItem::Literal(c.into())),
         }
     }
 }
 
-fn octal_literal(code: u32) -> Result<u32> {
-    if code > 0o377 {
-        return syntax_error("octal escape value outside of range 0-0o377");
-    }
-    Ok(code)
-}
-
-/// The contents of a group that neither captures nor changes flags; any other node as it is.
+/// The contents of a group that does not capture; any other node as it is.
 fn unwrap_plain_group(node: Node) -> Sequence {
     match node {
-        Node::Group { index: None, flags: None, body } => body,
+        Node::Group { index: None, body } => body,
         node => vec![node],
     }
 }

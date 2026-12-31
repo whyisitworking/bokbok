@@ -61,7 +61,8 @@ impl Tagger {
         encoded.as_chunks::<WIDTH>().0.iter().map(best_label).collect()
     }
 
-    /// The features the network sees.
+    /// The features the network sees, for the comparison with Python.
+    #[cfg(feature = "probes")]
     pub fn features(&self, tokens: &[Token]) -> Vec<FeatureIds> {
         tokens.iter().map(|token| self.vocabulary.features(token)).collect()
     }

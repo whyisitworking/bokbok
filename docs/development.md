@@ -8,7 +8,7 @@ How to build the Rust library for a device, how it is made, and how to test it. 
 | Folder | Contents |
 |---|---|
 | `src`, `tests` | The library in Rust, its command-line tools (`src/bin`) and its tests |
-| `include` | The C header, [`bokbok.h`](../include/bokbok.h) |
+| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it, [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) for Chatterbox Nano |
 | `swift`, `Package.swift` | The Swift package |
 | `android` | The two Kotlin libraries |
 | `examples` | A demo app for iOS and one for Android |
@@ -88,19 +88,9 @@ more threads than fast cores, count time instead: cycles then include threads wa
 
 ## Structure
 
-`cargo doc --document-private-items --open` is the guided tour. In short:
-
-| Module | What it does |
-|---|---|
-| `fe` | English text to tokens: normalisation, spaCy's tokenizer and tagger, misaki's dictionaries and rules, and CMUdict and a small BART network for unknown words. With its own regular expressions, number words and Unicode tables |
-| `model` | The network, with one type for each module of the PyTorch original |
-| `kernels` | Convolutions, attention, LSTM and the other arithmetic |
-| `accel` | The GPU |
-| `Synthesizer`, `BokbokTts` | Run it all: threads, precision, several pieces at once |
-| `capi` | The C API, which the Swift and Kotlin packages use |
-
-`unsafe` is confined to the convolution kernels, the tensor allocator, the thread pool, the vector types, CPU pinning,
-the memory-mapped files, the Vulkan and Metal calls and the C API. The network and the front end are safe code.
+`cargo doc --document-private-items --open` is the guided tour. Its first page, which is the top of
+[`src/lib.rs`](../src/lib.rs), lists the modules and where `unsafe` code may be. The network and the front end are safe
+code.
 
 ## Design
 
@@ -152,6 +142,28 @@ the memory-mapped files, the Vulkan and Metal calls and the C API. The network a
   which run on the M5's neural accelerators. Macs without those may gain less or nothing. MLX was tried for the vocoder:
   it took 2.6 times as long for nano and 3.8 times for pico.
 
+### Chatterbox Nano
+
+It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
+memory and the device code with the other models, and nothing else.
+
+- **Language model:** int8, always on the CPU, up to four pieces side by side. Speech tokens are chosen one after the
+  other, so a GPU would mostly wait.
+- **Sound:** the encoder, which stays on the CPU, a decoder that turns noise into a spectrogram, and a vocoder. With
+  Vulkan the last two run on the GPU, while the CPU chooses the next pieces' tokens.
+- **What the GPU keeps:** the voice's clip for the methods that compute it beforehand, and five seconds of the
+  vocoder's noise as its blocks make it, repeated without a seam. A piece in which the network finds a pitch gets its
+  excitation from the CPU instead. So the GPU's samples differ from the CPU's by that noise.
+- **Long pieces:** the vocoder works in windows that overlap by all it can see, so its memory does not grow. The
+  decoder's does. What does not fit the largest buffers is the CPU's.
+- **When the CPU steps in:** for a piece that the GPU has no memory for, for all after three such pieces in a row, and
+  for all after an error or a failed self-test. A piece then starts again with the same random numbers. The CPU's
+  matrices and tables are dropped while the GPU is in use, as both together would need too much memory.
+- **The watermark:** added on the CPU at the end, after the words have been timed. A file without its weights does not
+  open, so that nobody takes unmarked speech for marked.
+- **Cached voices:** `cache_folder` keeps what the language model computes from a voice, 7.4 MB. Raise `VERSION` in
+  `prefix_file.rs` when that changes.
+
 ### Limits on purpose
 
 - **10,000 characters per call.** More is an error.
@@ -164,22 +176,25 @@ the memory-mapped files, the Vulkan and Metal calls and the C API. The network a
 
 ```bash
 scripts/fetch-models.sh
-BB_REQUIRE_MODELS=1 cargo test --release
-BB_REQUIRE_MODELS=1 BB_ACCELERATE=0 cargo test --release
+cargo test --release
+BB_ACCELERATE=0 cargo test --release
 ```
 
-The last line is for Macs: it tests the kernels that phones use instead of Apple's matrix unit. Without
-`BB_REQUIRE_MODELS=1`, a test whose model is missing passes without testing anything.
+The last line is for Macs: it tests the kernels that phones use instead of Apple's matrix unit.
 
 | Variable | Effect |
 |---|---|
 | `BB_MODELS` | Another folder than `models` |
-| `BB_REQUIRE_MODELS=1` | A missing model is an error |
-| `BB_REQUIRE_GPU=1` | A missing GPU or model is an error |
+| `BB_SKIP_MODELS=1` | Tests whose model is missing pass without testing anything, instead of failing |
+| `BB_REQUIRE_GPU=1` | A missing GPU is an error |
 | `BB_ACCELERATE=0` | Uses the NEON kernels on Apple devices |
 | `BB_KERNEL=lane`, `dup` | Forces one of the two single-precision kernels |
 
-The C API reads a few more, listed in [`src/capi.rs`](../src/capi.rs).
+The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
+
+**Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano`, then the same with `--features chatterbox,vulkan` and
+`-- --include-ignored`. The comparison with PyTorch also needs `probes` and [what these scripts
+make](../reference/chatterbox/README.md).
 
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)
@@ -190,6 +205,10 @@ and `VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1`, and only with both, it also 
 alone can miss on a Mac. What it finds does not fail a test, but is printed with `-- --nocapture`. For a phone, build
 the tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them
 with `adb`.
+
+**Chatterbox Nano:** `cargo test --release --features chatterbox,probes,vulkan -- --include-ignored` needs
+[its own files](../reference/chatterbox/README.md). Whether it still sounds like the original is for `judge.py` there to
+say: it measures hundreds of clips, and compares the GPU with the CPU clip by clip.
 
 **Metal:** with `--features metal`, a Mac needs nothing else. `MTL_DEBUG_LAYER=1` has the calls checked.
 `MTL_SHADER_VALIDATION=1` with `MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1` reports what the small kernels read and write

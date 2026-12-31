@@ -761,27 +761,6 @@ struct Fake: Sendable {
     var file: ModelFile { ModelFile(name: name, size: Int64(data.count), sha256: hash(data)) }
 }
 
-/// A temporary folder that goes away with the test.
-final class Folder: Sendable {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent("BokbokTests-\(UUID().uuidString)")
-
-    deinit { try? FileManager.default.removeItem(at: url) }
-
-    func write(_ data: Data, _ path: String) throws {
-        let file = url.appendingPathComponent(path)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file)
-    }
-
-    func names(_ path: String) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent(path).path)) ?? []).sorted()
-    }
-
-    func size(_ path: String) -> Int? {
-        (try? Data(contentsOf: url.appendingPathComponent(path)))?.count
-    }
-}
-
 private final class ProgressLog: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: [DownloadProgress]())
 

@@ -1,0 +1,11 @@
+name: Rust, JDK and CMake
+description: What the build of the Android packages needs, besides the SDK and NDK that the machine has
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        rustup toolchain install # the one of rust-toolchain.toml
+        rustup target add aarch64-linux-android
+        echo "JAVA_HOME=$JAVA_HOME_25_arm64" >> "$GITHUB_ENV"
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "cmake;3.22.1" < <(yes) > /dev/null

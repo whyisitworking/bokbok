@@ -86,42 +86,40 @@ impl Spoken {
 
 /// A stretch of a word that is handled in one way.
 #[derive(Debug, PartialEq, Eq)]
-enum Piece<'a> {
+enum Stretch<'a> {
     Digits(&'a [char]),
     /// Characters the model can read
     Letters(&'a [char]),
     Other(char),
 }
 
-/// Cuts a word into its pieces. A character that is both a digit and readable counts as a digit unless it
+/// Cuts a word into its stretches. A character that is both a digit and readable counts as a digit unless it
 /// follows letters.
-fn pieces<'w>(word: &'w [char], graphemes: &[char]) -> Vec<Piece<'w>> {
+fn stretches<'w>(word: &'w [char], graphemes: &[char]) -> Vec<Stretch<'w>> {
     fn split_run(s: &[char], accept: impl Fn(char) -> bool) -> (&[char], &[char]) {
         s.split_at(s.iter().position(|&c| !accept(c)).unwrap_or(s.len()))
     }
-    let mut pieces = Vec::new();
+    let mut stretches = Vec::new();
     let mut rest = word;
     while let Some((&first, after_first)) = rest.split_first() {
-        let (piece, after) = if unicode::is_decimal(first) {
+        let (stretch, after) = if unicode::is_decimal(first) {
             let (digits, after) = split_run(rest, unicode::is_decimal);
-            (Piece::Digits(digits), after)
+            (Stretch::Digits(digits), after)
         } else if graphemes.contains(&first) {
             let (letters, after) = split_run(rest, |c| graphemes.contains(&c));
-            (Piece::Letters(letters), after)
+            (Stretch::Letters(letters), after)
         } else {
-            (Piece::Other(first), after_first)
+            (Stretch::Other(first), after_first)
         };
-        pieces.push(piece);
+        stretches.push(stretch);
         rest = after;
     }
-    pieces
+    stretches
 }
 
 /// Writes out the numbers in a word: "1.5kg" becomes " one point five kg". Digits after a zero are left, as in codes.
 fn write_out_numbers(word: &[char]) -> Vec<char> {
     let digits = |s: &[char]| s.iter().take_while(|&&c| unicode::is_decimal(c)).count();
-    let ascii =
-        |s: &[char]| -> String { s.iter().filter_map(|&c| char::from_digit(unicode::digit_value(c)?, 10)).collect() };
     let mut out = Vec::with_capacity(word.len());
     let mut rest = word;
     while let Some(&first) = rest.first() {
@@ -135,7 +133,8 @@ fn write_out_numbers(word: &[char]) -> Vec<char> {
         while rest.get(len) == Some(&',') && digits(&rest[len + 1..]) == 3 {
             len += 4;
         }
-        let whole = ascii(&rest[..len]);
+        let whole = unicode::ascii_digits(rest[..len].iter().copied().filter(|&c| c != ','));
+        let whole = whole.filter(|whole| whole == "0" || !whole.starts_with('0'));
         let mut fraction = match &rest[len..] {
             ['.', after @ ..] => &after[..digits(after)],
             _ => &[],
@@ -146,12 +145,12 @@ fn write_out_numbers(word: &[char]) -> Vec<char> {
         if follows_point || matches!(after, ['.', c, ..] if unicode::is_decimal(*c)) {
             fraction = &[];
         }
-        match cardinal(&whole).filter(|_| whole == "0" || !whole.starts_with('0')) {
+        match whole.and_then(|whole| cardinal(&whole)) {
             Some(name) => {
                 let mut words = vec![name.replace(" and ", " ").replace(',', "")];
                 if !fraction.is_empty() {
                     words.push("point".to_string());
-                    let names = fraction.iter().filter_map(|&c| digit_name(unicode::digit_value(c)?));
+                    let names = fraction.iter().filter_map(|&digit| digit_name(digit));
                     words.extend(names.map(str::to_string));
                     len += 1 + fraction.len();
                 }
@@ -214,21 +213,21 @@ impl Fallback {
         unaccented.retain(|&c| unicode::combining_class(c) == 0);
         let mut spoken: Vec<Spoken> = Vec::new();
         let mut skipped = Vec::new();
-        for piece in pieces(&unaccented, self.bart.graphemes()) {
-            match piece {
-                Piece::Digits(digits) => {
-                    let names = digits.iter().filter_map(|&c| digit_name(unicode::digit_value(c)?));
+        for stretch in stretches(&unaccented, self.bart.graphemes()) {
+            match stretch {
+                Stretch::Digits(digits) => {
+                    let names = digits.iter().filter_map(|&digit| digit_name(digit));
                     spoken.extend(names.map(|name| self.say(name)));
                 }
-                Piece::Letters(letters) => {
+                Stretch::Letters(letters) => {
                     let letters: String = letters.iter().collect();
                     let word = letters.trim_matches(['\'', '-', '.']);
                     if !word.is_empty() {
                         spoken.push(self.say(word));
                     }
                 }
-                Piece::Other(c) if unicode::is_space(c) => {}
-                Piece::Other(c) => skipped.push(c.to_string()),
+                Stretch::Other(c) if unicode::is_space(c) => {}
+                Stretch::Other(c) => skipped.push(c.to_string()),
             }
         }
         // the model can be silent, which still makes it a source
@@ -288,9 +287,13 @@ mod tests {
     #[test]
     fn words_are_cut_by_what_can_read_them() {
         let word = ['a', 'b', '1', '2', '€', 'b'];
-        let expected =
-            [Piece::Letters(&['a', 'b']), Piece::Digits(&['1', '2']), Piece::Other('€'), Piece::Letters(&['b'])];
-        assert_eq!(pieces(&word, &['a', 'b']), expected);
+        let expected = [
+            Stretch::Letters(&['a', 'b']),
+            Stretch::Digits(&['1', '2']),
+            Stretch::Other('€'),
+            Stretch::Letters(&['b']),
+        ];
+        assert_eq!(stretches(&word, &['a', 'b']), expected);
     }
 
     #[test]

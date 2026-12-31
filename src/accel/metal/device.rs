@@ -25,7 +25,7 @@ const LAST_CHANCE: Duration = Duration::from_millis(50);
 pub const ALIGNMENT: usize = 256;
 
 /// Invocations that Apple's GPUs run in lockstep.
-const SIMD_WIDTH: usize = 32;
+pub const SIMD_WIDTH: usize = 32;
 /// The most invocations in a threadgroup, if the GPU can take that many for the kernel.
 const GROUP: usize = 256;
 
@@ -355,10 +355,11 @@ pub mod tests {
             assert!(values[..count].iter().all(|x| *x == 50.0) && values[count] == 0.0, "{grid:?}");
         }
         for count in [1, 2, 33] {
-            let mut buffer = gpu.buffer(4 * (32 * count + 1)).unwrap();
+            let mut buffer = gpu.buffer(4 * (SIMD_WIDTH * count + 1)).unwrap();
             gpu.submit(&[vec![add(&group, &buffer, 0, Grid::SimdGroups(count))]], PATIENCE).unwrap();
             let values = buffer.singles();
-            assert!(values[..32 * count].iter().all(|x| *x == 1.0) && values[32 * count] == 0.0, "{count}");
+            let changed = SIMD_WIDTH * count;
+            assert!(values[..changed].iter().all(|x| *x == 1.0) && values[changed] == 0.0, "{count}");
         }
     }
 

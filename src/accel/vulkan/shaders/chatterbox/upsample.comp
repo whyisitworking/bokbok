@@ -1,0 +1,43 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "../common.glsl"
+// a = b = a + upsample(x): a transposed convolution, with one filter of TAPS taps for each of its p.taps phases. A
+// workgroup computes one phase. With p.flag, the output starts with an extra copy of its second step.
+// Sums are in single precision: it takes no longer, and the vocoder is up to 3 dB more exact.
+layout(local_size_x = WIDTH) in;
+layout(constant_id = 0) const int TAPS = 2;
+layout(binding = 0) uniform samplerBuffer x;
+layout(binding = 1) uniform samplerBuffer weights;  // [phase], then as usual
+layout(std430, binding = 2) readonly buffer P { vec4 bias[]; };
+layout(std430, binding = 3) buffer A { vec4 a[]; };
+layout(std430, binding = 4) writeonly buffer B { vec4 b[]; };
+void add(int c, int t, vec4 v) {
+  if (t < 0 || t >= p.len) return;
+  int at = c * p.stride + HALO + t;
+  v += a[at];
+  a[at] = v;
+  b[at] = v;
+}
+void main() {
+  int c = int(gl_WorkGroupID.y), phase = int(gl_WorkGroupID.z);
+  int last = int(gl_WorkGroupID.x) * STEPS * WIDTH + int(gl_LocalInvocationID.x);  // step of x under the last tap
+  // Padding cuts off the first steps, and the extra one moves the others along.
+  int t = last * p.taps + phase - p.pad;
+  if (t + p.flag >= p.len) return;
+  vec4 sum[STEPS];
+  for (int j = 0; j < STEPS; ++j) sum[j] = bias[c];
+  int w = (phase * p.outputs + c) * p.inputs * TAPS * 4;
+  for (int i = 0; i < p.inputs; ++i) {
+    for (int k = 0; k < TAPS; ++k, w += 4) {
+      mat4 m = mat4(texelFetch(weights, w), texelFetch(weights, w + 1), texelFetch(weights, w + 2),
+                    texelFetch(weights, w + 3));
+      int at = i * p.input_stride + HALO + last - (TAPS - 1) + k;
+      for (int j = 0; j < STEPS; ++j) sum[j] += m * texelFetch(x, at + j * WIDTH);
+    }
+  }
+  if (p.flag != 0 && t == 1) add(c, 0, sum[0]);
+  for (int j = 0; j < STEPS; ++j) {
+    int at = t + j * WIDTH * p.taps;
+    if (at >= 0) add(c, at + p.flag, sum[j]);
+  }
+}

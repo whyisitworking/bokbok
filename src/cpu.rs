@@ -6,6 +6,12 @@ pub fn has_fp16() -> bool {
     detect().fp16
 }
 
+/// Int8 dot products (ARMv8.2 FEAT_DotProd).
+#[cfg(feature = "chatterbox")]
+pub fn has_dotprod() -> bool {
+    std::arch::is_aarch64_feature_detected!("dotprod")
+}
+
 /// Int8 matrix multiplication (ARMv8.6 FEAT_I8MM).
 pub fn has_i8mm() -> bool {
     detect().i8mm

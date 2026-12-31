@@ -1,5 +1,5 @@
-// The kernels of the text model. The library puts `common.metal` and the constants TILE, KEYS and MAX_TOKENS in front
-// of this file, and behind it an instance of each kernel for the sizes of the model at hand.
+// The kernels of the text model. The library puts `common.metal` and the constants TILE, KEYS, SIMD_WIDTH and
+// MAX_TOKENS in front of this file, and behind it an instance of each kernel for the sizes of the model at hand.
 //
 // Tensors are [token][channel], padded to a multiple of KEYS tokens, with zeros in the input. Those rows are computed like
 // the others, but the softmax gives them no weight. They must be finite, or not even that would keep them out. Weights are [input][output].
@@ -88,11 +88,11 @@ template <int CHANNELS, int FEATURES>
   for (int row = 0; row < TILE; ++row) {
     device const float* from = scores + row * keys;
     float largest = -INFINITY, sum = 0;
-    for (int k = int(lane); k < p.len; k += 32) largest = max(largest, from[k]);
+    for (int k = int(lane); k < p.len; k += SIMD_WIDTH) largest = max(largest, from[k]);
     largest = simd_max(largest);
-    for (int k = int(lane); k < p.len; k += 32) sum += exp(from[k] - largest);
+    for (int k = int(lane); k < p.len; k += SIMD_WIDTH) sum += exp(from[k] - largest);
     sum = simd_sum(sum);
-    for (int k = int(lane); k < keys; k += 32) {
+    for (int k = int(lane); k < keys; k += SIMD_WIDTH) {
       weights[row * keys + k] = k < p.len ? half(exp(from[k] - largest) / sum) : 0.0h;
     }
   }
@@ -128,13 +128,13 @@ template <int CHANNELS, typename Result>
   x += int(t) * fours;
   y += int(t) * fours;
   float4 sum = 0;
-  for (int c = int(lane); c < fours; c += 32) sum += x[c];
+  for (int c = int(lane); c < fours; c += SIMD_WIDTH) sum += x[c];
   const float mean = simd_sum(dot(sum, 1.0f)) / CHANNELS;
   float squares = 0;
-  for (int c = int(lane); c < fours; c += 32) {
+  for (int c = int(lane); c < fours; c += SIMD_WIDTH) {
     const float4 d = x[c] - mean;
     squares += dot(d, d);
   }
   const float scale = rsqrt(simd_sum(squares) / CHANNELS + 1e-12f);
-  for (int c = int(lane); c < fours; c += 32) y[c] = Result((x[c] - mean) * scale * gain[c] + offset[c]);
+  for (int c = int(lane); c < fours; c += SIMD_WIDTH) y[c] = Result((x[c] - mean) * scale * gain[c] + offset[c]);
 }

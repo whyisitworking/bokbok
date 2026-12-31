@@ -5,7 +5,7 @@
 //!
 //! - `P <id> <flags> <pattern>`: compile; prints `P <id> OK <groups>` or `P <id> ERR`
 //! - `O <id> <op> <arg> <string> [<replacement>]`: run an operation:
-//!   `S` search from arg, `M` match at arg, `F` fullmatch, `I` finditer, `T` sub with a template (arg =
+//!   `S` search, only the span, `M` match at arg, `I` finditer, `T` sub with a template (arg =
 //!   count), `C` sub with the function `<group 0>` (arg = count), `X` split (arg = maxsplit)
 //! - `B <id> <op> <iterations> <string>`: time an operation; prints `B <ns per call> ..`
 //! - `K <iterations> <flags> <pattern>`: time compilation
@@ -37,12 +37,7 @@ fn encode_hex(text: &[char]) -> String {
 
 fn parse_options(field: &str) -> Options {
     let bits: u32 = field.parse().unwrap_or(0);
-    Options {
-        ignore_case: bits & 1 != 0,
-        dot_all: bits & 2 != 0,
-        multi_line: bits & 4 != 0,
-        dialect: if bits & 8 != 0 { Dialect::Regex } else { Dialect::Re },
-    }
+    Options { ignore_case: bits & 1 != 0, dialect: if bits & 2 != 0 { Dialect::Regex } else { Dialect::Re } }
 }
 
 fn compile(flags: &str, pattern: &str) -> Result<Regex> {
@@ -59,16 +54,11 @@ fn format_spans(regex: &Regex, captures: &Captures) -> String {
         .collect()
 }
 
-fn format_match(regex: &Regex, captures: Option<Captures>) -> String {
-    captures.map_or("N".to_string(), |captures| format!("Y{}", format_spans(regex, &captures)))
-}
-
 fn run(regex: &Regex, op: &str, arg: usize, text: &[char], replacement: &[char]) -> Result<String> {
     let limit = (arg > 0).then_some(arg);
     Ok(match op {
-        "S" => format_match(regex, regex.captures_at(text, arg)),
-        "M" => format_match(regex, regex.match_at(text, arg)),
-        "F" => format_match(regex, regex.full_match(text)),
+        "S" => regex.find(text).map_or("N".to_string(), |span| format!("Y {} {}", span.start, span.end)),
+        "M" => regex.match_at(text, arg).map_or("N".to_string(), |m| format!("Y{}", format_spans(regex, &m))),
         "I" => {
             let matches: Vec<String> = regex.captures_iter(text).map(|m| format_spans(regex, &m)).collect();
             matches.iter().fold(format!("I {}", matches.len()), |line, spans| line + ";" + spans)
@@ -98,9 +88,9 @@ fn time(iterations: &str, mut operation: impl FnMut()) -> String {
 }
 
 fn time_operation(regex: &Regex, op: &str, iterations: &str, text: &[char]) -> Result<String> {
-    let template = Template::new(regex, r"[\g<0>]")?;
+    let template = Template::new(regex, "[]")?;
     Ok(time(iterations, || match op {
-        "S" => drop(black_box(regex.captures_at(text, 0))),
+        "S" => drop(black_box(regex.find(text))),
         "M" => drop(black_box(regex.match_at(text, 0))),
         "I" => drop(black_box(regex.captures_iter(text).count())),
         "T" => drop(black_box(regex.replace(text, &template, None))),

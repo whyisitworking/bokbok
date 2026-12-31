@@ -1,28 +1,10 @@
 package io.github.whyisitworking.bokbok
 
 import android.content.Context
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
-import kotlin.time.TimeSource
 
 /** The trade between speed and fidelity. Minor versions may add some, so a `when` needs an `else`. */
 public enum class Precision {
@@ -49,36 +31,6 @@ public enum class Accelerator {
     GPU,
 }
 
-/** What becomes of a text spoken with [BokbokTts.speak]. Minor versions may add some, so a `when` needs an `else`. */
-public enum class SpeechState {
-    /** Nothing is spoken aloud. [BokbokTts.stream] and [BokbokTts.save] do not count. */
-    IDLE,
-
-    /** Also while the first piece is still being computed. */
-    SPEAKING,
-
-    /** By [BokbokTts.pause], or by the system with [InterruptionBehavior.PAUSE]. [BokbokTts.resume] goes on. */
-    PAUSED,
-}
-
-/**
- * What an incoming call, another app that takes the sound, unplugged headphones or a sound output that stops working do
- * to [BokbokTts.speak]. If the app manages the audio focus itself, as [BokbokTts.open] lets it, only the last of these
- * does anything.
- *
- * Minor versions may add some, so a `when` needs an `else`.
- */
-public enum class InterruptionBehavior {
-    /** End the speech: [BokbokTts.speak] throws [BokbokException.Interrupted]. */
-    STOP,
-
-    /**
-     * The same as [BokbokTts.pause]. The app sees it in [BokbokTts.state], and nothing resumes by itself. Only if the
-     * sound output fails again before half a second was played, [BokbokTts.speak] throws [BokbokException.AudioOutput].
-     */
-    PAUSE,
-}
-
 /**
  * Turns English text into speech, on the device.
  *
@@ -92,9 +44,11 @@ public enum class InterruptionBehavior {
  * called from any thread, also from the main one.
  */
 public class BokbokTts internal constructor(
-    internal val engine: Engine, private val interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
-    private val makeOutput: () -> AudioOutput,
+    internal val engine: Engine, interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
+    makeOutput: () -> AudioOutput,
 ) : AutoCloseable {
+    private val core = Core(engine, interruptions, makeOutput)
+
     /** The names of the voices. The first is the default. */
     public val voices: List<String> get() = engine.voices
 
@@ -107,25 +61,11 @@ public class BokbokTts internal constructor(
     /** Why the GPU could not be used when opening, or null if it could or was not asked for. */
     public val acceleratorProblem: String? get() = engine.acceleratorProblem
 
-    private val latestState = MutableStateFlow(SpeechState.IDLE)
-
     /**
      * What [speak] is doing, for example for a button that pauses and resumes. The system can pause a speech too, with
      * [InterruptionBehavior.PAUSE].
      */
-    public val state: StateFlow<SpeechState> = latestState.asStateFlow()
-
-    /**
-     * Not under a lock, since setting it may run the app's code. Whoever was overtaken by another thread and has just
-     * set an old state sees that here, and sets the new one. If the other one was faster, the old state is not set.
-     */
-    private fun updateState() {
-        do {
-            val before = latestState.value
-            val state = engine.speech?.state ?: SpeechState.IDLE
-            latestState.compareAndSet(before, state)
-        } while (state != (engine.speech?.state ?: SpeechState.IDLE))
-    }
+    public val state: StateFlow<SpeechState> get() = core.state
 
     /**
      * Speaks a text of any length aloud, and returns when the last of it has been heard, or after [stop]. While it is
@@ -162,70 +102,7 @@ public class BokbokTts internal constructor(
      */
     public suspend fun speak(
         text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
-    ): SpeechResult = coroutineScope {
-        val called = TimeSource.Monotonic.markNow()
-        val speech = Speech(makeOutput(), interruptions, ::updateState, engine::end)
-        // Runs within the call that cancels, even if the thread of this coroutine is busy. Undispatched, so that it has
-        // begun, and will end the speech, whatever happens next.
-        val cancelling = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                speech.end(Result.failure(CancellationException("The speech was cancelled.")))
-                updateState() // if the output has ended the speech, that may still be on its way
-            }
-        }
-        val request = try {
-            engine.begin(text, voice, speed, speech)
-        } catch (e: Throwable) {
-            speech.end(Result.failure(e))
-            withContext(NonCancellable + Dispatchers.Default) { speech.finish() } // `resume` may have the focus
-            throw e
-        }
-        val words = onWord?.let { Words(speech, it) { engine.end(request) } }
-        val reporting = words?.let { launch { it.report() } }
-        var samples = 0L
-        var computing = Duration.ZERO
-        var firstAudio: Duration? = null
-        var accelerator: Accelerator? = null
-        try {
-            // Not on the caller's thread, which `onWord` or something else may keep busy: the sound has to go on.
-            withContext(Dispatchers.Default) {
-                try {
-                    while (true) {
-                        val piece = engine.next(request) ?: break
-                        if (firstAudio == null) {
-                            speech.start()
-                            firstAudio = called.elapsedNow()
-                        }
-                        samples += piece.speech.samples.size
-                        computing += piece.computing
-                        accelerator =
-                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
-                        words?.add(piece.speech.words) // first, since the output may be full for long
-                        speech.output.enqueue(piece.speech.samples)
-                    }
-                } catch (e: Throwable) {
-                    speech.end(Result.failure(e))
-                }
-                // Waits for the sound, or only until the output is free again if something has ended the speech.
-                withContext(NonCancellable) { speech.finish() }
-            }
-        } catch (e: CancellationException) { // on the way there or back
-            speech.end(Result.failure(e))
-        }
-        words?.close()
-        withContext(NonCancellable) { reporting?.join() }
-        engine.end(request)
-        val ending = speech.end(Result.success(Unit)) // without effect if something has ended it before
-        cancelling.cancel()
-        words?.failure?.let { throw it } // also if `onWord` has called `stop` before
-        ending.getOrThrow()
-        SpeechResult(
-            audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
-            accelerator ?: Accelerator.CPU,
-        )
-    }
+    ): SpeechResult = core.speak(text, voice, speed, onWord)
 
     /**
      * Silences [speak] at once, which then waits. Has no effect if nothing is spoken aloud, or if it is paused already.
@@ -238,7 +115,7 @@ public class BokbokTts internal constructor(
      * to normal. A call of `onWord` that is just beginning or running on another thread can still finish.
      */
     public fun pause() {
-        engine.speech?.pause()
+        core.pause()
     }
 
     /**
@@ -251,7 +128,7 @@ public class BokbokTts internal constructor(
      * Also if the system refuses the audio focus now, for example during a call, or in the background without a
      * foreground service: then it stays paused, and the app can try again.
      */
-    public suspend fun resume(): Boolean = engine.speech?.resume() ?: false
+    public suspend fun resume(): Boolean = core.resume()
 
     /**
      * Writes a text of any length to a WAV file, 24 kHz mono with 16 bits, and returns when the file is complete. Plays
@@ -278,46 +155,8 @@ public class BokbokTts internal constructor(
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      * @return How long it is and how fast it was computed.
      */
-    public suspend fun save(text: String, file: File, voice: String? = null, speed: Float = 1f): SpeechResult {
-        val called = TimeSource.Monotonic.markNow()
-        val request = engine.begin(text, voice, speed) // before another thread, so that calls keep their order
-        var result: SpeechResult? = null
-        try {
-            withContext(Dispatchers.IO) {
-                WavFile(file).use { wav ->
-                    var samples = 0L
-                    var computing = Duration.ZERO
-                    var firstAudio: Duration? = null
-                    var accelerator: Accelerator? = null
-                    while (true) {
-                        val piece = engine.next(request) ?: break
-                        if (firstAudio == null) firstAudio = called.elapsedNow()
-                        samples += piece.speech.samples.size
-                        computing += piece.computing
-                        accelerator =
-                            piece.accelerator.takeIf { accelerator == null || accelerator == it } ?: Accelerator.CPU
-                        wav.write(piece.speech.samples)
-                    }
-                    wav.finish()
-                    ensureActive()
-                    engine.finish(request) // nothing can end it any more
-                    wav.moveToTarget()
-                    result = SpeechResult(
-                        audio = duration(samples), computing, firstAudio ?: Duration.ZERO,
-                        accelerator ?: Accelerator.CPU,
-                    )
-                }
-            }
-        } catch (e: IOException) {
-            throw BokbokException.Storage(e.toString(), e)
-        } catch (e: CancellationException) {
-            // If cancelled on the way back, the file is there already, so this has not failed.
-            if (result == null) throw e
-        } finally {
-            engine.end(request)
-        }
-        return result!!
-    }
+    public suspend fun save(text: String, file: File, voice: String? = null, speed: Float = 1f): SpeechResult =
+        core.save(text, file, voice, speed)
 
     /**
      * Ends the current speech, also a paused one, and silences it at once: [speak] returns, an open [stream] ends
@@ -344,14 +183,8 @@ public class BokbokTts internal constructor(
      * parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      */
-    public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> = flow {
-        val request = engine.begin(text, voice, speed)
-        try {
-            while (true) emit((engine.next(request) ?: break).speech)
-        } finally {
-            engine.end(request)
-        }
-    }
+    public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> =
+        core.stream(text, voice, speed)
 
     /**
      * Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the
@@ -363,7 +196,7 @@ public class BokbokTts internal constructor(
 
     public companion object {
         /** Samples per second. The sound is mono. */
-        public const val SAMPLE_RATE: Int = 24_000
+        public const val SAMPLE_RATE: Int = 24_000 // `BB_SAMPLE_RATE`, which bokbok_jni.c compares
 
         /** Whether the engine runs on this device, which has to be 64-bit Arm. If not, [open] throws. */
         public val isSupported: Boolean get() = Native.loaded
@@ -406,7 +239,7 @@ public class BokbokTts internal constructor(
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
         ): BokbokTts {
             val app = context.applicationContext // so that no activity is kept
-            val engine = Engine.open(files, threads, precision, accelerator)
+            val engine = Engine.open { loadBokbok(files.files, threads, precision, accelerator, it) }
             return BokbokTts(engine, interruptions) { Player(app, managesAudioFocus) }
         }
     }
@@ -426,172 +259,3 @@ public class BokbokTts internal constructor(
 public data class SpeechResult internal constructor(
     val audio: Duration, val computing: Duration, val firstAudio: Duration, val accelerator: Accelerator,
 )
-
-/**
- * A running `speak`: its output, whether it is paused, and how it ended. The first ending counts, and stops the output.
- *
- * [onChange] is called after [state] may have changed, never under a lock, nor on the output's thread. [onFailure] is
- * called when the output has ended the speech.
- */
-internal class Speech(
-    val output: AudioOutput, private val interruptions: InterruptionBehavior, val onChange: () -> Unit,
-    private val onFailure: (Speech) -> Unit,
-) {
-    // These change under the lock. The output is paused and resumed under it too, so that it gets the same order.
-    private var ending: Result<Unit>? = null
-    private val paused = MutableStateFlow(false)
-
-    /** How often it has been paused. So a [resume] finds out that a newer pause has overtaken it. */
-    private var pauses = 0
-
-    private var started = false
-
-    init {
-        output.onInterruption = ::interrupted // also before `start`, since `resume` can take the focus by then
-    }
-
-    val hasEnded get() = synchronized(this) { ending != null }
-    val isPaused get() = paused.value
-
-    val state
-        get() = synchronized(this) {
-            if (ending != null) SpeechState.IDLE else if (isPaused) SpeechState.PAUSED else SpeechState.SPEAKING
-        }
-
-    suspend fun start() {
-        started = true
-        try {
-            output.start()
-        } catch (e: BokbokException) {
-            if (e !is BokbokException.Interrupted || interruptions != InterruptionBehavior.PAUSE) throw e
-            pause()
-        } catch (e: Exception) {
-            throw outputError(e)
-        }
-    }
-
-    /** Returns when all has been heard, or the speech has ended. By then the audio focus is free again. */
-    suspend fun finish() {
-        if (!started) output.stop() // nothing comes any more
-        output.finish()
-    }
-
-    fun pause() {
-        if (hold()) onChange()
-    }
-
-    /** Returns whether it is paused now. */
-    private fun hold(): Boolean = synchronized(this) {
-        if (ending != null) return false
-        pauses++
-        paused.value = true
-        output.pause()
-        true
-    }
-
-    suspend fun resume(): Boolean {
-        val answer = CompletableDeferred<Boolean>()
-        synchronized(this) {
-            if (!isPaused) return false
-            val before = pauses
-            output.resume { result -> resumed(result, before, answer) }
-        }
-        // Comes back from a thread of its own, as in `Words.report`.
-        return withContext(Dispatchers.Default) { answer.await() }
-    }
-
-    /** On the output's thread, or at once. */
-    private fun resumed(result: Result<Boolean>, pausesBefore: Int, answer: CompletableDeferred<Boolean>) {
-        result.onFailure { fail(outputError(it)) }
-        val goesOn = synchronized(this) {
-            val isPlaying = result.getOrDefault(false)
-            (isPlaying && ending == null && pauses == pausesBefore).also { if (it) paused.value = false }
-        }
-        elsewhere {
-            onChange()
-            answer.complete(goesOn)
-        }
-    }
-
-    /** Returns when it goes on, or has ended. */
-    suspend fun waitWhilePaused() {
-        paused.first { !it }
-    }
-
-    /** On the output's thread. */
-    private fun interrupted(error: Exception?) {
-        if (error != null) {
-            fail(outputError(error))
-        } else if (interruptions == InterruptionBehavior.PAUSE) {
-            if (hold()) elsewhere(onChange)
-        } else {
-            fail(BokbokException.Interrupted())
-        }
-    }
-
-    /** On the output's thread, or at once. */
-    private fun fail(error: BokbokException) {
-        if (setEnding(Result.failure(error)) == null) elsewhere(onChange)
-        onFailure(this)
-    }
-
-    /** Not on the output's thread: whoever watches the state may do so there, and then wait for the output. */
-    private fun elsewhere(work: () -> Unit) = Dispatchers.Default.dispatch(EmptyCoroutineContext, Runnable(work))
-
-    private fun outputError(e: Throwable) = BokbokException.AudioOutput(e.message ?: e.toString(), e)
-
-    /** Returns the ending that counts. */
-    fun end(new: Result<Unit>): Result<Unit> {
-        setEnding(new)?.let { return it }
-        onChange()
-        return new
-    }
-
-    /** Returns the earlier ending, if there is one. Otherwise the output stops. */
-    private fun setEnding(new: Result<Unit>): Result<Unit>? {
-        synchronized(this) {
-            ending?.let { return it }
-            ending = new
-            paused.value = false
-        }
-        output.stop()
-        return null
-    }
-}
-
-/** Calls [onWord] for the words of a speech, each when it begins to be heard, in the coroutine that calls [report]. */
-private class Words(
-    private val speech: Speech, private val onWord: (SpokenWord) -> Unit, private val onFailure: () -> Unit,
-) {
-    private val coming = Channel<SpokenWord>(Channel.UNLIMITED)
-
-    /** What [onWord] has thrown. For use after [report] has ended. */
-    var failure: Throwable? = null
-        private set
-
-    fun add(words: List<SpokenWord>) = words.forEach { coming.trySend(it) }
-
-    /** There are no more than these. */
-    fun close() {
-        coming.close()
-    }
-
-    /** Returns after the last word, or after the first that came too late for the speech. */
-    suspend fun report() {
-        for (word in coming) {
-            // Comes back from a thread of its own: a dispatcher that has none would go on where the output resumes
-            // this, and that thread has to keep the sound going.
-            withContext(Dispatchers.Default) { speech.output.waitUntilHeard(word.firstSample) }
-            // Also if it was paused on the way back from there.
-            while (speech.isPaused) withContext(Dispatchers.Default) { speech.waitWhilePaused() }
-            if (speech.hasEnded) return
-            try {
-                onWord(word)
-            } catch (e: Throwable) {
-                failure = e
-                speech.end(Result.failure(e))
-                return onFailure()
-            }
-        }
-    }
-}

@@ -1,11 +1,9 @@
-import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
-
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.maven.publish)
 }
 
-description = "Bokbok: English text to speech with KittenTTS 2 and Kokoro, on the device and without a network"
+description = "Bokbok: English text to speech with KittenTTS 2, Kokoro and Chatterbox Nano, on the device and without a network"
 
 val repository: File = rootProject.file("..")
 val rustTarget = "aarch64-linux-android"
@@ -13,16 +11,10 @@ val generated = layout.buildDirectory.dir("bokbok")
 
 android {
     namespace = "io.github.whyisitworking.bokbok"
-    compileSdk {
-        version = release(37)
-    }
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        minSdk = 26
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         consumerProguardFiles("consumer-rules.pro")
-        aarMetadata { minCompileSdk = 26 } // otherwise 37, also for the apps
         ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
         externalNativeBuild {
             cmake {
@@ -36,20 +28,11 @@ android {
     }
     sourceSets {
         named("main") { jniLibs.directories += "${generated.get()}/jniLibs" }
-        named("androidTest") { assets.directories += "${generated.get()}/testAssets" }
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-kotlin {
-    explicitApi()
-    // Apps with an older Kotlin can then use the package.
-    compilerOptions {
-        languageVersion = KotlinVersion.KOTLIN_2_2
-        apiVersion = KotlinVersion.KOTLIN_2_2
+        named("test") { kotlin.directories += "src/sharedTest/java" }
+        named("androidTest") {
+            kotlin.directories += "src/sharedTest/java"
+            assets.directories += "${generated.get()}/testAssets"
+        }
     }
 }
 
@@ -69,7 +52,7 @@ val buildRustLibrary by tasks.registering(Exec::class) {
     commandLine(
         if (cargo.exists()) cargo.path else "cargo",
         // Only this crate type: cargo skips link-time optimisation when it makes a Rust library along with it.
-        "rustc", "--locked", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan", "--target", rustTarget,
+        "rustc", "--locked", "--release", "--lib", "--crate-type", "cdylib", "--features", "vulkan,chatterbox", "--target", rustTarget,
         "--target-dir", "$repository/target/android-package", // not the one of the demo and of other builds
     )
 }
@@ -103,9 +86,10 @@ val adb = androidComponents.sdkComponents.adb.get().asFile.path
 val largeModels = "/data/local/tmp/bokbok-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
-    description = "Puts nano, mini and Kokoro onto the device. In the tests, their 765 MB would be there several times."
+    description = "Puts nano, mini, Kokoro and Chatterbox Nano onto the device. In the tests, their 1.3 GB would be there several times."
     val models = listOf(
         "nano.ktw", "nano_en.ktv", "mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf",
+        "chatterbox_nano.ktw", "chatterbox_nano.cbv",
     )
     commandLine(
         listOf("sh", "-ec", "adb=\$1; to=\$2; shift 2; \"\$adb\" shell mkdir -p \"\$to\"; \"\$adb\" push \"\$@\" \"\$to/\"")
@@ -114,7 +98,7 @@ val pushLargeModels by tasks.registering(Exec::class) {
 }
 
 val removeLargeModels by tasks.registering(Exec::class) {
-    description = "Takes nano, mini and Kokoro off the device again."
+    description = "Takes them off the device again."
     commandLine(adb, "shell", "rm", "-rf", largeModels)
 }
 

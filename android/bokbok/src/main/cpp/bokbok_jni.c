@@ -2,13 +2,22 @@
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
-#include "bokbok.h"
+#include "bokbok_jni.h"
 
 #define JNI(type, name) JNIEXPORT type JNICALL Java_io_github_whyisitworking_bokbok_Native_##name
-#define UNUSED __attribute__((unused))
 
-/* A zero-terminated copy, or NULL with an exception pending. */
-static char *copy(JNIEnv *env, jbyteArray utf8) {
+/* The numbers that Kotlin repeats, because it cannot read bokbok.h: at the end of Engine.kt, and
+ * BokbokTts.SAMPLE_RATE. If one of these fails, change it there and here. */
+_Static_assert(BB_ERROR_DAMAGED_FILE == 3, "Engine.kt has another ERROR_DAMAGED_FILE");
+_Static_assert(BB_PRECISION_FP32 == 0, "Engine.kt has another number for Precision.EXACT");
+_Static_assert(BB_PRECISION_FP16_VOCODER == 1, "Engine.kt has another number for Precision.HALF_PRECISION");
+_Static_assert(BB_PRECISION_FAST == 2, "Engine.kt has another number for Precision.FAST");
+_Static_assert(BB_ACCELERATOR_CPU == 0, "Engine.kt has another number for Accelerator.CPU");
+_Static_assert(BB_ACCELERATOR_GPU == 1, "Engine.kt has another number for Accelerator.GPU");
+_Static_assert(BB_SPEED_MIN == 0.7f && BB_SPEED_MAX == 4.0f, "Engine.kt has other SPEEDS");
+_Static_assert(BB_SAMPLE_RATE == 24000, "BokbokTts.kt has another SAMPLE_RATE");
+
+char *copy(JNIEnv *env, jbyteArray utf8) {
     jsize length = (*env)->GetArrayLength(env, utf8);
     char *text = calloc((size_t)length + 1, 1);
     if (text) {
@@ -20,8 +29,7 @@ static char *copy(JNIEnv *env, jbyteArray utf8) {
     return text;
 }
 
-/* Null for NULL, and with an exception pending. */
-static jbyteArray bytes(JNIEnv *env, const char *text) {
+jbyteArray bytes(JNIEnv *env, const char *text) {
     if (!text) return NULL;
     jsize length = (jsize)strlen(text);
     jbyteArray utf8 = (*env)->NewByteArray(env, length);
@@ -69,20 +77,23 @@ JNI(jint, start)(JNIEnv *env, UNUSED jobject self, jlong tts, jbyteArray utf8, j
     return result;
 }
 
-JNI(jfloatArray, next)(JNIEnv *env, UNUSED jobject self, jlong tts) {
-    const float *samples;
-    int64_t count;
-    if (bb_tts_next((bb_tts *)tts, &samples, &count) <= 0) return NULL;
-    jfloatArray piece = (*env)->NewFloatArray(env, (jsize)count);
-    if (piece) (*env)->SetFloatArrayRegion(env, piece, 0, (jsize)count, samples);
-    return piece;
+jint give(JNIEnv *env, jobjectArray piece, int status, const float *samples, int64_t count) {
+    if (status <= 0) return status;
+    jfloatArray copied = (*env)->NewFloatArray(env, (jsize)count);
+    if (!copied) return -1; /* with an exception pending */
+    (*env)->SetFloatArrayRegion(env, copied, 0, (jsize)count, samples);
+    (*env)->SetObjectArrayElement(env, piece, 0, copied);
+    return status;
 }
 
-/* The words cross as two arrays and not as objects, so that no number of them needs more than one local reference. */
+JNI(jint, next)(JNIEnv *env, UNUSED jobject self, jlong tts, jobjectArray piece) {
+    const float *samples;
+    int64_t count;
+    int status = bb_tts_next((bb_tts *)tts, &samples, &count);
+    return give(env, piece, status, samples, count);
+}
 
-JNI(jbyteArray, wordTexts)(JNIEnv *env, UNUSED jobject self, jlong tts) {
-    int count = 0;
-    const bb_word *words = bb_tts_words((bb_tts *)tts, &count);
+jbyteArray texts_of(JNIEnv *env, const bb_word *words, int count) {
     size_t length = 0;
     for (int i = 0; i < count; i++) length += strlen(words[i].text) + 1;
     jbyteArray texts = (*env)->NewByteArray(env, (jsize)length);
@@ -96,9 +107,7 @@ JNI(jbyteArray, wordTexts)(JNIEnv *env, UNUSED jobject self, jlong tts) {
     return texts;
 }
 
-JNI(jlongArray, wordPlaces)(JNIEnv *env, UNUSED jobject self, jlong tts) {
-    int count = 0;
-    const bb_word *words = bb_tts_words((bb_tts *)tts, &count);
+jlongArray places_of(JNIEnv *env, const bb_word *words, int count) {
     jlongArray places = (*env)->NewLongArray(env, 4 * count);
     if (!places) return NULL;
     for (int i = 0; i < count; i++) {
@@ -106,4 +115,16 @@ JNI(jlongArray, wordPlaces)(JNIEnv *env, UNUSED jobject self, jlong tts) {
         (*env)->SetLongArrayRegion(env, places, 4 * i, 4, place);
     }
     return places;
+}
+
+JNI(jbyteArray, wordTexts)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const bb_word *words = bb_tts_words((bb_tts *)tts, &count);
+    return texts_of(env, words, count);
+}
+
+JNI(jlongArray, wordPlaces)(JNIEnv *env, UNUSED jobject self, jlong tts) {
+    int count = 0;
+    const bb_word *words = bb_tts_words((bb_tts *)tts, &count);
+    return places_of(env, words, count);
 }

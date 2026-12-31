@@ -1,5 +1,7 @@
-"""Write data/patterns.json: every regex the Python front end uses, with its `re`
-flags (Python values: re.I = 2, re.S = 16) and dialect ("re" or the `regex` module)."""
+"""Write data/patterns.json: the regexes of the Python front end, with their `re`
+flags (Python value: re.I = 2) and dialect ("re" or the `regex` module). Three are left out,
+because the library has code of its own for them and its engine does not support their syntax:
+(?i) and a back-reference in misaki's en.py, and re.DOTALL in KittenTTS' english.py."""
 import json, re
 from pathlib import Path
 
@@ -15,18 +17,15 @@ def add(p, flags=0, dialect="re", src=""):
     pats.append({"pattern": p, "pyflags": int(flags), "dialect": dialect, "source": src})
 
 
-I, S = re.I, re.S
+I = re.I
 add(t.prefix_search.__self__.pattern, 0, "re", "spacy prefix_search")
 add(t.suffix_search.__self__.pattern, 0, "re", "spacy suffix_search")
 add(t.infix_finditer.__self__.pattern, 0, "re", "spacy infix_finditer")
 add(t.url_match.__self__.pattern, 0, "re", "spacy url_match")
 add(r"^['‘’]+|\p{Lu}(?=\p{Lu}\p{Ll})|(?:^-)?(?:\d?[,.]?\d)+|[-_]+|['‘’]{2,}|\p{L}*?(?:['‘’]\p{L})*?\p{Ll}(?=\p{Lu})|\p{L}+(?:['‘’]\p{L})*|[^-_\p{L}'‘’\d]|['‘’]+$",
     0, "regex", "misaki subtokenize")
-for p in [r'\[([^\]]+)\]\(([^\)]*)\)', r'(?i)vs\.?$', r'([bcdgklmnprstvxz])\1ing$|cking$', r"[a-z']+$",
-          r'[^a-z]+', r'^[0-9]+$']:
+for p in [r'\[([^\]]+)\]\(([^\)]*)\)', r"[a-z']+$", r'[^a-z]+', r'^[0-9]+$']:
     add(p, 0, "re", "misaki en.py")
-letters = re.escape("AIOWYbdfhijklmnpstuvwz'-.BCDEFGHJKLMNPQRSTUVXZacegoqrxy")
-add(rf"(\d+)|([{letters}]+)|(.)", S, "re", "english.py Fallback._pieces")
 add(r"(?<=[.!?…।])\s+|(?<=[。！？])", 0, "re", "frontend SENT_MULTI")
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
           "October", "November", "December"]

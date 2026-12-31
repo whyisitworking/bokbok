@@ -1,0 +1,38 @@
+# Comparison with the original Chatterbox Nano
+
+Makes the library's files of Chatterbox Nano, and saves what the original gives for the tests in `src/chatterbox`.
+
+The original is [resemble-ai/chatterbox](https://github.com/resemble-ai/chatterbox) at `ab55923`, with the weights of
+[ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano) at `71ccd1d`. Both are under the MIT licence.
+
+In this folder:
+
+```bash
+uv venv -p 3.11 && uv pip install --no-deps -r requirements.txt
+source .venv/bin/activate
+hf download ResembleAI/chatterbox-nano --revision 71ccd1d0081b430592cea481f4307e764e07bc64
+python convert.py                       # models/chatterbox_nano.ktw and .cbv, what apps use
+python convert.py --precision fp32      # models/chatterbox_nano_fp32.ktw, to compare with PyTorch
+python goldens.py                       # models/chatterbox_nano_golden.ktw, about 3 minutes
+python -m pytest test_convert.py
+```
+
+Then, in the root of the repository:
+
+```bash
+cargo test --release --features chatterbox,probes -- --include-ignored
+```
+
+| File | |
+|---|---|
+| `source.py` | loads the original, after checking its files |
+| `convert.py` | the converter; says how the tensors are stored |
+| `goldens.py` | runs the original part by part and saves its results, with the random numbers it used |
+| `watermark.py` | the watermark at 24 kHz, as the library adds it |
+| `letters.py` | writes `src/chatterbox/letters.rs`: letters and numbers as the original's tokenizer sees them |
+| `timing.py` | word times in Python, which the library's are compared with |
+| `texts.py` | 60 texts, and 14 long ones |
+| `judge.py` | compares clips of the library with clips of the original: wrong words, voice, length, and how lively they are |
+
+`judge.py` needs a few hours and about 1 GB for all clips, see its beginning. It also downloads a speech recogniser of 378 MB,
+wav2vec 2.0, the first time.

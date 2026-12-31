@@ -428,7 +428,7 @@ fn normalize_word(word: &str) -> Cow<'_, str> {
     let straightened = word.chars().map(|c| if matches!(c, '‘' | '’') { '\'' } else { c });
     let mut normalized = String::with_capacity(word.len());
     for c in unicode::nfkc(straightened) {
-        match unicode::digit_value(c).filter(|_| unicode::is_digit(c)) {
+        match unicode::digit_value(c) {
             Some(value) => normalized += &value.to_string(),
             None => normalized.push(c),
         }

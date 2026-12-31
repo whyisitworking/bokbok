@@ -1,0 +1,12 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "flow.glsl"
+// y = p.len steps of x, which repeats every p.taps steps, from its step p.pad on; in singles, with halos of zeros.
+#define HALO 32  // as in ../common.glsl
+layout(std430, binding = 0) readonly buffer X { f16vec4 x[]; };  // [channel / 4][p.taps], without halos
+layout(std430, binding = 1) writeonly buffer Y { vec4 y[]; };
+void main() {
+  int id = int(gl_GlobalInvocationID.x), at = id % p.stride, t = at - HALO, c = id / p.stride;
+  if (c >= p.outputs) return;
+  y[id] = t >= 0 && t < p.len ? vec4(x[c * p.taps + (p.pad + t) % p.taps]) : vec4(0);
+}

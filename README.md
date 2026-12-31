@@ -90,7 +90,7 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - **13 ms** to compute "Hello there." with pico on the phone's GPU. nano takes 27 ms, and 214 ms in ONNX Runtime
 - **118×** real time with pico, the smallest model: a minute of speech in half a second
 - **Less than half the memory** of ONNX Runtime with nano on the CPU
-- **1.6 MB** of native code in an Android app, plus the model
+- **2.2 MB** of native code in an Android app, plus the model
 - **No ML framework.** Its own engine in Rust, down to the [matrix kernels and shaders](#how-it-works)
 - **Offline.** The words never have to leave the phone
 - **4 models, up to 28 voices,** and you can [mix your own](#what-you-can-do)
@@ -203,6 +203,7 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 | KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
 | KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
 | Kokoro-82M | 28 | 364 MB | The widest choice of voices |
+| [Chatterbox Nano](docs/apps.md#chatterbox-nano) | 1 | 494 MB | The most expression. Android only, with the GPU |
 
 <details>
 <summary>Which one, and why the files are this large</summary>
@@ -219,14 +220,13 @@ nano. The rest is voices and pronunciation data.
 
 ## Quick start
 
-To hear it before you write an app, you need a Mac with Apple silicon and [Rust](https://rustup.rs) 1.90 or later.
+To hear it before you write an app, you need a Mac with Apple silicon and [rustup](https://rustup.rs).
 Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
 
 ```bash
 git clone https://github.com/whyisitworking/bokbok
 cd bokbok
-curl -fL --create-dirs --output-dir models --remote-name-all \
-  "https://huggingface.co/gareeeb/bokbok/resolve/main/tts/{nano.ktw,nano_en.ktv,en_frontend.ktf}"
+scripts/fetch-models.sh nano
 ```
 
 Then build it and let it speak:
@@ -291,7 +291,7 @@ Against the original Python models: how texts are read, and what the speech soun
 | Android 8 or later | Tested on a OnePlus with a Snapdragon 8 Elite |
 | iOS 16.4 or later | Tested on an iPhone 14 Pro |
 | macOS 13.3 or later on Apple silicon | Tested on an M5 |
-| Linux on arm64 | Expected to work, untested |
+| Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
 
 x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](docs/apps.md#limits).
 
@@ -300,6 +300,7 @@ x86-64 and Windows are not supported. This is version 0.1.0. See the [limits](do
 [Apache-2.0](LICENSE). Apps must also show the [third-party notices](THIRD_PARTY_NOTICES.md), which the packages
 [return as a text](docs/apps.md#speaking).
 
-The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS) and, for Kokoro,
-[hexgrad](https://github.com/hexgrad/kokoro). This is an independent port, not a release of either. There are
+The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS), for Kokoro by
+[hexgrad](https://github.com/hexgrad/kokoro), and for Chatterbox Nano by [Resemble
+AI](https://github.com/resemble-ai/chatterbox). This is an independent port, not a release of any of them. There are
 [other Rust ports](docs/apps.md#related-projects) too.

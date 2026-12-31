@@ -3,8 +3,10 @@
 //! Written from scratch and checked against that package's output as a black box
 //! (`reference/tests/check_num2words.py`); no num2words code was used.
 //!
-//! Every function takes an optional sign and ASCII digits, and returns `None` exactly where the Python call
+//! The functions for numbers take an optional sign and ASCII digits, and return `None` exactly where the Python call
 //! raises (numbers from 10^306 on, negative ordinals, ...) or where the input is not such a number.
+
+use super::unicode;
 
 const ONES: [&str; 20] = [
     "zero",
@@ -109,17 +111,25 @@ fn spell(digits: &str) -> String {
     join_groups(groups.collect::<Vec<_>>().into_iter().rev())
 }
 
-/// The name of a single digit.
-pub fn digit_name(digit: u32) -> Option<&'static str> {
-    ONES[..10].get(digit as usize).copied()
+/// The name of a single digit of any script.
+pub fn digit_name(digit: char) -> Option<&'static str> {
+    ONES.get(unicode::digit_value(digit)? as usize).copied()
 }
 
 // ---- integers -------------------------------------------------------------------------------------
 
 /// A parsed integer: the digits have no leading zeros, and zero is not negative.
-struct Integer<'a> {
+struct Signed<'a> {
     is_negative: bool,
     digits: &'a str,
+}
+
+/// "7" for "007", and "0" for "000".
+pub fn without_leading_zeros(digits: &str) -> &str {
+    match digits.trim_start_matches('0') {
+        "" if !digits.is_empty() => "0",
+        significant => significant,
+    }
 }
 
 fn split_sign(s: &str) -> (bool, &str) {
@@ -129,32 +139,29 @@ fn split_sign(s: &str) -> (bool, &str) {
     }
 }
 
-impl<'a> Integer<'a> {
+impl<'a> Signed<'a> {
     /// `int(s)`, limited to numbers that have a name.
     fn parse(s: &'a str) -> Option<Self> {
         let (is_negative, digits) = split_sign(s);
         if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        let significant = match digits.trim_start_matches('0') {
-            "" => "0",
-            significant => significant,
-        };
+        let significant = without_leading_zeros(digits);
         (significant.len() <= MAX_DIGITS)
-            .then_some(Integer { is_negative: is_negative && significant != "0", digits: significant })
+            .then_some(Signed { is_negative: is_negative && significant != "0", digits: significant })
     }
 }
 
 /// `num2words(int(s))`
 pub fn cardinal(s: &str) -> Option<String> {
-    let n = Integer::parse(s)?;
+    let n = Signed::parse(s)?;
     let words = spell(n.digits);
     Some(if n.is_negative { format!("minus {words}") } else { words })
 }
 
 /// `num2words(int(s), to="ordinal")`
 pub fn ordinal(s: &str) -> Option<String> {
-    let n = Integer::parse(s).filter(|n| !n.is_negative)?;
+    let n = Signed::parse(s).filter(|n| !n.is_negative)?;
     let cardinal = spell(n.digits);
     let last_word = cardinal.rfind([' ', '-']).map_or(0, |separator| separator + 1);
     let (stem, last) = cardinal.split_at(last_word);
@@ -175,7 +182,7 @@ pub fn ordinal(s: &str) -> Option<String> {
 
 /// `num2words(int(s), to="year")`
 pub fn year(s: &str) -> Option<String> {
-    let n = Integer::parse(s)?;
+    let n = Signed::parse(s)?;
     let halves = (n.digits.len() <= 4).then(|| n.digits.parse::<usize>().ok()).flatten().map(|v| (v / 100, v % 100));
     let words = match halves {
         None | Some((0, _)) => spell(n.digits),

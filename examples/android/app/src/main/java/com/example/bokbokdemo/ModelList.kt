@@ -21,24 +21,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import io.github.whyisitworking.bokbok.BokbokModel
-import io.github.whyisitworking.bokbok.download.downloadSize
-
-private class Choice(val model: BokbokModel, val name: String)
-
-private val choices = listOf(
-    Choice(BokbokModel.PICO, "KittenTTS pico"),
-    Choice(BokbokModel.NANO, "KittenTTS nano"),
-    Choice(BokbokModel.MINI, "KittenTTS mini"),
-    Choice(BokbokModel.KOKORO, "Kokoro"),
-)
 
 /** The models there are. The chosen one shows in its own row how far it is. */
 @Composable
 fun ModelList(model: SpeechModel) {
     Section("Model") {
         Column(Modifier.selectableGroup()) {
-            choices.forEachIndexed { index, choice ->
+            Model.entries.forEachIndexed { index, choice ->
                 if (index > 0) RowDivider()
                 ModelRow(model, choice)
             }
@@ -54,28 +43,33 @@ fun ModelList(model: SpeechModel) {
 }
 
 @Composable
-private fun ModelRow(model: SpeechModel, choice: Choice) {
-    val isChosen = choice.model == model.model
+private fun ModelRow(model: SpeechModel, choice: Model) {
+    val isChosen = choice == model.model
     val state = if (isChosen) model.state else null
-    val size = megabytes(choice.model.downloadSize)
+    val size = megabytes(choice.downloadSize)
     val progress = model.progress
     Column(
         Modifier.fillMaxWidth().selectable(
             isChosen,
-            enabled = model.canChooseModel,
+            enabled = model.canChooseModel && choice.isSupported,
             role = Role.RadioButton,
-            onClick = { model.choose(choice.model) }, // after an error, this tries again
+            onClick = { model.choose(choice) }, // after an error, this tries again
         ).padding(horizontal = 16.dp, vertical = 9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(choice.name, fontWeight = if (isChosen) FontWeight.SemiBold else null)
-                when (state) {
+                Text(choice.title, fontWeight = if (isChosen) FontWeight.SemiBold else null)
+                if (!choice.isSupported) {
+                    Caption("Needs a phone with a newer processor, ARMv8.2")
+                } else when (state) {
                     State.Downloading -> Caption("${megabytes(progress?.received ?: 0)} of $size")
                     State.Opening -> Caption("Opening the voices")
                     is State.Failed -> ErrorText(state.message)
                     is State.Damaged -> ErrorText(state.message)
-                    else -> Caption("${choice.model.voices.size} voices, $size")
+                    else -> {
+                        val voices = choice.voices.size
+                        Caption("$voices ${if (voices == 1) "voice" else "voices"}, $size")
+                    }
                 }
             }
             val primary = MaterialTheme.colorScheme.primary
@@ -91,7 +85,7 @@ private fun ModelRow(model: SpeechModel, choice: Choice) {
                     contentPadding = PaddingValues(start = 16.dp),
                 ) { Text("Cancel") }
                 state is State.Failed -> Label("Retry")
-                choice.model !in model.downloaded -> Label("Download")
+                choice.isSupported && choice !in model.downloaded -> Label("Download")
             }
         }
         if (state == State.Downloading) {

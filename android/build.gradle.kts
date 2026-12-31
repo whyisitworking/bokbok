@@ -1,18 +1,53 @@
+import com.android.build.api.dsl.LibraryExtension
 import com.vanniktech.maven.publish.AndroidSingleVariantLibrary
 import com.vanniktech.maven.publish.JavadocJar
 import com.vanniktech.maven.publish.MavenPublishBaseExtension
 import com.vanniktech.maven.publish.SourcesJar
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     alias(libs.plugins.android.library) apply false
     alias(libs.plugins.maven.publish) apply false
 }
 
+// How both packages are compiled.
+subprojects {
+    pluginManager.withPlugin("com.android.library") {
+        extensions.configure<LibraryExtension> {
+            compileSdk {
+                version = release(37)
+            }
+            defaultConfig {
+                minSdk = 26
+                testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+                aarMetadata { minCompileSdk = 26 } // otherwise 37, also for the apps
+            }
+            compileOptions {
+                sourceCompatibility = JavaVersion.VERSION_17
+                targetCompatibility = JavaVersion.VERSION_17
+            }
+        }
+        extensions.configure<KotlinAndroidProjectExtension> {
+            explicitApi()
+            // Apps with an older Kotlin can then use the package.
+            compilerOptions {
+                languageVersion = KotlinVersion.KOTLIN_2_2
+                apiVersion = KotlinVersion.KOTLIN_2_2
+            }
+        }
+    }
+}
+
+// The packages have the version of the library in them.
+val libraryVersion = providers.fileContents(layout.projectDirectory.file("../Cargo.toml")).asText.get()
+    .lineSequence().first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
+
 // Publishing, the same for both packages. scripts/make-maven.sh writes the files to dist/maven and checks them; only
 // .github/workflows/release.yml uploads them.
 subprojects {
     group = "io.github.whyisitworking"
-    version = "0.1.0" // the one of Cargo.toml
+    version = libraryVersion
 
     // From ORG_GRADLE_PROJECT_signingInMemoryKey. Local files need no signature.
     val signed = providers.gradleProperty("signingInMemoryKey").isPresent

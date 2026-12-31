@@ -5,16 +5,12 @@ import Testing
 @testable import Bokbok
 
 extension AllTests { @Suite struct PauseTests {
-    /// At least 4 pieces.
-    let text = String(repeating: "One more sentence about the kitten and the moon. ", count: 40)
-    let sentence = "Hello there, this is the kitten."
-
     // MARK: With a fake output
 
     @Test func onlySpeakCanBePaused() async throws {
         let tts = try await BokbokTTS(pico())
         #expect(tts.state == .idle)
-        var stream = tts.stream(text).makeAsyncIterator()
+        var stream = tts.stream(longText).makeAsyncIterator()
         #expect(try await stream.next() != nil)
         tts.pause()
         #expect(tts.state == .idle)
@@ -23,7 +19,7 @@ extension AllTests { @Suite struct PauseTests {
 
         let folder = Folder()
         try folder.write(Data(), "speech.wav")
-        let saving = Task { try await tts.save(text, to: folder.url.appendingPathComponent("speech.wav")) }
+        let saving = Task { try await tts.save(longText, to: folder.url.appendingPathComponent("speech.wav")) }
         try await Task.sleep(for: .milliseconds(20))
         tts.pause()
         #expect(tts.state == .idle)
@@ -540,7 +536,7 @@ extension AllTests { @Suite struct PauseTests {
     @Test(.needsSound) func soundThatStopsAgainAtOnceIsAnError() async throws {
         let player = Player(managesAudioSession: true, volume: 0.001)
         let tts = try await BokbokTTS(pico(), interruptions: .pause) { player }
-        let speech = Task { try await tts.speak(text) }
+        let speech = Task { try await tts.speak(longText) }
         try await wait { await player.heard() ?? 0 > 4800 }
         // Once it has played for a while, it may stop again.
         for _ in 0..<2 {
@@ -611,7 +607,7 @@ extension AllTests { @Suite struct PauseTests {
         let tts = try await BokbokTTS(pico()) {
             made.set() ? player as any AudioOutput : FakeOutput()
         }
-        let speech = Task { try await tts.speak(text) }
+        let speech = Task { try await tts.speak(longText) }
         try await wait { player.audioEngine?.isRunning == true }
         tts.pause()
         try await Task.sleep(for: .milliseconds(200))

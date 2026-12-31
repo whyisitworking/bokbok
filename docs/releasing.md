@@ -17,23 +17,25 @@ Also switch on private vulnerability reporting under Settings > Advanced Securit
 ## Each release
 
 The Mac needs macOS 26 or later and a GPU with Metal 4, which the tests of the GPU ask for. It needs Xcode with an
-iPhone simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs the version of Rust
-that `THIRD_PARTY_NOTICES.md` names, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
+iPhone simulator, a JDK, and the Android SDK with NDK 29.0.14206865 and CMake 3.22.1. It also needs rustup, which installs the version of
+Rust in `rust-toolchain.toml`, with the targets `aarch64-linux-android`, `aarch64-apple-ios`,
 `aarch64-apple-ios-sim` and `aarch64-apple-darwin`.
 
-These steps are for 0.1.0. For another version, first change it in `Cargo.toml` (and run Cargo, which updates
-`Cargo.lock`), in `android/build.gradle.kts` and in the documentation, and commit that. If the models have moved to
-another revision, also correct the link to it in [the app guide](apps.md#downloading).
+First change the version in `Cargo.toml` (and run Cargo, which updates `Cargo.lock`), then wherever `scripts/check-copies.sh` finds the old one, and commit that. The script also finds what is
+left to change after an edit of `scripts/models.txt` or `rust-toolchain.toml`.
 
 1. **Build and test,** with all changes committed and all nine model files in `models`, where
    `scripts/fetch-models.sh` puts them:
 
    ```bash
-   scripts/release.sh 0.1.0
+   scripts/release.sh <version>
    ```
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
    checksum, so from here on keep the one in `dist`.
+   It also needs the two files of Chatterbox Nano, and downloads them if they are missing.
+   `scripts/check-downloads.sh`, which it runs as the workflow does, asks Hugging Face for every file at the address that
+   the packages will use. So upload the files, and enter their revision, before this step.
 2. **Test on Android and try the files as a customer would.** All but the second line need a running emulator, the
    oldest and the newest Android in turn for the first. If a phone is connected too, `ANDROID_SERIAL` keeps the tests
    off it:
@@ -54,10 +56,10 @@ another revision, also correct the link to it in [the app guide](apps.md#downloa
    ```
 
    Then push. Until the release is out, push nothing else to main except a correction that the release needs.
-4. **Draft a release** on GitHub, on that commit, with the new tag `0.1.0`. Attach `dist/CBokbok.xcframework.zip` and
+4. **Draft a release** on GitHub, on that commit, with the new tag `<version>`. Attach `dist/CBokbok.xcframework.zip` and
    nothing else. Press Save draft, not Publish. If there is a draft from an earlier attempt, replace its file and make
    sure that it names the new commit.
-5. **Rehearse:** Actions > Release > Run workflow, on main, with the version `0.1.0` and the box "Dry run: publish
+5. **Rehearse:** Actions > Release > Run workflow, on main, with the version and the box "Dry run: publish
    nothing" ticked. It builds, checks and signs everything and tries the secrets, but uploads nothing to Maven Central.
    Users get the Android packages that GitHub builds, not those from your Mac, so test them too: delete `dist/maven`,
    unpack the run's artifact `maven` into a new one, and repeat the last line of step 2.

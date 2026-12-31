@@ -36,18 +36,6 @@
 "source": "misaki en.py"
 },
 {
-"pattern": "(?i)vs\\.?$",
-"pyflags": 0,
-"dialect": "re",
-"source": "misaki en.py"
-},
-{
-"pattern": "([bcdgklmnprstvxz])\\1ing$|cking$",
-"pyflags": 0,
-"dialect": "re",
-"source": "misaki en.py"
-},
-{
 "pattern": "[a-z']+$",
 "pyflags": 0,
 "dialect": "re",
@@ -64,12 +52,6 @@
 "pyflags": 0,
 "dialect": "re",
 "source": "misaki en.py"
-},
-{
-"pattern": "(\\d+)|([AIOWYbdfhijklmnpstuvwz'\\-\\.BCDEFGHJKLMNPQRSTUVXZacegoqrxy]+)|(.)",
-"pyflags": 16,
-"dialect": "re",
-"source": "english.py Fallback._pieces"
 },
 {
 "pattern": "(?<=[.!?…।])\\s+|(?<=[。！？])",

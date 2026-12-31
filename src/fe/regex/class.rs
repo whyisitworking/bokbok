@@ -1,5 +1,4 @@
 //! Character classes: categories such as `\w`, sorted code point ranges, and compiled `[...]` sets.
-use super::Options;
 use crate::fe::unicode;
 
 /// An inclusive range of code points.
@@ -148,16 +147,16 @@ pub struct CharClass {
 impl CharClass {
     /// Compiles a set. The flag says whether the class must be tested on the lower case of the character
     /// (sre's `IN_UNI_IGNORE`), which is so under IGNORECASE if any member has case.
-    pub fn compile(negated: bool, items: &[ClassItem], options: Options) -> (Self, bool) {
+    pub fn compile(negated: bool, items: &[ClassItem], ignore_case: bool) -> (Self, bool) {
         let mut class = CharClass::empty(negated);
         let mut has_cased = false;
         for &item in items {
             match item {
                 ClassItem::Category { category, negated } => class.categories.push((category, negated)),
-                ClassItem::Literal(code) if options.ignore_case => {
+                ClassItem::Literal(code) if ignore_case => {
                     has_cased |= class.add_literal_folded(code);
                 }
-                ClassItem::Range(first, last) if options.ignore_case => {
+                ClassItem::Range(first, last) if ignore_case => {
                     has_cased |= class.add_range_folded(first, last);
                 }
                 ClassItem::Literal(code) => class.ranges.push((code, code)),
@@ -165,7 +164,7 @@ impl CharClass {
             }
         }
         class.finish();
-        (class, options.ignore_case && has_cased)
+        (class, ignore_case && has_cased)
     }
 
     /// The class of the given code points.

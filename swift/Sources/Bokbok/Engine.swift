@@ -121,7 +121,7 @@ final class Engine: Sendable {
     ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw BokbokError.closed }
-        guard (0.7...4).contains(speed) else { throw BokbokError.speedOutOfRange(speed) }
+        guard (BB_SPEED_MIN...BB_SPEED_MAX).contains(speed) else { throw BokbokError.speedOutOfRange(speed) }
         let known = try voice.map { try checkedVoice($0, among: voices) }
         let text = SentText(text)
         let request = Request(text: text)
@@ -260,8 +260,10 @@ final class Engine: Sendable {
 }
 
 /// The library keeps its last error per thread, so this goes into the same block as the call that failed.
-private func lastError() -> String {
-    String(cString: bb_last_error())
+func lastError() -> String {
+    let (message, prefix) = (String(cString: bb_last_error()), "bokbok: ")
+    // The cases of `BokbokError` say enough about where it comes from.
+    return message.hasPrefix(prefix) ? String(message.dropFirst(prefix.count)) : message
 }
 
 /// The words of the piece that was computed last. Copies them: they are gone with the next piece.

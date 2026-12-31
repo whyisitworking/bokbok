@@ -1,8 +1,6 @@
 package io.github.whyisitworking.bokbok.download
 
 import io.github.whyisitworking.bokbok.BokbokException
-import io.github.whyisitworking.bokbok.BokbokModel
-import io.github.whyisitworking.bokbok.BokbokModelFiles
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -25,7 +23,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
@@ -45,18 +42,22 @@ internal data class ModelFile(val name: String, val size: Long, val sha256: Stri
  * The unit of work is a transfer, which brings one file. Every `download` waits for one transfer after another, and
  * calls that need the same file wait for the same one. A transfer that nobody waits for is abandoned.
  *
+ * Nothing else may be in [root], since folders that belong to none of the [files] are deleted.
+ *
+ * @param filesIn What [download] returns for a model whose files are in this folder.
  * @param timeout How long the server may say nothing.
  */
-internal class ModelStore(
+internal class ModelStore<M, F>(
     private val root: File,
     private val revision: String,
-    private val files: Map<BokbokModel, List<ModelFile>>,
+    private val files: Map<M, List<ModelFile>>,
+    private val filesIn: (File, M) -> F,
     private val timeout: Duration = 30.seconds,
     private val openPartial: (File, append: Boolean) -> OutputStream = ::FileOutputStream,
     private val freeSpace: (File) -> Long = File::getUsableSpace,
 ) {
     /** One call of [download]. */
-    private class Call(val model: BokbokModel, val job: Job)
+    private inner class Call(val model: M, val job: Job)
 
     private inner class Transfer(file: ModelFile, source: String) {
         val job = scope.async(start = CoroutineStart.LAZY) { run(this@Transfer, file, source) }
@@ -90,9 +91,9 @@ internal class ModelStore(
 
     // What is there
 
-    fun downloadSize(model: BokbokModel): Long = files.getValue(model).sumOf { it.size }
+    fun downloadSize(model: M): Long = files.getValue(model).sumOf { it.size }
 
-    fun isDownloaded(model: BokbokModel): Boolean = files.getValue(model).all(::isPresent)
+    fun isDownloaded(model: M): Boolean = files.getValue(model).all(::isPresent)
 
     /** By name and size. The checksum was compared before the file got its name. */
     private fun isPresent(file: ModelFile) = final(file).length() == file.size
@@ -107,8 +108,8 @@ internal class ModelStore(
     // Downloading
 
     suspend fun download(
-        model: BokbokModel, source: String, onProgress: (DownloadProgress) -> Unit = {},
-    ): BokbokModelFiles = withContext(Dispatchers.IO) {
+        model: M, source: String, onProgress: (DownloadProgress) -> Unit = {},
+    ): F = withContext(Dispatchers.IO) {
         // The job is that of this block only, so that `deleteDownload` can cancel it.
         val call = Call(model, currentCoroutineContext().job)
         synchronized(lock) { calls += call }
@@ -122,7 +123,7 @@ internal class ModelStore(
                     isDownloaded(model).also { if (it) complete(call) }
                 }
             } while (!isComplete)
-            BokbokModelFiles(File(folder, model.name.lowercase()))
+            filesIn(folder, model)
         } catch (e: IOException) {
             call.job.ensureActive()
             throw BokbokException.Download(e.message ?: e.toString(), e)
@@ -220,7 +221,7 @@ internal class ModelStore(
      * most: the next request has no range.
      */
     private suspend fun request(transfer: Transfer, file: ModelFile, source: String, offset: Long) = coroutineScope {
-        val connection = URL("${source.trimEnd('/')}/${file.name}").openConnection() as HttpURLConnection
+        val connection = prepareConnection(file, source, offset, timeout)
         // Ends a read that is waiting. On another thread, since the one of this function is blocked by it.
         val watch = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
@@ -230,21 +231,13 @@ internal class ModelStore(
             }
         }
         try {
-            connection.connectTimeout = timeout.inWholeMilliseconds.toInt()
-            connection.readTimeout = timeout.inWholeMilliseconds.toInt()
-            connection.useCaches = false
-            // Sizes and ranges are those of the plain file. Android would ask for gzip.
-            connection.setRequestProperty("Accept-Encoding", "identity")
-            // The system would keep the connection for a while. After a change of the network it may be dead.
-            connection.setRequestProperty("Connection", "close")
-            if (offset > 0) connection.setRequestProperty("Range", "bytes=$offset-")
             try {
                 connection.connect()
             } catch (e: IllegalArgumentException) { // as for a port that is too large
                 throw IOException("The address $source cannot be used: ${e.message}", e)
             }
             ensureActive() // before the connection was there, `watch` could not end it
-            val start = check(connection, file, offset)
+            val start = checkAnswer(connection, file, offset)
             if (start != null) {
                 receive(connection, transfer, file, start)
             } else {
@@ -255,31 +248,6 @@ internal class ModelStore(
             watch.cancel()
             connection.disconnect()
         }
-    }
-
-    /**
-     * Checks all that can be checked before there is a file. Returns where the answer begins, or null if the server has
-     * nothing after [offset].
-     */
-    private fun check(connection: HttpURLConnection, file: ModelFile, offset: Long): Long? {
-        val status = connection.responseCode
-        val start = when {
-            status == 200 -> 0
-            status == 206 && offset > 0 -> offset
-            status == 416 && offset > 0 -> return null
-            else -> throw BokbokException.Download("The server answered with status $status for ${file.name}.")
-        }
-        val range = connection.getHeaderField("Content-Range")
-        if (status == 206 && range?.startsWith("bytes $offset-") != true) {
-            throw BokbokException.Download("The server sent the wrong part of ${file.name}: $range.")
-        }
-        if (connection.contentType?.startsWith("text/html", ignoreCase = true) == true) {
-            throw BokbokException.Download(
-                "The server sent a web page instead of ${file.name}. Perhaps the network asks for a login.")
-        }
-        val length = connection.contentLengthLong
-        if (length >= 0 && length != file.size - start) throw wrongLength(file)
-        return start
     }
 
     /** Writes the answer to the `.part`, from [start] on. */
@@ -308,9 +276,6 @@ internal class ModelStore(
             throw wrongLength(file)
         }
     }
-
-    private fun wrongLength(file: ModelFile) =
-        BokbokException.Download("The server sent something else than ${file.name}: its length differs.")
 
     /**
      * Checks the whole `.part` and gives it its final name. An engine may have an older file of that name open: it
@@ -359,7 +324,7 @@ internal class ModelStore(
     // Deleting
 
     /** Ends the downloads of the model with [CancellationException]. */
-    suspend fun deleteDownload(model: BokbokModel): Unit = withContext(Dispatchers.IO) {
+    suspend fun deleteDownload(model: M): Unit = withContext(Dispatchers.IO) {
         deleting.withLock {
             // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
             deleteDamaged(files.getValue(model).filter { it.name !in ownNames(model) })
@@ -388,7 +353,7 @@ internal class ModelStore(
         throw BokbokException.Storage(e.toString(), e)
     }
 
-    private fun deleteFiles(model: BokbokModel) = try {
+    private fun deleteFiles(model: M) = try {
         val othersNeedShared = calls.any { it.model != model && it.job.isActive } ||
             others(model).keys.any { other -> (oldFolders() + folder).any { hasOwn(it, other) } }
         val names = if (othersNeedShared) ownNames(model) else files.getValue(model).map { it.name }
@@ -402,14 +367,14 @@ internal class ModelStore(
         throw BokbokException.Storage(e.toString(), e)
     }
 
-    private fun others(model: BokbokModel) = files.filterKeys { it != model }
+    private fun others(model: M) = files.filterKeys { it != model }
 
     /** The names of the files that no other model uses. */
-    private fun ownNames(model: BokbokModel) =
+    private fun ownNames(model: M) =
         files.getValue(model).map { it.name } - others(model).values.flatten().map { it.name }.toSet()
 
     /** Whether something of the model is there, apart from what others use too. */
-    private fun hasOwn(folder: File, model: BokbokModel) =
+    private fun hasOwn(folder: File, model: M) =
         ownNames(model).any { File(folder, it).exists() || File(folder, "$it.part").exists() }
 
     private fun delete(folder: File, name: String) {
@@ -446,7 +411,7 @@ internal class ModelStore(
      * Keeps the own files of other models. Files are moved between the folders, so a shared one may be in a folder
      * without any of these: [keepsShared] says whether another model still needs it.
      */
-    private fun removeOldRevisions(model: BokbokModel, keepsShared: Boolean) {
+    private fun removeOldRevisions(model: M, keepsShared: Boolean) {
         val shared = files.getValue(model).map { it.name } - ownNames(model).toSet()
         for (folder in oldFolders()) {
             val isUsed = others(model).keys.any { hasOwn(folder, it) } ||

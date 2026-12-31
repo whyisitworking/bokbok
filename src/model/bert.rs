@@ -1,9 +1,10 @@
 //! The phoneme-level language model: an ALBERT, which applies one transformer layer over and over.
 use super::layers::{ConvLayer, Loader};
 use super::text_encoder::embed;
-use super::{Config, Runtime};
+use super::Config;
 use crate::error::Result;
 use crate::kernels::{attend, gelu, layer_norm, Conv, Residual};
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::View;
 

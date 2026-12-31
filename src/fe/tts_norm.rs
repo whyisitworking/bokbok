@@ -182,21 +182,13 @@ fn replace_chars(text: &mut Vec<char>, replacement: impl Fn(char) -> Option<&'st
 // ---- numbers --------------------------------------------------------------------------------------
 
 /// A non-negative integer of any length: ASCII digits without leading zeros.
-struct Integer(String);
+struct Natural(String);
 
-impl Integer {
+impl Natural {
     /// `int(digits)` for decimal digits of any script; anything else is `None`.
     fn parse(digits: &[char]) -> Option<Self> {
-        let digit = |&c| {
-            let value = unicode::digit_value(c).filter(|_| unicode::is_decimal(c))?;
-            char::from_digit(value, 10)
-        };
-        let ascii: String = digits.iter().map(digit).collect::<Option<_>>()?;
-        match (ascii.is_empty(), ascii.trim_start_matches('0')) {
-            (true, _) => None,
-            (false, "") => Some(Integer("0".to_string())),
-            (false, significant) => Some(Integer(significant.to_string())),
-        }
+        let ascii = unicode::ascii_digits(digits.iter().copied()).filter(|ascii| !ascii.is_empty())?;
+        Some(Natural(num2words::without_leading_zeros(&ascii).to_string()))
     }
 
     /// The number in a group of a match.
@@ -226,20 +218,19 @@ impl Integer {
     }
 }
 
-impl From<u64> for Integer {
+impl From<u64> for Natural {
     fn from(value: u64) -> Self {
-        Integer(value.to_string())
+        Natural(value.to_string())
     }
 }
 
 fn cardinal(value: u64) -> String {
-    Integer::from(value).cardinal()
+    Natural::from(value).cardinal()
 }
 
 /// The names of single digits, with spaces between them.
 fn digit_names(digits: &[char]) -> Option<String> {
-    let name = |digit| Some(Integer::parse(std::slice::from_ref(digit))?.cardinal());
-    Some(digits.iter().map(name).collect::<Option<Vec<_>>>()?.join(" "))
+    Some(digits.iter().map(|&digit| num2words::digit_name(digit)).collect::<Option<Vec<_>>>()?.join(" "))
 }
 
 /// Reads a number with commas and possibly a point: "one thousand point five".
@@ -249,9 +240,9 @@ fn decimal(number: &[char]) -> Option<String> {
         return Some(number.into_iter().collect());
     }
     let Some(point) = number.iter().position(|&c| c == '.') else {
-        return Some(Integer::parse(&number)?.cardinal());
+        return Some(Natural::parse(&number)?.cardinal());
     };
-    let whole = if point == 0 { Integer::from(0) } else { Integer::parse(&number[..point])? };
+    let whole = if point == 0 { Natural::from(0) } else { Natural::parse(&number[..point])? };
     Some(format!("{} point {}", whole.cardinal(), digit_names(&number[point + 1..])?))
 }
 
@@ -266,7 +257,7 @@ fn magnitude(letter: char) -> &'static str {
 }
 
 /// The number and `noun`, with an s unless there is exactly one.
-fn counted(number: &Integer, noun: &str) -> String {
+fn counted(number: &Natural, noun: &str) -> String {
     let ending = if number.0 == "1" { "" } else { "s" };
     format!("{} {noun}{ending}", number.cardinal())
 }
@@ -278,13 +269,13 @@ type Expansion = fn(&Captures) -> Option<String>;
 
 /// "2024-03-05" -> "March fifth, twenty twenty-four"
 fn iso_date(date: &Captures) -> Option<String> {
-    let [year, month, day] = [1, 2, 3].map(|group| Integer::of_group(date, group));
+    let [year, month, day] = [1, 2, 3].map(|group| Natural::of_group(date, group));
     spoken_date(month?.value(), &day?, &year?)
 }
 
 /// "3/5/24" -> "March fifth, twenty twenty-four"
 fn slash_date(date: &Captures) -> Option<String> {
-    let [month, day, year] = [1, 2, 3].map(|group| Integer::of_group(date, group));
+    let [month, day, year] = [1, 2, 3].map(|group| Natural::of_group(date, group));
     let year = match year?.value() {
         year @ 0..=49 => year + 2000,
         year @ 50..=99 => year + 1900,
@@ -293,7 +284,7 @@ fn slash_date(date: &Captures) -> Option<String> {
     spoken_date(month?.value(), &day?, &year.into())
 }
 
-fn spoken_date(month: u64, day: &Integer, year: &Integer) -> Option<String> {
+fn spoken_date(month: u64, day: &Natural, year: &Natural) -> Option<String> {
     let month = MONTHS.get(usize::try_from(month).ok()?.checked_sub(1)?)?;
     if !(1..=31).contains(&day.value()) {
         return None;
@@ -303,13 +294,13 @@ fn spoken_date(month: u64, day: &Integer, year: &Integer) -> Option<String> {
 
 /// "March 5, 2024" -> "March fifth, twenty twenty-four"
 fn written_date(date: &Captures) -> Option<String> {
-    let (day, year) = (Integer::of_group(date, 2)?, Integer::of_group(date, 3)?);
+    let (day, year) = (Natural::of_group(date, 2)?, Natural::of_group(date, 3)?);
     Some(format!("{} {}, {}", date.string(1), day.ordinal()?, year.year()))
 }
 
 /// "3:05 pm" -> "three oh five PM"
 fn clock_time(time: &Captures) -> Option<String> {
-    let (hour, minute) = (Integer::of_group(time, 1)?.value(), Integer::of_group(time, 2)?.value());
+    let (hour, minute) = (Natural::of_group(time, 1)?.value(), Natural::of_group(time, 2)?.value());
     if hour > 23 || minute > 59 {
         return None;
     }
@@ -331,7 +322,7 @@ fn clock_time(time: &Captures) -> Option<String> {
 
 /// "3 p.m." -> "three PM"
 fn bare_hour(time: &Captures) -> Option<String> {
-    let hour = Integer::of_group(time, 1)?.value();
+    let hour = Natural::of_group(time, 1)?.value();
     let half = half_of_day(time.get(2)?);
     (1..=12).contains(&hour).then(|| with_final_point(time, format!("{}{half}", cardinal(hour))))
 }
@@ -387,40 +378,38 @@ fn money(amount: &Captures) -> Option<String> {
     if let Some(&[letter]) = amount.get(2) {
         let number = match fraction {
             Some(fraction) => large_amount(whole, fraction)?,
-            None => Integer::parse(whole)?.cardinal(),
+            None => Natural::parse(whole)?.cardinal(),
         };
         return Some(format!("{number} {} dollars", magnitude(letter)));
     }
-    let dollars = counted(&Integer::parse(whole)?, "dollar");
+    let dollars = counted(&Natural::parse(whole)?, "dollar");
     let Some(fraction) = fraction else { return Some(dollars) };
     let cents: Vec<char> = fraction.iter().copied().chain(['0', '0']).take(2).collect();
-    let cents = Integer::parse(&cents)?;
+    let cents = Natural::parse(&cents)?;
     Some(if cents.0 == "0" { dollars } else { format!("{dollars} and {}", counted(&cents, "cent")) })
 }
 
 /// The number before "million" and the like. The Python goes through a float here, so "2.0" is "two", and
 /// whole parts beyond 2^53 are rounded.
 fn large_amount(whole: &[char], fraction: &[char]) -> Option<String> {
-    let ascii = |digits: &[char]| -> Option<String> {
-        digits.iter().map(|&c| char::from_digit(unicode::digit_value(c)?, 10)).collect()
-    };
+    let ascii = |digits: &[char]| unicode::ascii_digits(digits.iter().copied());
     let value = num2words::parse_decimal(&format!("{}.{}", ascii(whole)?, ascii(fraction)?))?;
     if !value.is_finite() {
         return None;
     }
-    let rounded = Integer(format!("{:.0}", value.trunc())).cardinal();
+    let rounded = Natural(format!("{:.0}", value.trunc())).cardinal();
     Some(if value.fract() == 0.0 { rounded } else { format!("{rounded} point {}", digit_names(fraction)?) })
 }
 
 /// "1.2.3" -> "one point two point three"
 fn version(version: &Captures) -> Option<String> {
-    let part = |group| Some(Integer::of_group(version, group)?.cardinal());
+    let part = |group| Some(Natural::of_group(version, group)?.cardinal());
     Some(format!("{} point {} point {}", part(1)?, part(2)?, part(3)?))
 }
 
 /// "3/4" -> "three quarters"
 fn fraction(fraction: &Captures) -> Option<String> {
-    let (top, bottom) = (Integer::of_group(fraction, 1)?.value(), Integer::of_group(fraction, 2)?.value());
+    let (top, bottom) = (Natural::of_group(fraction, 1)?.value(), Natural::of_group(fraction, 2)?.value());
     let name = match (top, bottom) {
         (1, 2) => "a half",
         (1, 3) => "a third",
@@ -431,7 +420,7 @@ fn fraction(fraction: &Captures) -> Option<String> {
         (_, 0) => return None,
         _ => {
             let ending = if top == 1 { "" } else { "s" };
-            return Some(format!("{} {}{ending}", cardinal(top), Integer::from(bottom).ordinal()?));
+            return Some(format!("{} {}{ending}", cardinal(top), Natural::from(bottom).ordinal()?));
         }
     };
     Some(name.to_string())
@@ -470,18 +459,18 @@ fn roman_numeral(numeral: &Captures) -> Option<String> {
 
 /// "21st" -> "twenty-first"
 fn ordinal(number: &Captures) -> Option<String> {
-    Integer::of_group(number, 1)?.ordinal()
+    Natural::of_group(number, 1)?.ordinal()
 }
 
 /// "5-10" -> "five to ten"
 fn range(range: &Captures) -> Option<String> {
-    Some(format!("{} to {}", Integer::of_group(range, 1)?.cardinal(), Integer::of_group(range, 2)?.cardinal()))
+    Some(format!("{} to {}", Natural::of_group(range, 1)?.cardinal(), Natural::of_group(range, 2)?.cardinal()))
 }
 
 /// Any number that is left; four digits can be a year.
 fn number(number: &Captures) -> Option<String> {
     let digits = number.get(0)?;
-    match Integer::parse(digits) {
+    match Natural::parse(digits) {
         Some(year) if digits.len() == 4 => Some(year.year()),
         _ => decimal(digits),
     }
@@ -685,7 +674,7 @@ mod tests {
 
     #[test]
     fn numbers_without_a_name_stay() {
-        assert_eq!(Integer("9".repeat(307)).ordinal(), None);
+        assert_eq!(Natural("9".repeat(307)).ordinal(), None);
     }
 
     #[test]

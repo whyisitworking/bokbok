@@ -14,17 +14,31 @@
 mod accelerate;
 mod activation;
 mod attention;
+#[cfg(feature = "chatterbox")]
+mod columns;
 mod conv;
 mod conv_f32;
 mod conv_half;
+#[cfg(feature = "chatterbox")]
+mod fourier;
 pub(crate) mod half;
+#[cfg(feature = "chatterbox")]
+mod int8;
 mod linear_i8;
 mod lstm;
+#[cfg(feature = "chatterbox")]
+mod matmul_half;
 mod moments;
 mod norm;
+#[cfg(feature = "chatterbox")]
+mod softmax_half;
 
 pub(crate) use activation::{activate, activate_to_half, gelu, leaky_relu, Activation, Affine};
+#[cfg(feature = "chatterbox")]
+pub(crate) use activation::{elu, gelu_exact, mish, silu};
 pub(crate) use attention::attend;
+#[cfg(feature = "chatterbox")]
+pub(crate) use columns::{Cell, COLUMN};
 pub(crate) use conv::{Conv, Residual, Scale};
 pub(crate) use conv_f32::ConvWeights;
 pub(crate) use conv_half::HalfWeights;
@@ -32,6 +46,13 @@ pub(crate) use linear_i8::{Int8Linear, Int8Weights};
 pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
 pub(crate) use norm::layer_norm;
+#[cfg(feature = "chatterbox")]
+pub(crate) use {
+    fourier::FourierConv,
+    int8::{Int8Matrix, OwnInt8Matrix},
+    matmul_half::{multiply_halves, HalfMatrix},
+    softmax_half::softmax_to_halves,
+};
 
 /// Whether convolutions run on Apple's matrix unit. `BB_ACCELERATE=0` turns it off, to test the NEON path.
 pub(crate) fn uses_accelerate() -> bool {

@@ -6,6 +6,7 @@ import io.github.whyisitworking.bokbok.BokbokModel.KOKORO
 import io.github.whyisitworking.bokbok.BokbokModel.MINI
 import io.github.whyisitworking.bokbok.BokbokModel.NANO
 import io.github.whyisitworking.bokbok.BokbokModel.PICO
+import io.github.whyisitworking.bokbok.assertThrows
 import io.github.whyisitworking.bokbok.download.TestServer.Response
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -22,7 +23,6 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
 import java.io.File
 import java.io.FileOutputStream
@@ -238,7 +238,7 @@ class ModelStoreTest {
     /** As on a full disk. */
     @Test fun writeFailsHalfway() = test {
         val server = serve()
-        val full = ModelStore(root, "r1", mapOf(PICO to (pico + shared).map { it.file }), openPartial = ::SmallDisk)
+        val full = ModelStore(root, "r1", mapOf(PICO to (pico + shared).map { it.file }), ::modelFiles, openPartial = ::SmallDisk)
         assertDownloadFails("No space") { full.download(PICO, server.url) }
         // What was written is good.
         assertEquals(250_000, size("r1/pico.ktw.part"))
@@ -337,7 +337,7 @@ class ModelStoreTest {
         val digest = MessageDigest.getInstance("SHA-256")
         val whole = measureTime { repeat(size / block.size) { digest.update(block) } }
         val file = ModelFile("pico.ktw", size.toLong(), hex(digest.digest()))
-        val store = ModelStore(root, "r1", mapOf(PICO to listOf(file)), freeSpace = { Long.MAX_VALUE })
+        val store = ModelStore(root, "r1", mapOf(PICO to listOf(file)), ::modelFiles, freeSpace = { Long.MAX_VALUE })
         val server = serve()
         write(ByteArray(0), "r1/pico.ktw.part")
         RandomAccessFile(File(root, "r1/pico.ktw.part"), "rw").use { it.setLength(size.toLong()) }
@@ -771,7 +771,7 @@ class ModelStoreTest {
         files: Map<BokbokModel, List<Fake>> =
             mapOf(NANO to nano, PICO to pico, MINI to mini, KOKORO to kokoro).mapValues { it.value + shared },
         freeSpace: Long = Long.MAX_VALUE, timeout: Duration = 30.seconds,
-    ) = ModelStore(root, revision, files.mapValues { (_, fakes) -> fakes.map { it.file } }, timeout) { freeSpace }
+    ) = ModelStore(root, revision, files.mapValues { (_, fakes) -> fakes.map { it.file } }, ::modelFiles, timeout) { freeSpace }
 
     private fun write(data: ByteArray, path: String) =
         File(root, path).apply { parentFile!!.mkdirs() }.writeBytes(data)
@@ -794,17 +794,6 @@ private fun test(body: suspend CoroutineScope.() -> Unit) =
 
 private suspend fun until(condition: () -> Boolean) = withTimeout(30.seconds) {
     while (!condition()) delay(1.milliseconds)
-}
-
-private suspend inline fun <reified E : Throwable> assertThrows(crossinline body: suspend () -> Unit): E {
-    try {
-        body()
-    } catch (e: Throwable) {
-        if (e is E) return e
-        throw e
-    }
-    fail("${E::class.simpleName} expected")
-    error("not reached")
 }
 
 /** Whether a thread is computing a checksum. */

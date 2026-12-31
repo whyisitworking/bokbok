@@ -13,20 +13,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.BokbokException
-import io.github.whyisitworking.bokbok.BokbokModel
-import io.github.whyisitworking.bokbok.BokbokTts
-import io.github.whyisitworking.bokbok.InterruptionBehavior
-import io.github.whyisitworking.bokbok.Precision
+import io.github.whyisitworking.bokbok.ChatterboxMethod
 import io.github.whyisitworking.bokbok.SpeechResult
 import io.github.whyisitworking.bokbok.SpeechState
 import io.github.whyisitworking.bokbok.SpokenWord
 import io.github.whyisitworking.bokbok.download.DownloadProgress
-import io.github.whyisitworking.bokbok.download.deleteDownload
-import io.github.whyisitworking.bokbok.download.download
-import io.github.whyisitworking.bokbok.download.isDownloaded
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration
@@ -57,18 +50,23 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         private set
 
     /** The model that speaks, or that is on its way. */
-    var model by mutableStateOf<BokbokModel?>(null)
+    var model by mutableStateOf<Model?>(null)
         private set
-    var downloaded by mutableStateOf(emptySet<BokbokModel>())
+    var downloaded by mutableStateOf(emptySet<Model>())
         private set
 
     /** Null until the first bytes. */
     var progress by mutableStateOf<DownloadProgress?>(null)
         private set
-    var accelerator by mutableStateOf(Accelerator.CPU)
-        private set
-    var isFast by mutableStateOf(false)
-        private set
+
+    /** Each engine keeps its own. Chatterbox Nano is made for the GPU. */
+    private var bokbokOptions by mutableStateOf(Options(Accelerator.CPU))
+    private var chatterboxOptions by mutableStateOf(Options(Accelerator.GPU))
+    var options
+        get() = if (model?.isChatterbox == true) chatterboxOptions else bokbokOptions
+        private set(value) {
+            if (model?.isChatterbox == true) chatterboxOptions = value else bokbokOptions = value
+        }
     var isSpeaking by mutableStateOf(false)
         private set
 
@@ -86,7 +84,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     var gpuProblem by mutableStateOf<String?>(null)
         private set
 
-    /** The latest timing on each accelerator, for the current [model], [request] and precision. */
+    /** The latest timing on each accelerator, for the current [model], [request] and other options. */
     val timings = mutableStateMapOf<Accelerator, SpeechResult>()
 
     private var currentRequest by mutableStateOf(Request())
@@ -110,10 +108,10 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private val settings = app.getSharedPreferences("demo", Context.MODE_PRIVATE)
-    private var tts by mutableStateOf<BokbokTts?>(null)
+    private var tts by mutableStateOf<Speaker?>(null)
 
     /** Can still speak if the download of another one is cancelled. */
-    private var previous: BokbokModel? = null
+    private var previous: Model? = null
     private var opening: Job? = null
     private var speech: Job? = null
 
@@ -126,8 +124,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     // Getting ready
 
     /** Opens the model, and downloads it before if necessary. Goes on where an earlier download stopped. */
-    fun choose(model: BokbokModel) {
-        if (!canChooseModel || isReady && model == this.model) return
+    fun choose(model: Model) {
+        if (!canChooseModel || !model.isSupported || isReady && model == this.model) return
         previous = this.model.takeIf { isReady }
         this.model = model
         progress = null
@@ -143,18 +141,25 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     private fun findDownloaded() {
-        downloaded = BokbokModel.entries.filter { it.isDownloaded(app) }.toSet()
+        downloaded = Model.entries.filter { it.isDownloaded(app) }.toSet()
     }
 
     fun choose(accelerator: Accelerator) {
-        if (!canChooseOptions || accelerator == this.accelerator) return
-        this.accelerator = accelerator
+        if (!canChooseOptions || accelerator == options.accelerator) return
+        options = options.copy(accelerator = accelerator)
         reopen()
     }
 
     fun chooseFast(isFast: Boolean) {
-        if (!canChooseOptions || isFast == this.isFast) return
-        this.isFast = isFast
+        if (!canChooseOptions || isFast == options.isFast) return
+        options = options.copy(isFast = isFast)
+        timings.clear()
+        reopen()
+    }
+
+    fun choose(method: ChatterboxMethod) {
+        if (!canChooseOptions || method == options.method) return
+        options = options.copy(method = method)
         timings.clear()
         reopen()
     }
@@ -181,23 +186,19 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         error = null
     }
 
-    private fun open(model: BokbokModel) {
+    private fun open(model: Model) {
         opening?.cancel()
         opening = viewModelScope.launch {
             try {
-                // Returns at once if the files are there.
-                val files = model.download(app) { progress = it }
-                close()
-                if (state != State.Ready) {
-                    timings.clear()
-                    state = State.Opening
+                val tts = model.open(app, options, { progress = it }) {
+                    close()
+                    if (state != State.Ready) {
+                        timings.clear()
+                        state = State.Opening
+                    }
                 }
-                val tts = BokbokTts.open(
-                    app, files, precision = if (isFast) Precision.FAST else Precision.EXACT, accelerator = accelerator,
-                    interruptions = InterruptionBehavior.PAUSE,
-                )
                 this@SpeechModel.tts = tts
-                tts.stream("Hello there.").collect() // silent: the first speech after opening is slower than the rest
+                tts.warmUp()
                 gpuProblem = tts.acceleratorProblem?.let { "The GPU is not available, so the CPU speaks: $it" }
                 val voices = tts.voices
                 if (request.voice !in voices) request = request.copy(voice = voices.first())
@@ -245,10 +246,10 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                 }
             }
             try {
-                val result = tts.speak(request.text, request.voice, request.speed) { word ->
+                val result = tts.speak(request) { word ->
                     spoken = request.text to word
                 }
-                Log.i("BokbokDemo", "$inUse fast=$isFast $result")
+                Log.i("BokbokDemo", "$model $inUse $options $result")
                 // Not if the GPU failed on the way, or if the text or the voice has changed since.
                 val isCurrent = result.accelerator == inUse && request == this@SpeechModel.request
                 if (result.audio > Duration.ZERO && isCurrent) timings[inUse] = result
@@ -302,8 +303,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** After every speech, however it ended, and before the next: a piece that was stopped may still fail later. */
-    private fun reportGpuFailure(tts: BokbokTts) {
-        if (accelerator == Accelerator.GPU && tts.accelerator == Accelerator.CPU && gpuProblem == null) {
+    private fun reportGpuFailure(tts: Speaker) {
+        if (options.accelerator == Accelerator.GPU && tts.accelerator == Accelerator.CPU && gpuProblem == null) {
             gpuProblem = "The GPU failed on the way, and the CPU took over."
             timings -= Accelerator.GPU
         }

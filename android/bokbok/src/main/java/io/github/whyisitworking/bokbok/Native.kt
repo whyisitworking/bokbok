@@ -15,7 +15,7 @@ internal object Native {
         false
     }
 
-    /** Empty if the last call went well. */
+    /** What went wrong. Only for use after a call that failed, or a [setAccelerator] that did not do as it was told. */
     external fun lastError(): ByteArray
 
     /** A `BB_ERROR_*`, see [ERROR_DAMAGED_FILE]. */
@@ -32,8 +32,8 @@ internal object Native {
     external fun getAccelerator(tts: Long): Int
     external fun start(tts: Long, text: ByteArray, voice: ByteArray?, speed: Float): Int
 
-    /** Null at the end, and if it failed. */
-    external fun next(tts: Long): FloatArray?
+    /** 1 if there is a next piece, which is then in [piece] as its only element. 0 at the end, and -1 if it failed. */
+    external fun next(tts: Long, piece: Array<FloatArray?>): Int
 
     /** The words in the piece that [next] returned last: their texts, each with a zero after it. */
     external fun wordTexts(tts: Long): ByteArray

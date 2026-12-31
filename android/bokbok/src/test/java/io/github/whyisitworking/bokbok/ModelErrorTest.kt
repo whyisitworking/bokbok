@@ -9,7 +9,7 @@ private const val OTHER = 1
 private const val FILE = 2
 
 class ModelErrorTest {
-    private val files = BokbokModelFiles(File("/a: b/nano"))
+    private val files = BokbokModelFiles(File("/a: b/nano")).files
 
     @Test fun damage() {
         for (reason in listOf(

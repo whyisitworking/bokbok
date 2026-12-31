@@ -52,7 +52,3 @@ extension AllTests { @Suite struct VoiceTests {
         for other in ["otis", "eleanor", "otis:70+eleanor:30"] { #expect(try await speak(other) != mix) }
     }
 } }
-
-private func files(of model: BokbokModel) -> BokbokModelFiles {
-    BokbokModelFiles(url: models().appendingPathComponent(model.rawValue))
-}

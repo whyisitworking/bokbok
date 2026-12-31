@@ -1,14 +1,9 @@
 //! Reads NUL-separated UTF-8 strings on stdin and writes, for each, the NUL-separated results of lower,
-//! upper, capitalize, nfkc, nfkd and nfd, and a line of flags. Run by `reference/tests/check_unicode.py`.
+//! upper, nfkc and nfkd, and a line of flags. Run by `reference/tests/check_unicode.py`.
 use bokbok::fe::probe::unicode::{self, all};
 use std::io::Write;
 
 mod probe_support;
-
-/// `str.isupper` / `str.islower`: at least one character has the case, and none has another.
-fn has_only_case(s: &str, wanted: fn(char) -> bool, other: fn(char) -> bool) -> bool {
-    s.chars().any(wanted) && !s.chars().any(|c| other(c) || unicode::is_title(c))
-}
 
 fn flags(s: &str) -> String {
     let flags = [
@@ -17,8 +12,7 @@ fn flags(s: &str) -> String {
         ('D', all(s, unicode::is_decimal)),
         ('s', all(s, unicode::is_space)),
         ('n', all(s, unicode::is_alnum)),
-        ('U', has_only_case(s, unicode::is_upper, unicode::is_lower)),
-        ('L', has_only_case(s, unicode::is_lower, unicode::is_upper)),
+        ('U', all(s, unicode::is_upper)),
     ];
     flags.iter().map(|&(letter, is_set)| if is_set { letter } else { '-' }).collect()
 }
@@ -31,10 +25,8 @@ fn main() -> std::io::Result<()> {
         let results = [
             unicode::lower(&s),
             unicode::upper(&s),
-            unicode::capitalize(&s),
             unicode::nfkc(chars.iter().copied()).into_iter().collect(),
-            unicode::nfkd(chars.iter().copied()).into_iter().collect(),
-            unicode::nfd(chars).into_iter().collect(),
+            unicode::nfkd(chars).into_iter().collect(),
             flags(&s),
         ];
         for result in results {

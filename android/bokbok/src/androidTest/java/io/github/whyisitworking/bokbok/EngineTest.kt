@@ -349,6 +349,16 @@ class EngineTest {
                 val error = assertThrows<BokbokException.ModelDamaged> { speak() }
                 assertTrue(error.message!!, error.message!!.endsWith(": pico.ktw: the model made no valid sound"))
             }
+            // A failure is not the end of the text, whatever the error's text says.
+            val native = Native.open(File(folder, "pico").path.toByteArray(), 2)
+            try {
+                assertEquals(0, Native.start(native, "Hi.".toByteArray(), null, 1f))
+                val piece = arrayOfNulls<FloatArray>(1)
+                assertEquals(listOf(-1, 0), List(2) { Native.next(native, piece) })
+                assertNull(piece[0])
+            } finally {
+                Native.free(native)
+            }
         } finally {
             folder.deleteRecursively()
         }
@@ -449,7 +459,14 @@ class EngineTest {
 
     @Test fun isSupported() = assertTrue(BokbokTts.isSupported)
 
-    @Test fun licences() = assertTrue("Apache License" in BokbokTts.licences(context))
+    @Test fun licences() {
+        val text = BokbokTts.licences(context)
+        val names = listOf(
+            "Apache License", "Chatterbox", "Perth", "CosyVoice", "WeNet", "ESPnet", "Matcha-TTS", "HiFi-GAN",
+            "Resemble AI", "Mobvoi",
+        )
+        assertEquals(emptyList<String>(), names.filter { it !in text })
+    }
 
     // Helpers
 
@@ -482,8 +499,13 @@ class EngineTest {
         assertTrue(Native.lastError().decodeToString(), tts != 0L)
         try {
             assertEquals(0, Native.start(tts, text.toByteArray(), null, 1f))
-            val pieces = generateSequence { Native.next(tts) }.toList()
-            assertEquals("", Native.lastError().decodeToString())
+            val piece = arrayOfNulls<FloatArray>(1)
+            var status = 0
+            val pieces = generateSequence {
+                status = Native.next(tts, piece)
+                if (status > 0) piece[0] else null
+            }.toList()
+            assertEquals(Native.lastError().decodeToString(), 0, status)
             return pieces
         } finally {
             Native.free(tts)

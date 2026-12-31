@@ -65,7 +65,7 @@ impl Stages {
             "\"norm\": {}, \"sp\": {}, \"misaki\": {}, ",
             json_string(&normalized.iter().collect::<String>()),
             json_array(rows),
-            json_string(&self.g2p.pronounce(&normalized).phonemes)
+            json_string(&self.g2p.pronounce(&normalized, &[]).phonemes)
         )
     }
 }

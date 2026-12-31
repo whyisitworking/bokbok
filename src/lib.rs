@@ -26,9 +26,11 @@
 //! | [`BokbokTts`] | text to speech, with everything below |
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
-//! | `accel` | runs the decoder and the heavy part of the vocoder on a GPU |
+//! | `accel` | runs the decoder, the heavy part of the vocoder and, for speed, the text model on a GPU |
+//! | `chatterbox` | Chatterbox Nano: its network, text and voices, apart from all of the above. With the feature of that name |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
 //! | [`Synthesizer`] | runs a model: threads, precision, batches |
+//! | `runtime`, `spectral`, `speech`, `unicode` | what all models share besides the kernels |
 //! | `tensor`, `pool`, `simd`, `math` | what the kernels are made of |
 //!
 //! `unsafe` code is confined to the convolution kernels (Accelerate's included), `tensor`, `pool`, `simd`, one
@@ -47,6 +49,8 @@ compile_error!("bokbok runs on 64-bit Arm only (aarch64): Android, iOS, Apple si
 mod accel;
 pub mod audio;
 mod capi;
+#[cfg(feature = "chatterbox")]
+mod chatterbox;
 mod cpu;
 pub mod error;
 pub mod fe;
@@ -54,20 +58,32 @@ mod kernels;
 mod math;
 mod model;
 mod pool;
+mod runtime;
 mod simd;
+mod spectral;
+mod speech;
 mod synthesizer;
 mod tensor;
 #[cfg(test)]
 mod testing;
 mod tts;
+mod unicode;
+#[allow(dead_code)] // Chatterbox Nano alone uses some
+#[rustfmt::skip] // generated
+mod unicode_tables;
 mod voices;
 pub mod weights;
 
+#[cfg(all(feature = "chatterbox", feature = "probes"))]
+pub use accel::allocated_bytes;
 pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
+#[cfg(feature = "chatterbox")]
+pub use chatterbox::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 pub(crate) use error::check;
 pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};
+pub use speech::{Speech, Word};
 pub use synthesizer::{Audio, Chunk, Precision, Synthesizer, MAX_THREADS};
-pub use tts::{BokbokTts, Builder, Speech, Stream, Utterance, Word, SPEEDS};
+pub use tts::{BokbokTts, Builder, Stream, Utterance, SPEEDS};
 pub use voices::{Voice, Voices};

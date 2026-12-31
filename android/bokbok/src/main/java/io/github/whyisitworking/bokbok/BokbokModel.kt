@@ -67,7 +67,10 @@ public enum class BokbokModel(public val voices: List<BokbokVoice>) {
             accent = Accent.AMERICAN,
         ) + female("bf_alice", "bf_emma", "bf_isabella", "bf_lily", accent = Accent.BRITISH)
             + male("bm_daniel", "bm_fable", "bm_george", "bm_lewis", accent = Accent.BRITISH)
-    ),
+    );
+
+    /** What the names of its files begin with. */
+    internal val fileName get() = name.lowercase()
 }
 
 /**
@@ -78,8 +81,11 @@ public enum class BokbokModel(public val voices: List<BokbokVoice>) {
  * If they come from a download or from the app's assets, do not store the path: it changes with updates of the app.
  */
 public class BokbokModelFiles(public val path: File) {
-    internal val names = listOf("${path.name}.ktw", "${path.name}_en.ktv", "en_frontend.ktf")
+    internal val files = ModelFiles(path, listOf("${path.name}.ktw", "${path.name}_en.ktv", "en_frontend.ktf"))
+}
 
+/** The files [names] of a model, next to [path]. */
+internal class ModelFiles(val path: File, val names: List<String>) {
     /** Throws [BokbokException.ModelMissing] for the first file that is not there. */
     internal fun check() {
         names.firstOrNull { !path.resolveSibling(it).exists() }?.let { throw BokbokException.ModelMissing(it) }
@@ -118,19 +124,22 @@ public class BokbokModelFiles(public val path: File) {
  */
 public suspend fun BokbokModel.fromAssets(context: Context, folder: String = "bokbok"): BokbokModelFiles =
     try {
-        copyAssets(context, folder)
+        BokbokModelFiles(copyAssets(context, folder, fileName) { BokbokModelFiles(it).files })
     } catch (e: IOException) {
         throw BokbokException.Storage(e.toString(), e)
     }
 
-private suspend fun BokbokModel.copyAssets(context: Context, folder: String): BokbokModelFiles =
+/** Copies the files that [filesOf] names for a path, and returns the path. Its last part is [fileName]. */
+internal suspend fun copyAssets(
+    context: Context, folder: String, fileName: String, filesOf: (File) -> ModelFiles,
+): File =
     withContext(Dispatchers.IO) {
         val root = File(context.noBackupFilesDir, "bokbok")
         val version = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         val ofThisVersion = File(root, "assets-$version")
         // A hash, because the folder can have any characters and any length.
         val copies = File(ofThisVersion, UUID.nameUUIDFromBytes(folder.toByteArray()).toString())
-        val files = BokbokModelFiles(File(copies, name.lowercase()))
+        val files = filesOf(File(copies, fileName))
         Files.createDirectories(root.toPath())
         copying.withLock {
             RandomAccessFile(File(root, "assets.lock"), "rw").use { lock ->
@@ -146,7 +155,7 @@ private suspend fun BokbokModel.copyAssets(context: Context, folder: String): Bo
                 }
             }
         }
-        files
+        files.path
     }
 
 /** Two calls at once would write to the same file. The lock on a file is for other processes of the app only. */

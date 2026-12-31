@@ -58,12 +58,12 @@ fn is_one(digits: &str) -> bool {
 }
 
 /// The words of a number being read, as phonemes. Every step gives up with `None`.
-struct Reading<'l> {
+struct NumberWords<'l> {
     lexicon: &'l Lexicon,
     words: Vec<String>,
 }
 
-impl Reading<'_> {
+impl NumberWords<'_> {
     fn say(&mut self, word: &str) -> Option<()> {
         self.say_as(word, Usage::default())
     }
@@ -169,7 +169,7 @@ impl Lexicon {
     pub(super) fn number(&self, word: &str, currency: Option<Currency>, is_head: bool) -> Option<String> {
         let (number, suffix) = split_number(word, is_head)?;
         let is_ordinal = suffix == Some(Suffix::Ordinal);
-        let mut reading = Reading { lexicon: self, words: Vec::new() };
+        let mut reading = NumberWords { lexicon: self, words: Vec::new() };
         let unsigned = number.strip_prefix('-').unwrap_or(number);
         let is_negative = unsigned.len() != number.len();
         if is_negative {

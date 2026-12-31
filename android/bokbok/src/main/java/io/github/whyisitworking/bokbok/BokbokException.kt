@@ -8,9 +8,13 @@ package io.github.whyisitworking.bokbok
  */
 public abstract class BokbokException internal constructor(message: String, cause: Throwable? = null) :
     Exception(message, cause) {
-    /** The device or the app is not 64-bit Arm. See [BokbokTts.isSupported]. */
-    public class UnsupportedDevice internal constructor() :
-        BokbokException("The speech engine needs a 64-bit Arm device.")
+    /**
+     * The device or the app is not 64-bit Arm, or, for [ChatterboxTts], the processor is too old. See
+     * [BokbokTts.isSupported] and [ChatterboxTts.isSupported].
+     */
+    public class UnsupportedDevice internal constructor(
+        needs: String = "The speech engine needs a 64-bit Arm device.",
+    ) : BokbokException(needs)
 
     /**
      * The model has no file of the name [file] in its folder. If the model was downloaded, download it again: another
@@ -27,9 +31,9 @@ public abstract class BokbokException internal constructor(message: String, caus
         BokbokException("The model is damaged: $message")
 
     /** The model has no voice of the name [voice], or this is not how to write a mix of voices. */
-    public class UnknownVoice internal constructor(public val voice: String) :
+    public class UnknownVoice internal constructor(public val voice: String, hasMixes: Boolean = true) :
         BokbokException(
-            if (voice.none { it in ":+" }) "There is no voice “$voice”."
+            if (!hasMixes || voice.none { it in ":+" }) "There is no voice “$voice”."
             else "“$voice” should look like “a+b”, or like “a:70+b:30” with numbers from 0.001 to 1000.",
         )
 

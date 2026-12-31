@@ -22,29 +22,24 @@ version=$1
     fail "there are changes that are not committed. Commit or undo them, then run this again"
 }
 
-# check_version <file> <the version in it>
-check_version() {
-    [ "$2" = "$version" ] || fail "$1 has version $2, not $version. Change one of them"
-}
-check_version Cargo.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
-check_version android/build.gradle.kts "$(sed -n 's/^    version = "\([^"]*\)".*/\1/p' android/build.gradle.kts)"
-
+cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+[ "$cargo_version" = "$version" ] || fail "Cargo.toml has version $cargo_version, not $version. Change one of them"
+scripts/check-copies.sh
 scripts/make-licences.sh --check
+! grep -q "^chatterbox-revision 0*$" scripts/models.txt || fail "scripts/models.txt has no revision for Chatterbox Nano yet"
 sources=$(scripts/library-sources.sh)
 
-# The library contains parts of Rust's standard library, and the notices list the crates that come with it.
+# RUSTUP_TOOLCHAIN, or a Rust that does not come from rustup, goes before rust-toolchain.toml.
 rust=$("${RUSTC:-rustc}" --version) || fail "rustc does not run. Install Rust from https://rustup.rs"
 rust=$(echo "$rust" | cut -d ' ' -f 2)
-noticed=$(sed -n 's/.*standard library of Rust \([0-9.]*[0-9]\).*/\1/p' THIRD_PARTY_NOTICES.md)
-[ "$rust" = "$noticed" ] || fail "this is Rust $rust, but THIRD_PARTY_NOTICES.md is about Rust $noticed. Check the
-crates, versions and licences in its section on the standard library against the new toolchain, change the version there,
-and run scripts/make-licences.sh. Or build with Rust $noticed"
+grep -qxF "channel = \"$rust\"" rust-toolchain.toml || fail "this is Rust $rust, and not the one of rust-toolchain.toml. For
+another one, check the crates, versions and licences in the section of THIRD_PARTY_NOTICES.md on the standard library,
+change the version in both files, and run scripts/make-licences.sh"
 
-# Without BB_REQUIRE_MODELS, a Rust test that finds no model passes without testing anything.
-export BB_MODELS="$root/models" BB_REQUIRE_MODELS=1
-for file in nano.ktw nano_en.ktv pico.ktw pico_en.ktv mini.ktw mini_en.ktv kokoro.ktw kokoro_en.ktv en_frontend.ktf; do
-    [ -f "$BB_MODELS/$file" ] || fail "the tests need models/$file. Run scripts/fetch-models.sh"
-done
+export BB_MODELS="$root/models"
+scripts/fetch-models.sh
+scripts/fetch-models.sh chatterbox_nano
+scripts/check-downloads.sh # the files above can be right while their address is wrong
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)
 [ -n "$simulator" ] || fail "the tests for iOS need an iPhone simulator. Add one in Xcode > Settings > Components"
@@ -58,7 +53,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 ndk=$(sed -n 's/^ *ndkVersion = "\(.*\)"$/\1/p' android/bokbok/build.gradle.kts)
 GLSLC="$ANDROID_HOME/ndk/$ndk/shader-tools/darwin-x86_64/glslc" src/accel/vulkan/shaders/build.sh --check ||
     fail "the compiled shaders for the GPU do not match their sources, or NDK $ndk is not installed"
-(cd android && ./gradlew testDebugUnitTest)
+(cd android && ./gradlew testDebugUnitTest -Pbokbok.allModels)
 scripts/make-maven.sh "$version"
 
 # The Swift library. Built first, because the Swift tests use it.
@@ -68,6 +63,12 @@ scripts/build-xcframework.sh
 cargo test --release --locked
 BB_ACCELERATE=0 cargo test --release --locked # the kernels that phones use
 BB_REQUIRE_GPU=1 cargo test --release --locked --features metal # needs macOS 26
+# Chatterbox Nano with its model, as the Android package is built. The comparisons with PyTorch need the probes and the
+# files of reference/chatterbox, see docs/development.md.
+cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
+BB_ACCELERATE=0 cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
+cargo test --release --locked --features chatterbox,vulkan --lib -- --include-ignored \
+    capi::chatterbox the_watermark a_file_without_the_watermark
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
 xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios

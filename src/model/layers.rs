@@ -1,11 +1,11 @@
 //! Layers that several modules share, and how they load.
-use super::Runtime;
 use crate::check;
 use crate::error::Result;
 use crate::kernels::{
     self, half, Activation, Affine, BiLstm, Conv, ConvWeights, HalfWeights, Int8Linear, Int8Weights, Moments, Residual,
     Scale,
 };
+use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use crate::weights::{View, Weights};
 use std::sync::OnceLock;
@@ -183,10 +183,7 @@ impl AdaIn {
     }
 
     /// The gain and offset to apply to an input that is normalised already.
-    #[cfg_attr(
-        not(any(feature = "vulkan", all(feature = "metal", target_os = "macos"))),
-        expect(dead_code, reason = "only accelerators normalise separately")
-    )]
+    #[cfg_attr(not(gpu), expect(dead_code, reason = "only accelerators normalise separately"))]
     pub fn after_normalizing(&self, style: &[f32]) -> Affine {
         let (mut gain, mut offset) = self.style.gain_and_offset(style);
         if let Some((learned_gain, learned_bias)) = &self.learned {

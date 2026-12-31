@@ -1,5 +1,5 @@
+import CBokbok
 import Foundation
-import os
 
 /// Turns English text into speech, on the device.
 ///
@@ -27,7 +27,7 @@ public final class BokbokTTS: Sendable {
     }
 
     /// Samples per second. The sound is mono.
-    public static let sampleRate = 24_000
+    public static let sampleRate = Int(BB_SAMPLE_RATE)
 
     /// The licences of the library and of what it is made from. An app has to show them, for example on a screen of its
     /// settings.
@@ -129,7 +129,7 @@ public final class BokbokTTS: Sendable {
     public func speak(
         _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
     ) async throws -> SpeechResult {
-        let called = ContinuousClock.now
+        var tally = Tally()
         let speech = Speech(output: makeOutput(), playback: playback)
         defer { playback.end(speech) } // also if it did not begin
         return try await withTaskCancellationHandler {
@@ -143,13 +143,11 @@ public final class BokbokTTS: Sendable {
                 throw error
             }
             defer { engine.end(request) }
-            var (samples, computing) = (0, Duration.zero)
-            var firstAudio: Duration?
             // Ends with this scope, whatever ends that.
             async let telling: Void = speech.tell(onWord)
             do {
                 while let piece = try await engine.next(request), !speech.hasEnded {
-                    if firstAudio == nil {
+                    if tally.firstAudio == nil {
                         do {
                             try speech.start { [weak speech, engine, playback, interruptions] failure in
                                 guard let speech else { return }
@@ -162,14 +160,12 @@ public final class BokbokTTS: Sendable {
                         } catch {
                             throw BokbokError.audioOutput(error.localizedDescription)
                         }
-                        firstAudio = ContinuousClock.now - called
                     }
-                    computing += piece.computing
-                    samples += piece.samples.count
+                    tally.add(piece)
                     speech.expect(piece.words)
                     await speech.output.enqueue(piece.samples)
                 }
-                if firstAudio != nil { await speech.output.finish() }
+                if tally.firstAudio != nil { await speech.output.finish() }
                 speech.expectNoMore()
                 if !speech.hasEnded { await telling }
             } catch {
@@ -177,9 +173,7 @@ public final class BokbokTTS: Sendable {
             }
             // Without effect if something has ended it before.
             try speech.end(.success(())).get()
-            return SpeechResult(
-                audio: .seconds(Double(samples) / Double(Self.sampleRate)), computing: computing,
-                firstAudio: firstAudio ?? .zero)
+            return tally.result
         } onCancel: {
             speech.end(.failure(CancellationError()))
         }
@@ -268,17 +262,13 @@ public final class BokbokTTS: Sendable {
     public func save(
         _ text: String, to url: URL, voice: String? = nil, speed: Float = 1
     ) async throws -> SpeechResult {
-        let called = ContinuousClock.now
+        var tally = Tally()
         let request = try await engine.begin(text: text, voice: voice, speed: speed)
         defer { engine.end(request) }
         let file = try await WAVFile(replacing: url)
         do {
-            var (samples, computing) = (0, Duration.zero)
-            var firstAudio: Duration?
             while let piece = try await engine.next(request) {
-                firstAudio = firstAudio ?? ContinuousClock.now - called
-                computing += piece.computing
-                samples += piece.samples.count
+                tally.add(piece)
                 try await file.append(piece.samples)
             }
             try await file.complete()
@@ -286,7 +276,7 @@ public final class BokbokTTS: Sendable {
             // no effect any more.
             try engine.complete(request)
             try await file.replaceTarget()
-            return SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
+            return tally.result
         } catch {
             await file.discard()
             throw error
@@ -312,81 +302,23 @@ public struct SpeechResult: Sendable, Equatable {
     public let firstAudio: Duration
 }
 
-/// A running `speak`: its output, its words, and how it ended. The first ending counts, and stops the output.
-final class Speech: Sendable {
-    let output: any AudioOutput
-    private let playback: Playback
-    private let ending = OSAllocatedUnfairLock<Engine.Ending?>(initialState: nil)
-    private let (words, coming) = AsyncStream.makeStream(of: SpokenWord.self)
-    private let allHeard = OSAllocatedUnfairLock(initialState: false)
+/// Adds up the pieces of a speech. Begins with the call of the app.
+private struct Tally {
+    private let called = ContinuousClock.now
+    private var samples = 0
+    private var computing = Duration.zero
+    /// Nil until there is a piece.
+    private(set) var firstAudio: Duration?
 
-    init(output: any AudioOutput, playback: Playback) {
-        self.output = output
-        self.playback = playback
+    /// Once the piece can be played or saved.
+    mutating func add(_ piece: Piece) {
+        firstAudio = firstAudio ?? ContinuousClock.now - called
+        computing += piece.computing
+        samples += piece.samples.count
     }
 
-    var hasEnded: Bool { ending.withLock { $0 != nil } }
-
-    func start(onInterruption: @escaping @Sendable (String?) -> Void) throws {
-        try output.start(onInterruption: onInterruption)
-    }
-
-    // MARK: Words
-
-    /// Words that are about to go to the output.
-    func expect(_ words: [SpokenWord]) { words.forEach { coming.yield($0) } }
-
-    /// There are no more words, and all have been heard.
-    func expectNoMore() {
-        allHeard.withLock { $0 = true }
-        coming.finish()
-    }
-
-    /// Calls `onWord` for each word when the output reaches it. Returns after the last one, when the speech has ended,
-    /// or when its task is cancelled.
-    func tell(_ onWord: (@Sendable (SpokenWord) -> Void)?) async {
-        guard let onWord else { return }
-        var last: Int?
-        for await word in words {
-            // After the end, the output may be busy with stopping, so it is not asked any more.
-            while !hasEnded, !allHeard.withLock({ $0 }) {
-                if playback.state == .paused {
-                    for await state in playback.states where state != .paused { break }
-                    if Task.isCancelled { return }
-                    continue
-                }
-                let heard = await output.heard()
-                let left = heard.map { word.start - .samples($0) } ?? .zero
-                if left < .zero {
-                    if playback.state == .paused { continue }
-                    break
-                }
-                // Usually only once per word. The sound can stop meanwhile, so this looks again, and does not wait for
-                // too long in case the speech ends first. Without a clock, or if it stands still, the sound has not
-                // begun or waits for something: nobody knows for how long, so this looks about 30 times a second.
-                let stands = heard == nil || heard == last
-                let pause = min(max(left + .milliseconds(3), .milliseconds(stands ? 34 : 0)), .milliseconds(250))
-                last = heard
-                do { try await Task.sleep(for: pause, tolerance: .milliseconds(3)) } catch { return }
-            }
-            if hasEnded || Task.isCancelled { return }
-            onWord(word)
-        }
-    }
-
-    /// Returns the ending that counts.
-    @discardableResult
-    func end(_ new: Engine.Ending) -> Engine.Ending {
-        let (first, ending) = ending.withLock { ending in
-            if let ending { return (false, ending) }
-            ending = new
-            return (true, new)
-        }
-        if first {
-            output.stop()
-            playback.end(self)
-        }
-        return ending
+    var result: SpeechResult {
+        SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
     }
 }
 

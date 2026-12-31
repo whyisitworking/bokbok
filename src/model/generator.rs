@@ -3,16 +3,19 @@
 use super::decoder::{Decoder, DecoderInputs};
 use super::layers::{AdaIn, ConvLayer, Loader};
 use super::source::{Noise, Source};
-use super::spectral::{Fourier, BINS, HOP};
-use super::{Config, Runtime};
-use crate::accel::Backend;
+use super::{Config, BINS, FFT, HOP};
+use crate::accel::Offload;
 use crate::error::Result;
 use crate::kernels::{activate, activate_to_half, leaky_relu, Activation, Affine, Conv, Moments, Residual};
+use crate::runtime::Runtime;
+use crate::spectral::{polar, Fourier};
 use crate::tensor::Tensor;
 use crate::weights::View;
 
 /// Upsampling factor and excitation block kernel of the two stages.
 const STAGES: [(usize, usize); 2] = [(10, 7), (6, 11)];
+/// Time steps of the last stage for every one of the decoder's input, which the decoder doubles first.
+pub(crate) const STEPS_PER_FRAME: usize = 2 * STAGES[0].0 * STAGES[1].0;
 const DILATIONS: [usize; 3] = [1, 3, 5];
 /// Slopes of the leaky ReLUs before each upsampling and before the last convolution.
 pub(crate) const UPSAMPLE_SLOPE: f32 = 0.1;
@@ -20,8 +23,29 @@ pub(crate) const OUTPUT_SLOPE: f32 = 0.01;
 
 pub(super) struct Generator {
     source: Source,
-    fourier: Fourier,
+    fourier: Fourier<FFT, HOP, BINS>,
+    magnitude: Magnitude,
     pub core: VocoderCore,
+}
+
+/// How the network encodes magnitudes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Magnitude {
+    /// `exp(x)`
+    Exp,
+    /// `ln(1 + exp(x))`, in mini.
+    Softplus,
+}
+
+impl Magnitude {
+    fn decode(self, x: f32) -> f32 {
+        match self {
+            Self::Exp => x.exp(),
+            // Beyond this, PyTorch takes the function for the identity, before the exponential overflows.
+            Self::Softplus if x > 20.0 => x,
+            Self::Softplus => x.exp().ln_1p(),
+        }
+    }
 }
 
 /// The decoder, and the vocoder's convolutions between the two Fourier transforms: nearly all of the work, and the part
@@ -43,7 +67,7 @@ pub(crate) struct CoreInputs {
 
 /// An utterance on its way through the [`Generator`].
 pub(crate) enum Rendering {
-    /// A backend is at work on the core. The inputs are kept in case it fails.
+    /// An accelerator is at work on the core. The inputs are kept in case it fails.
     Started { inputs: CoreInputs, style: Vec<f32> },
     /// The core is done, and this is what it returned.
     Spectrum(Tensor),
@@ -90,7 +114,8 @@ impl Generator {
         let [first, second] = NAMES;
         Ok(Self {
             source: Source::load(&loader.scope("src"))?,
-            fourier: Fourier::new(config.vocoder.magnitude),
+            fourier: Fourier::new(),
+            magnitude: config.vocoder.magnitude,
             core: VocoderCore {
                 decoder,
                 stages: [Stage::load(loader, 0, first, config)?, Stage::load(loader, 1, second, config)?],
@@ -99,56 +124,53 @@ impl Generator {
         })
     }
 
-    /// The part before the core, and the core itself unless a `backend` has taken it on. One that fails is dropped,
-    /// and the CPU does the work, now and from then on.
+    /// The part before the core, and the core itself unless an accelerator has taken it on.
     pub fn start(
         &self,
         rt: &mut Runtime,
-        backend: &mut Option<Box<dyn Backend>>,
+        offload: &mut Offload,
         decoder: DecoderInputs,
         pitch: &[f32],
         style: &[f32],
         noise: Noise,
     ) -> Result<Rendering> {
         let signal = self.source.run(rt, pitch, noise)?;
-        let excitation = self.fourier.analyze(rt, &signal);
+        let excitation = self.fourier.analyze(rt, &signal, polar);
         let inputs = CoreInputs::new(rt, decoder, excitation);
         rt.stage_done("source_stft");
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
         rt.observe("har", &inputs.excitation);
 
-        if let Some(accelerator) = backend.as_mut().filter(|backend| backend.fits(&inputs)) {
-            if accelerator.start(rt, &self.core, &inputs, style).is_ok() {
-                rt.stage_done("accelerator_start");
-                return Ok(Rendering::Started { inputs, style: style.to_vec() });
-            }
-            *backend = None;
+        if offload.start(rt, &self.core, &inputs, style) {
+            rt.stage_done("accelerator_start");
+            return Ok(Rendering::Started { inputs, style: style.to_vec() });
         }
         Ok(Rendering::Spectrum(self.core.run(rt, inputs, style)))
     }
 
-    /// The part after the core. `backend` is the one that [`Generator::start`] had.
-    pub fn finish(&self, rt: &mut Runtime, backend: &mut Option<Box<dyn Backend>>, rendering: Rendering) -> Vec<f32> {
+    /// The part after the core. `offload` is the one that [`Generator::start`] had.
+    pub fn finish(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Vec<f32> {
         let spectrum = match rendering {
             Rendering::Spectrum(spectrum) => spectrum,
             Rendering::Started { inputs, style } => {
-                let accelerated = backend.as_mut().and_then(|backend| backend.finish(rt).ok());
+                let accelerated = offload.finish(rt);
                 rt.stage_done("accelerator_wait");
-                accelerated.unwrap_or_else(|| {
-                    *backend = None;
-                    self.core.run(rt, inputs, &style)
-                })
+                accelerated.unwrap_or_else(|| self.core.run(rt, inputs, &style))
             }
         };
         rt.observe("conv_post", &spectrum);
-        let wav = self.fourier.synthesize(rt, &spectrum);
+        let wav = self.fourier.synthesize(rt, &spectrum, |magnitude, phase| {
+            // The network gives the phase as the argument of a further sine.
+            let (magnitude, phase) = (self.magnitude.decode(magnitude), phase.sin());
+            (magnitude * phase.cos(), magnitude * phase.sin())
+        });
         rt.stage_done("istft");
         wav
     }
 }
 
 impl CoreInputs {
-    /// `excitation` has 120 steps for every one of `decoder`, and one more.
+    /// `excitation` has [`STEPS_PER_FRAME`] steps for every one of `decoder`, and one more.
     pub fn new(rt: &Runtime, decoder: DecoderInputs, excitation: Tensor) -> Self {
         // Half the time axis is all the first stage needs of it.
         let coarse = polyphase(rt, &excitation, STAGES[1].0);
@@ -408,4 +430,4 @@ impl Activated {
     }
 }
 
-const _: () = assert!(STAGES[0].0 * STAGES[1].0 * HOP * 2 == super::SAMPLES_PER_FRAME);
+const _: () = assert!(STEPS_PER_FRAME * HOP == super::SAMPLES_PER_FRAME);
