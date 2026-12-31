@@ -199,6 +199,7 @@ mod tests {
         assert_eq!(kind(Error::UnknownVoice("nobody".into())), 4);
         assert_eq!(kind(Error::InvalidSpeed(9.0)), 5);
         assert_eq!(kind(Error::TooLong), 6);
+        assert_eq!(kind(Error::UnusableRecording("too short".into())), 7);
         assert_eq!(kind(Error::new("null argument")), 1);
         assert_eq!(guard(-1, || Ok(3)), 3);
         assert_eq!(bb_last_error_kind(), 0);

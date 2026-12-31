@@ -2,7 +2,7 @@
 use super::decoder::{Decoder, Method};
 use super::language::{Language, Prefix};
 use super::prefix_file::{self, IDENTITY};
-use super::sampling::Random;
+use super::sampling::{ChatterboxSampling, Random};
 use super::sound::{Networks, Sound};
 use super::speaking::{Speaking, Spoken};
 use super::text::{pieces, Piece};
@@ -57,9 +57,15 @@ pub struct ChatterboxTts {
     language: Language,
     sound: Sound,
     voices: Voices,
+    /// Voices from other files, whole, so that those may change or go.
+    added: Vec<Voice>,
+    /// Of all voices, the model's own first.
+    names: Vec<String>,
     /// The file of the weights, to blame it.
     weights: PathBuf,
-    method: Method,
+    /// If none was named, the voice decides.
+    method: Option<Method>,
+    sampling: ChatterboxSampling,
     seed: u64,
     watermark: Watermark,
     marks: bool,
@@ -80,6 +86,8 @@ pub struct ChatterboxTts {
 /// A voice with what is computed from it once.
 struct Ready {
     voice: Voice,
+    /// How it speaks if the app named no method.
+    usual: Method,
     prefix: Prefix,
 }
 
@@ -87,6 +95,11 @@ impl std::fmt::Debug for ChatterboxTts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ChatterboxTts").field("weights", &self.weights).finish_non_exhaustive()
     }
+}
+
+/// Upper and lower case are the same.
+fn is_among(names: &[String], name: &str) -> bool {
+    names.iter().any(|known| known.eq_ignore_ascii_case(name))
 }
 
 /// What such a CPU lacks to compute the model.
@@ -141,7 +154,7 @@ impl ChatterboxTts {
         let identity = weights.raw("identity").ok().and_then(|bytes| (*bytes).try_into().ok());
         let sound = Sound::new(networks);
         let rt = Runtime::new(THREADS)?;
-        let (method, seed) = (Method::Balanced, 0);
+        let names = voices.names().to_vec();
         Ok(Self {
             rt,
             sound_rt: None,
@@ -149,9 +162,12 @@ impl ChatterboxTts {
             language,
             sound,
             voices,
+            added: Vec::new(),
+            names,
             weights: path,
-            method,
-            seed,
+            method: None,
+            sampling: ChatterboxSampling::default(),
+            seed: 0,
             watermark,
             marks: true,
             changes: 0,
@@ -206,18 +222,19 @@ impl ChatterboxTts {
         self.changes += 1;
     }
 
-    /// The default is [`ChatterboxMethod::Balanced`].
+    /// Without this, the model's own voices speak with [`ChatterboxMethod::Balanced`], and
+    /// [added ones](Self::add_voices) with [`ChatterboxMethod::Original`], which is truer to the person.
     pub fn method(mut self, method: ChatterboxMethod) -> Self {
-        self.set_method(method);
+        self.set_method(Some(method));
         self
     }
 
-    pub(crate) fn set_method(&mut self, method: ChatterboxMethod) {
-        self.method = match method {
+    pub(crate) fn set_method(&mut self, method: Option<ChatterboxMethod>) {
+        self.method = method.map(|method| match method {
             ChatterboxMethod::Fast => Method::Fast,
             ChatterboxMethod::Balanced => Method::Balanced,
             ChatterboxMethod::Original => Method::Original,
-        };
+        });
         self.changes += 1;
     }
 
@@ -259,42 +276,117 @@ impl ChatterboxTts {
         self.seed = seed;
     }
 
-    /// The names of the voices, in alphabetical order. The first is the default.
+    /// How freely the model chooses, from the next text on.
+    ///
+    /// ```no_run
+    /// # fn main() -> bokbok::Result<()> {
+    /// # let mut tts = bokbok::ChatterboxTts::open("models/chatterbox_nano")?;
+    /// let mut sampling = bokbok::ChatterboxSampling::default();
+    /// sampling.temperature = 0.6;
+    /// tts.set_sampling(sampling)?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn set_sampling(&mut self, sampling: ChatterboxSampling) -> Result<()> {
+        self.sampling = sampling.checked()?;
+        Ok(())
+    }
+
+    /// The names of the voices: the model's own in alphabetical order, then the added ones. The first is the default.
     pub fn voices(&self) -> &[String] {
-        self.voices.names()
+        &self.names
+    }
+
+    /// Adds the voices of a file, such as one from a [`VoiceCloner`](crate::VoiceCloner). The file is read at once and not
+    /// needed any more.
+    ///
+    /// A voice that was added before under the same name is replaced, which ends the text that it speaks. The names of the
+    /// model's own voices are taken. After an error, all is as before.
+    pub fn add_voices(&mut self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        let file = Voices::load(path)?;
+        if file.names().is_empty() {
+            return Err(Error::new("the file has no voices").in_file(path));
+        }
+        if let Some(name) = file.names().iter().find(|name| is_among(self.voices.names(), name)) {
+            return Err(Error::new(format!("the model has a voice of its own with the name {name:?}")));
+        }
+        let voices = file.names().iter().map(|name| file.voice(name)).collect::<Result<Vec<_>>>()?;
+        for voice in voices {
+            if is_among(&self.names, &voice.name) {
+                self.remove_voice(&voice.name)?;
+            }
+            self.names.push(voice.name.clone());
+            self.added.push(voice);
+        }
+        Ok(())
+    }
+
+    /// Forgets an added voice, and deletes what the [cache folder](Self::cache_folder) has of it. Ends the text that it
+    /// speaks. The model's own voices stay.
+    pub fn remove_voice(&mut self, name: &str) -> Result<()> {
+        if is_among(self.voices.names(), name) {
+            return Err(Error::new(format!("the voice {name:?} is the model's own")));
+        }
+        let Some(at) = self.added.iter().position(|voice| voice.name.eq_ignore_ascii_case(name)) else {
+            return Err(Error::UnknownVoice(name.to_owned()));
+        };
+        if let Some((folder, key)) = self.cache_of(&self.added[at]) {
+            prefix_file::remove(folder, key)?;
+        }
+        self.added.remove(at);
+        self.names.remove(self.voices.names().len() + at);
+        if self.ready.as_ref().is_some_and(|ready| ready.voice.name.eq_ignore_ascii_case(name)) {
+            self.ready = None;
+            self.sound.forget();
+            self.changes += 1;
+        }
+        Ok(())
     }
 
     /// Computes what all speech of a voice has in common, which [`stream`](Self::stream) otherwise does first. One
     /// voice is kept ready.
     pub fn prepare(&mut self, voice: &str) -> Result<()> {
         if self.ready.as_ref().is_none_or(|ready| !ready.voice.name.eq_ignore_ascii_case(voice)) {
-            let voice = self.voices.voice(voice)?;
+            let added = self.added.iter().find(|added| added.name.eq_ignore_ascii_case(voice)).cloned();
+            let usual = if added.is_some() { Method::Original } else { Method::Balanced };
+            let voice = added.map_or_else(|| self.voices.voice(voice), Ok)?;
             // The memory of the old one first.
             self.ready = None;
             self.sound.forget();
             self.changes += 1;
             let prefix = self.prefix(&voice);
-            self.ready = Some(Ready { voice, prefix });
+            self.ready = Some(Ready { voice, usual, prefix });
         }
         if let Some(ready) = &self.ready {
-            self.sound.prepare(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice, self.method);
+            self.sound.prepare(
+                self.sound_rt.as_mut().unwrap_or(&mut self.rt),
+                &ready.voice,
+                self.method.unwrap_or(ready.usual),
+            );
         }
         self.share_out();
         Ok(())
     }
 
+    /// The folder and the key for what is computed from this voice, if it is to be kept.
+    fn cache_of(&self, voice: &Voice) -> Option<(&Path, u64)> {
+        let folder = self.cache_folder.as_deref().filter(|_| self.language.is_int8());
+        folder.zip(self.identity.as_ref()).map(|(folder, id)| (folder, prefix_file::key(id, voice)))
+    }
+
     /// From the cache folder if it is there.
     fn prefix(&mut self, voice: &Voice) -> Prefix {
-        let folder = self.cache_folder.as_deref().filter(|_| self.language.is_int8());
-        let cache = folder.zip(self.identity.as_ref()).map(|(folder, id)| (folder, prefix_file::key(id, voice)));
-        if let Some(prefix) = cache.and_then(|(folder, key)| prefix_file::read(folder, key, Language::positions(voice)))
+        let cache = self.cache_of(voice).map(|(folder, key)| (folder.to_owned(), key));
+        if let Some(prefix) =
+            cache.as_ref().and_then(|(folder, key)| prefix_file::read(folder, *key, Language::positions(voice)))
         {
             self.rt.stage_done("voice from the cache");
             return prefix;
         }
         let prefix = self.language.prefix(&mut self.rt, voice);
         if let Some((folder, key)) = cache {
-            prefix_file::write(folder, key, &prefix);
+            prefix_file::write(&folder, key, &prefix);
         }
         self.rt.stage_done("voice read by the model");
         prefix
@@ -319,10 +411,11 @@ impl ChatterboxTts {
     fn begin_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxReading> {
         self.rt.start_profile();
         self.sound_rt.iter_mut().for_each(Runtime::start_profile);
-        let voice = voice.unwrap_or(&self.voices.names()[0]).to_owned();
+        let voice = voice.unwrap_or(&self.names[0]).to_owned();
         self.prepare(&voice)?;
         self.rt.stage_done("voice");
-        let speaking = Speaking::new(pieces(&self.tokenizer, text), self.seed, width);
+        let mut speaking = Speaking::new(pieces(&self.tokenizer, text), self.seed, width);
+        speaking.sampling = self.sampling;
         Ok(ChatterboxReading { speaking, text: text.to_owned(), start: 0, changes: self.changes })
     }
 
@@ -401,12 +494,12 @@ impl ChatterboxTts {
         #[cfg(feature = "probes")]
         let cpus = self.cpus.clone();
         let Self { rt, sound_rt, language, sound, method, seed, ready, .. } = self;
-        let Ready { voice, prefix } = ready.as_ref().expect("a stream begins with a voice");
+        let Ready { voice, usual, prefix } = ready.as_ref().expect("a stream begins with a voice");
         let tokens = [&spoken.tokens[..], &SILENCE].concat();
         // Apart from the numbers that chose the tokens.
         let random = Random::new(!*seed, spoken.piece as u64);
         let run = |rt: &mut Runtime| {
-            let result = sound.run(rt, voice, &tokens, *method, random);
+            let result = sound.run(rt, voice, &tokens, method.unwrap_or(*usual), random);
             rt.scratch.end_round();
             result
         };
@@ -707,7 +800,109 @@ mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn two_steps_are_the_default() {
         assert_eq!(ChatterboxMethod::default(), ChatterboxMethod::Balanced);
-        assert_eq!(open().method, open().method(ChatterboxMethod::default()).method);
+        let speak = |mut tts: ChatterboxTts| all(&mut tts, "Hi.");
+        assert!(speak(open()) == speak(open().method(ChatterboxMethod::default())));
+    }
+
+    /// The model's voice under another name and with half of the prompt.
+    fn another(name: &str, file: &str) -> PathBuf {
+        let mut voice = Voices::load(model("chatterbox_nano.cbv")).unwrap().voice("original").unwrap();
+        voice.name = name.to_owned();
+        voice.prompt.truncate(voice.prompt.len() / 2);
+        let path = temporary(file);
+        voice.write(&path).unwrap();
+        path
+    }
+
+    fn said(tts: &mut ChatterboxTts, text: &str, voice: &str) -> Vec<Speech> {
+        tts.stream(text, Some(voice)).unwrap().collect::<Result<_>>().unwrap()
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn an_added_voice_speaks_and_a_new_one_replaces_it() {
+        let (mut tts, first) = (open(), another("Me", "added.cbv"));
+        tts.add_voices(&first).unwrap();
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(tts.voices(), ["original", "Me"]);
+        let before = said(&mut tts, "Hi there.", "me");
+        // The other way round: a text of the replaced voice ends, one of another voice does not.
+        let second = temporary("replaced.cbv");
+        let original = tts.voices.voice("original").unwrap();
+        Voice { name: "ME".to_owned(), ..original.clone() }.write(&second).unwrap();
+        let mut reading = tts.begin(TEXT, Some("Original")).unwrap();
+        assert!(reading.next(&mut tts).unwrap().is_ok());
+        tts.add_voices(&second).unwrap();
+        assert!(reading.next(&mut tts).unwrap().is_ok());
+        assert_eq!(tts.voices(), ["original", "ME"]);
+        assert!(said(&mut tts, "Hi there.", "me") != before);
+        let mut reading = tts.begin(TEXT, Some("me")).unwrap();
+        assert!(reading.next(&mut tts).unwrap().is_ok());
+        tts.add_voices(&second).unwrap();
+        assert!(reading.next(&mut tts).is_none());
+        // Refused, and nothing has changed.
+        original.write(&second).unwrap();
+        assert!(tts.add_voices(&second).unwrap_err().to_string().contains("of its own"));
+        std::fs::write(&second, b"KTW1").unwrap();
+        assert_eq!(tts.add_voices(&second).unwrap_err().kind(), 3);
+        std::fs::remove_file(&second).unwrap();
+        assert_eq!(tts.add_voices(&second).unwrap_err().kind(), 2);
+        assert_eq!(tts.voices(), ["original", "ME"]);
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn added_voices_use_the_original_method() {
+        let path = another("Me", "method.cbv");
+        let speak = |method: Option<ChatterboxMethod>, voice: &str| {
+            let mut tts = open();
+            tts.add_voices(&path).unwrap();
+            tts.set_method(method);
+            said(&mut tts, "Hi there.", voice)
+        };
+        let (original, balanced) = (Some(ChatterboxMethod::Original), Some(ChatterboxMethod::Balanced));
+        assert!(speak(None, "Me") == speak(original, "Me") && speak(None, "Me") != speak(balanced, "Me"));
+        assert!(speak(None, "original") == speak(balanced, "original"));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_removed_voice_leaves_nothing_in_the_cache() {
+        let (folder, path) = (temporary("removed"), another("Me", "removed.cbv"));
+        let mut tts = open().cache_folder(&folder);
+        let files = || std::fs::read_dir(&folder).unwrap().count();
+        tts.add_voices(&path).unwrap();
+        tts.prepare("original").unwrap();
+        tts.prepare("Me").unwrap();
+        assert_eq!(files(), 2);
+        let mut reading = tts.begin(TEXT, Some("Me")).unwrap();
+        tts.remove_voice("me").unwrap();
+        assert!(files() == 1 && reading.next(&mut tts).is_none());
+        assert_eq!(tts.voices(), ["original"]);
+        assert!(tts.stream("Hi.", Some("Me")).is_err());
+        assert!(matches!(tts.remove_voice("me").unwrap_err(), Error::UnknownVoice(_)));
+        assert!(tts.remove_voice("Original").is_err());
+        tts.stream("Hi.", None).unwrap().next().unwrap().unwrap();
+        std::fs::remove_dir_all(folder).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn settings_change_the_next_text() {
+        let (mut tts, text) = (open(), "Are you sure you want to delete this file?");
+        let usual = said(&mut tts, text, "original");
+        let mut calm = ChatterboxSampling::default();
+        (calm.temperature, calm.top_k) = (0.5, 1);
+        tts.set_sampling(calm).unwrap();
+        let first = said(&mut tts, text, "original");
+        tts.seed(7);
+        assert!(first != usual && said(&mut tts, text, "original")[0].samples.len() == first[0].samples.len());
+        calm.temperature = 0.0;
+        assert!(tts.set_sampling(calm).is_err());
+        (_, tts.seed) = (tts.set_sampling(ChatterboxSampling::default()).unwrap(), 0);
+        assert!(said(&mut tts, text, "original") == usual);
     }
 
     #[test]
@@ -783,6 +978,7 @@ mod tests {
         let path = temporary(name);
         Voice::write_all(&[original, second], &path).unwrap();
         tts.voices = Voices::load(&path).unwrap();
+        tts.names = tts.voices.names().to_vec();
         (tts, path)
     }
 
@@ -800,7 +996,7 @@ mod tests {
             ("voice", |tts| tts.prepare("second").unwrap()),
             ("watermark", |tts| tts.set_watermark(true)),
             ("folder", |tts| tts.set_cache_folder(Path::new(""))),
-            ("method", |tts| tts.set_method(ChatterboxMethod::Fast)),
+            ("method", |tts| tts.set_method(Some(ChatterboxMethod::Fast))),
             ("accelerator", |tts| tts.set_accelerator(Accelerator::Cpu)),
             ("text", |tts| drop(tts.begin("Hi.", Some("second")).unwrap())),
         ];
@@ -809,7 +1005,7 @@ mod tests {
             assert!(reading.next(&mut tts).unwrap().is_ok());
             change(&mut tts);
             assert!(reading.next(&mut tts).is_none(), "{name}");
-            tts.set_method(ChatterboxMethod::default());
+            tts.set_method(None);
             for (voice, expected) in ["original", "second"].into_iter().zip(&expected) {
                 let found = tts.stream(short, Some(voice)).unwrap().collect::<Result<Vec<_>>>().unwrap();
                 assert!(found == *expected, "{name}, then {voice}");

@@ -79,7 +79,9 @@ pub use accel::allocated_bytes;
 pub use accel::Accelerator;
 pub use audio::SAMPLE_RATE;
 #[cfg(feature = "chatterbox")]
-pub use chatterbox::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts, VoiceCloner};
+pub use chatterbox::{
+    ChatterboxMethod, ChatterboxPiece, ChatterboxSampling, ChatterboxStream, ChatterboxTts, VoiceCloner,
+};
 pub(crate) use error::check;
 pub use error::{Error, Result};
 pub use model::{Model, MAX_FRAMES, SAMPLES_PER_FRAME, STYLE_LEN};

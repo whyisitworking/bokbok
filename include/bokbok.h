@@ -40,6 +40,7 @@ BB_API int bb_last_error_kind(void);
 #define BB_ERROR_UNKNOWN_VOICE 4 /* the model has no voice of this name, or the mix is wrong */
 #define BB_ERROR_SPEED 5         /* the speed is out of range */
 #define BB_ERROR_TOO_LONG 6      /* more than BB_MAX_FRAMES in one bb_synthesize (bokbok_lowlevel.h) */
+#define BB_ERROR_RECORDING 7     /* no voice can be made from the recording (bokbok_chatterbox.h) */
 
 /* ---- precision ----
  * No mode is refused: what the CPU has no instructions for runs in a more exact one. On Apple's CPUs (Accelerate) every

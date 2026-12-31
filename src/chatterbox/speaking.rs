@@ -1,6 +1,6 @@
 //! From the text's tokens to speech tokens, for several pieces of a text at once.
 use super::language::{Cache, Id, Input, Language, Output, Prefix, SPEECHES, START, STOP, TOGETHER};
-use super::sampling::{candidates, choose, Random};
+use super::sampling::{candidates, choose, ChatterboxSampling, Random};
 use super::text::Piece;
 use crate::runtime::Runtime;
 use std::collections::BTreeMap;
@@ -25,6 +25,7 @@ pub(super) struct Spoken {
 pub(super) struct Speaking {
     pieces: Vec<Piece>,
     seed: u64,
+    pub sampling: ChatterboxSampling,
     width: usize,
     /// Pieces that were begun.
     started: usize,
@@ -69,6 +70,7 @@ impl Speaking {
         Self {
             pieces,
             seed,
+            sampling: ChatterboxSampling::default(),
             width,
             started: 0,
             returned: 0,
@@ -167,6 +169,7 @@ impl Speaking {
             (own, shares) = shares.split_at(self.pieces[active.spoken.piece].tokens.len());
             turns.push((active, logits, own));
         }
+        let sampling = &self.sampling;
         #[cfg(any(test, feature = "probes"))]
         let script = self.script.as_deref();
         #[cfg(test)]
@@ -174,7 +177,7 @@ impl Speaking {
         rt.pool.for_each_mut(&mut turns, |_, (active, logits, shares)| {
             let earlier = if active.said.is_empty() { &[START][..] } else { &active.said };
             #[allow(unused_mut)]
-            let (mut candidates, mut number) = (candidates(&logits[..], earlier), active.random.uniform());
+            let (mut candidates, mut number) = (candidates(&logits[..], earlier, sampling), active.random.uniform());
             #[cfg(test)]
             {
                 if hooks.endless == Some(active.spoken.piece) {

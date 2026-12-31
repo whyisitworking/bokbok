@@ -28,6 +28,7 @@ mod watermark;
 pub use cloning::VoiceCloner;
 pub(crate) use engine::ChatterboxReading;
 pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
+pub use sampling::ChatterboxSampling;
 
 #[cfg(test)]
 mod tests {

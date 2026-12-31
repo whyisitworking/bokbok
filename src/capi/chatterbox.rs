@@ -1,7 +1,7 @@
 //! Chatterbox Nano, `bb_chatterbox_*` in `bokbok_chatterbox.h`.
 use super::speaking::{BbWord, Latest};
 use super::{accelerator, c_string, export, free, guard, into_handle, null, path, text};
-use crate::chatterbox::{ChatterboxMethod, ChatterboxReading, ChatterboxTts};
+use crate::chatterbox::{ChatterboxMethod, ChatterboxReading, ChatterboxSampling, ChatterboxTts, VoiceCloner};
 use crate::error::{Error, Result};
 use crate::speech::Speech;
 use std::ffi::{c_char, c_int, CString};
@@ -18,17 +18,33 @@ pub struct BbChatterbox {
     problem: Option<CString>,
 }
 
+/// `bb_chatterbox_sampling`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct BbSampling {
+    temperature: f32,
+    top_p: f32,
+    top_k: c_int,
+    repetition_penalty: f32,
+}
+
 impl BbChatterbox {
+    fn note_voices(&mut self) {
+        self.voices = self.tts.voices().iter().map(|name| c_string(name)).collect();
+    }
+
     fn note_problem(&mut self) {
         self.problem = self.tts.accelerator_failure().map(c_string);
     }
 }
 
-fn method(number: c_int) -> Result<ChatterboxMethod> {
+/// `None` lets the voice decide.
+fn method(number: c_int) -> Result<Option<ChatterboxMethod>> {
     match number {
-        0 => Ok(ChatterboxMethod::Fast),
-        1 => Ok(ChatterboxMethod::Balanced),
-        2 => Ok(ChatterboxMethod::Original),
+        0 => Ok(Some(ChatterboxMethod::Fast)),
+        1 => Ok(Some(ChatterboxMethod::Balanced)),
+        2 => Ok(Some(ChatterboxMethod::Original)),
+        3 => Ok(None),
         _ => Err(Error::new("unknown method")),
     }
 }
@@ -68,6 +84,35 @@ pub unsafe extern "C" fn bb_chatterbox_open(model: *const c_char, n_threads: c_i
 pub unsafe extern "C" fn bb_chatterbox_free(tts: *mut BbChatterbox) {
     // SAFETY: by the header's contract.
     unsafe { free(tts) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_set_sampling(tts: *mut BbChatterbox, sampling: *const BbSampling) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe {
+        change(tts, |tts| {
+            let mut chosen = ChatterboxSampling::default();
+            if let Some(sampling) = sampling.as_ref() {
+                chosen.temperature = sampling.temperature;
+                chosen.top_p = sampling.top_p;
+                // Less than 0 is refused as 0 is.
+                chosen.top_k = usize::try_from(sampling.top_k).unwrap_or(0);
+                chosen.repetition_penalty = sampling.repetition_penalty;
+            }
+            tts.tts.set_sampling(chosen)
+        })
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_set_seed(tts: *mut BbChatterbox, seed: u64) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe {
+        change(tts, |tts| {
+            tts.tts.seed(seed);
+            Ok(())
+        })
+    }
 }
 
 #[no_mangle]
@@ -153,6 +198,59 @@ pub unsafe extern "C" fn bb_chatterbox_prepare(tts: *mut BbChatterbox, voice: *c
             Ok(())
         })
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_add_voices(tts: *mut BbChatterbox, voices: *const c_char) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe {
+        change(tts, |tts| {
+            let added = tts.tts.add_voices(path(voices)?);
+            tts.note_voices();
+            added
+        })
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_remove_voice(tts: *mut BbChatterbox, name: *const c_char) -> c_int {
+    // SAFETY: by the header's contract.
+    unsafe {
+        change(tts, |tts| {
+            tts.tts.remove_voice(&text(name)?.to_string_lossy())?;
+            tts.note_voices();
+            Ok(())
+        })
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bb_chatterbox_make_voice(
+    weights: *const c_char,
+    samples: *const f32,
+    n_samples: i64,
+    sample_rate: c_int,
+    name: *const c_char,
+    file: *const c_char,
+    n_threads: c_int,
+) -> c_int {
+    guard(-1, || {
+        // SAFETY: by the header's contract.
+        let (weights, name, file) = unsafe { (path(weights)?, text(name)?.to_string_lossy(), path(file)?) };
+        if samples.is_null() {
+            return Err(null());
+        }
+        let count = usize::try_from(n_samples).map_err(|_| Error::new("a negative number of samples"))?;
+        // SAFETY: by the header's contract.
+        let samples = unsafe { std::slice::from_raw_parts(samples, count) };
+        let mut cloner = VoiceCloner::open(weights)?;
+        if let Some(threads) = usize::try_from(n_threads).ok().filter(|&n| n > 0) {
+            cloner = cloner.threads(threads)?;
+        }
+        // No rate that is less than 0 is allowed, and neither is 0.
+        cloner.make_voice(samples, u32::try_from(sample_rate).unwrap_or(0), &name, file)?;
+        Ok(0)
+    })
 }
 
 #[no_mangle]
@@ -279,6 +377,21 @@ mod tests {
             assert_eq!((bb_chatterbox_set_accelerator(none, 0), bb_chatterbox_get_accelerator(none)), (-1, -1));
             assert_eq!(bb_chatterbox_set_cache_folder(none, ptr::null()), -1);
             assert_eq!(bb_chatterbox_prepare(none, ptr::null()), -1);
+            assert_eq!((bb_chatterbox_set_sampling(none, ptr::null()), bb_chatterbox_set_seed(none, 1)), (-1, -1));
+            assert_eq!(bb_chatterbox_add_voices(none, c"me.cbv".as_ptr()), -1);
+            assert_eq!(bb_chatterbox_remove_voice(none, c"me".as_ptr()), -1);
+            let (weights, sample) = (c"none.ktw".as_ptr(), [0.0_f32]);
+            let make =
+                |weights, samples, n, name, file| bb_chatterbox_make_voice(weights, samples, n, 16_000, name, file, 0);
+            let (me, file) = (c"me".as_ptr(), c"me.cbv".as_ptr());
+            assert_eq!(make(ptr::null(), sample.as_ptr(), 1, me, file), -1);
+            assert_eq!(make(weights, ptr::null(), 1, me, file), -1);
+            assert_eq!(make(weights, sample.as_ptr(), 1, ptr::null(), file), -1);
+            assert_eq!(make(weights, sample.as_ptr(), 1, me, ptr::null()), -1);
+            assert!(last_error().contains("null"));
+            assert_eq!(make(weights, sample.as_ptr(), -1, me, file), -1);
+            assert!(last_error().contains("negative"));
+            assert_eq!((make(weights, sample.as_ptr(), 1, me, file), bb_last_error_kind()), (-1, 2));
             assert_eq!(bb_chatterbox_voice_count(none), 0);
             assert!(bb_chatterbox_voice_name(none, 0).is_null() && bb_chatterbox_accelerator_problem(none).is_null());
             assert!(bb_chatterbox_words(none, ptr::null_mut()).is_null());
@@ -290,15 +403,16 @@ mod tests {
     fn the_header_has_the_numbers_and_functions_of_the_library() {
         let header = include_str!("../../include/bokbok_chatterbox.h");
         for (name, expected) in [
-            ("BB_CHATTERBOX_FAST", ChatterboxMethod::Fast),
-            ("BB_CHATTERBOX_BALANCED", ChatterboxMethod::Balanced),
-            ("BB_CHATTERBOX_ORIGINAL", ChatterboxMethod::Original),
+            ("BB_CHATTERBOX_FAST", Some(ChatterboxMethod::Fast)),
+            ("BB_CHATTERBOX_BALANCED", Some(ChatterboxMethod::Balanced)),
+            ("BB_CHATTERBOX_ORIGINAL", Some(ChatterboxMethod::Original)),
+            ("BB_CHATTERBOX_AUTO", None),
         ] {
             let line = header.lines().find_map(|line| line.strip_prefix("#define ")?.strip_prefix(name)).unwrap();
             let number = line.split_whitespace().next().unwrap().parse().unwrap();
             assert_eq!(method(number).unwrap(), expected);
         }
-        assert!(method(3).is_err());
+        assert!(method(4).is_err());
         let names = |text: &str, before: &str| {
             let ends = text.match_indices(before).map(|(at, _)| &text[at + before.len()..]);
             let mut names: Vec<_> = ends.map(|rest| rest.split('(').next().unwrap().to_owned()).collect();
@@ -309,7 +423,10 @@ mod tests {
         let defined = names(include_str!("chatterbox.rs"), "extern \"C\" fn bb_chatterbox_");
         // The string above is not a function.
         let defined: Vec<_> = defined.into_iter().filter(|name| !name.contains('"')).collect();
-        assert_eq!(names(&declared, " bb_chatterbox_"), defined);
+        // `bb_chatterbox_sampling*` is a type.
+        let mut declared = names(&declared, " bb_chatterbox_");
+        declared.retain(|name| !name.contains('*'));
+        assert_eq!(declared, defined);
     }
 
     #[test]
@@ -388,7 +505,7 @@ mod tests {
             assert_eq!(bb_chatterbox_start(tts.0, c"Hi.".as_ptr(), c"nobody".as_ptr()), -1);
             assert_eq!(bb_last_error_kind(), 4);
             assert_eq!(bb_chatterbox_start(tts.0, ptr::null(), ptr::null()), -1);
-            assert_eq!((bb_chatterbox_set_method(tts.0, 3), bb_chatterbox_set_accelerator(tts.0, 2)), (-1, -1));
+            assert_eq!((bb_chatterbox_set_method(tts.0, 4), bb_chatterbox_set_accelerator(tts.0, 2)), (-1, -1));
             assert_eq!(bb_chatterbox_prepare(tts.0, c"nobody".as_ptr()), -1);
             assert_eq!(bb_chatterbox_prepare(tts.0, ptr::null()), 0);
             assert_eq!(bb_chatterbox_voice_count(tts.0), 1);
@@ -398,6 +515,62 @@ mod tests {
         }
         assert_eq!(tts.next().0, 1);
         let _ = std::fs::remove_dir_all(folder.to_str().unwrap());
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn a_recording_becomes_a_voice_that_speaks() {
+        let golden = crate::weights::Weights::open(model().with_file_name("chatterbox_nano_clone_golden.ktw")).unwrap();
+        let count = golden.shape("short.recording").unwrap().iter().product();
+        let recording = golden.f32("short.recording", count).unwrap();
+        let weights = c_string(model().with_file_name("chatterbox_nano_clone.ktw").to_str().unwrap());
+        let file = std::env::temp_dir().join(format!("bokbok-chatterbox-capi-{}.cbv", std::process::id()));
+        let path = c_string(file.to_str().unwrap());
+        let make = |count: usize| {
+            // SAFETY: valid pointers, and no more samples than there are.
+            unsafe {
+                let samples = recording[..count].as_ptr();
+                bb_chatterbox_make_voice(
+                    weights.as_ptr(),
+                    samples,
+                    count as i64,
+                    44_100,
+                    c"Me".as_ptr(),
+                    path.as_ptr(),
+                    0,
+                )
+            }
+        };
+        assert_eq!((make(44_100), bb_last_error_kind()), (-1, 7), "{}", last_error());
+        assert_eq!(make(count), 0, "{}", last_error());
+        let tts = Handle::new();
+        let calm = BbSampling { temperature: 0.5, top_p: 0.9, top_k: 50, repetition_penalty: 1.1 };
+        // SAFETY: alive.
+        unsafe {
+            assert_eq!(bb_chatterbox_add_voices(tts.0, path.as_ptr()), 0, "{}", last_error());
+            std::fs::remove_file(&file).unwrap();
+            assert_eq!(bb_chatterbox_voice_count(tts.0), 2);
+            assert_eq!(std::ffi::CStr::from_ptr(bb_chatterbox_voice_name(tts.0, 1)), c"Me");
+            let speak = || {
+                assert_eq!(bb_chatterbox_start(tts.0, c"Hi there.".as_ptr(), c"me".as_ptr()), 0);
+                tts.next()
+            };
+            let usual = speak();
+            assert!(usual.0 == 1 && usual == speak());
+            assert_eq!(bb_chatterbox_set_seed(tts.0, 3), 0);
+            assert!(usual != speak());
+            assert_eq!((bb_chatterbox_set_seed(tts.0, 0), bb_chatterbox_set_sampling(tts.0, &calm)), (0, 0));
+            assert!(usual != speak());
+            for wrong in [BbSampling { top_k: -1, ..calm }, BbSampling { temperature: 0.0, ..calm }] {
+                assert_eq!(bb_chatterbox_set_sampling(tts.0, &wrong), -1);
+            }
+            assert_eq!(bb_chatterbox_set_sampling(tts.0, ptr::null()), 0);
+            assert!(usual == speak());
+            assert_eq!(bb_chatterbox_remove_voice(tts.0, c"ME".as_ptr()), 0);
+            assert_eq!(bb_chatterbox_voice_count(tts.0), 1);
+            assert_eq!((bb_chatterbox_remove_voice(tts.0, c"me".as_ptr()), bb_last_error_kind()), (-1, 4));
+            assert_eq!((bb_chatterbox_add_voices(tts.0, path.as_ptr()), bb_last_error_kind()), (-1, 2));
+        }
     }
 
     /// Whatever the machine has: one of the two, and a reason if it is not the one that was asked for.

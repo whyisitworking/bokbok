@@ -1,12 +1,41 @@
 //! How the next speech token is chosen, in the original's order: temperature, the best 1000, the best 95%, and then a
 //! penalty for what was said before.
+use crate::error::{check, Result};
 use std::f32::consts::TAU;
 
-const TEMPERATURE: f32 = 0.8;
-const MOST: usize = 1000;
-/// The best tokens that together have this probability are kept.
-const LIKELY: f64 = 0.95;
-const PENALTY: f32 = 1.2;
+/// How freely [`ChatterboxTts`](crate::ChatterboxTts) chooses what to say next. The defaults are the original's, and what
+/// Bokbok was tested with. Far from them, the model can stumble, repeat itself or lose its way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct ChatterboxSampling {
+    /// Higher is livelier and less certain, lower is more even. From 0.01 to 100; the default is 0.8.
+    pub temperature: f32,
+    /// Chooses among the likeliest sounds that together have this probability. Above 0, up to 1; the default is 0.95.
+    pub top_p: f32,
+    /// Chooses among so many of the likeliest sounds. At least 1; the default is 1000.
+    pub top_k: usize,
+    /// Above 1, what was said before becomes less likely. From 0.01 to 100; the default is 1.2.
+    pub repetition_penalty: f32,
+}
+
+impl Default for ChatterboxSampling {
+    fn default() -> Self {
+        Self { temperature: 0.8, top_p: 0.95, top_k: 1000, repetition_penalty: 1.2 }
+    }
+}
+
+impl ChatterboxSampling {
+    pub(super) fn checked(self) -> Result<Self> {
+        let Self { temperature, top_p, top_k, repetition_penalty } = self;
+        // Beyond this, the numbers would overflow. Something that is not a number is in no range.
+        let range = 0.01..=100.0;
+        check!(range.contains(&temperature), "a temperature of {temperature}, not 0.01 to 100");
+        check!(top_p > 0.0 && top_p <= 1.0, "top-p is {top_p}, not above 0 and up to 1");
+        check!(top_k >= 1, "top-k is 0, but at least 1 sound is needed to choose from");
+        check!(range.contains(&repetition_penalty), "a repetition penalty of {repetition_penalty}, not 0.01 to 100");
+        Ok(self)
+    }
+}
 
 /// Random numbers that depend on the seed and the piece of the text alone (SplitMix64).
 #[derive(Clone)]
@@ -41,10 +70,13 @@ impl Random {
 }
 
 /// The tokens that may come next and their probabilities, by number. `earlier` is what was said before.
-pub(super) fn candidates(logits: &[f32], earlier: &[u32]) -> Vec<(u32, f32)> {
-    let mut best: Vec<_> = (0..).zip(logits.iter().map(|x| x / TEMPERATURE)).collect();
-    if best.len() > MOST {
-        let (_, &mut (_, least), _) = best.select_nth_unstable_by(MOST - 1, |a, b| b.1.total_cmp(&a.1));
+pub(super) fn candidates(logits: &[f32], earlier: &[u32], sampling: &ChatterboxSampling) -> Vec<(u32, f32)> {
+    let ChatterboxSampling { temperature, top_p, top_k, repetition_penalty: penalty } = *sampling;
+    // By its decimal digits, as in Python: the nearest f64 to 0.95 is not the nearest f32.
+    let likely = if top_p == 1.0 { f64::INFINITY } else { top_p.to_string().parse().unwrap_or(f64::from(top_p)) };
+    let mut best: Vec<_> = (0..).zip(logits.iter().map(|x| x / temperature)).collect();
+    if best.len() > top_k {
+        let (_, &mut (_, least), _) = best.select_nth_unstable_by(top_k - 1, |a, b| b.1.total_cmp(&a.1));
         // More than that if several are equally good, like the original.
         best.retain(|(_, score)| *score >= least);
     }
@@ -54,7 +86,7 @@ pub(super) fn candidates(logits: &[f32], earlier: &[u32]) -> Vec<(u32, f32)> {
     let better = |p: &f32| {
         let before = sum;
         sum += f64::from(*p);
-        before < LIKELY
+        before < likely
     };
     best.truncate(weights.iter().copied().take_while(better).count().max(1));
     best.sort_unstable_by_key(|(id, _)| *id);
@@ -62,7 +94,7 @@ pub(super) fn candidates(logits: &[f32], earlier: &[u32]) -> Vec<(u32, f32)> {
     let mut said = vec![false; logits.len()];
     earlier.iter().for_each(|&id| said[id as usize] = true);
     for (_, score) in best.iter_mut().filter(|(id, _)| said[*id as usize]) {
-        *score = if *score < 0.0 { *score * PENALTY } else { *score / PENALTY };
+        *score = if *score < 0.0 { *score * penalty } else { *score / penalty };
     }
     let weights = probabilities(&best);
     best.iter_mut().zip(weights).for_each(|((_, score), p)| *score = p);
@@ -91,20 +123,24 @@ pub(super) fn choose(candidates: &[(u32, f32)], number: f32) -> u32 {
 mod tests {
     use super::super::language::tests::{floats, golden, tokens};
     use super::super::language::{SPEECHES, START};
+    use super::super::tests::model;
     use super::*;
+    use crate::weights::Weights;
 
-    #[test]
-    #[ignore = "needs the files of reference/chatterbox"]
-    fn candidates_match_transformers() {
+    fn usual(logits: &[f32], earlier: &[u32]) -> Vec<(u32, f32)> {
+        candidates(logits, earlier, &ChatterboxSampling::default())
+    }
+
+    fn compare_with_transformers(expected: &[f32], sampling: ChatterboxSampling) {
         let golden = golden();
         let (logits, history) = (floats(&golden, "medium.logits"), tokens(&golden, "medium.tokens"));
-        let expected = floats(&golden, "medium.probabilities");
+        let sampling = sampling.checked().unwrap();
         let mut left_out = 0;
         for (row, expected) in tokens(&golden, "medium.rows").iter().zip(expected.chunks(SPEECHES)) {
             let row = *row as usize;
             let earlier = if row == 0 { &[START] } else { &history[..row] };
             let mut actual = vec![0.0; SPEECHES];
-            candidates(&logits[row * SPEECHES..][..SPEECHES], earlier)
+            candidates(&logits[row * SPEECHES..][..SPEECHES], earlier, &sampling)
                 .iter()
                 .for_each(|&(id, p)| actual[id as usize] = p);
             for (expected, actual) in expected.iter().zip(&actual) {
@@ -113,32 +149,70 @@ mod tests {
                 left_out += usize::from(*actual == 0.0);
             }
         }
-        assert!(left_out > 0);
+        assert!(left_out > 0 || sampling.top_p == 1.0);
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn candidates_match_transformers() {
+        compare_with_transformers(&floats(&golden(), "medium.probabilities"), ChatterboxSampling::default());
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn settings_match_transformers() {
+        let golden = Weights::open(model("chatterbox_nano_settings_golden.ktw")).unwrap();
+        for (i, numbers) in floats(&golden, "settings").as_chunks::<4>().0.iter().enumerate() {
+            let [temperature, top_p, top_k, repetition_penalty] = *numbers;
+            let sampling = ChatterboxSampling { temperature, top_p, top_k: top_k as usize, repetition_penalty };
+            compare_with_transformers(&floats(&golden, &format!("probabilities.{i}")), sampling);
+        }
+    }
+
+    #[test]
+    fn impossible_settings_are_refused() {
+        let usual = ChatterboxSampling::default();
+        usual.checked().unwrap();
+        ChatterboxSampling { temperature: 0.01, top_p: 1.0, top_k: usize::MAX, repetition_penalty: 100.0 }
+            .checked()
+            .unwrap();
+        for wrong in [0.0, -1.0, 101.0, f32::NAN, f32::INFINITY] {
+            assert!(ChatterboxSampling { temperature: wrong, ..usual }.checked().is_err(), "{wrong}");
+            assert!(ChatterboxSampling { top_p: wrong, ..usual }.checked().is_err(), "{wrong}");
+            assert!(ChatterboxSampling { repetition_penalty: wrong, ..usual }.checked().is_err(), "{wrong}");
+        }
+        assert!(ChatterboxSampling { top_k: 0, ..usual }.checked().is_err());
+    }
+
+    #[test]
+    fn one_sound_to_choose_from_is_the_likeliest() {
+        let one = ChatterboxSampling { top_k: 1, ..ChatterboxSampling::default() };
+        assert_eq!(candidates(&[1.0, 3.0, 2.0], &[1], &one), [(1, 1.0)]);
     }
 
     #[test]
     fn one_sure_token_is_kept() {
         let mut logits = [0.0; 2000];
         logits[7] = 100.0;
-        assert_eq!(candidates(&logits, &[]), [(7, 1.0)]);
-        assert_eq!(candidates(&[3.0], &[0]), [(0, 1.0)]);
+        assert_eq!(usual(&logits, &[]), [(7, 1.0)]);
+        assert_eq!(usual(&[3.0], &[0]), [(0, 1.0)]);
     }
 
     #[test]
     fn the_penalty_comes_last() {
         // Token 1 stays among the best 95%, whatever the penalty makes of it.
-        let of = |earlier: &[u32]| candidates(&[2.0, 2.0, -9.0], earlier);
+        let of = |earlier: &[u32]| usual(&[2.0, 2.0, -9.0], earlier);
         assert_eq!(of(&[]), [(0, 0.5), (1, 0.5)]);
         let share = 1.0 / (1.0 + (2.5f32 - 2.5 / 1.2).exp());
         assert!((of(&[1, 1])[1].1 - share).abs() < 1e-6);
-        let of = candidates(&[-1.0, -1.0], &[0]);
+        let of = usual(&[-1.0, -1.0], &[0]);
         assert!((of[0].1 - 1.0 / (1.0 + 0.25f32.exp())).abs() < 1e-6, "{of:?}");
     }
 
     #[test]
     fn draws_follow_the_probabilities() {
         let logits: Vec<f32> = [0.4f32, 0.1, 0.19, 0.06, 0.25].iter().map(|p| p.ln() * 0.8).collect();
-        let (expected, mut random, mut counts) = (candidates(&logits, &[]), Random::new(1, 0), [0; 5]);
+        let (expected, mut random, mut counts) = (usual(&logits, &[]), Random::new(1, 0), [0; 5]);
         assert_eq!(expected.len(), 5);
         (0..100_000).for_each(|_| counts[choose(&expected, random.uniform()) as usize] += 1);
         for (id, p) in expected {

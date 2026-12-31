@@ -7,6 +7,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 files=${1:-$root/scripts/models.txt}
 revision=$(sed -n 's/^revision //p' "$files")
 chatterbox_revision=$(sed -n 's/^chatterbox-revision //p' "$files")
+clone_revision=$(sed -n 's/^clone-revision //p' "$files")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -14,7 +15,7 @@ grep -E '^[0-9a-f]{64} ' "$files" > "$work/list"
 [ -s "$work/list" ] || { echo "error: $files names no files" >&2; exit 1; }
 failed=
 while read -r sum size file; do
-    case $file in chatterbox_*) from=$chatterbox_revision ;; *) from=$revision ;; esac
+    case $file in chatterbox_nano_clone.*) from=$clone_revision ;; chatterbox_*) from=$chatterbox_revision ;; *) from=$revision ;; esac
     url="https://huggingface.co/gareeeb/bokbok/resolve/$from/tts/$file"
     # The answer before the redirection has the size and the SHA-256 of a large file.
     if ! curl --fail --silent --show-error --retry 3 --head --output "$work/head" "$url"; then

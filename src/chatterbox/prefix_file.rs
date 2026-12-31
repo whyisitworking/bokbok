@@ -5,6 +5,7 @@
 //! ```
 use super::language::Prefix;
 use super::voice::Voice;
+use crate::error::{Error, Result};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -91,6 +92,15 @@ pub(super) fn read(folder: &Path, key: u64, positions: usize) -> Option<Prefix> 
 pub(super) fn write(folder: &Path, key: u64, prefix: &Prefix) {
     let Some(data) = prefix.to_bytes() else { return };
     let _ = try_write(folder, key, &data);
+}
+
+/// Deletes what was computed from a voice.
+pub(super) fn remove(folder: &Path, key: u64) -> Result<()> {
+    let path = path(folder, key);
+    match fs::remove_file(&path) {
+        Err(source) if source.kind() != io::ErrorKind::NotFound => Err(Error::File { path, source }),
+        _ => Ok(()),
+    }
 }
 
 /// Under another name first, so that nobody ever reads half of it.

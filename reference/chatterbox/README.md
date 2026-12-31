@@ -17,6 +17,7 @@ python goldens.py                       # models/chatterbox_nano_golden.ktw, abo
 python convert.py --cloning             # models/chatterbox_nano_clone.ktw, for making voices
 python convert.py --cloning --precision fp32
 python clone_goldens.py                 # models/chatterbox_nano_clone_golden.ktw
+python settings_goldens.py              # models/chatterbox_nano_settings_golden.ktw, after goldens.py
 python -m pytest test_convert.py
 ```
 
@@ -33,6 +34,7 @@ cargo test --release --features chatterbox,probes -- --include-ignored
 | `goldens.py` | runs the original part by part and saves its results, with the random numbers it used |
 | `clone.py` | makes a voice file from a recording, as the original does. The library's `clone_probe` does the same without Python |
 | `clone_goldens.py` | saves how the original makes a voice, step by step, from recordings of its own voice |
+| `settings_goldens.py` | saves what the original makes of other settings for how freely the model chooses |
 | `watermark.py` | the watermark at 24 kHz, as the library adds it |
 | `letters.py` | writes `src/chatterbox/letters.rs`: letters and numbers as the original's tokenizer sees them |
 | `timing.py` | word times in Python, which the library's are compared with |

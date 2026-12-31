@@ -20,8 +20,9 @@ extern "C" {
 
 /* How often the network that shapes the sound runs. More steps take longer. */
 #define BB_CHATTERBOX_FAST 0     /* once: some sounds come out rough */
-#define BB_CHATTERBOX_BALANCED 1 /* twice (the default) */
+#define BB_CHATTERBOX_BALANCED 1 /* twice, with what it has computed of the voice once */
 #define BB_CHATTERBOX_ORIGINAL 2 /* twice, and computes the voice anew for every piece, as the original does */
+#define BB_CHATTERBOX_AUTO 3     /* BALANCED for the model's own voices and ORIGINAL for added ones: this is the default */
 
 typedef struct bb_chatterbox bb_chatterbox;
 
@@ -31,8 +32,22 @@ BB_API int bb_chatterbox_is_supported(void);
 BB_API bb_chatterbox* bb_chatterbox_open(const char* model, int n_threads);
 BB_API void bb_chatterbox_free(bb_chatterbox* t); /* NULL is fine */
 
-/* ---- settings ----
- * Each ends the current text: bb_chatterbox_next then returns 0. */
+/* How freely the model chooses. The defaults are the original's: 0.8, 0.95, 1000 and 1.2. Far from them, it can stumble,
+ * repeat itself or lose its way. */
+typedef struct bb_chatterbox_sampling {
+    float temperature;        /* 0.01 to 100: higher is livelier and less certain */
+    float top_p;              /* above 0, up to 1: chooses among the likeliest sounds that together have this probability */
+    int top_k;                /* at least 1: chooses among so many of the likeliest sounds */
+    float repetition_penalty; /* 0.01 to 100: above 1, what was said before becomes less likely */
+} bb_chatterbox_sampling;
+
+/* From the next bb_chatterbox_start on. sampling: NULL for the defaults. After an error, all is as before. */
+BB_API int bb_chatterbox_set_sampling(bb_chatterbox* t, const bb_chatterbox_sampling* sampling);
+/* From the next bb_chatterbox_start on. Another seed is another way to say the same. The default is 0. */
+BB_API int bb_chatterbox_set_seed(bb_chatterbox* t, uint64_t seed);
+
+/* ---- settings that end the current text ----
+ * bb_chatterbox_next then returns 0. */
 BB_API int bb_chatterbox_set_method(bb_chatterbox* t, int method);
 /* Perth, a mark by Resemble AI that is hard to hear, and by which software can tell that the speech is not a person's.
  * On by default; 0 switches it off. */
@@ -48,12 +63,28 @@ BB_API int bb_chatterbox_get_accelerator(const bb_chatterbox* t);
  * the CPU then goes on with. Valid until the next call with t that is not one of the getters. */
 BB_API const char* bb_chatterbox_accelerator_problem(const bb_chatterbox* t);
 
-/* ---- voices ---- the first is the default */
+/* ---- voices ---- the first is the default. The model's own come first, then the added ones */
 BB_API int bb_chatterbox_voice_count(const bb_chatterbox* t);
 BB_API const char* bb_chatterbox_voice_name(const bb_chatterbox* t, int i);
 /* Computes what is needed of a voice, NULL for the default, so that the first text does not wait for it.
  * Another voice than that of the current text ends it, as the settings do. */
 BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
+/* Adds the voices of a file (.cbv), which is read at once and not needed any more. A voice that was added before under the
+ * same name is replaced, which ends the text that it speaks. The names of the model's own voices are taken. The names that
+ * bb_chatterbox_voice_name gave are no longer valid. */
+BB_API int bb_chatterbox_add_voices(bb_chatterbox* t, const char* path);
+/* Forgets an added voice, and deletes what the cache folder has of it. Ends the text that it speaks. The names that
+ * bb_chatterbox_voice_name gave are no longer valid. */
+BB_API int bb_chatterbox_remove_voice(bb_chatterbox* t, const char* name);
+/* Makes a voice file (.cbv) from a recording. ONLY CLONE YOUR OWN VOICE, OR ONE WHOSE SPEAKER AGREED. Whoever has the file
+ * can speak with that voice: keep it where only the app can read it.
+ * weights: chatterbox_nano_clone.ktw, which nothing else needs. samples: mono, -1 to 1, 8,000 to 192,000 a second, more
+ * than 5 seconds of one person without music or echo; 10 to 15 are best. name: up to 64 bytes. path: the file to write. It
+ * appears only when it is complete, and replaces one that was there. n_threads: 0 for the default.
+ * Needs no bb_chatterbox, and frees its memory at the end. If the recording is of no use, the kind of the error is
+ * BB_ERROR_RECORDING, and the message says why. */
+BB_API int bb_chatterbox_make_voice(const char* weights, const float* samples, int64_t n_samples, int sample_rate,
+                                    const char* name, const char* path, int n_threads);
 
 /* ---- speech ---- */
 /* Begins a text, which replaces the current one. voice: NULL for the default. There are no mixes. A text without anything

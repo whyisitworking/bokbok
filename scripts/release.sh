@@ -26,7 +26,7 @@ cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
 [ "$cargo_version" = "$version" ] || fail "Cargo.toml has version $cargo_version, not $version. Change one of them"
 scripts/check-copies.sh
 scripts/make-licences.sh --check
-! grep -q "^chatterbox-revision 0*$" scripts/models.txt || fail "scripts/models.txt has no revision for Chatterbox Nano yet"
+! grep -qE "^[a-z]+-revision 0*$" scripts/models.txt || fail "scripts/models.txt has a revision of zeros: upload those files first"
 sources=$(scripts/library-sources.sh)
 
 # RUSTUP_TOOLCHAIN, or a Rust that does not come from rustup, goes before rust-toolchain.toml.
@@ -38,7 +38,7 @@ change the version in both files, and run scripts/make-licences.sh"
 
 export BB_MODELS="$root/models"
 scripts/fetch-models.sh
-scripts/fetch-models.sh chatterbox_nano
+scripts/fetch-models.sh chatterbox_nano chatterbox_nano_clone
 scripts/check-downloads.sh # the files above can be right while their address is wrong
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)

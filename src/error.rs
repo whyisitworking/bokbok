@@ -31,6 +31,8 @@ pub enum Error {
     /// Speech longer than one synthesis can make, see [`MAX_FRAMES`](crate::MAX_FRAMES). Only for those who
     /// cut text into chunks themselves; a [`BokbokTts`](crate::BokbokTts) splits it further.
     TooLong,
+    /// A recording from which no voice can be made. Here is why, such as that it is too short.
+    UnusableRecording(String),
     /// This CPU lacks something that the model needs. Here is what, such as half-precision arithmetic.
     UnsupportedCpu(&'static str),
     /// Anything else, as a message.
@@ -55,6 +57,7 @@ impl Error {
             Self::UnknownVoice(_) => 4,
             Self::InvalidSpeed(_) => 5,
             Self::TooLong => 6,
+            Self::UnusableRecording(_) => 7,
         }
     }
 
@@ -79,7 +82,7 @@ impl fmt::Display for Error {
             Self::InvalidSpeed(speed) => write!(f, "speed {speed} is out of range"),
             Self::TooLong => f.write_str("speech too long for one call: split the text into shorter chunks"),
             Self::UnsupportedCpu(what) => write!(f, "this CPU has no {what}, which the model needs"),
-            Self::Other(message) => f.write_str(message),
+            Self::UnusableRecording(message) | Self::Other(message) => f.write_str(message),
         }
     }
 }

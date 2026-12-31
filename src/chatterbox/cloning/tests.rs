@@ -264,6 +264,32 @@ fn long_recordings_need_no_more_memory() {
 }
 
 #[test]
+#[ignore = "needs the files of reference/chatterbox"]
+fn a_failed_voice_leaves_no_file() {
+    let (golden, mut cloner, folder) = (golden(), cloner(APPS), temporary("failed"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("me.cbv");
+    let recording = floats(&golden, "short.recording");
+    let useless: [(&[f32], &str); 3] =
+        [(&[0.0; 300_000], "silent"), (&recording[..44_100], "more than 5"), (&[], "more than 5")];
+    for (samples, why) in useless {
+        let error = cloner.make_voice(samples, 44_100, "me", &path).unwrap_err();
+        assert!(matches!(&error, Error::UnusableRecording(reason) if reason.contains(why)), "{error}");
+    }
+    assert!(cloner.make_voice(&recording, 44_100, "", &path).is_err());
+    let nowhere = folder.join("none/me.cbv");
+    assert_eq!(cloner.make_voice(&recording, 44_100, "me", nowhere).unwrap_err().kind(), 2);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    // A new voice replaces the old one.
+    for name in ["me", "again"] {
+        cloner.make_voice(&recording, 44_100, name, &path).unwrap();
+        assert_eq!(Voices::load(&path).unwrap().names(), [name]);
+    }
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn useless_recordings_are_refused() {
     #[track_caller]
     fn refused(samples: &[f32], rate: u32, why: &str) {

@@ -11,7 +11,7 @@ mod voice_encoder;
 use super::engine::THREADS;
 use super::voice::{Voice, BANDS, CLIP, PROMPT};
 use crate::check;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::runtime::Runtime;
 use crate::weights::Weights;
 use campplus::Campplus;
@@ -39,7 +39,9 @@ const LOUDNESS: f64 = -27.0;
 ///
 /// let mut cloner = VoiceCloner::open("models/chatterbox_nano_clone.ktw")?;
 /// cloner.make_voice(&samples, sample_rate, "me", "me.cbv")?;
-/// let mut tts = ChatterboxTts::open_files("models/chatterbox_nano.ktw", "me.cbv")?;
+/// let mut tts = ChatterboxTts::open("models/chatterbox_nano")?;
+/// tts.add_voices("me.cbv")?;
+/// for speech in tts.stream("Hello there.", Some("me"))? { /* play it */ }
 /// # Ok::<(), bokbok::Error>(())
 /// ```
 ///
@@ -83,8 +85,7 @@ impl VoiceCloner {
             let networks = (SpeechTokenizer::new(&weights)?, Campplus::new(&weights)?, VoiceEncoder::new(&weights)?);
             Ok((Spectrograms::new(&weights)?, networks))
         };
-        let (spectrograms, (tokenizer, campplus, encoder)) =
-            parts().map_err(|e: crate::error::Error| e.in_file(&path))?;
+        let (spectrograms, (tokenizer, campplus, encoder)) = parts().map_err(|e: Error| e.in_file(&path))?;
         Ok(Self { rt: Runtime::new(THREADS)?, path, spectrograms, tokenizer, campplus, encoder })
     }
 
@@ -98,12 +99,15 @@ impl VoiceCloner {
     ///
     /// `samples` are mono, from -1 to 1. There have to be more than 5 seconds of one person, without music or echo; 10 to
     /// 15 are best. What comes later only refines what the voice is like, not how it speaks.
+    ///
+    /// A recording that is of no use gives [`Error::UnusableRecording`]. The file appears only when it is complete, and
+    /// replaces one that was there.
     pub fn make_voice(&mut self, samples: &[f32], sample_rate: u32, name: &str, path: impl AsRef<Path>) -> Result<()> {
         check_name(name)?;
-        let signals = Signals::new(samples, sample_rate)?;
+        let signals = Signals::new(samples, sample_rate).map_err(unusable)?;
         let voice = self.listen(&signals, name);
         self.rt.scratch.trim();
-        voice?.write(path)
+        voice.map_err(unusable)?.write(path)
     }
 
     fn listen(&mut self, signals: &Signals, name: &str) -> Result<Voice> {
@@ -137,6 +141,14 @@ impl VoiceCloner {
     }
 }
 
+/// Blames the recording for an error found while listening to it.
+fn unusable(error: Error) -> Error {
+    match error {
+        Error::Other(why) => Error::UnusableRecording(why),
+        named => named,
+    }
+}
+
 fn check_name(name: &str) -> Result<()> {
     const LONGEST: usize = 64;
     check!(!name.is_empty() && !name.contains(char::is_control), "a voice needs a name, without control characters");
@@ -158,7 +170,7 @@ impl Signals {
         check!(samples.len() > least, "the recording has {seconds:.1} seconds, but more than 5 are needed");
         check!(samples.iter().all(|x| x.is_finite()), "a sample of the recording is not finite");
         let mut all = resample(samples, sample_rate as usize, HIGH);
-        let Some(loudness) = loudness(&all) else { return Err(crate::error::Error::new("the recording is silent")) };
+        let Some(loudness) = loudness(&all) else { return Err(Error::new("the recording is silent")) };
         let gain = 10f64.powf((LOUDNESS - loudness) / 20.0) as f32;
         all.iter_mut().for_each(|x| *x *= gain);
         let all_low = resample(&all, HIGH, LOW);
