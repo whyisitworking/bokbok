@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-/// What ``BokbokTTS/speak(_:voice:speed:onWord:)`` is doing.
+/// What `speak` of ``BokbokTTS`` or ``ChatterboxTTS`` is doing.
 ///
 /// Minor versions may add cases, so a `switch` needs an `@unknown default`.
 #if hasAttribute(nonexhaustive)

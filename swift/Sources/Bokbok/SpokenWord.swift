@@ -1,4 +1,4 @@
-/// A piece of speech, from ``BokbokTTS/stream(_:voice:speed:)``.
+/// A piece of speech, from `stream` of ``BokbokTTS`` or ``ChatterboxTTS``.
 public struct SpeechPiece: Sendable, Equatable {
     /// 24 kHz mono, in -1 to 1.
     public let samples: [Float]

@@ -14,6 +14,7 @@ here.
 - Chatterbox Nano: a seed, and settings for how freely it chooses. The defaults are as before.
 - Chatterbox Nano: the default method depends on the voice: `BALANCED` for the model's own, as before, and `ORIGINAL` for
   added ones, which is truer to the person.
+- Swift: the library adds about 0.6 MB more to an app, also to one that does not use Chatterbox Nano.
 - Android: the native library has grown from 1.6 to 2.2 MB, also for apps that do not use Chatterbox Nano.
 - Kotlin: `UnsupportedDevice` says what the device lacks.
 - C: the functions for running the network without the front end moved to a header of their own, `bokbok_lowlevel.h`.

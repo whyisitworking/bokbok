@@ -28,9 +28,3 @@ enum ReleasedFiles {
     private static let frontend =
         ModelFile("en_frontend.ktf", 24_652_160, "6531494be33b3129aa4268a2ec0fe75adca10223af69df591a4562f9157ab3b6")
 }
-
-private extension ModelFile {
-    init(_ name: String, _ size: Int64, _ sha256: String) {
-        self.init(name: name, size: size, sha256: sha256)
-    }
-}

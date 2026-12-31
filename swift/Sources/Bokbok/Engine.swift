@@ -9,19 +9,40 @@ struct Piece: Sendable {
     let computing: Duration
 }
 
+/// How to speak a text: what the engines have between them. Each uses its own part.
+struct Manner: Sendable {
+    /// For `BokbokTTS`.
+    var speed: Float = 1
+    /// For `ChatterboxTTS`, with the seed.
+    var sampling = ChatterboxSampling()
+    var seed: UInt64 = 0
+}
+
+/// What an `Engine` speaks with. Used on its queue only, except for `checked`.
+protocol SpeechModel: Sendable {
+    /// The first is the default.
+    func voices() -> [String]
+    /// The library's spelling of a voice that somebody asks for. Throws if there is none. It would find the same
+    /// mistakes, but only after the request before has ended.
+    func checked(_ voice: String, among voices: [String]) throws -> String
+    func start(_ text: String, voice: String?, _ manner: Manner) throws
+    /// Nil at the end. The words are looked up in `text`.
+    func next(_ text: inout SentText) throws -> (samples: [Float], words: [SpokenWord])?
+    func free()
+}
+
 /// The native engine on a queue of its own, which makes every native call: they compute for long and cannot be
 /// interrupted, so they must not hold up Swift's shared threads.
 ///
 /// It serves one request at a time, the newest. Whatever ends a request also answers the call that waits for it, at
 /// once; when the queue gets there, it finds nobody waiting and drops the result.
 final class Engine: Sendable {
-    /// The first is the default.
-    let voices: [String]
-
-    private let files: BokbokModelFiles
-    private let handle: Handle
+    private let model: any SpeechModel
     private let queue: DispatchQueue
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state: OSAllocatedUnfairLock<State>
+
+    /// The first is the default.
+    var voices: [String] { state.withLock { $0.voices } }
 
     /// One text to speak.
     final class Request: @unchecked Sendable {
@@ -29,6 +50,8 @@ final class Engine: Sendable {
         fileprivate var stopped = false
         /// On the queue only.
         fileprivate var text: SentText
+        /// On the queue only. The one that speaks it, once it has begun. Nil for the default.
+        fileprivate var voice: String?
 
         fileprivate init(text: SentText) { self.text = text }
     }
@@ -37,6 +60,7 @@ final class Engine: Sendable {
     typealias Ending = Result<Void, any Error>
 
     private struct State {
+        var voices: [String]
         var closed = false
         var newest: Request?
         /// Whether the newest request is over: cancelled, ended, failed or read to the end.
@@ -70,43 +94,21 @@ final class Engine: Sendable {
 
     private typealias Waiting = CheckedContinuation<Piece?, any Error>
 
-    /// Used on the queue only.
-    private struct Handle: @unchecked Sendable {
-        let tts: OpaquePointer
-    }
-
-    private init(files: BokbokModelFiles, handle: Handle, voices: [String], queue: DispatchQueue) {
-        self.files = files
-        self.handle = handle
-        self.voices = voices
+    private init(model: any SpeechModel, queue: DispatchQueue) {
+        self.model = model
         self.queue = queue
+        state = OSAllocatedUnfairLock(initialState: State(voices: model.voices()))
     }
 
     deinit {
         close()
     }
 
-    static func open(_ files: BokbokModelFiles, threads: Int, precision: BokbokTTS.Precision) async throws -> Engine {
+    /// Runs `load` on the queue.
+    static func open(_ load: @escaping @Sendable () throws -> any SpeechModel) async throws -> Engine {
         let queue = DispatchQueue(label: "Bokbok", qos: .userInitiated)
         return try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                continuation.resume(with: Result {
-                    try files.check()
-                    // More than 64 would be an error.
-                    guard let tts = bb_tts_open(files.url.path, Int32(min(max(threads, 1), 64))) else {
-                        throw files.error(lastError(), kind: bb_last_error_kind())
-                    }
-                    let voices = (0..<bb_tts_voice_count(tts)).compactMap { i in
-                        bb_tts_voice_name(tts, i).map { String(cString: $0) }
-                    }
-                    // From here on, the engine frees the handle.
-                    let engine = Engine(files: files, handle: Handle(tts: tts), voices: voices, queue: queue)
-                    guard bb_tts_set_precision(tts, precision.native) >= 0 else {
-                        throw BokbokError.engine(lastError())
-                    }
-                    return engine
-                })
-            }
+            queue.async { continuation.resume(with: Result { Engine(model: try load(), queue: queue) }) }
         }
     }
 
@@ -116,13 +118,15 @@ final class Engine: Sendable {
     /// under the lock, so it must not call the engine. `onEnd` is called at most once, when something else ends the
     /// request: a newer one, `endCurrent` or `close`. The caller then has to call `end`, if this did not throw.
     func begin(
-        text: String, voice: String?, speed: Float, onBegin: (@Sendable () -> Void)? = nil,
+        text: String, voice: String?, _ manner: Manner = Manner(), onBegin: (@Sendable () -> Void)? = nil,
         onEnd: (@Sendable (Ending) -> Void)? = nil
     ) async throws -> Request {
         try Task.checkCancellation()
         if state.withLock({ $0.closed }) { throw BokbokError.closed }
-        guard (BB_SPEED_MIN...BB_SPEED_MAX).contains(speed) else { throw BokbokError.speedOutOfRange(speed) }
-        let known = try voice.map { try checkedVoice($0, among: voices) }
+        guard (BB_SPEED_MIN...BB_SPEED_MAX).contains(manner.speed) else {
+            throw BokbokError.speedOutOfRange(manner.speed)
+        }
+        let known = try voice.map { try model.checked($0, among: voices) }
         let text = SentText(text)
         let request = Request(text: text)
         let old = try state.withLock { state in
@@ -136,8 +140,9 @@ final class Engine: Sendable {
         }
         old.tell(.failure(BokbokError.replaced))
         do {
-            _ = try await onQueue(for: request) { tts in
-                guard bb_tts_start(tts, text.bytes, known, speed) == 0 else { throw BokbokError.engine(lastError()) }
+            _ = try await onQueue(for: request) { model in
+                try model.start(text.bytes, voice: known, manner)
+                request.voice = known
                 return nil
             }
         } catch {
@@ -149,18 +154,10 @@ final class Engine: Sendable {
 
     /// Computes the next piece of a request, or returns nil at the end. One call at a time.
     func next(_ request: Request) async throws -> Piece? {
-        let piece = try await onQueue(for: request) { [files] tts in
-            var samples: UnsafePointer<Float>?
-            var count: Int64 = 0
+        let piece = try await onQueue(for: request) { model in
             let start = ContinuousClock.now
-            let status = bb_tts_next(tts, &samples, &count)
-            // Some damage shows only now.
-            guard status >= 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
-            guard status > 0 else { return nil }
-            let computing = ContinuousClock.now - start
-            return Piece(
-                samples: Array(UnsafeBufferPointer(start: samples, count: Int(count))),
-                words: words(tts, in: &request.text), computing: computing)
+            guard let piece = try model.next(&request.text) else { return nil }
+            return Piece(samples: piece.samples, words: piece.words, computing: ContinuousClock.now - start)
         }
         if piece == nil { end(request, with: .success(nil)) }
         return piece
@@ -199,6 +196,9 @@ final class Engine: Sendable {
         owner.tell(.success(()))
     }
 
+    /// Whether a call waits for the queue. For tests.
+    var isComputing: Bool { state.withLock { $0.waiting != nil } }
+
     /// Ends everything and returns at once. The memory is freed after the running native call.
     func close() {
         let (first, owner) = state.withLock { state in
@@ -207,8 +207,35 @@ final class Engine: Sendable {
         }
         owner.tell(.failure(BokbokError.closed))
         if first {
-            queue.async { [handle] in bb_tts_free(handle.tts) }
+            queue.async { [model] in model.free() }
         }
+    }
+
+    /// Runs `change` on the queue, after the running native call. If it returns the voice of the newest request, that
+    /// ends as by `endCurrent`.
+    func changeVoices(_ change: @escaping @Sendable (any SpeechModel) throws -> String) async throws {
+        try Task.checkCancellation()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async { continuation.resume(with: Result { try self.change(change) }) }
+        }
+    }
+
+    /// On the queue. If the engine is open now, the memory is there until this is over.
+    private func change(_ change: (any SpeechModel) throws -> String) throws {
+        if state.withLock({ $0.closed }) { throw BokbokError.closed }
+        let result = Result { try change(model) }
+        let voices = model.voices()
+        let changed = (try? result.get())?.lowercased()
+        let owner = state.withLock { state -> Owner? in
+            state.voices = voices
+            // One that has yet to begin does so with the new voices.
+            guard let changed, let newest = state.newest, newest.voice?.lowercased() == changed else { return nil }
+            newest.stopped = true
+            state.over = true
+            return state.takeOwner()
+        }
+        owner?.tell(.success(()))
+        _ = try result.get()
     }
 
     private func end(_ request: Request, with result: Result<Piece?, any Error>) {
@@ -222,7 +249,7 @@ final class Engine: Sendable {
 
     /// Runs `work` on the queue and waits for it, until the request ends.
     private func onQueue(
-        for request: Request, _ work: @escaping @Sendable (OpaquePointer) throws -> Piece?
+        for request: Request, _ work: @escaping @Sendable (any SpeechModel) throws -> Piece?
     ) async throws -> Piece? {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -247,9 +274,9 @@ final class Engine: Sendable {
 
     /// On the queue. While somebody waits for this request, the engine is open: `close` takes the waiting call before
     /// it queues the freeing.
-    private func answer(_ request: Request, with work: (OpaquePointer) throws -> Piece?) {
+    private func answer(_ request: Request, with work: (any SpeechModel) throws -> Piece?) {
         guard state.withLock({ $0.newest === request && $0.waiting != nil }) else { return }
-        let result = Result { try work(handle.tts) }
+        let result = Result { try work(model) }
         let waiting = state.withLock { state -> Waiting? in
             guard state.newest === request else { return nil }
             if case .failure = result { state.over = true }
@@ -266,16 +293,69 @@ func lastError() -> String {
     return message.hasPrefix(prefix) ? String(message.dropFirst(prefix.count)) : message
 }
 
-/// The words of the piece that was computed last. Copies them: they are gone with the next piece.
-private func words(_ tts: OpaquePointer, in text: inout SentText) -> [SpokenWord] {
-    var count: Int32 = 0
-    let words = bb_tts_words(tts, &count)
-    return UnsafeBufferPointer(start: words, count: Int(count)).map { word in
-        SpokenWord(
-            text: String(cString: word.text), source: text.source(of: Int(word.text_start)..<Int(word.text_end)),
-            start: .samples(Int(word.start)), end: .samples(Int(word.end)))
-    }
+/// What `bb_tts_next` and `bb_tts_words` give, or those of another engine. Copies all: it is gone with the next piece.
+func nextPiece(
+    of files: any LocalFiles, in text: inout SentText,
+    next: (inout UnsafePointer<Float>?, inout Int64) -> Int32, words: (inout Int32) -> UnsafePointer<bb_word>?
+) throws -> (samples: [Float], words: [SpokenWord])? {
+    var samples: UnsafePointer<Float>?
+    var count: Int64 = 0
+    let status = next(&samples, &count)
+    // Some damage shows only now.
+    guard status >= 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
+    guard status > 0 else { return nil }
+    var wordCount: Int32 = 0
+    let words = words(&wordCount)
+    return (
+        Array(UnsafeBufferPointer(start: samples, count: Int(count))),
+        UnsafeBufferPointer(start: words, count: Int(wordCount)).map { word in
+            SpokenWord(
+                text: String(cString: word.text), source: text.source(of: Int(word.text_start)..<Int(word.text_end)),
+                start: .samples(Int(word.start)), end: .samples(Int(word.end)))
+        }
+    )
 }
+
+/// The names that the library gives for 0, 1 and so on.
+func voiceNames(_ count: Int32, _ name: (Int32) -> UnsafePointer<CChar>?) -> [String] {
+    (0..<count).compactMap { name($0).map { String(cString: $0) } }
+}
+
+/// The C API of `bokbok.h`.
+struct BokbokNative: SpeechModel, @unchecked Sendable {
+    private let tts: OpaquePointer
+    private let files: BokbokModelFiles
+
+    /// For `Engine.open`.
+    init(_ files: BokbokModelFiles, threads: Int, precision: BokbokTTS.Precision) throws {
+        try files.check()
+        guard let tts = bb_tts_open(files.url.path, nativeThreads(threads)) else {
+            throw files.error(lastError(), kind: bb_last_error_kind())
+        }
+        guard bb_tts_set_precision(tts, precision.native) >= 0 else {
+            defer { bb_tts_free(tts) }
+            throw BokbokError.engine(lastError())
+        }
+        (self.tts, self.files) = (tts, files)
+    }
+
+    func voices() -> [String] { voiceNames(bb_tts_voice_count(tts)) { bb_tts_voice_name(tts, $0) } }
+
+    func checked(_ voice: String, among voices: [String]) throws -> String { try checkedVoice(voice, among: voices) }
+
+    func start(_ text: String, voice: String?, _ manner: Manner) throws {
+        guard bb_tts_start(tts, text, voice, manner.speed) == 0 else { throw BokbokError.engine(lastError()) }
+    }
+
+    func next(_ text: inout SentText) throws -> (samples: [Float], words: [SpokenWord])? {
+        try nextPiece(of: files, in: &text) { bb_tts_next(tts, &$0, &$1) } words: { bb_tts_words(tts, &$0) }
+    }
+
+    func free() { bb_tts_free(tts) }
+}
+
+/// More than 64 would be an error.
+func nativeThreads(_ threads: Int) -> Int32 { Int32(min(max(threads, 1), 64)) }
 
 private extension BokbokTTS.Precision {
     var native: Int32 {
@@ -287,8 +367,7 @@ private extension BokbokTTS.Precision {
     }
 }
 
-/// A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them. It would find the
-/// same mistakes, but only after the request before has ended.
+/// A voice or a mix of voices in the library's own spelling, so that it cannot disagree about them.
 func checkedVoice(_ voice: String, among voices: [String]) throws -> String {
     func known(_ name: String) throws -> String {
         guard let known = voices.first(where: { $0.lowercased() == name.lowercased() }) else {

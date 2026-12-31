@@ -1,4 +1,5 @@
 module CBokbok {
     header "bokbok.h"
+    header "bokbok_chatterbox.h"
     export *
 }

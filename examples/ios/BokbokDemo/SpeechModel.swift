@@ -17,8 +17,10 @@ final class SpeechModel: ObservableObject {
 
     @Published private(set) var state = State.noModel
     /// The model that speaks, or that is on its way.
-    @Published private(set) var model: BokbokModel?
-    @Published private(set) var downloaded: Set<BokbokModel> = []
+    @Published private(set) var model: DemoModel?
+    @Published private(set) var downloaded: Set<DemoModel> = []
+    /// The voices that were made here. Only Chatterbox Nano speaks with them.
+    @Published private(set) var ownVoices = OwnVoices.names()
     @Published var text = "Hello there. This is Bokbok, speaking from an iPhone." {
         didSet { if text != oldValue { dropResult() } }
     }
@@ -33,7 +35,7 @@ final class SpeechModel: ObservableObject {
     @Published private(set) var result: SpeechResult?
     @Published private(set) var error: String?
 
-    private var tts: BokbokTTS?
+    private var tts: (any SpeechEngine)?
     private var setup: Task<Void, Never>?
 
     var isReady: Bool { if case .ready = state { true } else { false } }
@@ -50,18 +52,18 @@ final class SpeechModel: ObservableObject {
     init() {
         findDownloaded()
         // Open the latest one at once if it is still there; if not, the user decides about the large download.
-        let latest = UserDefaults.standard.string(forKey: "model").flatMap(BokbokModel.init)
-        if let latest, downloaded.contains(latest) { choose(latest) }
+        let latest = UserDefaults.standard.string(forKey: "model")
+        if let latest = DemoModel.all.first(where: { $0.id == latest }), downloaded.contains(latest) { choose(latest) }
     }
 
     // MARK: Getting ready
 
     /// Opens the model, and downloads it before if necessary. Goes on where an earlier download stopped.
-    func choose(_ chosen: BokbokModel) {
+    func choose(_ chosen: DemoModel) {
         if canChoose, !(isReady && chosen == model) { open(chosen) }
     }
 
-    private func open(_ chosen: BokbokModel) {
+    private func open(_ chosen: DemoModel) {
         // Can still speak if the download is cancelled.
         let previous = isReady ? model : nil
         model = chosen
@@ -69,7 +71,7 @@ final class SpeechModel: ObservableObject {
         setup = Task {
             do {
                 // Returns at once if the files are there.
-                let files = try await chosen.download { progress in
+                let open = try await chosen.download { progress in
                     Task { @MainActor in self.show(progress) }
                 }
                 // Cancelled when all was there already: the engine that is open stays.
@@ -79,14 +81,15 @@ final class SpeechModel: ObservableObject {
                 tts = nil
                 result = nil
                 error = nil
-                let tts = try await BokbokTTS(files, interruptions: .pause)
+                let tts = try await open()
                 self.tts = tts
+                if let tts = tts as? ChatterboxTTS { await addOwnVoices(to: tts) }
                 showPauses(of: tts.states)
                 // Silent: the first speech after opening is slower than the rest.
-                for try await _ in tts.stream("Hello there.") {}
+                for try await _ in tts.pieces(of: "Hello there.") {}
                 if !tts.voices.contains(voice) { voice = tts.voices[0] }
                 state = .ready
-                UserDefaults.standard.set(chosen.rawValue, forKey: "model")
+                UserDefaults.standard.set(chosen.id, forKey: "model")
             } catch is CancellationError {
                 model = previous
                 state = previous == nil ? .noModel : .ready
@@ -110,7 +113,7 @@ final class SpeechModel: ObservableObject {
         if result != nil { withAnimation(.lively) { result = nil } }
     }
 
-    private func findDownloaded() { downloaded = Set(BokbokModel.allCases.filter { $0.isDownloaded() }) }
+    private func findDownloaded() { downloaded = Set(DemoModel.all.filter { $0.isDownloaded() }) }
 
     /// Some damage shows when the model is opened, and some only when it speaks.
     private func dropDamaged(_ error: any Error) async {
@@ -126,6 +129,43 @@ final class SpeechModel: ObservableObject {
         if case .downloading = state { state = .downloading(progress) }
     }
 
+    // MARK: Voices that were made here
+
+    /// The names that are taken.
+    var allVoices: [String] { ChatterboxModel.nano.voices.map(\.name) + ownVoices }
+
+    /// One that cannot be read does not keep the others away.
+    private func addOwnVoices(to tts: ChatterboxTTS) async {
+        ownVoices = OwnVoices.names()
+        for name in ownVoices {
+            do { try await tts.addVoice(OwnVoices.url(of: name)) } catch {
+                self.error = "The voice “\(name)” cannot be used: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// For one that has just been made.
+    func useOwnVoice(_ name: String) async {
+        ownVoices = OwnVoices.names()
+        do {
+            try await (tts as? ChatterboxTTS)?.addVoice(OwnVoices.url(of: name))
+            voice = name
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func deleteOwnVoice(_ name: String) {
+        guard let tts = tts as? ChatterboxTTS else { return }
+        if voice == name { voice = tts.voices[0] }
+        Task {
+            do {
+                // Also deletes what was computed of it. If it could not be read, it is not there.
+                if tts.voices.contains(name) { try await tts.removeVoice(name) }
+                try OwnVoices.delete(name)
+            } catch { self.error = error.localizedDescription }
+            ownVoices = OwnVoices.names()
+        }
+    }
+
     // MARK: Speaking
 
     func speak() {
@@ -134,7 +174,7 @@ final class SpeechModel: ObservableObject {
         error = nil
         Task { [text, voice, speed] in
             do {
-                let result = try await tts.speak(text, voice: voice, speed: speed) { word in
+                let result = try await tts.say(text, voice: voice, speed: speed) { word in
                     Task { @MainActor in self.show(word, of: text) }
                 }
                 // Nothing was said if it was stopped before the first sound.

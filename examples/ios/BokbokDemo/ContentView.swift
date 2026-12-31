@@ -6,6 +6,7 @@ struct ContentView: View {
     @FocusState private var isEditing: Bool
     @State private var showsLicences = false
     @State private var showsVoices = false
+    @State private var showsCloning = false
 
     var body: some View {
         Form {
@@ -28,8 +29,13 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom) { buttons }
         .sheet(isPresented: $showsLicences) { LicencesView() }
         .sheet(isPresented: $showsVoices) {
-            if let voices = model.model?.voices { VoicePicker(voices: voices, selection: $model.voice) }
+            if let choice = model.model {
+                VoicePicker(
+                    voices: choice.voices, own: choice.isChatterbox ? model.ownVoices : [], selection: $model.voice,
+                    delete: model.deleteOwnVoice)
+            }
         }
+        .sheet(isPresented: $showsCloning) { CloneView(model: model) }
         .tint(.primary) // black and white, like the Android demo
     }
 
@@ -76,20 +82,26 @@ struct ContentView: View {
             HStack {
                 Text("Voice")
                 Spacer()
-                Text(voiceTitle(model.voice)).foregroundStyle(.secondary)
+                Text(isOwn ? model.voice : voiceTitle(model.voice)).foregroundStyle(.secondary)
                 Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        HStack(spacing: 16) {
-            Text("Speed")
-            Slider(value: $model.speed, in: 0.7...2) { Text("Speed") }
-            Text("\(model.speed, format: .number.precision(.fractionLength(1)))×")
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
+        if model.model?.isChatterbox == true {
+            Button("Make a voice from a recording") { showsCloning = true }.disabled(model.isSpeaking)
+        } else {
+            HStack(spacing: 16) {
+                Text("Speed")
+                Slider(value: $model.speed, in: 0.7...2) { Text("Speed") }
+                Text("\(model.speed, format: .number.precision(.fractionLength(1)))×")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
     }
+
+    private var isOwn: Bool { model.model?.isChatterbox == true && model.ownVoices.contains(model.voice) }
 
     /// Always in reach, below everything that scrolls.
     private var buttons: some View {
@@ -174,7 +186,7 @@ private extension View {
     }
 }
 
-private struct ErrorLabel: View {
+struct ErrorLabel: View {
     let message: String
 
     init(_ message: String) { self.message = message }
@@ -189,10 +201,10 @@ private struct Timing: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(result.audio / result.computing, format: .number.precision(.fractionLength(0)))×")
+            Text("\(speedup, format: .number.precision(.fractionLength(speedup < 10 ? 1 : 0)))×")
                 .font(.system(.largeTitle, weight: .bold))
             Group {
-                Text("faster than real time on the CPU")
+                Text(speedup < 1 ? "real time on the CPU" : "faster than real time on the CPU")
                 Text("\(seconds) s of speech in \(milliseconds(result.computing)) ms")
                 Text("First sound after \(milliseconds(result.firstAudio)) ms")
             }
@@ -201,6 +213,8 @@ private struct Timing: View {
         }
         .padding(.vertical, 4)
     }
+
+    private var speedup: Double { result.audio / result.computing }
 
     private var seconds: String { (result.audio / .seconds(1)).formatted(.number.precision(.fractionLength(1))) }
 

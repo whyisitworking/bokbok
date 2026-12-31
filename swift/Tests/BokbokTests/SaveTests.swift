@@ -110,7 +110,7 @@ extension AllTests { @Suite struct SaveTests {
     /// The engine has given everything by then, but the file is not complete.
     @Test(arguments: End.allCases) func endsAfterTheLastPiece(_ end: End) async throws {
         let tts = try await BokbokTTS(pico())
-        let request = try await tts.engine.begin(text: "Hello there.", voice: nil, speed: 1)
+        let request = try await tts.engine.begin(text: "Hello there.", voice: nil)
         while try await tts.engine.next(request) != nil {}
         switch end {
         case .stop:
@@ -127,7 +127,7 @@ extension AllTests { @Suite struct SaveTests {
             tts.close()
             #expect(throws: BokbokError.closed) { try tts.engine.complete(request) }
         case .newSpeech:
-            _ = try await tts.engine.begin(text: "Hello there.", voice: nil, speed: 1)
+            _ = try await tts.engine.begin(text: "Hello there.", voice: nil)
             #expect(throws: BokbokError.replaced) { try tts.engine.complete(request) }
         }
     }

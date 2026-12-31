@@ -10,18 +10,29 @@ struct ModelFile: Sendable {
     let sha256: String
 }
 
+extension ModelFile {
+    init(_ name: String, _ size: Int64, _ sha256: String) {
+        self.init(name: name, size: size, sha256: sha256)
+    }
+}
+
+/// For work that takes a while, and so must not hold up the threads that all Swift tasks share.
+private let disk = DispatchQueue(label: "Bokbok.disk", attributes: .concurrent)
+
 /// The downloaded models: `<root>/<revision>/<name>`, and `<name>.part` until a file is complete and checked.
 ///
 /// The unit of work is a transfer, which brings one file. Every `download` waits for one transfer after another, and
 /// calls that need the same file wait for the same one. A transfer that nobody waits for is abandoned.
-struct ModelStore: Sendable {
+struct DownloadStore<Model: Hashable & Sendable, Files: Sendable>: Sendable {
     let root: URL
     let revision: String
-    let files: [BokbokModel: [ModelFile]]
+    let files: [Model: [ModelFile]]
+    /// Where a model is, from the folder that has its files.
+    private let locate: @Sendable (URL, Model) -> Files
     private let freeSpace: @Sendable (URL) -> Int64?
 
     private struct Work {
-        var calls: [UUID: (model: BokbokModel, task: Task<BokbokModelFiles, any Error>)] = [:]
+        var calls: [UUID: (model: Model, task: Task<Files, any Error>)] = [:]
         /// By the name of the file.
         var transfers: [String: Transfer] = [:]
     }
@@ -33,9 +44,11 @@ struct ModelStore: Sendable {
     private let work = OSAllocatedUnfairLock(initialState: Work())
 
     init(
-        root: URL, revision: String, files: [BokbokModel: [ModelFile]],
-        freeSpace: @escaping @Sendable (URL) -> Int64? = Self.freeSpace
+        root: URL, revision: String, files: [Model: [ModelFile]],
+        freeSpace: @escaping @Sendable (URL) -> Int64? = Self.freeSpace,
+        locate: @escaping @Sendable (URL, Model) -> Files
     ) {
+        self.locate = locate
         self.root = root
         self.revision = revision
         self.files = files
@@ -44,9 +57,9 @@ struct ModelStore: Sendable {
 
     // MARK: What is there
 
-    func downloadSize(_ model: BokbokModel) -> Int64 { files[model]!.reduce(0) { $0 + $1.size } }
+    func downloadSize(_ model: Model) -> Int64 { files[model]!.reduce(0) { $0 + $1.size } }
 
-    func isDownloaded(_ model: BokbokModel) -> Bool { files[model]!.allSatisfy(isPresent) }
+    func isDownloaded(_ model: Model) -> Bool { files[model]!.allSatisfy(isPresent) }
 
     /// By name and size. The hash was checked before the file got its name.
     private func isPresent(_ file: ModelFile) -> Bool { size(of: url(file)) == file.size }
@@ -65,7 +78,7 @@ struct ModelStore: Sendable {
         return size > file.size ? 0 : size
     }
 
-    private static func freeSpace(at url: URL) -> Int64? {
+    static func freeSpace(at url: URL) -> Int64? {
         let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]
         guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
         // The first counts what the system would clear away, but is 0 on some volumes.
@@ -76,8 +89,8 @@ struct ModelStore: Sendable {
     // MARK: Downloading
 
     func download(
-        _ model: BokbokModel, from source: URL, progress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
-    ) async throws -> BokbokModelFiles {
+        _ model: Model, from source: URL, progress: @escaping @Sendable (DownloadProgress) -> Void = { _ in }
+    ) async throws -> Files {
         let id = UUID()
         // A task of its own, so that `deleteDownload` can cancel it.
         let task = work.withLock { work in
@@ -89,8 +102,8 @@ struct ModelStore: Sendable {
     }
 
     private func call(
-        _ id: UUID, _ model: BokbokModel, _ source: URL, _ progress: @escaping @Sendable (DownloadProgress) -> Void
-    ) async throws -> BokbokModelFiles {
+        _ id: UUID, _ model: Model, _ source: URL, _ progress: @escaping @Sendable (DownloadProgress) -> Void
+    ) async throws -> Files {
         let files = files[model]!
         let meter = Meter(total: downloadSize(model), progress: progress)
         defer { meter.close() }
@@ -123,7 +136,7 @@ struct ModelStore: Sendable {
                     try? removeOldRevisions(of: model)
                     return true
                 }
-                if isWhole { return BokbokModelFiles(url: folder.appendingPathComponent(model.rawValue)) }
+                if isWhole { return locate(folder, model) }
             }
         } catch {
             work.withLock { $0.calls[id] = nil }
@@ -269,15 +282,12 @@ struct ModelStore: Sendable {
         }
     }
 
-    /// For work that takes a while, and so must not hold up the threads that all Swift tasks share.
-    private static let disk = DispatchQueue(label: "Bokbok.disk", attributes: .concurrent)
-
     /// `storing` is for a file that is about to get its final name.
     private func sha256(of url: URL, storing: Bool = false) async throws -> String {
         let isCancelled = OSAllocatedUnfairLock(initialState: false)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                Self.disk.async {
+                disk.async {
                     continuation.resume(with: Result {
                         if storing { try Self.store(url) }
                         return try Self.sha256(of: url) { isCancelled.withLock { $0 } }
@@ -319,14 +329,14 @@ struct ModelStore: Sendable {
     // MARK: Deleting
 
     /// Ends the downloads of the model with `CancellationError`. Goes on if its own task is cancelled.
-    func deleteDownload(_ model: BokbokModel) async throws {
+    func deleteDownload(_ model: Model) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-            Self.disk.async { continuation.resume(with: Result { try delete(model) }) }
+            disk.async { continuation.resume(with: Result { try delete(model) }) }
         }
     }
 
-    private func delete(_ model: BokbokModel) throws {
-        dispatchPrecondition(condition: .onQueue(Self.disk)) // never the caller's thread: it may be the main one
+    private func delete(_ model: Model) throws {
+        dispatchPrecondition(condition: .onQueue(disk)) // never the caller's thread: it may be the main one
         // Before the model's own files: if the app ends in between, the model is still there to be deleted again.
         do { try removeDamaged(split(model).shared) } catch { throw BokbokError.storage(error.localizedDescription) }
         while true {
@@ -347,7 +357,7 @@ struct ModelStore: Sendable {
         }
     }
 
-    private func filesToDelete(of model: BokbokModel, _ work: Work) -> [ModelFile] {
+    private func filesToDelete(of model: Model, _ work: Work) -> [ModelFile] {
         let (own, shared) = split(model)
         let othersNeedShared = files.keys.contains { $0 != model && isDownloaded($0) }
             || work.calls.values.contains { $0.model != model && !$0.task.isCancelled }
@@ -371,7 +381,7 @@ struct ModelStore: Sendable {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int
     }
 
-    private func remove(_ files: [ModelFile], of model: BokbokModel) throws {
+    private func remove(_ files: [ModelFile], of model: Model) throws {
         for file in files {
             try remove(partial(file))
             try remove(url(file))
@@ -379,7 +389,7 @@ struct ModelStore: Sendable {
         try removeOldRevisions(of: model)
     }
 
-    private func split(_ model: BokbokModel) -> (own: [ModelFile], shared: [ModelFile]) {
+    private func split(_ model: Model) -> (own: [ModelFile], shared: [ModelFile]) {
         let others = Set(files.filter { $0.key != model }.values.joined().map(\.name))
         return (files[model]!.filter { !others.contains($0.name) }, files[model]!.filter { others.contains($0.name) })
     }
@@ -420,7 +430,7 @@ struct ModelStore: Sendable {
     }
 
     /// Keeps what other models have there, with the files that they share.
-    private func removeOldRevisions(of model: BokbokModel) throws {
+    private func removeOldRevisions(of model: Model) throws {
         let own = split(model).own
         let others = files.keys.filter { $0 != model }.flatMap { split($0).own }
         for folder in oldFolders() {
@@ -434,7 +444,19 @@ struct ModelStore: Sendable {
     }
 }
 
+/// That of the models for `BokbokTTS`.
+typealias ModelStore = DownloadStore<BokbokModel, BokbokModelFiles>
+
 extension ModelStore {
+    init(
+        root: URL, revision: String, files: [BokbokModel: [ModelFile]],
+        freeSpace: @escaping @Sendable (URL) -> Int64? = Self.freeSpace
+    ) {
+        self.init(root: root, revision: revision, files: files, freeSpace: freeSpace) { folder, model in
+            BokbokModelFiles(url: folder.appendingPathComponent(model.rawValue))
+        }
+    }
+
     /// On the Mac, all apps without a sandbox have the same Application Support folder. Without one each, they would
     /// delete each other's models.
     static func folderOfTheApp(
@@ -448,10 +470,13 @@ extension ModelStore {
     }
 
     /// With the files of this release.
-    static let standard = ModelStore(
-        root: folderOfTheApp().appendingPathComponent("bokbok", isDirectory: true),
-        revision: ReleasedFiles.revision, files: ReleasedFiles.files)
+    static var standard: ModelStore { standardStore }
 }
+
+/// Apart, since a generic type can keep nothing itself.
+private let standardStore = ModelStore(
+    root: ModelStore.folderOfTheApp().appendingPathComponent("bokbok", isDirectory: true),
+    revision: ReleasedFiles.revision, files: ReleasedFiles.files)
 
 extension POSIXError {
     /// Of the call that has just failed.

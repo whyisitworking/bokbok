@@ -26,7 +26,7 @@ public enum BokbokModel: String, CaseIterable, Sendable {
 }
 
 /// Where the files of a model are.
-public struct BokbokModelFiles: Sendable, Equatable {
+public struct BokbokModelFiles: LocalFiles, Equatable {
     /// The folder and the name of the model, such as `/some/folder/nano`. There is no file of just that name.
     public let url: URL
 
@@ -36,11 +36,20 @@ public struct BokbokModelFiles: Sendable, Equatable {
         self.url = url.absoluteURL // so that equal places are equal, whatever base they were made from
     }
 
-    private var names: [String] {
+    var names: [String] {
         let model = url.lastPathComponent
         return ["\(model).ktw", "\(model)_en.ktv", "en_frontend.ktf"]
     }
+}
 
+/// Files that belong together, in one folder.
+protocol LocalFiles: Sendable {
+    /// The place of the first, or what the names of all begin with.
+    var url: URL { get }
+    var names: [String] { get }
+}
+
+extension LocalFiles {
     /// Throws ``BokbokError/modelMissing(file:)`` for the first file that is not there.
     func check() throws {
         guard url.isFileURL else { throw BokbokError.engine("\(url) is not a file URL") }
@@ -53,11 +62,15 @@ public struct BokbokModelFiles: Sendable, Equatable {
     /// What a failure of the library means. `kind` is the library's `BB_ERROR_*`: only a damaged file is worth another
     /// download.
     func error(_ message: String, kind: Int32) -> BokbokError {
-        // From the file's name on: the whole path would fill the screen of a phone.
-        let starts = names.lazy.compactMap { message.range(of: "\($0): ", options: .backwards)?.lowerBound }
-        let reason = starts.first.map { String(message[$0...]) } ?? message
+        let reason = shortened(message, from: names)
         return kind == BB_ERROR_DAMAGED_FILE ? .modelDamaged(reason) : .engine(reason)
     }
+}
+
+/// A message of the library from the file's name on: the whole path would fill the screen of a phone.
+func shortened(_ message: String, from names: [String]) -> String {
+    let starts = names.lazy.compactMap { message.range(of: "\($0): ", options: .backwards)?.lowerBound }
+    return starts.first.map { String(message[$0...]) } ?? message
 }
 
 // MARK: Models in the app

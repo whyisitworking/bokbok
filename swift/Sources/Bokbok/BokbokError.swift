@@ -10,7 +10,7 @@ public enum BokbokError: LocalizedError, Equatable {
     /// The model has no file of this name in its folder.
     case modelMissing(file: String)
     /// A file of the model is damaged. The message says which and why. If the model was downloaded, delete it with
-    /// ``BokbokModel/deleteDownload()``, and download it again. Usually opening the model throws this, but some damage
+    /// `deleteDownload`, and download it again. Usually opening the model throws this, but some damage
     /// shows only when it speaks.
     case modelDamaged(String)
     /// The model has no voice of this name, or this is not how to write a mix of voices.
@@ -20,8 +20,7 @@ public enum BokbokError: LocalizedError, Equatable {
     /// The system stopped the sound: on iOS for example for a call, or because the headphones were unplugged. With
     /// ``InterruptionBehavior/pause``, the speech pauses instead.
     case interrupted
-    /// A newer call of ``BokbokTTS/speak(_:voice:speed:onWord:)``, ``BokbokTTS/stream(_:voice:speed:)`` or
-    /// ``BokbokTTS/save(_:to:voice:speed:)`` took over.
+    /// A newer call of `speak`, `stream` or `save` took over. See ``BokbokTTS`` and ``ChatterboxTTS``.
     case replaced
     /// The engine has been closed.
     case closed
@@ -29,8 +28,11 @@ public enum BokbokError: LocalizedError, Equatable {
     case audioOutput(String)
     /// The model could not be downloaded.
     case download(String)
-    /// A file could not be written or deleted: that of ``BokbokTTS/save(_:to:voice:speed:)``, or those of a model.
+    /// A file could not be written or deleted: that of `save`, a voice, or those of a model.
     case storage(String)
+    /// No voice can be made from the recording. The message says why, such as that it is too short. See
+    /// ``ChatterboxCloningFiles/makeVoice(samples:sampleRate:name:to:)``.
+    case recording(String)
     /// Anything else that the library reports, also when the system lacks something to open a model.
     case engine(String)
 
@@ -48,6 +50,7 @@ public enum BokbokError: LocalizedError, Equatable {
         case .audioOutput(let message): "The sound could not be played: \(message)"
         case .download(let message): "The model could not be downloaded: \(message)"
         case .storage(let message): "A file could not be written or deleted: \(message)"
+        case .recording(let message): "No voice can be made from this recording: \(message)"
         case .engine(let message): "The speech engine failed: \(message)"
         }
     }

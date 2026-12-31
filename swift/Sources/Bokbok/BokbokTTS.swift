@@ -41,10 +41,8 @@ public final class BokbokTTS: Sendable {
     /// The names of the voices. The first is the default. ``BokbokModel/voices`` tells more about them.
     public let voices: [String]
 
-    let engine: Engine
-    private let playback = Playback()
-    private let interruptions: InterruptionBehavior
-    private let makeOutput: @Sendable () -> any AudioOutput
+    private let core: Core
+    var engine: Engine { core.engine }
 
     /// Opens a model.
     ///
@@ -77,10 +75,9 @@ public final class BokbokTTS: Sendable {
         _ files: BokbokModelFiles, threads: Int = 2, precision: Precision = .exact,
         interruptions: InterruptionBehavior = .stop, makeOutput: @escaping @Sendable () -> any AudioOutput
     ) async throws {
-        engine = try await Engine.open(files, threads: threads, precision: precision)
+        let engine = try await Engine.open { try BokbokNative(files, threads: threads, precision: precision) }
+        core = Core(engine: engine, interruptions: interruptions, makeOutput: makeOutput)
         voices = engine.voices
-        self.interruptions = interruptions
-        self.makeOutput = makeOutput
     }
 
     /// Speaks a text of any length aloud, and returns when the last of it has been heard, or after ``stop()``. During a
@@ -129,58 +126,11 @@ public final class BokbokTTS: Sendable {
     public func speak(
         _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
     ) async throws -> SpeechResult {
-        var tally = Tally()
-        let speech = Speech(output: makeOutput(), playback: playback)
-        defer { playback.end(speech) } // also if it did not begin
-        return try await withTaskCancellationHandler {
-            let request: Engine.Request
-            do {
-                request = try await engine.begin(text: text, voice: voice, speed: speed) { [playback] in
-                    playback.begin(speech)
-                } onEnd: { speech.end($0) }
-            } catch {
-                speech.end(.failure(error)) // an early `resume` may have taken the audio session
-                throw error
-            }
-            defer { engine.end(request) }
-            // Ends with this scope, whatever ends that.
-            async let telling: Void = speech.tell(onWord)
-            do {
-                while let piece = try await engine.next(request), !speech.hasEnded {
-                    if tally.firstAudio == nil {
-                        do {
-                            try speech.start { [weak speech, engine, playback, interruptions] failure in
-                                guard let speech else { return }
-                                if failure == nil, interruptions == .pause { return playback.pause(speech) }
-                                speech.end(.failure(failure.map(BokbokError.audioOutput) ?? .interrupted))
-                                engine.end(request)
-                            }
-                        } catch is AudioSession.Refused where interruptions == .pause {
-                            playback.pause(speech)
-                        } catch {
-                            throw BokbokError.audioOutput(error.localizedDescription)
-                        }
-                    }
-                    tally.add(piece)
-                    speech.expect(piece.words)
-                    await speech.output.enqueue(piece.samples)
-                }
-                if tally.firstAudio != nil { await speech.output.finish() }
-                speech.expectNoMore()
-                if !speech.hasEnded { await telling }
-            } catch {
-                speech.end(.failure(error))
-            }
-            // Without effect if something has ended it before.
-            try speech.end(.success(())).get()
-            return tally.result
-        } onCancel: {
-            speech.end(.failure(CancellationError()))
-        }
+        try await core.speak(text, voice: voice, Manner(speed: speed), onWord: onWord)
     }
 
     /// Whether a text is being spoken. ``stream(_:voice:speed:)`` and ``save(_:to:voice:speed:)`` do not count.
-    public var state: SpeechState { playback.state }
+    public var state: SpeechState { core.playback.state }
 
     /// The ``state``, and then each new one, until ``close()``. A loop that is slow gets only the latest. To show the
     /// right button, in a view of SwiftUI:
@@ -188,7 +138,7 @@ public final class BokbokTTS: Sendable {
     /// ```swift
     /// .task { for await state in tts.states { self.state = state } }
     /// ```
-    public var states: AsyncStream<SpeechState> { playback.states }
+    public var states: AsyncStream<SpeechState> { core.playback.states }
 
     /// Silences the speech at once, until ``resume()``. ``speak(_:voice:speed:onWord:)`` waits meanwhile; only a call
     /// of `onWord` that is under way or just beginning can still finish. Without effect if no text is being spoken. A
@@ -196,7 +146,7 @@ public final class BokbokTTS: Sendable {
     ///
     /// A moment later, the audio session is released, if the engine manages it, so that the music of other apps gets
     /// louder again.
-    public func pause() { playback.pause() }
+    public func pause() { core.playback.pause() }
 
     /// Goes on with a paused speech. Up to a fifth of a second is heard again, so that nothing is lost.
     ///
@@ -205,7 +155,7 @@ public final class BokbokTTS: Sendable {
     ///   paused, and the app can try again. Also false if the sound cannot be started at all: `speak` then throws
     ///   ``BokbokError/audioOutput(_:)``.
     @discardableResult
-    public func resume() async -> Bool { await playback.resume() }
+    public func resume() async -> Bool { await core.playback.resume() }
 
     /// Ends the current speech, also a paused one, and silences it at once: ``speak(_:voice:speed:onWord:)`` returns, an
     /// open stream ends without an error, and ``save(_:to:voice:speed:)`` throws `CancellationError`. A call of `onWord`
@@ -229,7 +179,7 @@ public final class BokbokTTS: Sendable {
     ///     parts, or `"otis:70+eleanor:30"` with a proportion from 0.001 to 1000 for each.
     ///   - speed: 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
     public func stream(_ text: String, voice: String? = nil, speed: Float = 1) -> SpeechStream {
-        SpeechStream(engine: engine, text: text, voice: voice, speed: speed)
+        SpeechStream(engine: engine, text: text, voice: voice, manner: Manner(speed: speed))
     }
 
     /// Speaks a text of any length into a WAV file, 24 kHz mono with 16 bits, instead of aloud. An hour takes 173 MB.
@@ -262,36 +212,17 @@ public final class BokbokTTS: Sendable {
     public func save(
         _ text: String, to url: URL, voice: String? = nil, speed: Float = 1
     ) async throws -> SpeechResult {
-        var tally = Tally()
-        let request = try await engine.begin(text: text, voice: voice, speed: speed)
-        defer { engine.end(request) }
-        let file = try await WAVFile(replacing: url)
-        do {
-            while let piece = try await engine.next(request) {
-                tally.add(piece)
-                try await file.append(piece.samples)
-            }
-            try await file.complete()
-            // `next` returns nil after `stop` too. This is as late as possible: what ends the speech from here on has
-            // no effect any more.
-            try engine.complete(request)
-            try await file.replaceTarget()
-            return tally.result
-        } catch {
-            await file.discard()
-            throw error
-        }
+        try await core.save(text, to: url, voice: voice, Manner(speed: speed))
     }
 
     /// Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the
     /// background. Without this, the same happens once neither the engine nor a stream of it is in use.
     public func close() {
-        engine.close()
-        playback.close()
+        core.close()
     }
 }
 
-/// What ``BokbokTTS/speak(_:voice:speed:onWord:)`` or ``BokbokTTS/save(_:to:voice:speed:)`` did.
+/// What `speak` or `save` of ``BokbokTTS`` or ``ChatterboxTTS`` did.
 public struct SpeechResult: Sendable, Equatable {
     /// The length of the speech. After ``BokbokTTS/stop()``, of the part that was ready to be played.
     public let audio: Duration
@@ -302,35 +233,15 @@ public struct SpeechResult: Sendable, Equatable {
     public let firstAudio: Duration
 }
 
-/// Adds up the pieces of a speech. Begins with the call of the app.
-private struct Tally {
-    private let called = ContinuousClock.now
-    private var samples = 0
-    private var computing = Duration.zero
-    /// Nil until there is a piece.
-    private(set) var firstAudio: Duration?
-
-    /// Once the piece can be played or saved.
-    mutating func add(_ piece: Piece) {
-        firstAudio = firstAudio ?? ContinuousClock.now - called
-        computing += piece.computing
-        samples += piece.samples.count
-    }
-
-    var result: SpeechResult {
-        SpeechResult(audio: .samples(samples), computing: computing, firstAudio: firstAudio ?? .zero)
-    }
-}
-
-/// Pieces of speech, with their words. Made by ``BokbokTTS/stream(_:voice:speed:)``. Each loop
-/// over it speaks the text anew.
+/// Pieces of speech, with their words. Made by ``BokbokTTS/stream(_:voice:speed:)`` and
+/// ``ChatterboxTTS/stream(_:voice:sampling:seed:)``. Each loop over it speaks the text anew.
 public struct SpeechStream: AsyncSequence, Sendable {
     public typealias Element = SpeechPiece
 
     let engine: Engine
     let text: String
     let voice: String?
-    let speed: Float
+    let manner: Manner
 
     public func makeAsyncIterator() -> AsyncIterator {
         AsyncIterator(stream: self)
@@ -351,7 +262,7 @@ public struct SpeechStream: AsyncSequence, Sendable {
             if over { return nil }
             over = true // unless there is another piece
             if request == nil {
-                request = try await stream.engine.begin(text: stream.text, voice: stream.voice, speed: stream.speed)
+                request = try await stream.engine.begin(text: stream.text, voice: stream.voice, stream.manner)
             }
             guard let request, let piece = try await stream.engine.next(request) else { return nil }
             over = false

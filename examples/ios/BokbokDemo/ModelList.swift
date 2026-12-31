@@ -5,16 +5,9 @@ import SwiftUI
 struct ModelList: View {
     @ObservedObject var model: SpeechModel
 
-    private let models: [(model: BokbokModel, name: String)] = [
-        (.pico, "KittenTTS pico"),
-        (.nano, "KittenTTS nano"),
-        (.mini, "KittenTTS mini"),
-        (.kokoro, "Kokoro"),
-    ]
-
     var body: some View {
         Section("Model") {
-            ForEach(models, id: \.model) { row($0.model, $0.name) }
+            ForEach(DemoModel.all, id: \.self) { row($0) }
             if case .noModel = model.state {
                 Text("Choosing a model downloads it once, from Hugging Face. After that, it works offline.")
                     .font(.caption)
@@ -23,7 +16,7 @@ struct ModelList: View {
         }
     }
 
-    private func row(_ choice: BokbokModel, _ name: String) -> some View {
+    private func row(_ choice: DemoModel) -> some View {
         let isChosen = choice == model.model
         let state = isChosen ? model.state : nil
         return VStack(spacing: 8) {
@@ -32,7 +25,7 @@ struct ModelList: View {
                 Button { model.choose(choice) } label: {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text(name).fontWeight(isChosen ? .semibold : .regular)
+                            Text(choice.name).fontWeight(isChosen ? .semibold : .regular)
                             caption(state, size: megabytes(choice.downloadSize), voices: choice.voices.count)
                         }
                         Spacer()
@@ -63,7 +56,7 @@ struct ModelList: View {
         case .failed(let message), .damaged(let message):
             Text(message).font(.caption).foregroundStyle(.red)
         case .noModel, .ready, nil:
-            detail("\(voices) voices, \(size)")
+            detail("\(voices) \(voices == 1 ? "voice" : "voices"), \(size)")
         }
     }
 
@@ -80,8 +73,8 @@ struct ModelList: View {
     }
 
     private func action(_ title: String) -> some View { Text(title).font(.subheadline.weight(.medium)) }
+}
 
-    private func megabytes(_ bytes: Int64) -> String {
-        "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"
-    }
+func megabytes(_ bytes: Int64) -> String {
+    "\((Double(bytes) / 1_000_000).formatted(.number.precision(.fractionLength(0)))) MB"
 }

@@ -7,7 +7,12 @@ func voiceTitle(_ name: String) -> String { (name.split(separator: "_").last ?? 
 /// All voices of a model at a glance. Choosing one closes the sheet.
 struct VoicePicker: View {
     let voices: [BokbokVoice]
+    /// Those that were made here.
+    let own: [String]
     @Binding var selection: String
+    let delete: (String) -> Void
+
+    @State private var doomed: String?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -19,7 +24,22 @@ struct VoicePicker: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(group.title).font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
                         LazyVGrid(columns: Array(repeating: GridItem(spacing: 8), count: 3), spacing: 8) {
-                            ForEach(group.voices, id: \.name) { pill($0.name) }
+                            ForEach(group.voices, id: \.name) { pill($0.name, title: voiceTitle($0.name)) }
+                        }
+                    }
+                }
+                if !own.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Your own").font(.caption).foregroundStyle(.secondary).padding(.leading, 16)
+                        ForEach(own, id: \.self) { name in
+                            HStack(spacing: 8) {
+                                pill(name, title: name)
+                                Button { doomed = name } label: {
+                                    Image(systemName: "trash").frame(width: 48, height: 48).contentShape(Rectangle())
+                                }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Delete \(name)")
+                            }
                         }
                     }
                 }
@@ -28,17 +48,24 @@ struct VoicePicker: View {
             .padding(.top, 32)
         }
         .background(Color(.systemGroupedBackground))
+        .confirmationDialog(
+            "Delete the voice “\(doomed ?? "")”? It cannot be brought back.",
+            isPresented: Binding { doomed != nil } set: { if !$0 { doomed = nil } }, titleVisibility: .visible,
+            presenting: doomed
+        ) { name in
+            Button("Delete", role: .destructive) { delete(name) }
+        }
         .presentationDragIndicator(.visible)
         .presentationDetents(voices.count > 12 ? [.large] : [.medium, .large])
     }
 
-    private func pill(_ name: String) -> some View {
+    private func pill(_ name: String, title: String) -> some View {
         let isSelected = name == selection
         return Button {
             selection = name
             dismiss()
         } label: {
-            Text(voiceTitle(name))
+            Text(title)
                 .fontWeight(isSelected ? .semibold : .regular)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
