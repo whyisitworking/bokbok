@@ -9,10 +9,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const USAGE: &str =
-    "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--method fast|balanced|original] [--seed N] \
+    "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--voices FILE.cbv] [--method fast|balanced|original] [--seed N] \
 [--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
 [--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ] [--watermark]
-MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv.
+MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv. --voices has other voices than those of the .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
 --noise has the CPU's vocoder use other noise.
 --dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound.
@@ -27,6 +27,7 @@ separated by spaces. TEXT is ignored then. --dump writes both kinds of tokens.
 struct Options {
     positional: Vec<String>,
     voice: Option<String>,
+    voices: Option<String>,
     method: ChatterboxMethod,
     seed: u64,
     threads: Option<usize>,
@@ -51,6 +52,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
         let mut value = || args.next().ok_or_else(|| format!("{arg} needs a value"));
         match arg.as_str() {
             "--voice" => options.voice = Some(value()?),
+            "--voices" => options.voices = Some(value()?),
             "--method" => {
                 options.method = match value()?.as_str() {
                     "fast" => ChatterboxMethod::Fast,
@@ -152,7 +154,11 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     let [model, text, output] = &options.positional[..] else { return Err(USAGE.into()) };
     watch.note("opening");
     let begin = Instant::now();
-    let mut tts = ChatterboxTts::open(model)?.method(options.method).watermark(options.watermark);
+    let tts = match &options.voices {
+        Some(voices) => ChatterboxTts::open_files(format!("{model}.ktw"), voices)?,
+        None => ChatterboxTts::open(model)?,
+    };
+    let mut tts = tts.method(options.method).watermark(options.watermark);
     if let Some(threads) = options.threads {
         tts = tts.threads(threads)?;
     }
