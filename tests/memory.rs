@@ -34,7 +34,7 @@ fn levels_off_with(name: &str) {
     let Some(models) = models_with(&files) else { return };
     let model = models.join(name);
     let levels_off = |precision, accelerator| {
-        let builder = || BokbokTts::builder().precision(precision).accelerator(accelerator);
+        let builder = || BokbokTts::builder().precision(precision).cpu_fallback(true).accelerator(accelerator);
         let footprint_after = |rounds| {
             (0..rounds).for_each(|_| drop(builder().open(&model).unwrap().synthesize("Hello there.").unwrap()));
             footprint()
@@ -43,7 +43,7 @@ fn levels_off_with(name: &str) {
         assert!(late < early + 80, "{name}, {accelerator:?}: {early} MB after 5 engines, {late} MB after 40");
     };
     levels_off(Precision::Exact, Accelerator::Cpu);
-    let tts = BokbokTts::builder().accelerator(Accelerator::Gpu).open(&model).unwrap();
+    let tts = BokbokTts::builder().cpu_fallback(true).accelerator(Accelerator::Gpu).open(&model).unwrap();
     if tts.accelerator() == Accelerator::Gpu {
         levels_off(Precision::Fastest, Accelerator::Gpu);
     }

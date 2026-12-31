@@ -49,7 +49,7 @@ internal class Engine(
     /** The library's spelling of a voice that somebody asks for, among [voices]. Throws if there is none. */
     private val checkVoice: (String, List<String>) -> String = ::checkedVoice,
 ) {
-    /** The one in use. The CPU takes over if the GPU fails. */
+    /** The one in use. If it may, the CPU takes over when the GPU fails. */
     @Volatile var accelerator = model.accelerator
         private set
     @Volatile var acceleratorProblem = model.acceleratorProblem
@@ -272,7 +272,9 @@ internal abstract class NativeModel(private val files: ModelFiles) : SpeechModel
 
     final override fun start(text: String, voice: String?, speed: Float) {
         val sent = SentText(text)
-        if (nativeStart(sent.utf8, voice?.toByteArray(), speed) < 0) throw BokbokException.Engine(lastError())
+        if (nativeStart(sent.utf8, voice?.toByteArray(), speed) < 0) {
+            throw files.modelError(lastError(), Native.lastErrorKind())
+        }
         this.sent = sent
     }
 
@@ -312,7 +314,8 @@ private class BokbokNativeModel(
 
 /** For [Engine.open]. */
 internal fun loadBokbok(
-    files: ModelFiles, threads: Int, precision: Precision, wanted: Accelerator, thread: ExecutorService,
+    files: ModelFiles, threads: Int, precision: Precision, wanted: Accelerator, cpuFallback: Boolean,
+    thread: ExecutorService,
 ): Engine {
     if (!Native.loaded) throw BokbokException.UnsupportedDevice()
     files.check()
@@ -322,11 +325,10 @@ internal fun loadBokbok(
     try {
         val voices = voiceNames { Native.voiceName(tts, it) }
         if (Native.setPrecision(tts, precision.native) < 0) throw BokbokException.Engine(lastError())
-        val problem = when {
-            wanted == Accelerator.CPU -> null
-            acceleratorOf(Native.setAccelerator(tts, wanted.native)) == wanted -> null
-            else -> lastError()
-        }
+        Native.setCpuFallback(tts, cpuFallback)
+        val inUse = Native.setAccelerator(tts, wanted.native)
+        if (inUse < 0) throw files.modelError(lastError(), Native.lastErrorKind())
+        val problem = if (acceleratorOf(inUse) == wanted) null else lastError()
         return Engine(BokbokNativeModel(tts, files, problem), voices, thread)
     } catch (e: Throwable) {
         Native.free(tts)
@@ -363,6 +365,9 @@ internal fun checkedVoice(voice: String, voices: List<String>): String {
 
 /** `BB_ERROR_DAMAGED_FILE`. */
 internal const val ERROR_DAMAGED_FILE = 3
+
+/** `BB_ERROR_ACCELERATOR`. */
+internal const val ERROR_ACCELERATOR = 8
 
 /** `BB_SPEED_MIN` to `BB_SPEED_MAX`. */
 private val SPEEDS = 0.7f..4f

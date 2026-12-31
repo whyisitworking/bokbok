@@ -108,7 +108,8 @@ fn lost_work_is_noticed() {
     // Two windows of the vocoder.
     let tokens = babble(160);
     let mut own = Sound::new(networks);
-    let speak = |rt: &mut Runtime, sound: &mut Sound| sound.run(rt, &voice, &tokens, Method::Fast, Random::new(7, 0));
+    let speak =
+        |rt: &mut Runtime, sound: &mut Sound| sound.run(rt, &voice, &tokens, Method::Fast, Random::new(7, 0)).unwrap();
     let expected = speak(&mut rt, &mut own).0;
     drop(own);
     let (mut noticed, mut submissions) = (0, 0);
@@ -117,7 +118,7 @@ fn lost_work_is_noticed() {
     for last_step in [false, true] {
         for after in 0.. {
             let (mut rt, mut sound, voice, gpu) = sound();
-            sound.prepare(&mut rt, &voice, Method::Fast);
+            sound.prepare(&mut rt, &voice, Method::Fast).unwrap();
             gpu.lose_after.store(after, Ordering::Relaxed);
             if last_step { &gpu.lost_steps } else { &gpu.lost_part }.store(1, Ordering::Relaxed);
             let (samples, by) = speak(&mut rt, &mut sound);
@@ -176,7 +177,7 @@ fn a_game_does_not_silence_the_gpu() {
     // Two windows of the vocoder.
     let tokens = babble(160);
     let speak = |rt: &mut Runtime, sound: &mut Sound, voice: &Voice| {
-        sound.run(rt, voice, &tokens, Method::Balanced, Random::new(7, 0))
+        sound.run(rt, voice, &tokens, Method::Balanced, Random::new(7, 0)).unwrap()
     };
     let (mut rt, mut calm, voice, _) = sound();
     let expected = speak(&mut rt, &mut calm, &voice);
@@ -210,9 +211,12 @@ fn the_gpu_can_be_opened_beside_a_game() {
         game.store(after, Ordering::Relaxed);
         let (mut rt, networks, voice) = load();
         let mut sound = Sound::new(networks);
-        sound.open(&mut rt, Accelerator::Gpu);
+        sound.open(&mut rt, Accelerator::Gpu).unwrap();
         is_healthy(&sound);
-        assert_eq!(sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0)).1, Accelerator::Gpu);
+        assert_eq!(
+            sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0)).unwrap().1,
+            Accelerator::Gpu
+        );
     }
 }
 
@@ -258,8 +262,9 @@ fn a_change_of_priority_costs_memory_only_for_a_while() {
 fn a_piece_of_40_seconds_is_the_cpus_and_the_next_the_gpus() {
     let _gpu = share_gpu();
     let (mut rt, mut sound, voice, _) = sound();
-    let mut run =
-        |sound: &mut Sound, count| sound.run(&mut rt, &voice, &babble(count), Method::Balanced, Random::new(7, 0));
+    let mut run = |sound: &mut Sound, count| {
+        sound.run(&mut rt, &voice, &babble(count), Method::Balanced, Random::new(7, 0)).unwrap()
+    };
     let first = run(&mut sound, 40);
     let before = sound.accelerator_bytes();
     let long = run(&mut sound, 1000);
@@ -277,7 +282,7 @@ fn a_piece_of_40_seconds_is_the_cpus_and_the_next_the_gpus() {
 fn everything_is_freed() {
     let _gpu = share_gpu();
     let (mut rt, mut sound, voice, gpu) = sound();
-    sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0));
+    sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0)).unwrap();
     is_healthy(&sound);
     let gpu = {
         let weak = Arc::downgrade(&gpu);
@@ -285,7 +290,7 @@ fn everything_is_freed() {
         weak
     };
     assert!(gpu.strong_count() > 0 && sound.accelerator_bytes() > 300 << 20);
-    sound.open(&mut rt, Accelerator::Cpu);
+    sound.open(&mut rt, Accelerator::Cpu).unwrap();
     assert_eq!((gpu.strong_count(), sound.accelerator_bytes()), (0, 0));
 }
 
@@ -296,13 +301,13 @@ fn opening_leaves_nothing_on_the_cpu() {
     let _gpu = share_gpu();
     let (mut rt, networks, voice) = load();
     let mut sound = Sound::new(networks);
-    sound.open(&mut rt, Accelerator::Gpu);
+    sound.open(&mut rt, Accelerator::Gpu).unwrap();
     is_healthy(&sound);
     // The language model, which has this runtime from now on, needs nothing of it.
     assert_eq!(rt.scratch.touched_bytes(), 0);
     for _ in 0..2 {
         assert!(sound.networks().vocoder.is_trimmed() && sound.networks().decoder.reach() == 0);
-        let (_, by) = sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0));
+        let (_, by) = sound.run(&mut rt, &voice, &babble(20), Method::Fast, Random::new(7, 0)).unwrap();
         assert_eq!(by, Accelerator::Gpu);
     }
 }
@@ -312,7 +317,7 @@ fn opening_leaves_nothing_on_the_cpu() {
 fn the_methods_do_not_disturb_each_other() {
     let _gpu = share_gpu();
     let (mut rt, mut sound, voice, _) = sound();
-    let mut run = |method| sound.run(&mut rt, &voice, &babble(30), method, Random::new(7, 0)).0;
+    let mut run = |method| sound.run(&mut rt, &voice, &babble(30), method, Random::new(7, 0)).unwrap().0;
     let first = METHODS.map(|(method, _)| run(method));
     assert!(first[0] != first[1] && first[1] != first[2] && first[2] != first[0]);
     // Each now follows another one than before.
@@ -334,7 +339,7 @@ fn tones_and_stored_noise_are_those_of_the_cpu() {
     let (voiced, unvoiced) = (babble(125), babble(60));
     let mut results = Vec::new();
     for tokens in [&unvoiced, &voiced, &unvoiced] {
-        let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(7, 0));
+        let (samples, by) = sound.run(&mut rt, &voice, tokens, Method::Fast, Random::new(7, 0)).unwrap();
         assert_eq!(by, Accelerator::Gpu);
         let own = sound.networks();
         let mut random = Random::new(7, 0);
@@ -367,9 +372,9 @@ fn speed_of_opening() {
     let mut sound = Sound::new(networks);
     for _ in 0..3 {
         let start = std::time::Instant::now();
-        sound.open(&mut rt, Accelerator::Gpu);
+        sound.open(&mut rt, Accelerator::Gpu).unwrap();
         let opened = start.elapsed();
-        sound.prepare(&mut rt, &voice, Method::Fast);
+        sound.prepare(&mut rt, &voice, Method::Fast).unwrap();
         println!("opened in {opened:.0?}, voice in {:.0?}", start.elapsed() - opened);
         is_healthy(&sound);
     }
@@ -396,7 +401,7 @@ fn speed_of_a_sentence() {
         for round in 0..12 {
             rt.start_profile();
             let start = std::time::Instant::now();
-            sound.run(&mut rt, &voice, &babble(184), method, Random::new(round, 0));
+            sound.run(&mut rt, &voice, &babble(184), method, Random::new(round, 0)).unwrap();
             totals.push(start.elapsed().as_secs_f64() * 1000.0);
             rt.scratch.end_round();
         }

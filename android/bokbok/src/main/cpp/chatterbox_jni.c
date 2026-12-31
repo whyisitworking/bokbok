@@ -46,6 +46,10 @@ JNI(jint, setAccelerator)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts, ji
     return bb_chatterbox_set_accelerator((bb_chatterbox *)tts, accelerator);
 }
 
+JNI(jint, setCpuFallback)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts, jboolean allowed) {
+    return bb_chatterbox_set_cpu_fallback((bb_chatterbox *)tts, allowed);
+}
+
 JNI(jint, getAccelerator)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts) {
     return bb_chatterbox_get_accelerator((bb_chatterbox *)tts);
 }

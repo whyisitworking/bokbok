@@ -141,7 +141,7 @@ impl Generator {
         rt.observe_slice("har_source", &signal, &[1, signal.len(), 1]);
         rt.observe("har", &inputs.excitation);
 
-        if offload.start(rt, &self.core, &inputs, style) {
+        if offload.start(rt, &self.core, &inputs, style)? {
             rt.stage_done("accelerator_start");
             return Ok(Rendering::Started { inputs, style: style.to_vec() });
         }
@@ -149,11 +149,11 @@ impl Generator {
     }
 
     /// The part after the core. `offload` is the one that [`Generator::start`] had.
-    pub fn finish(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Vec<f32> {
+    pub fn finish(&self, rt: &mut Runtime, offload: &mut Offload, rendering: Rendering) -> Result<Vec<f32>> {
         let spectrum = match rendering {
             Rendering::Spectrum(spectrum) => spectrum,
             Rendering::Started { inputs, style } => {
-                let accelerated = offload.finish(rt);
+                let accelerated = offload.finish(rt)?;
                 rt.stage_done("accelerator_wait");
                 accelerated.unwrap_or_else(|| self.core.run(rt, inputs, &style))
             }
@@ -165,7 +165,7 @@ impl Generator {
             (magnitude * phase.cos(), magnitude * phase.sin())
         });
         rt.stage_done("istft");
-        wav
+        Ok(wav)
     }
 }
 

@@ -29,6 +29,7 @@ internal object Native {
     external fun voiceName(tts: Long, i: Int): ByteArray?
     external fun setPrecision(tts: Long, mode: Int): Int
     external fun setAccelerator(tts: Long, accelerator: Int): Int
+    external fun setCpuFallback(tts: Long, allowed: Boolean): Int
     external fun getAccelerator(tts: Long): Int
     external fun start(tts: Long, text: ByteArray, voice: ByteArray?, speed: Float): Int
 

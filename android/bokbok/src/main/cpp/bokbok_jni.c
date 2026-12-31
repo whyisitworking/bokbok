@@ -9,6 +9,7 @@
 /* The numbers that Kotlin repeats, because it cannot read bokbok.h: at the end of Engine.kt, and
  * BokbokTts.SAMPLE_RATE. If one of these fails, change it there and here. */
 _Static_assert(BB_ERROR_DAMAGED_FILE == 3, "Engine.kt has another ERROR_DAMAGED_FILE");
+_Static_assert(BB_ERROR_ACCELERATOR == 8, "Engine.kt has another ERROR_ACCELERATOR");
 _Static_assert(BB_PRECISION_FP32 == 0, "Engine.kt has another number for Precision.EXACT");
 _Static_assert(BB_PRECISION_FP16_VOCODER == 1, "Engine.kt has another number for Precision.HALF_PRECISION");
 _Static_assert(BB_PRECISION_FAST == 2, "Engine.kt has another number for Precision.FAST");
@@ -61,6 +62,10 @@ JNI(jint, setPrecision)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts, jint
 
 JNI(jint, setAccelerator)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts, jint accelerator) {
     return bb_tts_set_accelerator((bb_tts *)tts, accelerator);
+}
+
+JNI(jint, setCpuFallback)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts, jboolean allowed) {
+    return bb_tts_set_cpu_fallback((bb_tts *)tts, allowed);
 }
 
 JNI(jint, getAccelerator)(UNUSED JNIEnv *env, UNUSED jobject self, jlong tts) {

@@ -221,17 +221,31 @@ impl ChatterboxTts {
         self.changes += 1;
     }
 
-    /// Computes the sound part on `accelerator`. What it cannot do, the CPU does:
-    /// [`accelerator_failure`](Self::accelerator_failure) then says why. The default is [`Accelerator::Cpu`].
-    pub fn accelerator(mut self, accelerator: Accelerator) -> Self {
-        self.set_accelerator(accelerator);
+    /// Computes the sound part on `accelerator`. The default is [`Accelerator::Cpu`]. Fails with
+    /// [`Error::Accelerator`] if this device or build cannot do it, and so does speaking if it fails later. An app can
+    /// then open the model again with the CPU, or have [`cpu_fallback`](Self::cpu_fallback) do that by itself.
+    pub fn accelerator(mut self, accelerator: Accelerator) -> Result<Self> {
+        self.set_accelerator(accelerator)?;
+        Ok(self)
+    }
+
+    pub(crate) fn set_accelerator(&mut self, accelerator: Accelerator) -> Result<()> {
+        let opened = self.sound.open(&mut self.rt, accelerator);
+        self.share_out();
+        self.changes += 1;
+        opened
+    }
+
+    /// Whether the CPU takes over, also in the middle of a text, if the [accelerator](Self::accelerator) cannot do the
+    /// work: [`accelerator_failure`](Self::accelerator_failure) then says why. Off by default, since the CPU can be
+    /// several times slower. To be called before [`accelerator`](Self::accelerator).
+    pub fn cpu_fallback(mut self, allowed: bool) -> Self {
+        self.set_cpu_fallback(allowed);
         self
     }
 
-    pub(crate) fn set_accelerator(&mut self, accelerator: Accelerator) {
-        self.sound.open(&mut self.rt, accelerator);
-        self.share_out();
-        self.changes += 1;
+    pub(crate) fn set_cpu_fallback(&mut self, allowed: bool) {
+        self.sound.cpu_fallback = allowed;
     }
 
     /// Gives the sound part threads and memory of its own if an accelerator is in use, and takes them back otherwise.
@@ -249,7 +263,7 @@ impl ChatterboxTts {
         self.sound.accelerator()
     }
 
-    /// Why the CPU has to do what an accelerator was asked to do, if it has to.
+    /// Why the accelerator that was asked for is not in use, if it is not.
     pub fn accelerator_failure(&self) -> Option<&str> {
         self.sound.failure()
     }
@@ -276,11 +290,11 @@ impl ChatterboxTts {
             let prefix = self.prefix(&voice);
             self.ready = Some(Ready { voice, prefix });
         }
-        if let Some(ready) = &self.ready {
-            self.sound.prepare(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice, self.method);
-        }
+        let prepared = self.ready.as_ref().map_or(Ok(()), |ready| {
+            self.sound.prepare(self.sound_rt.as_mut().unwrap_or(&mut self.rt), &ready.voice, self.method)
+        });
         self.share_out();
-        Ok(())
+        prepared
     }
 
     /// From the cache folder if it is there.
@@ -397,7 +411,7 @@ impl ChatterboxTts {
 
     /// The sound of a piece, and what computed it. With an accelerator in use, the language model goes on with the
     /// pieces of `ahead` in the meantime.
-    fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> (Vec<f32>, Accelerator) {
+    fn sound(&mut self, spoken: &Spoken, ahead: &mut Speaking) -> Result<(Vec<f32>, Accelerator)> {
         #[cfg(feature = "probes")]
         let cpus = self.cpus.clone();
         let Self { rt, sound_rt, language, sound, method, seed, ready, .. } = self;
@@ -534,7 +548,10 @@ impl ChatterboxReading {
         #[cfg(feature = "probes")]
         tts.cpus.iter().for_each(|[_, sound]| _ = pin_current_thread(sound[0]));
         tts.rt.stage_done("language");
-        let (samples, accelerator) = tts.sound(&spoken, speaking);
+        let (samples, accelerator) = match tts.sound(&spoken, speaking) {
+            Ok(sound) => sound,
+            Err(error) => return Some(Err(error)),
+        };
         let speech = tts.speech(text, &speaking.pieces()[spoken.piece], &spoken, samples, *start);
         let piece = speech.map(|speech| {
             *start += speech.samples.len();
@@ -611,7 +628,7 @@ mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn overlapping_changes_nothing_with_a_gpu() {
         let _gpu = crate::accel::tests::share_gpu();
-        overlapping_changes_nothing_in(open().accelerator(Accelerator::Gpu));
+        overlapping_changes_nothing_in(open().accelerator(Accelerator::Gpu).unwrap());
     }
 
     #[test]
@@ -680,6 +697,31 @@ mod tests {
             assert_eq!(found.len(), by_cpu.len());
             assert!(found[0] == by_gpu[0] && found[1..] == by_cpu[1..], "{call}");
             assert!(tts.accelerator_failure().unwrap().contains(call) && tts.sound_rt.is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn without_a_fallback_the_text_ends_with_the_reason() {
+        for (call, count) in [("spectrogram", 1), ("finish_spectrum", 1), ("make_room", 2)] {
+            let mut backend = Pretender::new((call, count, false)).0;
+            backend.after = if call == "make_room" { 0 } else { 1 };
+            let after = backend.after;
+            let mut tts = with(backend);
+            tts.set_cpu_fallback(false);
+            let mut stream = tts.stream(TEXT, None).unwrap();
+            for _ in 0..after {
+                assert_eq!(stream.next_piece().unwrap().unwrap().accelerator, Accelerator::Gpu);
+            }
+            let error = stream.next_piece().unwrap().err().unwrap();
+            assert!(matches!(&error, Error::Accelerator(reason) if reason.contains(call)), "{call}: {error}");
+            drop(stream);
+            // Broken for good, unless it only lacked memory.
+            let next = tts.stream("Hi.", None).map(|mut stream| stream.next_piece().unwrap().is_ok());
+            assert_eq!(next.unwrap_or(false), call == "make_room", "{call}");
+            // The app decides what comes next.
+            tts.set_accelerator(Accelerator::Cpu).unwrap();
+            assert!(all(&mut tts, "Hi.").iter().all(|piece| piece.3 == Accelerator::Cpu), "{call}");
         }
     }
 
@@ -801,7 +843,7 @@ mod tests {
             ("watermark", |tts| tts.set_watermark(true)),
             ("folder", |tts| tts.set_cache_folder(Path::new(""))),
             ("method", |tts| tts.set_method(ChatterboxMethod::Fast)),
-            ("accelerator", |tts| tts.set_accelerator(Accelerator::Cpu)),
+            ("accelerator", |tts| tts.set_accelerator(Accelerator::Cpu).unwrap()),
             ("text", |tts| drop(tts.begin("Hi.", Some("second")).unwrap())),
         ];
         for (name, change) in changes {
@@ -873,7 +915,7 @@ mod tests {
     fn speed_of_a_long_text() {
         let _gpu = crate::accel::tests::alone_on_gpu();
         let text = [TEXT; 5].join(" ");
-        let mut tts = open().threads(4).unwrap().accelerator(Accelerator::Gpu);
+        let mut tts = open().threads(4).unwrap().accelerator(Accelerator::Gpu).unwrap();
         tts.set_profiling(true);
         for round in 0..4 {
             for one_after_the_other in [true, false] {
@@ -924,7 +966,7 @@ mod tests {
         let piece = &pieces(&tts.tokenizer, "Hi")[0];
         let shares = vec![0.0; tokens.len() * piece.tokens.len()];
         let spoken = Spoken { piece: 0, tokens, shares, endless: true };
-        let samples = tts.sound(&spoken, &mut Speaking::new(Vec::new(), 0, 1)).0;
+        let samples = tts.sound(&spoken, &mut Speaking::new(Vec::new(), 0, 1)).unwrap().0;
         tts.speech("Hi", piece, &spoken, samples, 0).unwrap();
         assert!(tts.rt.scratch.touched_bytes() > 2 * before);
         for _ in 0..2 {

@@ -99,7 +99,11 @@ internal class ModelFiles(val path: File, val names: List<String>) {
         // From the file's name on: the whole path would fill the screen of a phone.
         val start = names.map { message.lastIndexOf("$it: ") }.firstOrNull { it >= 0 } ?: 0
         val reason = message.substring(start)
-        return if (kind == ERROR_DAMAGED_FILE) BokbokException.ModelDamaged(reason) else BokbokException.Engine(reason)
+        return when (kind) {
+            ERROR_DAMAGED_FILE -> BokbokException.ModelDamaged(reason)
+            ERROR_ACCELERATOR -> BokbokException.AcceleratorFailed(reason)
+            else -> BokbokException.Engine(reason)
+        }
     }
 }
 

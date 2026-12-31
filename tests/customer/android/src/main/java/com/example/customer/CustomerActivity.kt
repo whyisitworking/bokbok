@@ -3,6 +3,7 @@ package com.example.customer
 import android.app.Activity
 import android.media.AudioManager
 import android.util.Log
+import io.github.whyisitworking.bokbok.Accelerator
 import io.github.whyisitworking.bokbok.BokbokModel
 import io.github.whyisitworking.bokbok.BokbokTts
 import io.github.whyisitworking.bokbok.ChatterboxModel
@@ -73,7 +74,7 @@ class CustomerActivity : Activity() {
         check(model.isDownloaded(this) != isOnline) { "the model should be there only for the second run" }
         val files = if (isOnline) model.download(this, intent.getStringExtra("source")!!) else model.download(this)
         return silently {
-            ChatterboxTts.open(this, files).use { tts ->
+            ChatterboxTts.open(this, files, Accelerator.GPU, cpuFallback = true).use { tts ->
                 val made = use({ tts.stream(it) }, { text, onWord -> tts.speak(text, onWord = onWord) }, tts::stop)
                 "$made, on the ${tts.accelerator} (${tts.acceleratorProblem})"
             }

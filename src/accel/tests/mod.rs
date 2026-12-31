@@ -40,4 +40,9 @@ fn a_build_without_gpu_support_says_so() {
     let error = synthesizer.set_accelerator(Accelerator::Gpu).unwrap_err().to_string();
     assert!(error.contains("vulkan"), "{error}");
     assert_eq!(synthesizer.accelerator(), Accelerator::Cpu);
+    let chunk = crate::Chunk { tokens: &[0, 50, 83, 54, 0], style: &[0.05; crate::STYLE_LEN] };
+    let refused = synthesizer.synthesize(chunk, 1.0);
+    assert!(matches!(refused, Err(crate::Error::Accelerator(_))));
+    synthesizer.set_cpu_fallback(true);
+    synthesizer.synthesize(chunk, 1.0).unwrap();
 }

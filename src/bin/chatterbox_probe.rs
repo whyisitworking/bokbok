@@ -157,7 +157,7 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
         tts = tts.threads(threads)?;
     }
     if options.gpu {
-        tts = tts.accelerator(Accelerator::Gpu);
+        tts = tts.cpu_fallback(options.allow_cpu).accelerator(Accelerator::Gpu)?;
     }
     if let Some(hz) = options.pitch {
         tts.set_pitch(hz);

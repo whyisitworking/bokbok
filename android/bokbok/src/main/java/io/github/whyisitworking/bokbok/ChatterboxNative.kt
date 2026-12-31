@@ -16,6 +16,7 @@ internal object ChatterboxNative {
     external fun setWatermark(tts: Long, on: Boolean): Int
     external fun setCacheFolder(tts: Long, folder: ByteArray): Int
     external fun setAccelerator(tts: Long, accelerator: Int): Int
+    external fun setCpuFallback(tts: Long, allowed: Boolean): Int
     external fun getAccelerator(tts: Long): Int
     external fun acceleratorProblem(tts: Long): ByteArray?
     external fun prepareDefaultVoice(tts: Long): Int
@@ -39,8 +40,8 @@ private class ChatterboxNativeModel(private val tts: Long, files: ModelFiles) : 
 
 /** For [Engine.open]. Keeps what it computes of the voice in [prepared], a folder that has nothing else. */
 internal fun loadChatterbox(
-    files: ModelFiles, method: ChatterboxMethod, accelerator: Accelerator, watermark: Boolean, prepared: File,
-    thread: ExecutorService,
+    files: ModelFiles, method: ChatterboxMethod, accelerator: Accelerator, cpuFallback: Boolean, watermark: Boolean,
+    prepared: File, thread: ExecutorService,
 ): Engine {
     if (!Native.loaded) throw BokbokException.UnsupportedDevice()
     if (!ChatterboxNative.isSupported()) {
@@ -57,6 +58,7 @@ internal fun loadChatterbox(
         check(ChatterboxNative.setCacheFolder(tts, folder.path.toByteArray()))
         check(ChatterboxNative.setMethod(tts, method.native))
         check(ChatterboxNative.setWatermark(tts, watermark))
+        check(ChatterboxNative.setCpuFallback(tts, cpuFallback))
         check(ChatterboxNative.setAccelerator(tts, accelerator.native))
         check(ChatterboxNative.prepareDefaultVoice(tts)) // so that the first speech does not wait for it
         val voices = voiceNames { ChatterboxNative.voiceName(tts, it) }

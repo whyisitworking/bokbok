@@ -258,7 +258,8 @@ with the model files.
   does the heavy ones.
 - **GPU:** the decoder and the heavy part of the vocoder as Vulkan and Metal shaders, and in `fast` mode the text model
   of longer pieces. While the GPU works on one piece, the CPU prepares the next.
-- **If the GPU fails** or stops halfway, the library notices, and the CPU speaks that piece and the rest.
+- **If the GPU fails** or stops halfway, the library notices. Your app gets an error, or, if it allows that, the CPU speaks
+  that piece and the rest.
 
 There is no dependency for the CPU, and with the GPU only the bindings to Vulkan or Metal.
 
