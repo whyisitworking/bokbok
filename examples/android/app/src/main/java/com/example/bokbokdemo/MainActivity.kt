@@ -8,10 +8,15 @@ import androidx.activity.viewModels
 
 class MainActivity : ComponentActivity() {
     private val model: SpeechModel by viewModels()
+    private val clone: CloneModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { BokbokTheme { SpeechScreen(model) } }
+        setContent {
+            BokbokTheme {
+                if (clone.isOpen) CloneScreen(clone, model) else SpeechScreen(model, clone::open)
+            }
+        }
     }
 }

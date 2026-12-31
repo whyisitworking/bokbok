@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -28,6 +29,9 @@ internal const val PIECES = 6
 
 /** Two in each piece, one right after another. */
 internal val ALL_WORDS = List(2 * PIECES) { "word $it" }
+
+/** The model's own. */
+internal val VOICES = listOf("one", "two")
 
 /** Fails rather than hangs. */
 internal fun test(
@@ -48,12 +52,12 @@ internal class Setup(scope: CoroutineScope, interruptions: InterruptionBehavior 
     private val prepared = ConcurrentLinkedQueue<FakeOutput>()
 
     private fun newThread() = Executors.newSingleThreadExecutor { Thread(it, "engine") }
-    val tts = BokbokTts(Engine(model, listOf("one", "two"), newThread()), interruptions) {
+    val tts = BokbokTts(Engine(model, VOICES, newThread()), interruptions) {
         (prepared.poll() ?: FakeOutput()).also { outputs += it }
     }
 
     /** Another engine for the same model and outputs, with the rules of [ChatterboxTts]. */
-    val chatterbox = ChatterboxTts(Engine(model, listOf("one", "two"), newThread(), ::checkedPlainVoice), interruptions) {
+    val chatterbox = ChatterboxTts(Engine(model, VOICES, newThread(), ::checkedPlainVoice), interruptions) {
         (prepared.poll() ?: FakeOutput()).also { outputs += it }
     }
 
@@ -92,7 +96,27 @@ internal class FakeModel : SpeechModel {
 
     fun release() = released.countDown()
 
-    override fun start(text: String, voice: String?, speed: Float) {
+    /** The voices and the manners of the texts that it has begun. */
+    val starts = CopyOnWriteArrayList<Pair<String?, Manner>>()
+
+    /** The ones that were added. */
+    private val added = mutableListOf<String>()
+
+    /** The file has the name of the voice, and need not exist. */
+    override fun addVoice(file: File): List<String> {
+        if (file.name == "damaged") throw BokbokException.Engine("a test")
+        added.removeAll { it.equals(file.name, ignoreCase = true) }
+        added += file.name
+        return VOICES + added
+    }
+
+    override fun removeVoice(name: String): List<String> {
+        if (!added.remove(name)) throw BokbokException.Engine("a voice of the model")
+        return VOICES + added
+    }
+
+    override fun start(text: String, voice: String?, manner: Manner) {
+        starts += voice to manner
         count = when (text) { "" -> 0; TEXT -> PIECES; else -> 1 }
         next = 0
     }

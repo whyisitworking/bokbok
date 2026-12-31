@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -18,10 +19,12 @@ import io.github.whyisitworking.bokbok.SpeechResult
 import io.github.whyisitworking.bokbok.SpeechState
 import io.github.whyisitworking.bokbok.SpokenWord
 import io.github.whyisitworking.bokbok.download.DownloadProgress
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.time.Duration
 
 /** What to say. */
@@ -67,6 +70,14 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         private set(value) {
             if (model?.isChatterbox == true) chatterboxOptions = value else bokbokOptions = value
         }
+
+    /** The one that speaks: without a choice, that of the library for the voice. */
+    val method get() = options.method
+        ?: if (request.voice in ownVoices) ChatterboxMethod.ORIGINAL else ChatterboxMethod.BALANCED
+
+    /** The names of the voices that the user has made. */
+    var ownVoices by mutableStateOf(emptyList<String>())
+        private set
     var isSpeaking by mutableStateOf(false)
         private set
 
@@ -113,6 +124,9 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     /** Can still speak if the download of another one is cancelled. */
     private var previous: Model? = null
     private var opening: Job? = null
+
+    /** Not in a backup: whoever has these files can speak with the voices. */
+    private val voiceFolder = File(app.noBackupFilesDir, "voices")
     private var speech: Job? = null
 
     init {
@@ -158,7 +172,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun choose(method: ChatterboxMethod) {
-        if (!canChooseOptions || method == options.method) return
+        if (!canChooseOptions || method == this.method) return
         options = options.copy(method = method)
         timings.clear()
         reopen()
@@ -198,6 +212,8 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
                     }
                 }
                 this@SpeechModel.tts = tts
+                if (model.isChatterbox) addOwnVoices(tts)
+                noteOwnVoices()
                 tts.warmUp()
                 gpuProblem = tts.acceleratorProblem?.let { "The GPU is not available, so the CPU speaks: $it" }
                 val voices = tts.voices
@@ -225,6 +241,68 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
         }
         findDownloaded()
         state = State.Damaged(error.message.orEmpty())
+    }
+
+    // Voices of the user's own
+
+    /** The name is in the file, too. Here it is only for finding the file again, so it needs safe characters. */
+    fun voiceFile(name: String) = File(voiceFolder, "${Uri.encode(name)}.cbv")
+
+    /** As the library compares them, or stricter. */
+    fun hasVoice(name: String) = tts?.voices.orEmpty().any { it.equals(name, ignoreCase = true) }
+
+    /** One that cannot be read must not keep the others from speaking. */
+    private suspend fun addOwnVoices(tts: Speaker) {
+        val files = withContext(Dispatchers.IO) {
+            voiceFolder.mkdirs()
+            // Unfinished ones, from when the app was killed.
+            voiceFolder.listFiles { file -> file.extension != "cbv" }?.forEach { it.delete() }
+            voiceFolder.listFiles { file -> file.extension == "cbv" }.orEmpty().sortedBy { it.lastModified() }
+        }
+        for (file in files) {
+            try {
+                tts.addVoice(file)
+            } catch (e: BokbokException.Engine) {
+                error = "The voice ${Uri.decode(file.nameWithoutExtension)} cannot be used. ${e.message}"
+            }
+        }
+    }
+
+    private fun noteOwnVoices() {
+        ownVoices = tts?.voices.orEmpty() - model?.voices.orEmpty().map { it.name }.toSet()
+    }
+
+    /** Takes a new voice from its [voiceFile], and chooses it. */
+    suspend fun addVoice(name: String, file: File) {
+        val tts = tts ?: return // then it is added when the engine is open
+        try {
+            tts.addVoice(file)
+        } catch (e: BokbokException) {
+            withContext(Dispatchers.IO) { file.delete() } // otherwise it would come back with the next start
+            throw e
+        }
+        noteOwnVoices()
+        request = request.copy(voice = name)
+    }
+
+    /** For good. If the voice is speaking, that ends. */
+    fun deleteVoice(name: String) {
+        val tts = tts ?: return
+        if (name !in ownVoices) return
+        // First, so that a speech that ends early gets no timing.
+        if (request.voice == name) request = request.copy(voice = tts.voices.first())
+        viewModelScope.launch {
+            error = null
+            try {
+                // First, since this also deletes what the library has computed of the voice.
+                tts.removeVoice(name)
+                val isDeleted = withContext(Dispatchers.IO) { voiceFile(name).delete() }
+                if (!isDeleted) error = "The file of the voice $name could not be deleted."
+            } catch (e: BokbokException) {
+                error = e.message
+            }
+            noteOwnVoices()
+        }
     }
 
     // Speaking

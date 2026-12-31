@@ -110,4 +110,4 @@ private fun Label(text: String) {
     )
 }
 
-private fun megabytes(bytes: Long) = "%.0f MB".format(bytes / 1e6)
+fun megabytes(bytes: Long) = "%.0f MB".format(bytes / 1e6)

@@ -37,6 +37,10 @@ public abstract class BokbokException internal constructor(message: String, caus
             else "“$voice” should look like “a+b”, or like “a:70+b:30” with numbers from 0.001 to 1000.",
         )
 
+    /** No voice can be made from the recording. The message says why, for example that it is too short. */
+    public class Recording internal constructor(message: String) :
+        BokbokException("No voice can be made from this recording: $message")
+
     /** The [speed] is not in 0.7 to 4. */
     public class SpeedOutOfRange internal constructor(public val speed: Float) :
         BokbokException("The speed $speed is not between 0.7 and 4.")
@@ -62,8 +66,8 @@ public abstract class BokbokException internal constructor(message: String, caus
         BokbokException("The model could not be downloaded: $message", cause)
 
     /**
-     * A file of the model, or the one of [BokbokTts.save], could not be written or deleted, for example because there
-     * is not enough free space. Public for the package `bokbok-download`, which throws it.
+     * A file of the model or of a voice, or the one of [BokbokTts.save], could not be written or deleted, for example
+     * because there is not enough free space. Public for the package `bokbok-download`, which throws it.
      */
     public class Storage(message: String, cause: Throwable? = null) :
         BokbokException("A file could not be written or deleted: $message", cause)

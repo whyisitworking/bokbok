@@ -37,12 +37,17 @@ class ReleasedFilesTest {
         assertEquals(494, ChatterboxModel.NANO.downloadSize / 1_000_000)
     }
 
+    @Test fun cloning() {
+        assertEquals(listOf("chatterbox_nano_clone.ktw"), RELEASED_CLONING_FILES.getValue(ChatterboxCloning).map { it.name })
+        assertEquals(268, ChatterboxCloning.downloadSize / 1_000_000)
+    }
+
     /** The models that the other tests use are those of the release. */
     @Test fun hashes() = check(RELEASED_FILES.values.flatten().toSet())
 
     /** Its files are large, so they need not be there, except for a release. */
     @Test fun hashesOfChatterbox() {
-        val files = RELEASED_CHATTERBOX_FILES.values.flatten()
+        val files = (RELEASED_CHATTERBOX_FILES.values + RELEASED_CLONING_FILES.values).flatten()
         val isRelease = System.getProperty("bokbok.allModels").toBoolean()
         assumeTrue("its files", isRelease || files.all { File(System.getProperty("bokbok.models")!!, it.name).exists() })
         check(files)

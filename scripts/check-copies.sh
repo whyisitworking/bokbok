@@ -42,7 +42,7 @@ released() {
     start=$1
     shift
     revision=$(sed -n "s/^$start //p" scripts/models.txt)
-    listed=$(awk -v start="$start" '$1 ~ /revision$/ { on = $1 == start } on && $2 ~ /^[0-9]+$/' scripts/models.txt)
+    listed=$(awk -v start="$start" '$1 ~ /revision$/ { on = $1 == start } on && NF == 3 && $2 ~ /^[0-9]+$/' scripts/models.txt)
     for copy in "$@"; do
         [ "$(grep -oE '\<[0-9a-f]{40}\>' "$copy")" = "$revision" ] || wrong "$copy should name the revision $revision, once"
         # Name, size and sum, in this order, whatever stands around them.

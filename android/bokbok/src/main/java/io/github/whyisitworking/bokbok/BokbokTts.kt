@@ -102,7 +102,7 @@ public class BokbokTts internal constructor(
      */
     public suspend fun speak(
         text: String, voice: String? = null, speed: Float = 1f, onWord: ((SpokenWord) -> Unit)? = null,
-    ): SpeechResult = core.speak(text, voice, speed, onWord)
+    ): SpeechResult = core.speak(text, voice, Manner(speed), onWord)
 
     /**
      * Silences [speak] at once, which then waits. Has no effect if nothing is spoken aloud, or if it is paused already.
@@ -156,7 +156,7 @@ public class BokbokTts internal constructor(
      * @return How long it is and how fast it was computed.
      */
     public suspend fun save(text: String, file: File, voice: String? = null, speed: Float = 1f): SpeechResult =
-        core.save(text, file, voice, speed)
+        core.save(text, file, voice, Manner(speed))
 
     /**
      * Ends the current speech, also a paused one, and silences it at once: [speak] returns, an open [stream] ends
@@ -184,7 +184,7 @@ public class BokbokTts internal constructor(
      * @param speed 0.7 to 4. 1 is normal. Below 0.7, the voices would not pronounce clearly.
      */
     public fun stream(text: String, voice: String? = null, speed: Float = 1f): Flow<SpeechPiece> =
-        core.stream(text, voice, speed)
+        core.stream(text, voice, Manner(speed))
 
     /**
      * Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the

@@ -21,8 +21,9 @@ import java.security.MessageDigest
 class ChatterboxDownloadTest {
     @get:Rule val folder = TemporaryFolder()
     private val app get() = folder.root
-    private val contents = listOf("nano.ktw", "nano_en.ktv", "chatterbox_nano.ktw", "chatterbox_nano.cbv")
-        .associateWith { name -> ByteArray(10_000 + name.length) { (it * name.length).toByte() } }
+    private val contents = listOf(
+        "nano.ktw", "nano_en.ktv", "chatterbox_nano.ktw", "chatterbox_nano.cbv", "chatterbox_nano_clone.ktw",
+    ).associateWith { name -> ByteArray(10_000 + name.length) { (it * name.length).toByte() } }
     private val server = TestServer { request -> TestServer.Response.file(contents.getValue(request.name), request) }
 
     @After fun close() = server.close()
@@ -38,6 +39,11 @@ class ChatterboxDownloadTest {
     private val chatterbox by lazy {
         val files = files("chatterbox_nano.ktw", "chatterbox_nano.cbv")
         ModelStore(File(app, "bokbok-chatterbox"), "r1", mapOf(ChatterboxModel.NANO to files), ::chatterboxFiles)
+    }
+
+    private val cloning by lazy {
+        val files = mapOf(ChatterboxCloning to files("chatterbox_nano_clone.ktw"))
+        ModelStore(File(app, "bokbok-chatterbox-cloning"), "r1", files, ::cloningFiles)
     }
 
     private suspend fun downloadBoth() {
@@ -65,7 +71,7 @@ class ChatterboxDownloadTest {
             listOf(File(app, "bokbok/r1/nano"), File(app, "bokbok-chatterbox/r1/chatterbox_nano")),
             awaitAll(kittenFiles, chatterboxFiles),
         )
-        for ((name, data) in contents) {
+        for ((name, data) in contents - "chatterbox_nano_clone.ktw") {
             val root = if (name.startsWith("chatterbox")) "bokbok-chatterbox" else "bokbok"
             assertArrayEquals(name, data, File(app, "$root/r1/$name").readBytes())
         }
@@ -79,6 +85,21 @@ class ChatterboxDownloadTest {
         downloadBoth()
         kitten.deleteDownload(BokbokModel.NANO)
         assertFalse(kitten.isDownloaded(BokbokModel.NANO))
+        assertTrue(chatterbox.isDownloaded(ChatterboxModel.NANO))
+    }
+
+    @Test fun whatMakesVoicesComesAndGoesAlone() = runBlocking {
+        assertFalse(cloningStore(app).isDownloaded(ChatterboxCloning))
+        downloadBoth()
+        assertFalse(cloning.isDownloaded(ChatterboxCloning))
+        val file = cloning.download(ChatterboxCloning, server.url).path
+        assertEquals(File(app, "bokbok-chatterbox-cloning/r1/chatterbox_nano_clone.ktw"), file)
+        assertArrayEquals(contents.getValue(file.name), file.readBytes())
+        ChatterboxModel.NANO.deleteWithVoices(app, chatterbox)
+        assertTrue(cloning.isDownloaded(ChatterboxCloning))
+        downloadBoth()
+        cloning.deleteDownload(ChatterboxCloning)
+        assertFalse(file.exists())
         assertTrue(chatterbox.isDownloaded(ChatterboxModel.NANO))
     }
 

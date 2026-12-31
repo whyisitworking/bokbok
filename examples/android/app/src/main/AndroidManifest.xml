@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The only permission is INTERNET, which bokbok-download adds. -->
+<!-- bokbok-download adds the permission INTERNET. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only for making a voice of your own. The app asks when you press Record. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

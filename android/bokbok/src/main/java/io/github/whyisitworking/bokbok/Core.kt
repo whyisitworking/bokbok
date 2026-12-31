@@ -40,7 +40,7 @@ internal class Core(
     }
 
     suspend fun speak(
-        text: String, voice: String?, speed: Float, onWord: ((SpokenWord) -> Unit)?,
+        text: String, voice: String?, manner: Manner, onWord: ((SpokenWord) -> Unit)?,
     ): SpeechResult = coroutineScope {
         val tally = Tally()
         val speech = Speech(makeOutput(), interruptions, ::updateState, engine::end)
@@ -55,7 +55,7 @@ internal class Core(
             }
         }
         val request = try {
-            engine.begin(text, voice, speed, speech)
+            engine.begin(text, voice, manner, speech)
         } catch (e: Throwable) {
             speech.end(Result.failure(e))
             withContext(NonCancellable + Dispatchers.Default) { speech.finish() } // `resume` may have the focus
@@ -99,9 +99,9 @@ internal class Core(
 
     suspend fun resume(): Boolean = engine.speech?.resume() ?: false
 
-    suspend fun save(text: String, file: File, voice: String?, speed: Float): SpeechResult {
+    suspend fun save(text: String, file: File, voice: String?, manner: Manner): SpeechResult {
         val tally = Tally()
-        val request = engine.begin(text, voice, speed) // before another thread, so that calls keep their order
+        val request = engine.begin(text, voice, manner) // before another thread, so that calls keep their order
         var result: SpeechResult? = null
         try {
             withContext(Dispatchers.IO) {
@@ -129,8 +129,8 @@ internal class Core(
         return result!!
     }
 
-    fun stream(text: String, voice: String?, speed: Float): Flow<SpeechPiece> = flow {
-        val request = engine.begin(text, voice, speed)
+    fun stream(text: String, voice: String?, manner: Manner): Flow<SpeechPiece> = flow {
+        val request = engine.begin(text, voice, manner)
         try {
             while (true) emit((engine.next(request) ?: break).speech)
         } finally {

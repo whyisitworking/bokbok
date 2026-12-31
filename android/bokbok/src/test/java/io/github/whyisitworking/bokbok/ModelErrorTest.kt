@@ -7,6 +7,7 @@ import java.io.File
 // As in bokbok.h.
 private const val OTHER = 1
 private const val FILE = 2
+private const val RECORDING = 7
 
 class ModelErrorTest {
     private val files = BokbokModelFiles(File("/a: b/nano")).files
@@ -31,6 +32,20 @@ class ModelErrorTest {
         }
         val noThread = "cannot start a worker thread: Try again (os error 11)"
         assertSame(BokbokException.Engine(noThread), files.modelError(noThread, OTHER))
+    }
+
+    @Test fun makingAVoice() {
+        val cloning = ChatterboxCloningFiles(File("/a: b/clone.ktw"))
+        val voice = File("/voices/me.cbv")
+        fun check(expected: BokbokException, message: String, kind: Int) =
+            assertSame(expected, cloning.makingError(message, kind, voice))
+        val short = "the recording has 3.0 seconds, but more than 5 are needed"
+        check(BokbokException.Recording(short), short, RECORDING)
+        val full = "No space left on device (os error 28)"
+        check(BokbokException.Storage("me.cbv: $full"), "/voices/me.cbv: $full", FILE)
+        check(BokbokException.Engine("clone.ktw: $full"), "/a: b/clone.ktw: $full", FILE)
+        check(BokbokException.ModelDamaged("clone.ktw: bad"), "/a: b/clone.ktw: bad", ERROR_DAMAGED_FILE)
+        check(BokbokException.Engine("a voice needs a name"), "a voice needs a name", OTHER)
     }
 
     private fun assertSame(expected: BokbokException, actual: BokbokException) {

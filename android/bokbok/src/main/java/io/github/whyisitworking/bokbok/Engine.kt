@@ -7,6 +7,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
@@ -18,6 +19,11 @@ import kotlin.time.measureTimedValue
 /** A piece of speech, how long it took to compute, and what computed it. */
 internal class Piece(val speech: SpeechPiece, val computing: Duration, val accelerator: Accelerator)
 
+/** How to say a text. The [speed] is for [BokbokTts], the rest for [ChatterboxTts]. */
+internal class Manner(
+    val speed: Float = 1f, val sampling: ChatterboxSampling = ChatterboxSampling(), val seed: Long = 0,
+)
+
 /** What an [Engine] speaks with. Used on its thread only. */
 internal interface SpeechModel {
     /** The one in use. */
@@ -26,7 +32,13 @@ internal interface SpeechModel {
     /** Why the GPU is not in use although it was asked for. */
     val acceleratorProblem: String? get() = null
 
-    fun start(text: String, voice: String?, speed: Float)
+    fun start(text: String, voice: String?, manner: Manner)
+
+    /** Adds the voice of a file, or replaces the one of that name. Returns the names of all voices, with this one last. */
+    fun addVoice(file: File): List<String> = throw UnsupportedOperationException()
+
+    /** Forgets a voice that was added, and returns the names of those that are left. */
+    fun removeVoice(name: String): List<String> = throw UnsupportedOperationException()
 
     /** Null at the end. */
     fun next(): SpeechPiece?
@@ -43,21 +55,24 @@ internal interface SpeechModel {
  */
 internal class Engine(
     private val model: SpeechModel,
-    /** The first is the default. */
-    val voices: List<String>,
+    voices: List<String>,
     private val thread: ExecutorService,
-    /** The library's spelling of a voice that somebody asks for, among [voices]. Throws if there is none. */
+    /** The library's spelling of a voice that somebody asks for, among all. Throws if there is none. */
     private val checkVoice: (String, List<String>) -> String = ::checkedVoice,
 ) {
+    /** The first is the default. */
+    @Volatile var voices = voices
+        private set
+
     /** The one in use. The CPU takes over if the GPU fails. */
     @Volatile var accelerator = model.accelerator
         private set
     @Volatile var acceleratorProblem = model.acceleratorProblem
         private set
 
-    /** One text to speak. Aloud, if there is a [speech]. */
-    class Request(val speech: Speech?) {
-        /** Whether [endCurrent] ended it. Under the engine's lock. */
+    /** One text to speak with [voice]. Aloud, if there is a [speech]. */
+    class Request(val voice: String, val speech: Speech?) {
+        /** Whether [endCurrent] ended it, or a change of its voice. Under the engine's lock. */
         var stopped = false
     }
 
@@ -77,22 +92,23 @@ internal class Engine(
     /** The speech of the newest request, until something ends that. Reading the request to its end does not. */
     private var unended: Speech? = null
 
+    /** The request whose text the model has begun last. On the thread only. */
+    private var started: Request? = null
+
     /** The speech of the newest request, if that is spoken aloud. It may have ended. */
     val speech get() = synchronized(lock) { newest?.speech }
 
     /**
      * Begins a text. Ends the request before, unless the voice or the speed is wrong.
      *
-     * [Speech.end] is called at most once if something else ends the request: successfully by [endCurrent], otherwise by
-     * a newer request or by [close]. The caller then has to call [end], if this did not throw.
+     * [Speech.end] is called at most once if something else ends the request: successfully by [endCurrent] or by a change
+     * of its voice, otherwise by a newer request or by [close]. The caller then has to call [end], if this did not throw.
      */
-    suspend fun begin(text: String, voice: String?, speed: Float, speech: Speech? = null): Request {
+    suspend fun begin(text: String, voice: String?, manner: Manner, speech: Speech? = null): Request {
         currentCoroutineContext().ensureActive()
         if (synchronized(lock) { closed }) throw BokbokException.Closed()
-        if (speed !in SPEEDS) throw BokbokException.SpeedOutOfRange(speed)
-        val known = voice?.let { checkVoice(it, voices) }
-
-        val request = Request(speech)
+        if (manner.speed !in SPEEDS) throw BokbokException.SpeedOutOfRange(manner.speed)
+        val request = Request(voice?.let { checkVoice(it, voices) } ?: voices.first(), speech)
         val old = synchronized(lock) {
             if (closed) throw BokbokException.Closed()
             takeOwner().also {
@@ -105,7 +121,9 @@ internal class Engine(
         speech?.onChange()
         try {
             onThread(request) {
-                model.start(text, known, speed)
+                // Again, since voices may have come or gone while this waited for the thread.
+                model.start(text, voice?.let { checkVoice(it, voices) }, manner)
+                started = request
                 null
             }
         } catch (e: Throwable) {
@@ -163,6 +181,51 @@ internal class Engine(
     fun endCurrent() {
         val owner = synchronized(lock) {
             newest?.stopped = true
+            over = true
+            takeOwner()
+        }
+        owner.tell(Result.success(Unit))
+    }
+
+    /**
+     * Adds the voice of a file. If it replaces one, the text that this one speaks ends as by [endCurrent]. A text that has
+     * not begun yet gets the new voice.
+     */
+    suspend fun addVoice(file: File) = changeVoices {
+        voices = model.addVoice(file)
+        voices.last()
+    }
+
+    /** Removes a voice that was added. A text that it speaks ends as by [endCurrent]. */
+    suspend fun removeVoice(name: String) = changeVoices {
+        val known = checkVoice(name, voices)
+        voices = model.removeVoice(known)
+        known
+    }
+
+    /** Runs [change] on the thread, between two pieces. It returns the voice that is not the same any more. */
+    private suspend fun changeVoices(change: () -> String): Unit = withContext(Dispatchers.Default) {
+        suspendCancellableCoroutine { call ->
+            val isClosed = synchronized(lock) {
+                if (!closed) {
+                    thread.execute {
+                        if (call.isActive) call.resumeWith(runCatching { endSpeechWith(change()) })
+                    }
+                }
+                closed
+            }
+            if (isClosed) call.resumeWithException(BokbokException.Closed())
+        }
+    }
+
+    /**
+     * On the thread, before the model is asked for more: it would say that the text is over, as at its real end. Not a
+     * request that has not been [started], since that will find out about the voice itself.
+     */
+    private fun endSpeechWith(voice: String) {
+        val owner = synchronized(lock) {
+            val request = newest?.takeIf { it === started && it.voice.equals(voice, ignoreCase = true) } ?: return
+            request.stopped = true
             over = true
             takeOwner()
         }
@@ -265,14 +328,14 @@ internal abstract class NativeModel(private val files: ModelFiles) : SpeechModel
     /** The one that is being read. */
     private var sent = SentText("")
 
-    protected abstract fun nativeStart(text: ByteArray, voice: ByteArray?, speed: Float): Int
+    protected abstract fun nativeStart(text: ByteArray, voice: ByteArray?, manner: Manner): Int
     protected abstract fun nativeNext(piece: Array<FloatArray?>): Int
     protected abstract fun nativeWordTexts(): ByteArray
     protected abstract fun nativeWordPlaces(): LongArray
 
-    final override fun start(text: String, voice: String?, speed: Float) {
+    final override fun start(text: String, voice: String?, manner: Manner) {
         val sent = SentText(text)
-        if (nativeStart(sent.utf8, voice?.toByteArray(), speed) < 0) throw BokbokException.Engine(lastError())
+        if (nativeStart(sent.utf8, voice?.toByteArray(), manner) < 0) throw BokbokException.Engine(lastError())
         this.sent = sent
     }
 
@@ -303,7 +366,8 @@ private class BokbokNativeModel(
     private val tts: Long, files: ModelFiles, override val acceleratorProblem: String?,
 ) : NativeModel(files) {
     override val accelerator get() = acceleratorOf(Native.getAccelerator(tts))
-    override fun nativeStart(text: ByteArray, voice: ByteArray?, speed: Float) = Native.start(tts, text, voice, speed)
+    override fun nativeStart(text: ByteArray, voice: ByteArray?, manner: Manner) =
+        Native.start(tts, text, voice, manner.speed)
     override fun nativeNext(piece: Array<FloatArray?>) = Native.next(tts, piece)
     override fun nativeWordTexts() = Native.wordTexts(tts)
     override fun nativeWordPlaces() = Native.wordPlaces(tts)
@@ -361,8 +425,10 @@ internal fun checkedVoice(voice: String, voices: List<String>): String {
 
 // The numbers of bokbok.h, from here on. bokbok_jni.c compares them with it when it is compiled: change both.
 
-/** `BB_ERROR_DAMAGED_FILE`. */
+// `BB_ERROR_…`.
+internal const val ERROR_FILE = 2
 internal const val ERROR_DAMAGED_FILE = 3
+internal const val ERROR_RECORDING = 7
 
 /** `BB_SPEED_MIN` to `BB_SPEED_MAX`. */
 private val SPEEDS = 0.7f..4f

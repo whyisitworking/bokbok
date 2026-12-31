@@ -79,7 +79,7 @@ private val ChatterboxMethod.label get() = when (this) {
 }
 
 @Composable
-fun SpeechScreen(model: SpeechModel) {
+fun SpeechScreen(model: SpeechModel, onClone: () -> Unit) {
     var showsLicences by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(Modifier.imePadding(), bottomBar = { SpeakButtons(model) }) { padding ->
@@ -102,7 +102,7 @@ fun SpeechScreen(model: SpeechModel) {
             model.error?.let { ErrorText(it, Modifier.padding(horizontal = 16.dp)) }
             Column {
                 SlidingTimings(model.timings)
-                Options(model)
+                Options(model, onClone)
             }
         }
     }
@@ -142,9 +142,9 @@ private fun SpeechText(model: SpeechModel) {
 }
 
 @Composable
-private fun Options(model: SpeechModel) {
+private fun Options(model: SpeechModel, onClone: () -> Unit) {
     Section {
-        VoiceRow(model)
+        VoiceRow(model, onClone)
         val isChatterbox = model.model?.isChatterbox == true
         if (!isChatterbox) {
             RowDivider()
@@ -157,7 +157,7 @@ private fun Options(model: SpeechModel) {
         RowDivider()
         if (isChatterbox) {
             OptionRow("Method") {
-                Choice(ChatterboxMethod.entries, model.options.method, { it.label }, model.canChooseOptions, model::choose)
+                Choice(ChatterboxMethod.entries, model.method, { it.label }, model.canChooseOptions, model::choose)
             }
         } else {
             OptionRow("Fast mode", "Tiny differences in the sound") {
@@ -230,16 +230,25 @@ private fun OptionRow(
 }
 
 @Composable
-private fun VoiceRow(model: SpeechModel) {
+private fun VoiceRow(model: SpeechModel, onClone: () -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     val selected = model.request.voice
     OptionRow("Voice", modifier = Modifier.clickable(model.isReady) { isOpen = true }) {
         Spacer(Modifier.weight(1f))
-        Text("${voiceTitle(selected)}  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val title = if (selected in model.ownVoices) selected else voiceTitle(selected)
+        Text("$title  ▾", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     val voices = model.model?.voices
     if (isOpen && voices != null) {
-        VoicePicker(voices, selected, { model.request = model.request.copy(voice = it) }, onClose = { isOpen = false })
+        fun choose(voice: String) { model.request = model.request.copy(voice = voice) }
+        VoicePicker(voices, selected, ::choose, onClose = { isOpen = false }) { onSelect ->
+            if (model.model?.isChatterbox == true) {
+                OwnVoices(model.ownVoices, selected, onSelect, model::deleteVoice) {
+                    model.stop() // otherwise the microphone would hear it
+                    onClone()
+                }
+            }
+        }
     }
 }
 

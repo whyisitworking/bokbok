@@ -876,7 +876,7 @@ class PlayerTest {
             if (fails) throw BokbokException.Engine("a test")
         }
 
-        override fun start(text: String, voice: String?, speed: Float) {
+        override fun start(text: String, voice: String?, manner: Manner) {
             if (holdsStart) compute()
         }
 

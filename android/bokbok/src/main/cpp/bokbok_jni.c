@@ -8,7 +8,9 @@
 
 /* The numbers that Kotlin repeats, because it cannot read bokbok.h: at the end of Engine.kt, and
  * BokbokTts.SAMPLE_RATE. If one of these fails, change it there and here. */
+_Static_assert(BB_ERROR_FILE == 2, "Engine.kt has another ERROR_FILE");
 _Static_assert(BB_ERROR_DAMAGED_FILE == 3, "Engine.kt has another ERROR_DAMAGED_FILE");
+_Static_assert(BB_ERROR_RECORDING == 7, "Engine.kt has another ERROR_RECORDING");
 _Static_assert(BB_PRECISION_FP32 == 0, "Engine.kt has another number for Precision.EXACT");
 _Static_assert(BB_PRECISION_FP16_VOCODER == 1, "Engine.kt has another number for Precision.HALF_PRECISION");
 _Static_assert(BB_PRECISION_FAST == 2, "Engine.kt has another number for Precision.FAST");

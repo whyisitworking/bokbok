@@ -86,10 +86,10 @@ val adb = androidComponents.sdkComponents.adb.get().asFile.path
 val largeModels = "/data/local/tmp/bokbok-models" // as in TestSupport.kt
 
 val pushLargeModels by tasks.registering(Exec::class) {
-    description = "Puts nano, mini, Kokoro and Chatterbox Nano onto the device. In the tests, their 1.3 GB would be there several times."
+    description = "Puts nano, mini, Kokoro and Chatterbox Nano onto the device. In the tests, their 1.6 GB would be there several times."
     val models = listOf(
         "nano.ktw", "nano_en.ktv", "mini.ktw", "mini_en.ktv", "kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf",
-        "chatterbox_nano.ktw", "chatterbox_nano.cbv",
+        "chatterbox_nano.ktw", "chatterbox_nano.cbv", "chatterbox_nano_clone.ktw",
     )
     commandLine(
         listOf("sh", "-ec", "adb=\$1; to=\$2; shift 2; \"\$adb\" shell mkdir -p \"\$to\"; \"\$adb\" push \"\$@\" \"\$to/\"")

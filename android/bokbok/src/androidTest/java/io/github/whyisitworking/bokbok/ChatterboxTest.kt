@@ -19,6 +19,7 @@ import kotlin.math.abs
 class ChatterboxTest {
     private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
     private val files = ChatterboxModelFiles(File("/data/local/tmp/bokbok-models", ChatterboxModel.NANO.fileName))
+    private val cloning = ChatterboxCloningFiles(File("/data/local/tmp/bokbok-models/chatterbox_nano_clone.ktw"))
 
     @Before fun needsTheProcessor() = assumeTrue("ARMv8.2", ChatterboxTts.isSupported)
 
@@ -53,6 +54,77 @@ class ChatterboxTest {
             piece.words.map { listOf(it.text, it.source, it.start, it.end) }
         }
         assertEquals(markedWords, plainWords)
+    }
+
+    @Test fun settingsChangeTheSpeech() = test {
+        ChatterboxTts.open(context, files, accelerator = Accelerator.CPU).use { tts ->
+            suspend fun speech(sampling: ChatterboxSampling = ChatterboxSampling(), seed: Long = 0) =
+                tts.stream("Hello there.", null, sampling, seed).toList().single().samples
+            val usual = speech()
+            assertFalse(usual.contentEquals(speech(seed = 1)))
+            assertFalse(usual.contentEquals(speech(ChatterboxSampling(topK = 1))))
+            assertTrue("back to the defaults", usual.contentEquals(speech()))
+        }
+    }
+
+    /** From a recording that the model's own voice speaks. */
+    @Test fun clonesAVoice() = test {
+        val folder = File(context.cacheDir, "voices").apply { deleteRecursively(); mkdirs() }
+        try {
+            ChatterboxTts.open(context, files, accelerator = Accelerator.CPU).use { tts ->
+                val text = "The rain had stopped by noon. Nobody in the village had expected that, least of all the old " +
+                    "fisherman. He put down his cup, looked at the sky for a long time, and smiled."
+                val pieces = tts.stream(text).toList()
+                val recording = FloatArray(pieces.sumOf { it.samples.size })
+                pieces.fold(0) { at, piece -> piece.samples.copyInto(recording, at); at + piece.samples.size }
+                assertTrue("${recording.size}", recording.size > 5 * BokbokTts.SAMPLE_RATE)
+
+                val voice = File(folder, "me.cbv")
+                cloning.makeVoice(recording, BokbokTts.SAMPLE_RATE, "Me", voice)
+                assertEquals(listOf("me.cbv"), folder.list()!!.toList())
+                tts.addVoice(voice)
+                voice.delete() // not needed any more
+                assertEquals(listOf("original", "Me"), tts.voices)
+                val speech = tts.stream("Hello there.", "me").toList()
+                assertEquals(listOf("Hello", "there."), speech.flatMap { it.words }.map { it.text })
+                assertTrue(speech.maxOf { piece -> piece.samples.maxOf(::abs) } > 0.05f)
+                val prepared = File(context.noBackupFilesDir, "bokbok-chatterbox-voices")
+                fun preparedVoices() = prepared.walk().count { it.isFile }
+                val before = preparedVoices()
+                tts.removeVoice("me")
+                assertEquals(before - 1, preparedVoices())
+                assertEquals(listOf("original"), tts.voices)
+                assertThrows<BokbokException.UnknownVoice> { tts.speak("Hello there.", "Me") }
+
+                cloning.makeVoice(recording, BokbokTts.SAMPLE_RATE, "original", voice)
+                val taken = assertThrows<BokbokException.Engine> { tts.addVoice(voice) }
+                assertTrue("${taken.message}", "original" in taken.message!!)
+            }
+        } finally {
+            folder.deleteRecursively()
+        }
+    }
+
+    @Test fun whatNoVoiceCanBeMadeOf() = test {
+        val folder = File(context.cacheDir, "no-voices").apply { deleteRecursively(); mkdirs() }
+        try {
+            val voice = File(folder, "me.cbv")
+            val noise = FloatArray(6 * 16_000) { ((it * 7919) % 2000 - 1000) / 10_000f }
+            val short = assertThrows<BokbokException.Recording> {
+                cloning.makeVoice(noise.copyOf(3 * 16_000), 16_000, "me", voice)
+            }
+            assertTrue("${short.message}", "3.0 seconds" in short.message!!)
+            assertThrows<BokbokException.Recording> { cloning.makeVoice(FloatArray(6 * 16_000), 16_000, "me", voice) }
+            assertThrows<BokbokException.Engine> { cloning.makeVoice(noise, 16_000, "", voice) }
+            assertThrows<BokbokException.Storage> { cloning.makeVoice(noise, 16_000, "me", File(folder, "none/me.cbv")) }
+            val missing = ChatterboxCloningFiles(File(folder, "chatterbox_nano_clone.ktw"))
+            assertThrows<BokbokException.ModelMissing> { missing.makeVoice(noise, 16_000, "me", voice) }
+            missing.path.writeText("something else")
+            assertThrows<BokbokException.ModelDamaged> { missing.makeVoice(noise, 16_000, "me", voice) }
+            assertEquals(listOf("chatterbox_nano_clone.ktw"), folder.list()!!.toList())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     /** Whichever it is, there is a reason if it is not the one that was asked for. */

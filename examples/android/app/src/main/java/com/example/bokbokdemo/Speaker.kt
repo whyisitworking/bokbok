@@ -20,6 +20,7 @@ import io.github.whyisitworking.bokbok.download.downloadSize
 import io.github.whyisitworking.bokbok.download.isDownloaded
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import java.io.File
 
 /** The models of both engines of the library. An app that needs only one engine can call it directly. */
 enum class Model(val title: String, private val bokbok: BokbokModel?) {
@@ -63,9 +64,12 @@ enum class Model(val title: String, private val bokbok: BokbokModel?) {
     }
 }
 
-/** What an engine is opened with. [isFast] is not for Chatterbox Nano, and [method] for nothing else. */
+/**
+ * What an engine is opened with. [isFast] is not for Chatterbox Nano, and [method] for nothing else: without one, the
+ * voice decides.
+ */
 data class Options(
-    val accelerator: Accelerator, val isFast: Boolean = false, val method: ChatterboxMethod = ChatterboxMethod.BALANCED,
+    val accelerator: Accelerator, val isFast: Boolean = false, val method: ChatterboxMethod? = null,
 )
 
 /** What the app needs of an engine. */
@@ -81,6 +85,10 @@ interface Speaker : AutoCloseable {
     suspend fun warmUp()
     fun pause()
     suspend fun resume(): Boolean
+
+    // Only Chatterbox Nano speaks with voices of the user's own.
+    suspend fun addVoice(file: File): Unit = throw UnsupportedOperationException()
+    suspend fun removeVoice(name: String): Unit = throw UnsupportedOperationException()
 }
 
 private class BokbokSpeaker(private val tts: BokbokTts) : Speaker, AutoCloseable by tts {
@@ -102,8 +110,10 @@ private class ChatterboxSpeaker(private val tts: ChatterboxTts) : Speaker, AutoC
     override val acceleratorProblem get() = tts.acceleratorProblem
     override val state get() = tts.state
     override suspend fun speak(request: Request, onWord: (SpokenWord) -> Unit) =
-        tts.speak(request.text, request.voice, onWord)
+        tts.speak(request.text, request.voice, onWord = onWord)
     override suspend fun warmUp() = tts.stream("Hello there.").collect()
     override fun pause() = tts.pause()
     override suspend fun resume() = tts.resume()
+    override suspend fun addVoice(file: File) = tts.addVoice(file)
+    override suspend fun removeVoice(name: String) = tts.removeVoice(name)
 }

@@ -9,6 +9,10 @@ speech, and a call, another app that takes the sound, or unplugged headphones pa
 times faster than real time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
 
 Chatterbox Nano has its own engine, and other options: no speed, three methods, and the GPU unless you choose the CPU.
+It can also speak with your own voice: tap "Voice", then "Make a voice from a recording". The app shows a text to read
+aloud, and makes the voice on the phone. This needs another download, of 268 MB, and the permission to use the microphone,
+which the app asks for when you press Record. Only record your own voice, or one you may use. The recording is only in
+memory and gone when the voice is made. The voice stays in the app's private files, outside of backups, until you delete it.
 
 <img src="../../docs/images/oneplus-13.jpg" width="260" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
 
@@ -48,9 +52,14 @@ this repository.
 | [`SpeechModel.kt`](app/src/main/java/com/example/bokbokdemo/SpeechModel.kt) | Downloads and opens a model, speaks, pauses and stops |
 | [`Speaker.kt`](app/src/main/java/com/example/bokbokdemo/Speaker.kt) | The two engines behind one interface, since the app offers both |
 | [`ModelList.kt`](app/src/main/java/com/example/bokbokdemo/ModelList.kt) | The list of models, and the download |
-| [`VoicePicker.kt`](app/src/main/java/com/example/bokbokdemo/VoicePicker.kt) | The voices to choose from |
+| [`VoicePicker.kt`](app/src/main/java/com/example/bokbokdemo/VoicePicker.kt) | The voices to choose from, and your own to delete |
+| [`CloneScreen.kt`](app/src/main/java/com/example/bokbokdemo/CloneScreen.kt) | The screen that makes a voice from a recording |
+| [`CloneModel.kt`](app/src/main/java/com/example/bokbokdemo/CloneModel.kt) | What that screen does: download, record, listen, make the voice |
+| [`VoiceRecorder.kt`](app/src/main/java/com/example/bokbokdemo/VoiceRecorder.kt) | The microphone, and playing the recording |
 | [`SpeechScreen.kt`](app/src/main/java/com/example/bokbokdemo/SpeechScreen.kt) | The screen, and the licences that an app has to show |
 | [`Theme.kt`](app/src/main/java/com/example/bokbokdemo/Theme.kt) | The colours, and the cards |
+
+Until you choose a method, it is Balanced for the model's own voice and Original for yours, which is the library's default.
 
 Fast mode, the method and the GPU are chosen when the model is opened, so changing one closes the engine and opens another. The library
 reaches the GPU through Vulkan. If that cannot be used, the CPU speaks and the app says why. If it fails in the middle of a

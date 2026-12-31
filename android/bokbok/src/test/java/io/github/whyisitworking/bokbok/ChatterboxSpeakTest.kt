@@ -1,6 +1,7 @@
 package io.github.whyisitworking.bokbok
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
@@ -94,6 +95,99 @@ class ChatterboxSpeakTest {
         assertFalse(output.stopped)
         output.releaseAll()
         assertEquals(output.audio, speech.await().audio)
+    }
+
+    @Test fun everyTextHasItsOwnSettings() = test {
+        val sampling = ChatterboxSampling(temperature = 0.5f, topP = 1f, topK = 3, repetitionPenalty = 1f)
+        chatterbox.speak(SENTENCE, "TWO", sampling, seed = -7)
+        chatterbox.save(SENTENCE, File(folder.root, "speech.wav"), sampling = sampling, seed = 8)
+        chatterbox.stream(SENTENCE, sampling = sampling, seed = 9).toList()
+        chatterbox.speak(SENTENCE)
+        assertEquals(listOf("two", null, null, null), model.starts.map { it.first })
+        assertEquals(listOf(-7L, 8L, 9L, 0L), model.starts.map { it.second.seed })
+        assertEquals(List(3) { sampling }, model.starts.map { it.second.sampling }.take(3))
+        with(model.starts.last().second.sampling) {
+            assertEquals(listOf(0.8f, 0.95f, 1000, 1.2f), listOf(temperature, topP, topK, repetitionPenalty))
+        }
+    }
+
+    @Test fun impossibleSettingsAreRefused() = test {
+        for (number in listOf(0f, 0.009f, 100.1f, -1f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertThrows<IllegalArgumentException> { ChatterboxSampling(temperature = number) }
+            assertThrows<IllegalArgumentException> { ChatterboxSampling(repetitionPenalty = number) }
+        }
+        for (number in listOf(0f, -0.1f, 1.001f, Float.NaN)) {
+            assertThrows<IllegalArgumentException> { ChatterboxSampling(topP = number) }
+        }
+        assertThrows<IllegalArgumentException> { ChatterboxSampling(topK = 0) }
+        ChatterboxSampling(0.01f, 1f, 1, 100f)
+        ChatterboxSampling(100f, Float.MIN_VALUE, Int.MAX_VALUE, 0.01f)
+    }
+
+    @Test fun voicesComeAndGo() = test {
+        chatterbox.addVoice(File("Me"))
+        assertEquals(listOf("one", "two", "Me"), chatterbox.voices)
+        chatterbox.speak(SENTENCE, "me")
+        assertEquals("Me", model.starts.last().first)
+        assertThrows<BokbokException.Engine> { chatterbox.addVoice(File("damaged")) }
+        assertThrows<BokbokException.Engine> { chatterbox.removeVoice("one") }
+        assertThrows<BokbokException.UnknownVoice> { chatterbox.removeVoice("you") }
+        assertEquals(listOf("one", "two", "Me"), chatterbox.voices)
+        chatterbox.removeVoice("ME")
+        assertEquals(VOICES, chatterbox.voices)
+        assertThrows<BokbokException.UnknownVoice> { chatterbox.speak(SENTENCE, "me") }
+        chatterbox.close()
+        assertThrows<BokbokException.Closed> { chatterbox.addVoice(File("Me")) }
+        assertThrows<BokbokException.Closed> { chatterbox.removeVoice("Me") }
+    }
+
+    /** The library ignores the case of A to Z only. */
+    @Test fun namesThatDifferInAnAccentedCapital() = test {
+        chatterbox.addVoice(File("Élise"))
+        chatterbox.addVoice(File("élise"))
+        chatterbox.speak(SENTENCE, "élise")
+        assertEquals("élise", model.starts.last().first)
+    }
+
+    @Test fun changingTheVoiceThatSpeaksEndsItLikeStop() = test {
+        for (change in listOf<suspend () -> Unit>({ chatterbox.addVoice(File("ME")) }, { chatterbox.removeVoice("me") })) {
+            chatterbox.addVoice(File("me"))
+            val output = prepare(FakeOutput(holdsFinish = true))
+            val speech = async { chatterbox.speak(SENTENCE, "me") }
+            output.finishing.await()
+            change()
+            assertTrue(output.stopped)
+            speech.await()
+            assertEquals(SpeechState.IDLE, chatterbox.state.value)
+        }
+    }
+
+    /** The library would say that the text is over, and the file would look complete. */
+    @Test fun aFileIsNotCutShortWhenItsVoiceGoes() = test {
+        chatterbox.addVoice(File("me"))
+        model.holdAt(1)
+        val file = File(folder.root, "speech.wav")
+        val saving = async { chatterbox.save(TEXT, file, "me") }
+        model.held.await()
+        val removing = async(start = CoroutineStart.UNDISPATCHED) { chatterbox.removeVoice("me") }
+        model.release()
+        removing.await()
+        assertThrows<CancellationException> { saving.await() }
+        assertFalse(file.exists())
+    }
+
+    @Test fun otherSpeechGoesOnWhenVoicesChange() = test {
+        chatterbox.addVoice(File("me"))
+        for (voice in listOf(null, "me")) {
+            val output = prepare(FakeOutput(holdsFinish = true))
+            val speech = async { chatterbox.speak(TEXT, voice) }
+            output.finishing.await()
+            chatterbox.addVoice(File("other"))
+            chatterbox.removeVoice("other")
+            assertFalse(output.stopped)
+            output.releaseAll()
+            assertEquals(output.audio, speech.await().audio)
+        }
     }
 
     @Test fun aGpuThatFailsOnTheWayLeavesItsReason() = test {

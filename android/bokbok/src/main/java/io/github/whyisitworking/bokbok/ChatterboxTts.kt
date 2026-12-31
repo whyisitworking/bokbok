@@ -39,7 +39,7 @@ public class ChatterboxTts internal constructor(
 ) : AutoCloseable {
     private val core = Core(engine, interruptions, makeOutput)
 
-    /** The names of the voices. The first is the default. */
+    /** The names of the voices: those of the model, and then those of [addVoice]. The first is the default. */
     public val voices: List<String> get() = engine.voices
 
     /** What is in use now. Turns into [Accelerator.CPU] if the GPU fails on the way. */
@@ -60,13 +60,16 @@ public class ChatterboxTts internal constructor(
      *
      * @param text What to say. If there is nothing to say, this returns without an error.
      * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param sampling How freely it chooses the sounds.
+     * @param seed Another number is another way to say the same.
      * @param onWord Is called when a word begins to be heard. The times are estimates: in our test, the word shown was the
      * one heard 88.5% of the time.
      * @return How long it was and how fast it was computed.
      */
     public suspend fun speak(
-        text: String, voice: String? = null, onWord: ((SpokenWord) -> Unit)? = null,
-    ): SpeechResult = core.speak(text, voice, speed = 1f, onWord)
+        text: String, voice: String? = null, sampling: ChatterboxSampling = ChatterboxSampling(), seed: Long = 0,
+        onWord: ((SpokenWord) -> Unit)? = null,
+    ): SpeechResult = core.speak(text, voice, Manner(sampling = sampling, seed = seed), onWord)
 
     /** Silences [speak] at once, which then waits. As [BokbokTts.pause]. */
     public fun pause() {
@@ -86,9 +89,13 @@ public class ChatterboxTts internal constructor(
      *
      * @param file The file to write. Its folder has to exist.
      * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param sampling How freely it chooses the sounds.
+     * @param seed Another number is another way to say the same.
      */
-    public suspend fun save(text: String, file: File, voice: String? = null): SpeechResult =
-        core.save(text, file, voice, speed = 1f)
+    public suspend fun save(
+        text: String, file: File, voice: String? = null, sampling: ChatterboxSampling = ChatterboxSampling(),
+        seed: Long = 0,
+    ): SpeechResult = core.save(text, file, voice, Manner(sampling = sampling, seed = seed))
 
     /** Ends the current speech, also a paused one, and silences it at once. As [BokbokTts.stop]. */
     public fun stop() {
@@ -100,8 +107,42 @@ public class ChatterboxTts internal constructor(
      * As [BokbokTts.stream].
      *
      * @param voice One of [voices], in upper or lower case, or null for the first.
+     * @param sampling How freely it chooses the sounds.
+     * @param seed Another number is another way to say the same.
      */
-    public fun stream(text: String, voice: String? = null): Flow<SpeechPiece> = core.stream(text, voice, speed = 1f)
+    public fun stream(
+        text: String, voice: String? = null, sampling: ChatterboxSampling = ChatterboxSampling(), seed: Long = 0,
+    ): Flow<SpeechPiece> = core.stream(text, voice, Manner(sampling = sampling, seed = seed))
+
+    /**
+     * Adds the voice of a file from [makeVoice] to [voices], until [close]. The file is read at once, and not needed any
+     * more. While something is spoken, this waits for the piece that is being computed.
+     *
+     * A voice that was added before under the same name, in upper or lower case, is replaced. If it is speaking, that ends
+     * as by [stop]. Other speech goes on.
+     *
+     * Throws [BokbokException.Engine] when the file cannot be read, or when a voice of the model has this name, and
+     * [BokbokException.Closed] after [close]. All is then as before. If this is cancelled, the voice can be there or not.
+     */
+    public suspend fun addVoice(file: File) {
+        engine.addVoice(file)
+    }
+
+    /**
+     * Forgets a voice that [addVoice] has added, and deletes what the engine has prepared of it. The file that it came from
+     * is the app's to delete. While something is spoken, this waits for the piece that is being computed.
+     *
+     * If the voice is speaking, that ends as by [stop]. Other speech goes on.
+     *
+     * Throws [BokbokException.UnknownVoice] when there is no such voice, [BokbokException.Engine] for a voice of the model,
+     * [BokbokException.Storage] when what was prepared cannot be deleted, and [BokbokException.Closed] after [close]. If
+     * this is cancelled, the voice can be there or not.
+     *
+     * @param name In upper or lower case.
+     */
+    public suspend fun removeVoice(name: String) {
+        engine.removeVoice(name)
+    }
 
     /**
      * Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the
@@ -124,7 +165,8 @@ public class ChatterboxTts internal constructor(
          *
          * @param context Any context of the app.
          * @param files Where the model is.
-         * @param method The trade between speed and sound.
+         * @param method The trade between speed and sound. By default, the voice decides: [ChatterboxMethod.BALANCED] for
+         * those of the model, and [ChatterboxMethod.ORIGINAL], which is more like the speaker, for those of [addVoice].
          * @param accelerator What shapes the sound. If the GPU cannot be used, the CPU is, and [acceleratorProblem] says
          * why.
          * @param watermark Whether the speech has Perth, a mark by Resemble AI that is hard to hear, and by which software
@@ -135,7 +177,7 @@ public class ChatterboxTts internal constructor(
         public suspend fun open(
             context: Context,
             files: ChatterboxModelFiles,
-            method: ChatterboxMethod = ChatterboxMethod.BALANCED,
+            method: ChatterboxMethod? = null,
             accelerator: Accelerator = Accelerator.GPU,
             watermark: Boolean = true,
             interruptions: InterruptionBehavior = InterruptionBehavior.STOP,
