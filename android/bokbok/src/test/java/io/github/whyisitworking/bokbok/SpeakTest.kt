@@ -20,6 +20,7 @@ import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
@@ -382,17 +383,20 @@ class SpeakTest {
         val output = prepare(FakeOutput())
         val executor = Executors.newSingleThreadExecutor()
         val busy = CountDownLatch(1)
+        val begun = CountDownLatch(1)
         try {
             val words = CopyOnWriteArrayList<String>()
             val speech = async(executor.asCoroutineDispatcher()) {
                 tts.speak(TEXT) {
                     words += it.text
+                    begun.countDown()
                     busy.await()
                 }
             }
             val isPlayed = withTimeoutOrNull(10.seconds) { output.finishing.await() } != null
             assertEquals(PIECES * FakeModel.PIECE, output.samples)
             assertTrue(isPlayed)
+            assertTrue(begun.await(10, TimeUnit.SECONDS)) // the sound can be faster than the caller's thread
             assertEquals(ALL_WORDS.take(1), words)
             assertFalse(speech.isCompleted)
             busy.countDown()

@@ -61,5 +61,5 @@ The app uses the Swift package in the [root of the repository](../../Package.swi
 
 The package that this demo uses ran on an iPhone 14 Pro on 2026-12-24, in a test app, with the four models of KittenTTS
 and Kokoro. Pause and Resume worked, speech went on with the screen locked, and a call paused it. A download that was
-cancelled went on where it had stopped. Not tried: headphones that disconnect, and music from another app. Chatterbox
-Nano and making voices have not run on an iPhone yet. [How fast it was](../../docs/results.md#iphone)
+cancelled went on where it had stopped. Not tried: headphones that disconnect, and music from another app. On
+2027-01-01, the demo itself made a voice from a recording on that iPhone, and spoke with it. [How fast it was](../../docs/results.md#iphone)
