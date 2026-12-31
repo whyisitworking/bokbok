@@ -2,6 +2,7 @@
 //!
 //! It shares the numeric parts of the library with the other models, and nothing else: `tests/boundary.rs` checks that.
 mod attention;
+mod cloning;
 mod decoder;
 mod encoder;
 mod engine;
@@ -24,6 +25,7 @@ mod voice;
 mod vulkan;
 mod watermark;
 
+pub use cloning::VoiceCloner;
 pub(crate) use engine::ChatterboxReading;
 pub use engine::{ChatterboxMethod, ChatterboxPiece, ChatterboxStream, ChatterboxTts};
 

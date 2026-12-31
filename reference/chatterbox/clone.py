@@ -21,6 +21,9 @@ from source import load
 def clone(recording: Path, name: str, out: Path) -> None:
     model = load()
     model.prepare_conditionals(str(recording))
+    # For some recordings under 10 seconds the original has a frame more than its tokens need. The library refuses those.
+    clip = model.conds.gen
+    clip["prompt_feat"] = clip["prompt_feat"][:, :2 * clip["prompt_token"].shape[1]]
     voices = Writer()
     voices.add("format", [1], KIND_I32)
     write_voice(voices, name, model.conds, "A recording of the speaker", "Personal: not to be shared")

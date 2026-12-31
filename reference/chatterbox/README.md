@@ -14,6 +14,9 @@ hf download ResembleAI/chatterbox-nano --revision 71ccd1d0081b430592cea481f4307e
 python convert.py                       # models/chatterbox_nano.ktw and .cbv, what apps use
 python convert.py --precision fp32      # models/chatterbox_nano_fp32.ktw, to compare with PyTorch
 python goldens.py                       # models/chatterbox_nano_golden.ktw, about 3 minutes
+python convert.py --cloning             # models/chatterbox_nano_clone.ktw, for making voices
+python convert.py --cloning --precision fp32
+python clone_goldens.py                 # models/chatterbox_nano_clone_golden.ktw
 python -m pytest test_convert.py
 ```
 
@@ -28,6 +31,8 @@ cargo test --release --features chatterbox,probes -- --include-ignored
 | `source.py` | loads the original, after checking its files |
 | `convert.py` | the converter; says how the tensors are stored |
 | `goldens.py` | runs the original part by part and saves its results, with the random numbers it used |
+| `clone.py` | makes a voice file from a recording, as the original does. The library's `clone_probe` does the same without Python |
+| `clone_goldens.py` | saves how the original makes a voice, step by step, from recordings of its own voice |
 | `watermark.py` | the watermark at 24 kHz, as the library adds it |
 | `letters.py` | writes `src/chatterbox/letters.rs`: letters and numbers as the original's tokenizer sees them |
 | `timing.py` | word times in Python, which the library's are compared with |

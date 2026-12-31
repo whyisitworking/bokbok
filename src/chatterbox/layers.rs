@@ -277,6 +277,16 @@ impl Layer {
         all
     }
 
+    /// What a layer that looks as far ahead as back makes of every second step. It computes the others too: such layers
+    /// are few.
+    pub fn every_second(&self, rt: &mut Runtime, x: &Tensor) -> Tensor {
+        let mut all = Tensor::new(&rt.scratch, self.outputs, x.len());
+        self.run(rt, x, &mut all, 1, self.taps / 2, Residual::None);
+        Tensor::from_rows(&rt.scratch, self.outputs, x.len().div_ceil(2), |c, row| {
+            row.iter_mut().zip(all.row(c).iter().step_by(2)).for_each(|(y, x)| *y = *x);
+        })
+    }
+
     /// `layer(x) + residual` for a layer that looks only back.
     pub fn causal(&self, cx: &mut Context, x: &Tensor, residual: Residual) -> Tensor {
         let back = self.taps - 1;
@@ -313,7 +323,8 @@ impl Norm {
         layer_norm(&mut rt.pool, x, Some((&self.gain, &self.bias)), self.least);
     }
 
-    fn of(&self, rt: &mut Runtime, x: &Tensor) -> Tensor {
+    /// As [`run`](Self::run), but leaves `x` as it is.
+    pub fn of(&self, rt: &mut Runtime, x: &Tensor) -> Tensor {
         let mut y = Tensor::new(&rt.scratch, x.channels(), x.len());
         rt.pool.for_each_row(&mut y, |c, row| row.copy_from_slice(x.row(c)));
         self.run(rt, &mut y);

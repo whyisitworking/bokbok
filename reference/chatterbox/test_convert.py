@@ -64,6 +64,23 @@ def test_values_survive(expected, precision, tmp_path):
     assert np.frombuffer(voice["original.clip_mel"][2], np.float32).size == 80 * 2 * voice["original.clip"][1][0]
 
 
+@pytest.mark.parametrize("precision", ["fp32", "mixed"])
+def test_cloning_values_survive(precision, tmp_path):
+    expected = convert.cloning_tensors(source.load())
+    weights, kinds = read(convert.convert_cloning(source.folder(), tmp_path, precision)), set()
+    assert weights.keys() == expected.keys()
+    for name, value in expected.items():
+        kind, shape, data = weights[name]
+        kinds.add(kind)
+        dtype = np.float16 if kind == 4 else np.float32
+        with np.errstate(over="raise"):
+            value = value.astype(np.float32).astype(dtype)
+        actual = np.frombuffer(data, dtype)
+        actual = unpacked(shape, actual) if kind in (1, 4) else actual.reshape(shape)
+        assert np.array_equal(actual.reshape(value.shape), value), name
+    assert kinds == ({0, 1} if precision == "fp32" else {0, 1, 4})
+
+
 def test_phases_make_the_transposed_convolution():
     """The parts of `voc.ups` give what PyTorch's layer gives."""
     import torch

@@ -37,9 +37,9 @@ impl BiLstm<'_> {
             let recurrent = &self.recurrent[direction * hidden * gates..][..hidden * gates];
             let steps = steps.chunks_exact_mut(gates).zip(outputs.chunks_exact_mut(hidden));
             if direction == 0 {
-                run_direction(steps, recurrent, hidden);
+                lstm_steps(steps, recurrent, hidden);
             } else {
-                run_direction(steps.rev(), recurrent, hidden);
+                lstm_steps(steps.rev(), recurrent, hidden);
             }
         });
 
@@ -50,8 +50,13 @@ impl BiLstm<'_> {
     }
 }
 
-/// Runs over `(projected input, output)` pairs in the order given.
-fn run_direction<'a>(steps: impl Iterator<Item = (&'a mut [f32], &'a mut [f32])>, recurrent: &[f32], hidden: usize) {
+/// One direction: runs over `(projected input, output)` pairs in the order given. `recurrent` is
+/// `[from hidden][gate * hidden]`.
+pub(crate) fn lstm_steps<'a>(
+    steps: impl Iterator<Item = (&'a mut [f32], &'a mut [f32])>,
+    recurrent: &[f32],
+    hidden: usize,
+) {
     let mut state = vec![0.0; hidden];
     let mut cell = vec![0.0; hidden];
     for (gates, output) in steps {

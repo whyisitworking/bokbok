@@ -2,6 +2,7 @@
 """Convert Chatterbox Nano and its own voice into the library's files.
 
     python convert.py [--precision mixed|fp32] [--out ../../models]
+    python convert.py --cloning [...]        # instead: the networks that make a voice from a recording
 
 `mixed`, what apps use, has the language model's matrices in int8 and the sound part's weights in half precision.
 `fp32` has everything in single precision, to compare with PyTorch.
@@ -15,6 +16,16 @@ Tensors keep their PyTorch names, after `t3.` (text to speech tokens), `flow.` (
 * the convolutions of the excitation with a stride are matrices whose inputs are [channel][tap];
 * what the decoder's step embedding adds in every residual block is there as numbers, `time.{step}.{kind}.{i}`: step 0
   and 1 are the two of the original, step 2 is the single one from 0 to 1.
+
+With `--cloning`: `s3.` (sound to speech tokens), `campplus.` (the sound part's speaker) and `ve.` (the language part's).
+Then
+
+* a batch normalisation is `...gain` and `...offset`: what its statistics and its weights come to;
+* a convolution over bands and time is one over time, whose inputs are [band tap][channel];
+* the two biases of an LSTM's gates are one, and what it takes from the step before is [from][to];
+* `mel.*` are the filters of the four spectrograms, [band][frequency].
+
+The LSTM stays in single precision with `mixed` too: its spectrogram has numbers too small for half precision.
 """
 from __future__ import annotations
 
@@ -23,8 +34,10 @@ import hashlib
 import sys
 from pathlib import Path
 
+import librosa
 import numpy as np
 import torch
+import torchaudio.compliance.kaldi as kaldi
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from container import (KIND_BYTES, KIND_HALVES, KIND_I32, KIND_INT8, KIND_PACKED, KIND_PACKED_HALVES, Writer, pack_conv,
@@ -90,6 +103,65 @@ def tensors(model) -> dict[str, np.ndarray]:
     for i, layer in enumerate(model.watermarker.perth_net.encoder.layers):
         all_[f"perth.{i}.weight"], all_[f"perth.{i}.bias"] = (x.detach().numpy() for x in (layer.conv.weight, layer.conv.bias))
     return {**fused(all_), **step_embeddings(model.s3gen.flow.decoder.estimator)}
+
+
+def cloning_tensors(model) -> dict[str, np.ndarray]:
+    """Everything that making a voice needs, in single precision."""
+    tokenizer, speaker = model.s3gen.tokenizer, model.s3gen.speaker_encoder
+    out = {}
+    states = {"s3": tokenizer.state_dict(), "campplus": speaker.state_dict()}
+    for part, state in states.items():
+        for name, value in state.items():
+            value, base = value.numpy(), name.rsplit(".", 1)[0]
+            if ".attn.query." in name:
+                others = [name.replace("query", other) for other in ("key", "value")]
+                parts = [value, *(state[other].numpy() if other in state else np.zeros_like(value) for other in others)]
+                out[f"{part}.{name.replace('query', 'qkv')}"] = np.concatenate(parts)
+            elif name.endswith("fsmn_block.weight"):
+                out[f"{part}.{base}"] = value[:, 0]
+            elif name.endswith("running_var"):
+                gain = state.get(f"{base}.weight", torch.ones(len(value))).numpy() / np.sqrt(value.astype(np.float64) + 1e-5)
+                offset = state.get(f"{base}.bias", torch.zeros(len(value))).numpy()
+                out[f"{part}.{base}.gain"] = gain
+                out[f"{part}.{base}.offset"] = offset - state[f"{base}.running_mean"].numpy() * gain
+            elif value.ndim == 4:
+                out[f"{part}.{name}"] = value.transpose(0, 2, 1, 3).reshape(len(value), -1, value.shape[3])
+            elif not (name in ("_mel_filters", "window") or f"{base}.running_var" in state or ".key." in name
+                      or ".value." in name):
+                out[f"{part}.{name}"] = value
+    lstm = {name: value.detach().numpy() for name, value in model.ve.lstm.named_parameters()}
+    for i in range(3):
+        out[f"ve.lstm.{i}.input.weight"] = lstm[f"weight_ih_l{i}"]
+        out[f"ve.lstm.{i}.input.bias"] = lstm[f"bias_ih_l{i}"] + lstm[f"bias_hh_l{i}"]
+        out[f"ve.lstm.{i}.recurrent"] = lstm[f"weight_hh_l{i}"].T
+    out.update({f"ve.proj.{name}": value.detach().numpy() for name, value in model.ve.proj.named_parameters()})
+    fbank, _ = kaldi.get_mel_banks(80, 512, 16000.0, 20.0, 0.0, 100.0, -500.0, 1.0)
+    out.update({
+        "mel.clip": librosa.filters.mel(sr=24000, n_fft=1920, n_mels=80, fmin=0, fmax=8000),
+        "mel.s3": tokenizer._mel_filters.numpy(),
+        "mel.campplus": np.pad(fbank.numpy(), ((0, 0), (0, 1))),
+        "mel.ve": librosa.filters.mel(sr=16000, n_fft=400, n_mels=40, fmin=0, fmax=8000),
+    })
+    return out
+
+
+def write_cloning(out: Writer, name: str, value: np.ndarray, precision: str) -> None:
+    if not name.endswith(".weight") or value.ndim == 1:
+        out.add(name, value)
+    elif precision == "fp32" or name.startswith("ve."):
+        out.add(name, pack_conv(value), KIND_PACKED, (*value.shape, 1)[:3])
+    else:
+        out.add(name, pack_conv(value), KIND_PACKED_HALVES, (*value.shape, 1)[:3])
+
+
+def convert_cloning(files: Path, out: Path, precision: str) -> Path:
+    weights = Writer()
+    for name, value in cloning_tensors(load(files)).items():
+        write_cloning(weights, name, value, precision)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / ("chatterbox_nano_clone.ktw" if precision == "mixed" else "chatterbox_nano_clone_fp32.ktw")
+    print(f"{path}: {len(weights.items)} tensors, {weights.save(path) / 1e6:.2f} MB")
+    return path
 
 
 def is_product(name: str, value: np.ndarray) -> bool:
@@ -170,5 +242,6 @@ if __name__ == "__main__":
     parser.add_argument("--precision", choices=("mixed", "fp32"), default="mixed")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "models")
     parser.add_argument("--files", type=Path, default=folder(), help="the original's files")
+    parser.add_argument("--cloning", action="store_true", help="write the networks that make a voice")
     arguments = parser.parse_args()
-    convert(arguments.files, arguments.out, arguments.precision)
+    (convert_cloning if arguments.cloning else convert)(arguments.files, arguments.out, arguments.precision)

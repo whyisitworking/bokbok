@@ -32,9 +32,20 @@ Only in the Android package. All of it is written anew in Rust, after the Python
 | `src/chatterbox/encoder.rs`, `attention.rs` | Chatterbox `models/s3gen/transformer`, from [CosyVoice](https://github.com/FunAudioLLM/CosyVoice) and [WeNet](https://github.com/wenet-e2e/wenet), which modified [ESPnet](https://github.com/espnet/espnet) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`, the same text for WeNet, and `licenses/Apache-2.0-ESPnet.txt`) | © 2024 Alibaba Inc; 2020-2021 Mobvoi Inc.; 2019 Shigeki Karita; 2020 Johns Hopkins University |
 | `src/chatterbox/decoder.rs`, `vulkan/decoder.rs` and its shaders | Chatterbox `models/s3gen/decoder.py`, `flow.py`, `flow_matching.py`, from CosyVoice, and `models/s3gen/matcha`, from [Matcha-TTS](https://github.com/shivammehta25/Matcha-TTS) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`); MIT (`licenses/MIT-Matcha-TTS.txt`) | © 2024 Alibaba Inc; 2023 Shivam Mehta |
 | `src/chatterbox/vocoder.rs`, `excitation.rs`, `vulkan/vocoder.rs` and its shaders | Chatterbox `models/s3gen/hifigan.py` and `f0_predictor.py`, from CosyVoice, which modified [HiFi-GAN](https://github.com/jik876/hifi-gan), [ParallelWaveGAN](https://github.com/kan-bayashi/ParallelWaveGAN) and [BigVGAN](https://github.com/NVIDIA/BigVGAN), and uses [snake](https://github.com/EdwardDixon/snake) | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`); MIT (`licenses/MIT-HiFi-GAN.txt`, `MIT-ParallelWaveGAN.txt`, `MIT-BigVGAN.txt`, `MIT-snake.txt`) | © 2024 Alibaba Inc; 2020 Jungil Kong; 2020 Tomoki Hayashi; 2024 NVIDIA CORPORATION; 2020 Edward Dixon |
+| `src/chatterbox/cloning/`: the order of the work, `voice_encoder.rs` | Chatterbox `tts_turbo.py`, `models/s3gen/s3gen.py` and `models/voice_encoder`, from [Real-Time-Voice-Cloning](https://github.com/CorentinJ/Real-Time-Voice-Cloning) | MIT (`licenses/MIT-Chatterbox.txt`, `MIT-Real-Time-Voice-Cloning.txt`) | © 2025 Resemble AI; 2019 Corentin Jemine; 2018 Rayhane Mama; 2019 fatchord; 2015 braindead |
+| `src/chatterbox/cloning/speech_tokens.rs` | [S3Tokenizer](https://github.com/xingchensong/S3Tokenizer) `model_v2.py`, which uses parts of [Whisper](https://github.com/openai/whisper), and Chatterbox `models/s3tokenizer` | Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`, the same text); MIT (`licenses/MIT-Whisper.txt`) | © Mddct: Dinghao Zhou; Xingchen Song; 2022 OpenAI |
+| `src/chatterbox/cloning/campplus.rs` | Chatterbox `models/s3gen/xvector.py`, from [FunASR](https://github.com/modelscope/FunASR), which modified [3D-Speaker](https://github.com/modelscope/3D-Speaker) | MIT (`licenses/MIT-FunASR.txt`); Apache-2.0 (`licenses/Apache-2.0-CosyVoice.txt`, the same text) | © 2025 FunASR; 3D-Speaker |
+| `src/chatterbox/cloning/loudness.rs` | [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm) `meter.py`, `iirfilter.py` | MIT (`licenses/MIT-pyloudnorm.txt`) | © 2018 Christian Steinmetz |
+| `src/chatterbox/cloning/spectrogram.rs` (`speaker`), `resample.rs` (`resample_clip`) | [torchaudio](https://github.com/pytorch/audio) 2.6.0 `compliance/kaldi.py`, `functional.py` | BSD-2-Clause (`licenses/BSD-2-torchaudio.txt`) | © 2017 Facebook Inc. (Soumith Chintala) |
+| `src/chatterbox/cloning/voice_encoder.rs` (`trimmed`) | [librosa](https://github.com/librosa/librosa) 0.11.0 `effects.py` | ISC (`licenses/ISC-librosa.txt`) | © 2013-2023 librosa development team |
+
+The original resamples recordings with soxr, which is under the LGPL. `resample` in `resample.rs` has none of its code: it
+is a sinc filter with Kaiser's window, written from the textbook formulas.
 
 The model files `chatterbox_nano.ktw` and `chatterbox_nano.cbv` hold the weights and the voice of
 [ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano), and Perth's: MIT, © 2025 Resemble AI.
+`chatterbox_nano_clone.ktw`, which only making a voice needs, holds more weights from there, and filters computed with
+librosa and torchaudio.
 
 ## Crates linked into the library
 

@@ -28,7 +28,7 @@ use std::thread;
 
 /// Pieces that the language model speaks side by side, after the first.
 const WIDTH: usize = 4;
-const THREADS: usize = 2;
+pub(super) const THREADS: usize = 2;
 /// The speech token for silence. The original adds three to every piece, which the sound part looks ahead to.
 const SILENCE: [u32; 3] = [4299; 3];
 

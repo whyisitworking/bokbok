@@ -1,9 +1,7 @@
 //! Voices: what the model keeps of a recording. A pack of them, `.cbv`, is a KTW1 file.
 use crate::check;
 use crate::error::{Error, Result};
-use crate::weights::Weights;
-#[cfg(test)]
-use crate::weights::{self, Values};
+use crate::weights::{self, Values, Weights};
 use std::path::{Path, PathBuf};
 
 /// The most speech tokens of the recording that the language part hears: 15 seconds.
@@ -106,7 +104,7 @@ impl Voice {
         (self.clip.len() - CLIP_END) / KEPT_STEP * KEPT_STEP
     }
 
-    fn checked(self) -> Result<Self> {
+    pub fn checked(self) -> Result<Self> {
         let name = &self.name;
         check!(self.speaker.len() == 256 && self.clip_speaker.len() == 192, "voice {name}: wrong size of the speaker");
         check!((1..=PROMPT).contains(&self.prompt.len()), "voice {name}: {} tokens in the prompt", self.prompt.len());
@@ -126,12 +124,10 @@ impl Voice {
     }
 
     /// Writes a pack with this voice alone.
-    #[cfg(test)]
     pub fn write(&self, path: impl AsRef<Path>) -> Result<()> {
         Self::write_all(std::slice::from_ref(self), path)
     }
 
-    #[cfg(test)]
     pub fn write_all(voices: &[Self], path: impl AsRef<Path>) -> Result<()> {
         let mut records = vec![("format".to_owned(), Values::Integers(&[FORMAT]))];
         let integers = |tokens: &[u32]| tokens.iter().map(|&token| token as i32).collect::<Vec<_>>();

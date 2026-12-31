@@ -55,6 +55,10 @@ required-features = ["probes"]
 name = "chatterbox_probe"
 required-features = ["probes", "chatterbox"]
 
+[[bin]]
+name = "clone_probe"
+required-features = ["probes", "chatterbox"]
+
 [lints.rust]
 missing_docs = "warn"
 unsafe_op_in_unsafe_fn = "deny"

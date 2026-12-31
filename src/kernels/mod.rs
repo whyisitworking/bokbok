@@ -43,6 +43,8 @@ pub(crate) use conv::{Conv, Residual, Scale};
 pub(crate) use conv_f32::ConvWeights;
 pub(crate) use conv_half::HalfWeights;
 pub(crate) use linear_i8::{Int8Linear, Int8Weights};
+#[cfg(feature = "chatterbox")]
+pub(crate) use lstm::lstm_steps;
 pub(crate) use lstm::{sigmoid, BiLstm};
 pub(crate) use moments::Moments;
 pub(crate) use norm::layer_norm;
