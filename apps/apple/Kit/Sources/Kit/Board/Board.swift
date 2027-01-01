@@ -40,7 +40,7 @@ public final class Board {
 
     public static func show(_ name: String) -> Board? {
         guard let scene = scenes.first(where: { $0.name == name }) else { return nil }
-        let board = Board(text: texts[name] ?? script)
+        let board = Board(text: texts[name] ?? script, hasChatterbox: name != "NotSupported")
         scene.prepare(board)
         return board
     }
