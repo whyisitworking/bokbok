@@ -415,6 +415,8 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
     private let layout = SpokenLayout()
     /// The sentences that a screen reader has asked for.
     private var elements: [Int: SentenceElement] = [:]
+    /// Only while reading: else it takes the tap that brings the keyboard.
+    private let jumps = UITapGestureRecognizer()
     private var laidOut = CGSize.zero
 
     init(_ keeper: SpokenText.Keeper) {
@@ -435,7 +437,9 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
         smartDashesType = .no
         // The hint is drawn anew after a turn of the phone.
         contentMode = .redraw
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
+        jumps.addTarget(self, action: #selector(tap))
+        jumps.isEnabled = false
+        addGestureRecognizer(jumps)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -471,6 +475,7 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
         if content == old { return }
         keeper.content = content
         keeper.isFilling = true
+        jumps.isEnabled = !content.isEditing
         if content.version != old.version || content.growth != old.growth || typingAttributes[.paragraphStyle] == nil {
             let attributes = spokenAttributes(content.growth)
             textStorage.fill(content.text, attributes)
