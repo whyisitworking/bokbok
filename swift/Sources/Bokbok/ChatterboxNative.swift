@@ -67,6 +67,13 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
         }
     }
 
+    func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?) {
+        guard accelerator == .cpu else { throw BokbokError.acceleratorFailed("Chatterbox Nano runs on the CPU") }
+        return (.cpu, nil)
+    }
+
+    func acceleratorInUse() -> Accelerator { .cpu }
+
     func free() { bb_chatterbox_free(tts) }
 
     /// Returns the name of the voice in the file.
