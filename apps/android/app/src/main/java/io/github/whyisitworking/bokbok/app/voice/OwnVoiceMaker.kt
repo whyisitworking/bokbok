@@ -30,7 +30,8 @@ sealed interface OwnStep {
     data class Read(val problem: Problem? = null) : OwnStep
     data class Recording(val seconds: Float) : OwnStep
     data class Listen(val seconds: Float) : OwnStep
-    data class Downloading(val received: Long, val total: Long) : OwnStep
+    /** [held] is the download that keeps it from going on, and its state. Null while one is running. */
+    data class Downloading(val received: Long, val total: Long, val held: Pair<Download, DownloadState>? = null) : OwnStep
     data class Making(val name: String) : OwnStep
     data class Ready(val voice: Voice) : OwnStep
     sealed interface Problem {
@@ -147,7 +148,11 @@ class OwnVoiceMaker(
                         else -> 0L
                     }
                 }
-                state.value = OwnStep.Downloading(received, wanted.sumOf(downloads::size))
+                val isRunning = wanted.any { states[it] is DownloadState.Running }
+                val held = if (isRunning) null else wanted.firstOrNull { states[it] != DownloadState.Ready }
+                state.value = OwnStep.Downloading(
+                    received, wanted.sumOf(downloads::size), held?.let { it to (states[it] ?: DownloadState.Absent) },
+                )
             }
             isThere
         }
