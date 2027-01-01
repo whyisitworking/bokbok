@@ -19,7 +19,7 @@ public final class Board {
     public let parts: Parts
     public let shell = Shell()
 
-    public static var scenes: [BoardScene] { pageScenes + voiceScenes + saveScenes + ownScenes + settingsScenes + smallScenes }
+    public static var scenes: [BoardScene] { pageScenes + voiceScenes + saveScenes + ownScenes + settingsScenes + smallScenes + macScenes }
 
     /// A page with `text`, or with the sample of the first start.
     init(text: String? = nil, voice: Voice = .standard, shelf: [Voice] = [], hasChatterbox: Bool = true) {

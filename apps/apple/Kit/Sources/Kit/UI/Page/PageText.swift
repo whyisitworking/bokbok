@@ -18,7 +18,10 @@ public struct PageText: View {
                     // The notice stands above the buttons, so it is drawn here and not by PageNotice.
                     VStack(spacing: Space.l) {
                         NoticeOfPage(parts: parts)
+                        // On the Mac the sidebar opens files and the keyboard pastes.
+                        #if !os(macOS)
                         buttons
+                        #endif
                     }
                 }
             }
@@ -69,6 +72,7 @@ public struct PageText: View {
             })
     }
 
+    #if !os(macOS)
     private var buttons: some View {
         HStack(spacing: Space.s) {
             SoftButton(Words.paste, icon: .contentPaste, action: paste)
@@ -79,13 +83,10 @@ public struct PageText: View {
 
     /// The clipboard is read only now, after the tap.
     private func paste() {
-        #if os(macOS)
-        let text = NSPasteboard.general.string(forType: .string)
-        #else
         let text = UIPasteboard.general.string
-        #endif
         if let text { parts.page.openText(text, playsAtOnce: false) }
     }
+    #endif
 }
 
 extension PageState {
