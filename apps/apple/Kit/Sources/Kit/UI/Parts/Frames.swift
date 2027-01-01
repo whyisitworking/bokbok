@@ -35,6 +35,7 @@ public struct PageHeader<Actions: View>: View {
 }
 
 /// Header, then content that is at most 640 wide, in the middle, and scrolls if it has to. `bottom` stays below, above the keyboard.
+/// In the Mac's settings window, whose pages have no way back, it stands at the left and may fill the board's window.
 public struct Screen<Actions: View, Content: View, Bottom: View>: View {
     private let title: String
     private let onBack: (() -> Void)?
@@ -57,8 +58,8 @@ public struct Screen<Actions: View, Content: View, Bottom: View>: View {
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 PageHeader(title, onBack: onBack) { actions }
-                    .frame(maxWidth: Size.content)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: width)
+                    .frame(maxWidth: .infinity, alignment: side)
                     .background(Color.surface)
             }
             if Bottom.self != EmptyView.self {
@@ -73,9 +74,19 @@ public struct Screen<Actions: View, Content: View, Bottom: View>: View {
         VStack(alignment: .leading, spacing: Space.l, content: parts)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, Space.edge)
-            .frame(maxWidth: Size.content)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: width)
+            .frame(maxWidth: .infinity, alignment: side)
     }
+
+    private var isSettingsWindow: Bool {
+        #if os(macOS)
+        onBack == nil
+        #else
+        false
+        #endif
+    }
+    private var width: CGFloat { isSettingsWindow ? Size.window.width - Size.sidebar : Size.content }
+    private var side: Alignment { isSettingsWindow ? .leading : .center }
 }
 
 /// What is inside a sheet or a popover: the title in titleLarge, `beside` and a cross in one row, then the parts with 16 between

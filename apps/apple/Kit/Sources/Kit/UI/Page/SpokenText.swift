@@ -195,6 +195,8 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         documentView = words
         drawsBackground = false
         hasVerticalScroller = true
+        // Else "always show scroll bars" leaves an empty track beside a short text.
+        autohidesScrollers = true
         automaticallyAdjustsContentInsets = false
         NotificationCenter.default.addObserver(
             self, selector: #selector(scrolledByHand), name: NSScrollView.willStartLiveScrollNotification, object: self)

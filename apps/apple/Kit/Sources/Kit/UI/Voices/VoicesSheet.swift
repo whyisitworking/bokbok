@@ -94,6 +94,10 @@ struct VoicesSheet: View {
                     if model == .chatterbox { addOwn }
                 }
             }
+            #if os(macOS)
+            // With "always show scroll bars" the bar would lie over the Play buttons.
+            .scrollIndicators(.never)
+            #endif
             .onAppear { if let marked { scroll.scrollTo(marked.key, anchor: .center) } }
         }
         .frame(maxHeight: Size.row * (1 + 1 + 1 + 1))

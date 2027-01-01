@@ -48,7 +48,8 @@ public struct PlayerBlock: View {
                 transport(player, usable)
                 saveButton(usable)
             }
-            endButton(page, usable).frame(maxWidth: .infinity, alignment: .trailing)
+            // In a stack, so that the side keeps its width when there is no button: else Play moves.
+            HStack(spacing: 0) { endButton(page, usable) }.frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
