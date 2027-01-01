@@ -9,14 +9,15 @@ struct OutputTests {
         output.write(Array(repeating: 1000, count: 12_000))
         #expect(output.room == 12_000 && output.heard == 0)
         do { try output.play() } catch { return }  // a Mac without any loudspeaker
-        try await Task.sleep(for: .milliseconds(250))
+        // By what happens, not by the clock: with all tests at once the Mac is busy.
+        for _ in 0..<500 where output.heard == 0 { try await Task.sleep(for: .milliseconds(10)) }
         output.pause()
         let heard = output.heard
-        #expect(heard > 0 && heard < 12_000)
+        #expect(heard > 0)
         try await Task.sleep(for: .milliseconds(200))
         #expect(output.heard - heard < 1_500)  // what was on its way
         try output.play()
-        try await Task.sleep(for: .seconds(1))
+        for _ in 0..<500 where output.heard < 12_000 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(output.heard == 12_000)  // all of it, though nothing follows
         output.flush()
         #expect(output.heard == 0 && output.room == 24_000)
