@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,16 +21,13 @@ class StoredShelf(context: Context, database: BokbokDatabase, scope: CoroutineSc
     override val voices: StateFlow<List<Voice>> = shelf.asStateFlow()
     private val mutex = Mutex()
 
+    // Before anyone reads `voices`, so that a chosen own voice is never taken for a missing one.
     init {
-        scope.launch {
-            mutex.withLock {
-                // A backup brings the row of an own voice, but not its file.
-                withContext(Dispatchers.IO) {
-                    dao.all().filter { it.file != null && !File(folder, it.file).exists() }
-                        .forEach { dao.delete(it.model, it.name) }
-                }
-                read()
-            }
+        runBlocking(Dispatchers.IO) {
+            // A backup brings the row of an own voice, but not its file.
+            dao.all().filter { it.file != null && !File(folder, it.file).exists() }
+                .forEach { dao.delete(it.model, it.name) }
+            read()
         }
     }
 

@@ -21,6 +21,7 @@ import io.github.whyisitworking.bokbok.download.ChatterboxCloning
 import io.github.whyisitworking.bokbok.download.deleteDownload
 import io.github.whyisitworking.bokbok.download.downloadSize
 import io.github.whyisitworking.bokbok.download.isDownloaded
+import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -180,8 +181,26 @@ internal fun downloadSize(download: Download): Long = when (download) {
     Download.VOICE_MAKER -> ChatterboxCloning.downloadSize
 }
 
-/** The size and 50 MB to spare. */
-internal fun spaceNeeded(context: Context, download: Download): Long = downloadSize(download) + 50_000_000
+/** What is still to be fetched and 50 MB to spare. */
+internal fun spaceNeeded(context: Context, download: Download): Long =
+    (downloadSize(download) - onDisk(context, download)).coerceAtLeast(0) + 50_000_000
+
+// Measured, since the number in the preferences stays high when the library throws away a damaged partial file.
+private fun onDisk(context: Context, download: Download): Long {
+    // Where the library keeps its files: <folder>/<revision>/<name>, with ".part" while incomplete.
+    val (folder, names) = when (download) {
+        Download.NANO -> "bokbok" to listOf("nano", "en_frontend")
+        Download.MINI -> "bokbok" to listOf("mini", "en_frontend")
+        Download.KOKORO -> "bokbok" to listOf("kokoro", "en_frontend")
+        Download.CHATTERBOX -> "bokbok-chatterbox" to listOf("chatterbox_nano")
+        Download.VOICE_MAKER -> "bokbok-chatterbox-cloning" to listOf("chatterbox_nano_clone")
+    }
+    return File(context.noBackupFilesDir, folder).walk()
+        // The copies of the app's own voice are no part of a download.
+        .onEnter { !it.name.startsWith("assets-") }
+        .filter { file -> file.isFile && names.any { file.name.startsWith(it) } }
+        .sumOf { it.length() }
+}
 
 internal fun spaceFree(context: Context): Long = StatFs(context.noBackupFilesDir.path).availableBytes
 

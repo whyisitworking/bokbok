@@ -41,11 +41,12 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
                 }
                 Result.success()
             } catch (e: BokbokException.Storage) {
-                Result.failure(
-                    workDataOf(NEEDED to spaceNeeded(applicationContext, download), FREE to spaceFree(applicationContext)),
-                )
+                noSpace(spaceNeeded(applicationContext, download), spaceFree(applicationContext))
             } catch (e: BokbokException.Download) {
-                Result.retry()
+                // A phone that fills up in the middle is reported this way too, and trying again would not help.
+                val needed = spaceNeeded(applicationContext, download)
+                val free = spaceFree(applicationContext)
+                if (free < needed) noSpace(needed, free) else Result.retry()
             } catch (e: BokbokException) {
                 Result.failure()
             } finally {
@@ -53,6 +54,8 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
             }
         }
     }
+
+    private fun noSpace(needed: Long, free: Long) = Result.failure(workDataOf(NEEDED to needed, FREE to free))
 
     /** In the background Android may refuse it, and then the work goes on without. */
     private suspend fun show(download: Download, received: Long) {

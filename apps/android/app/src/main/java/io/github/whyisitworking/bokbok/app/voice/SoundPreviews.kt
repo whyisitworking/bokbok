@@ -1,6 +1,9 @@
 package io.github.whyisitworking.bokbok.app.voice
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
@@ -88,16 +91,24 @@ class SoundPreviews(
         }
     }
 
-    /** Holds the audio focus while [play] runs, and ends it if something else takes the focus. */
+    /** Holds the audio focus while [play] runs. Ends it if something else takes the focus or headphones are unplugged. */
     private suspend fun focused(play: suspend () -> Unit) = coroutineScope {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attributes)
             .setOnAudioFocusChangeListener({ if (it < 0) cancel() }, Handler(Looper.getMainLooper()))
             .build()
         if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return@coroutineScope
+        val scope = this
+        val headphonesOut = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) scope.cancel()
+            }
+        }
+        context.registerReceiver(headphonesOut, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         try {
             play()
         } finally {
+            context.unregisterReceiver(headphonesOut)
             audio.abandonAudioFocusRequest(request)
         }
     }
