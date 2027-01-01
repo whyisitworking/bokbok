@@ -32,12 +32,14 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Takes what other apps send, hands it on and closes. -->
+        <!-- Takes what other apps send, hands it on and closes. It must not share the app's task: Android would then take
+             the next share for that task, bring it forward and drop the text. -->
         <activity
             android:name=".IncomingActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter android:label="@string/speak_with_bokbok">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
