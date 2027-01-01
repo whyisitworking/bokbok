@@ -37,7 +37,8 @@ struct RootView: View {
     /// What arrives is shown on the main page.
     private func comeHome() {
         shell.home()
-        parts.page.show(nil)
+        // A file that is being saved keeps its sheet, and with it the word of how it ended.
+        if !parts.player.state.value.isLocked { parts.page.show(nil) }
     }
 
     private func takeInbox() {

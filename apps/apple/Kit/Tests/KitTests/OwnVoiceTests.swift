@@ -45,6 +45,22 @@ struct OwnVoiceTests {
         await timing.settle()
         #expect(maker.step.value == .read(.noVoice))
     }
+    @Test func `a page that goes by itself keeps what was recorded, and never a running recording`() async {
+        let maker = OwnVoiceMaker(microphone: FakeMicrophone(seconds: 15), downloads: FakeDownloads(), shelf: shelf, make: { _, _, _ in })
+        maker.start()
+        maker.record()
+        maker.pageGone()
+        await timing.settle()
+        #expect(maker.step.value == .start && maker.recording == nil)
+        maker.start()
+        maker.record()
+        await timing.settle()
+        maker.pageGone()
+        #expect(maker.step.value == .listen(seconds: 15) && maker.recording != nil)
+        maker.make("Me")
+        maker.pageGone()
+        #expect(maker.step.value != .start)
+    }
     @Test func `leaving while the voice is made keeps nothing`() async {
         let timing = timing
         let maker = OwnVoiceMaker(

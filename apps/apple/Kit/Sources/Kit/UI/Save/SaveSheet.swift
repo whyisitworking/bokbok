@@ -84,8 +84,12 @@ struct SaveSheet: View {
     private func save() {
         let choices = parts.preferences.choices.value
         let request = SaveRequest(name: name, m4a: choices.m4a, captions: choices.captions)
+        let asked = parts.page.state.value
         Task {
             guard let place = await shell.savePlace(request) else { return }
+            // The Mac's dialog lets a text come in from outside: it must not be saved under this name.
+            let page = parts.page.state.value
+            guard page.version == asked.version, page.text == asked.text else { return }
             parts.previews.stop()
             parts.saver.start(request, text: parts.page.state.value.text, to: place)
             // The Mac's dialog may have closed the popover, and the progress has to be seen.

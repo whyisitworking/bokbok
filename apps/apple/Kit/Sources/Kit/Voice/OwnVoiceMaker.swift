@@ -102,6 +102,15 @@ public final class OwnVoiceMaker {
         step.set(.start)
     }
 
+    /// The page went without its Back: a recording that was made, and its voice, stay for when the page comes again.
+    /// All else is left, so that nothing records unseen.
+    func pageGone() {
+        switch step.value {
+        case .listen, .downloading, .making: break
+        default: leave()
+        }
+    }
+
     /// Makes the waiting voice if all is there, and else shows how far the downloads are.
     private func proceed() {
         guard let (samples, voice) = pending else { return }

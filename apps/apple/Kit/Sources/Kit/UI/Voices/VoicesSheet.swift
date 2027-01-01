@@ -112,15 +112,15 @@ struct VoicesSheet: View {
         let choose = { if isHere { parts.page.choose(voice) } else { tapped = voice.key } }
         // The tick as a symbol also tells a screen reader that the row is selected.
         if isMarked {
-            ListRow(voice.label, line: line, lead: .check, action: choose) { hearButton(voice) }
+            ListRow(voice.label, line: line, lead: .check, action: choose) { hearButton(voice, isHere: isHere) }
         } else {
             ListRow(title: voice.label, line: line, leadView: Color.clear.frame(width: Size.icon, height: Size.icon), action: choose) {
-                hearButton(voice)
+                hearButton(voice, isHere: isHere)
             }
         }
     }
 
-    private func hearButton(_ voice: Voice) -> some View {
+    private func hearButton(_ voice: Voice, isHere: Bool) -> some View {
         let isHeard = playing.value == voice.key
         return IconButton(isHeard ? .stop : .playArrow, isHeard ? Words.stopHearing : Words.hear(voice.label), edge: .trailing) {
             if isHeard {
@@ -129,6 +129,8 @@ struct VoicesSheet: View {
                 parts.previews.hear(voice, options: parts.preferences.choices.value.options)
             }
         }
+        // Only a built-in voice has a sample in the app.
+        .disabled(!isHere && (voice.isOwn || voice.isMix))
     }
 
     private var addOwn: some View {

@@ -110,6 +110,15 @@ struct PageModelTests {
         await s.finish()
         #expect(s.player.calls.last == "open 'Two. Second. Words.' PICO/otis 1.0 0")  // ready, but silent
     }
+    @Test func `choosing the chapter that is open does not start it again`() async {
+        let s = Setup()
+        await s.openFile(.book(title: "Alice", chapters: book), "alice.epub")
+        s.page.playOrPause()
+        s.playing(2)
+        let calls = s.player.calls
+        s.page.openChapter(0)
+        #expect(s.player.calls == calls)
+    }
     @Test func `the place in a book is written every five seconds`() async {
         let s = Setup()
         await s.openFile(.book(title: "Alice", chapters: book), "alice.epub")

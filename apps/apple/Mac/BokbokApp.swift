@@ -168,6 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if window === mainWindow {
             if parts.player.state.value.phase.isRunning { parts.player.pause(nil) }
             parts.previews.stop()
+            // The page stays in the closed window: nothing records unseen.
+            if case .recording = parts.own.step.value { parts.own.stop() }
         } else if window === settingsWindow && sheetInSettings.value {
             parts.page.show(nil)
         }
@@ -177,19 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         var last = parts.page.state.value.sheet
         parts.page.state.watch { [unowned self] page in
             if page.sheet == last { return }
-            let isNew = last == nil
             last = page.sheet
             if page.sheet == nil { return sheetInSettings.set(false) }
-            if isNew {
-                let canBeThere =
-                    switch page.sheet {
-                    case .deleteDownload, .deleteVoice, .mobileData, .noSpace: true
-                    default: false
-                    }
-                sheetInSettings.set(canBeThere && settingsWindow.isKeyWindow)
-                // Keys no longer type into the text below.
-                if !sheetInSettings.value { mainWindow.makeFirstResponder(nil) }
-            }
+            let canBeThere =
+                switch page.sheet {
+                case .deleteDownload, .deleteVoice, .mobileData, .noSpace: true
+                default: false
+                }
+            sheetInSettings.set(canBeThere && settingsWindow.isKeyWindow)
+            // Keys no longer type into the text below.
+            if !sheetInSettings.value { mainWindow.makeFirstResponder(nil) }
         }
     }
 

@@ -177,7 +177,8 @@ public final class PageModel {
     }
 
     public func openChapter(_ chapter: Int) {
-        guard !isLocked, isBook, let id = state.value.item?.id else { return }
+        // The open chapter goes on where it is.
+        guard !isLocked, isBook, let id = state.value.item?.id, chapter != state.value.item?.chapter else { return }
         do {
             try library.update(id) { ($0.chapter, $0.sentence) = (chapter, 0) }
         } catch {

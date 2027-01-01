@@ -40,7 +40,7 @@ struct OwnVoiceScreen: View {
             // A page that is opened on top of this one, to free up space, does not leave it.
             guard !shell.path.contains(.ownVoice) else { return }
             parts.previews.stop()
-            parts.own.leave()
+            parts.own.pageGone()
         }
     }
 
@@ -72,7 +72,8 @@ struct OwnVoiceScreen: View {
         parts.player.pause(nil)
         Task {
             if await parts.microphone.isAllowed() {
-                parts.own.record()
+                // The page may be gone after the system's question.
+                if shell.path.contains(.ownVoice) { parts.own.record() }
             } else {
                 parts.page.show(.microphoneOff)
             }

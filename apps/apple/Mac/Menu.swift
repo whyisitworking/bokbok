@@ -89,7 +89,10 @@ extension AppDelegate {
         }
         guard event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty, let window = event.window
         else { return false }
-        if !isMainWindow(window) || (window.firstResponder as? NSText)?.isEditable == true {
+        let focus = window.firstResponder
+        // Space presses the control that the keyboard is on. It plays only if the window or the text has the keyboard.
+        let isOnControl = event.keyCode == space && focus !== window && !(focus is NSText)
+        if !isMainWindow(window) || (focus as? NSText)?.isEditable == true || isOnControl {
             window.sendEvent(event)
             return true
         }
