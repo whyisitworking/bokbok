@@ -15,6 +15,8 @@ public final class Parts {
     public let saver: Saver
     /// Whether this device can run Chatterbox.
     public let hasChatterbox: Bool
+    /// Only held, so that it lives as long as the app.
+    var keys: MediaKeys?
 
     public init(
         library: any Library, shelf: any VoiceShelf, preferences: any Preferences, player: any SpeechPlayer,

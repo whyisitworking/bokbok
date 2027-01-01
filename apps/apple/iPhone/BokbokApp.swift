@@ -2,5 +2,5 @@ import Kit
 import SwiftUI
 
 @main struct BokbokApp: App {
-    var body: some Scene { WindowGroup { Spike() } }
+    var body: some Scene { WindowGroup { Color.surface } }
 }

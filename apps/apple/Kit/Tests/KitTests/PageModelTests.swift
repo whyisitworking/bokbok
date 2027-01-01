@@ -85,14 +85,12 @@ struct PageModelTests {
         #expect(s.player.calls.suffix(2) == ["open 'One here. Two here. Three here.' PICO/otis 1.0 0", "play"])
         #expect(!s.state.isEditing)
         s.playing(1)
-        s.page.edit(at: nil)
+        s.page.edit()
         #expect(s.state.isEditing && s.player.calls.last == "pause")
         #expect(s.state.cursor == 10)  // where the voice was
         s.page.typed("One here. Two there. Three here.", cursor: 15)
         s.page.playOrPause()
         #expect(s.player.calls.suffix(2) == ["open 'One here. Two there. Three here.' PICO/otis 1.0 1", "play"])
-        s.page.edit(at: 25)
-        #expect(s.state.cursor == 25)
     }
     @Test func `a book goes on with the next chapter and keeps the place`() async {
         let s = Setup()

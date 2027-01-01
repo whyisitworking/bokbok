@@ -3,7 +3,7 @@ import SwiftUI
 
 // The only place with sizes, colours and letters. Values: docs/superpowers/specs, "Look".
 
-public enum Space {
+nonisolated public enum Space {
     public static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24, xxl: CGFloat = 48
     #if os(macOS)
     /// From the edge of the screen or window to what stands in it.
@@ -13,7 +13,7 @@ public enum Space {
     #endif
 }
 
-public enum Size {
+nonisolated public enum Size {
     public static let icon: CGFloat = 24, smallIcon: CGFloat = 20, target: CGFloat = 48
     public static let button: CGFloat = 56, smallButton: CGFloat = 40
     public static let playWidth: CGFloat = 72, playHeight: CGFloat = 56
@@ -35,11 +35,11 @@ public enum Size {
     public static let sidebar: CGFloat = 280, popover: CGFloat = 400
 }
 
-public enum Corner { public static let small: CGFloat = 4, notice: CGFloat = 12, sheet: CGFloat = 28 }
+nonisolated public enum Corner { public static let small: CGFloat = 4, notice: CGFloat = 12, sheet: CGFloat = 28 }
 
-public let dimmed = 0.38
+nonisolated public let dimmed = 0.38
 
-extension Color {
+nonisolated extension Color {
     public static let surface = both(0xFAFAFD, 0x111218)
     /// Sheets and fields: surfaceContainerLowest.
     public static let sheet = both(0xFFFFFF, 0x1C1D25)

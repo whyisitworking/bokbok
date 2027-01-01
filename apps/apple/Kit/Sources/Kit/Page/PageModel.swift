@@ -14,8 +14,8 @@ public final class PageModel {
     public func newText() { fatalError("Task 11") }
     /// With every change in the text view. `cursor` is a place in the text.
     public func typed(_ text: String, cursor: Int) { fatalError("Task 11") }
-    /// The pencil, or a click into the text on the Mac, then with its place. Nil: the sentence that is heard.
-    public func edit(at cursor: Int?) { fatalError("Task 11") }
+    /// The pencil. The cursor goes to the sentence that is heard.
+    public func edit() { fatalError("Task 11") }
     public func playOrPause() { fatalError("Task 11") }
     public func open(_ id: ItemID) { fatalError("Task 11") }
     /// Pasted or from another app.

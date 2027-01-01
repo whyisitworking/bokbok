@@ -324,11 +324,11 @@ public final class FakeDownloads: Downloads {
     }
     public func size(_ download: Download) -> Int64 {
         switch download {
-        case .nano: 92_000_000
-        case .mini: 165_000_000
+        case .nano: 95_000_000
+        case .mini: 355_000_000
         case .kokoro: 364_000_000
-        case .chatterbox: 390_000_000
-        case .voiceMaker: 95_000_000
+        case .chatterbox: 494_000_000
+        case .voiceMaker: 268_000_000
         }
     }
     public func start(_ download: Download, mobileToo: Bool) { calls.append("start \(download) \(mobileToo)") }
