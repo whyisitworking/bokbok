@@ -32,7 +32,7 @@ slice() {
     if ! rustup target list --installed | grep -qx "$1"; then
         echo "error: Rust target missing. Run: rustup target add $1" >&2; exit 1
     fi
-    cargo rustc --release --locked --lib --crate-type staticlib --features chatterbox --target "$1" \
+    cargo rustc --release --locked --lib --crate-type staticlib --features chatterbox,metal --target "$1" \
         --manifest-path "$root/Cargo.toml" --target-dir "$target_dir" \
         -- --remap-path-prefix "$HOME=/build" # keeps the builder's name out of messages
     mkdir "$work/$1"

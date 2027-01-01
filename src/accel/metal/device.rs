@@ -123,7 +123,10 @@ impl Gpu {
         autoreleasepool(|_| {
             let device = MTLCreateSystemDefaultDevice().ok_or_else(|| missing("GPU"))?;
             // False too on systems that are too old to know of it.
-            check!(device.supportsFamily(MTLGPUFamily::Metal4), "Metal 4 needs an Apple GPU and macOS 26");
+            check!(
+                device.supportsFamily(MTLGPUFamily::Metal4),
+                "the GPU needs Metal 4: iOS 26 or macOS 26, and an A14, M1 or later chip"
+            );
             let queue = device.newCommandQueue().ok_or_else(|| missing("command queue"))?;
             let done = device.newSharedEvent().ok_or_else(|| missing("event"))?;
             Ok(Arc::new(Self { device, queue, done, state: Mutex::default() }))
