@@ -46,8 +46,14 @@ struct MixSheet: View {
             }
             NameField(Words.name, text: Binding(get: { name }, set: { typed = $0 }))
             MainButton(Words.useThisVoice) {
-                // A full device keeps the sheet open: a voice that is not stored must not be chosen.
-                guard (try? parts.shelf.add(mix)) != nil else { return }
+                do {
+                    // The same mix again takes the new name, and is not listed twice.
+                    for old in parts.shelf.voices.value where old.key == mix.key { try parts.shelf.delete(old) }
+                    try parts.shelf.add(mix)
+                } catch {
+                    // A full device keeps the sheet open: a voice that is not stored must not be chosen.
+                    return
+                }
                 parts.page.choose(mix)
             }
             .disabled(first == second || mix.label.isEmpty)
