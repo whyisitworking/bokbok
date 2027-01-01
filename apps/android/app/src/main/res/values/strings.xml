@@ -1,0 +1,252 @@
+<resources>
+    <string name="app_name" translatable="false">Bokbok</string>
+    <string name="speak_with_bokbok">Speak with Bokbok</string>
+    <string name="sample_text">Hello there. I am Otis, and I speak from your phone, with no internet. Change this text to anything you like.</string>
+
+    <!-- Header -->
+    <string name="new_text">New text</string>
+    <string name="recent_texts">Recent texts</string>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+    <string name="chapters">Chapters</string>
+    <string name="chapter_of">Chapter %1$d of %2$d</string>
+    <string name="chapter_line">Chapter %1$d, %2$s</string>
+
+    <!-- The player -->
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="back_10">Back 10 seconds</string>
+    <string name="forward_10">Forward 10 seconds</string>
+    <string name="save_audio">Save audio</string>
+    <string name="edit_text">Edit the text</string>
+    <string name="place_in_text">Place in the text</string>
+    <string name="place_spoken">%1$s of %2$s</string>
+    <string name="voice_button">Voice: %1$s</string>
+    <string name="speed_button">Speed %1$s</string>
+    <string name="speed_value">%1$s×</string>
+    <string name="sleep_timer">Sleep timer</string>
+    <string name="sleep_left">%1$d min</string>
+    <string name="sleep_left_spoken">Sleep timer, %1$d minutes left</string>
+    <string name="sleep_chapter_short">End of chapter</string>
+    <string name="getting_ready">Getting ready</string>
+    <string name="paused_call">Paused for the call</string>
+    <string name="paused_other">Paused for another app</string>
+    <string name="paused_headphones">Headphones taken out</string>
+    <string name="paused_full">This phone is full</string>
+    <string name="paused_failed">It stopped. Play tries again</string>
+    <string name="made_in">%1$s of speech, made in %2$s seconds</string>
+    <string name="play_from_here">Play from here</string>
+
+    <!-- The page -->
+    <string name="empty_hint">Type or paste something in English</string>
+    <string name="paste">Paste</string>
+    <string name="open_file">Open</string>
+    <string name="last_text_in_recent">Your last text is in Recent</string>
+    <string name="undo">Undo</string>
+    <string name="not_english">This does not look like English. Bokbok can only read English well.</string>
+    <string name="gpu_stopped">The graphics chip stopped, so making speech is slower now.</string>
+    <string name="use_it">Use it</string>
+    <string name="ready_notice">%1$s is ready</string>
+    <string name="starts_on_wifi">%1$s starts on Wi-Fi</string>
+    <string name="download_waits">%1$s is next</string>
+    <string name="download_progress">%1$s: %2$d of %3$d MB</string>
+    <string name="download_stopped">No connection. %1$s stopped at %2$d of %3$d MB and keeps what it has.</string>
+    <string name="cancel_download">Cancel the download</string>
+    <string name="try_again">Try again</string>
+    <string name="close">Close</string>
+
+    <!-- Speed, sleep, chapters -->
+    <string name="speed">Speed</string>
+    <string name="off">Off</string>
+    <string name="minutes_15">15 minutes</string>
+    <string name="minutes_30">30 minutes</string>
+    <string name="end_of_chapter">End of the chapter</string>
+
+    <!-- Voices -->
+    <string name="voice">Voice</string>
+    <string name="kitten_line">The quickest.</string>
+    <string name="kokoro_line">The most voices: %1$d.</string>
+    <string name="chatterbox_line">The most expressive. Its speed cannot be changed.</string>
+    <string name="american">American</string>
+    <string name="british">British</string>
+    <string name="hear">Hear %1$s</string>
+    <string name="stop_hearing">Stop</string>
+    <string name="selected">Selected</string>
+    <string name="get_size">Get %1$s, %2$d MB</string>
+    <string name="mix_two_voices">Mix two voices</string>
+    <string name="share_of">Share of %1$s</string>
+    <string name="percent">%1$d%%</string>
+    <string name="hear_mix">Hear the mix</string>
+    <string name="first_voice">First voice</string>
+    <string name="second_voice">Second voice</string>
+    <string name="name">Name</string>
+    <string name="mix_name">%1$s and %2$s</string>
+    <string name="use_this_voice">Use this voice</string>
+    <string name="add_own_voice">Add your own voice</string>
+    <string name="your_own_voice_line">Your own voice</string>
+    <string name="too_old">This phone’s processor is too old for Chatterbox. Kitten and Kokoro work here.</string>
+    <string name="mobile_title">You are on mobile data</string>
+    <string name="mobile_text">%1$s is %2$d MB.</string>
+    <string name="wait_for_wifi">Wait for Wi-Fi</string>
+    <string name="use_mobile">Use mobile data</string>
+    <string name="no_space_title">Not enough space</string>
+    <string name="no_space_text">%1$s needs %2$d MB. This phone has %3$d MB free.</string>
+    <string name="free_up_space">Free up space</string>
+    <string name="damaged_title">%1$s needs a new download</string>
+    <string name="damaged_text">Its files are damaged. Your texts and voices are fine.</string>
+    <string name="missing_text">Its files are not on this phone any more. Your texts and voices are fine.</string>
+    <string name="get_again">Get %1$s again, %2$d MB</string>
+    <string name="use_kitten">Use Kitten for now</string>
+
+    <!-- The person's own voice -->
+    <string name="own_title">Your own voice</string>
+    <string name="own_intro">Read a short text aloud, and Bokbok makes a voice that sounds like you.</string>
+    <string name="own_stays">Stays on this phone</string>
+    <string name="own_stays_line">The recording is deleted once the voice is made.</string>
+    <string name="own_reading">15 seconds of reading</string>
+    <string name="own_reading_line">In a quiet room, with no music.</string>
+    <string name="own_download">%1$d MB to download</string>
+    <string name="own_download_line">It goes on while you record.</string>
+    <string name="own_consent">This is my own voice, or its owner has agreed.</string>
+    <string name="start">Start</string>
+    <string name="own_read_title">Read this aloud</string>
+    <string name="own_read_text">The quick way to a good voice is a calm one. I read this at my own pace, in a quiet room, as if I were telling a friend about my day. That is all it takes.</string>
+    <string name="own_hold">Hold the phone in front of you</string>
+    <string name="record">Record</string>
+    <string name="record_again">Record again</string>
+    <string name="stop">Stop</string>
+    <string name="own_short">That was %1$s. Read the whole text: it takes about 15.</string>
+    <string name="own_no_sound">The microphone gave no sound. Another app may be using it.</string>
+    <string name="own_listen_title">Does it sound right?</string>
+    <string name="own_recording">Your recording</string>
+    <string name="own_listen">Listen to the recording</string>
+    <string name="own_default_name">Me</string>
+    <string name="make_my_voice">Make my voice</string>
+    <string name="downloading">Downloading</string>
+    <string name="own_downloading_line">%1$d of %2$d MB. You can leave the app.</string>
+    <string name="own_making">Making “%1$s”</string>
+    <string name="keep_open">Keep the app open.</string>
+    <string name="own_failed">No voice could be made of this recording. Read again, a little louder and without other sounds.</string>
+    <string name="own_ready">“%1$s” is ready</string>
+    <string name="own_hear">Hear it</string>
+    <string name="own_hear_line">A sentence you never said</string>
+    <string name="own_hear_button">Hear your voice</string>
+    <string name="own_test_sentence">Good evening. Nobody has ever read this sentence to me, and still it sounds like you.</string>
+    <string name="mic_title">Bokbok cannot hear you</string>
+    <string name="mic_text">Allow the microphone in Android’s settings. Bokbok only listens while you record.</string>
+    <string name="open_android_settings">Open Android’s settings</string>
+
+    <!-- Saving -->
+    <string name="save_chapter">Save chapter %1$d</string>
+    <string name="save_chapter_name">%1$s, chapter %2$d</string>
+    <string name="m4a">M4A, smaller</string>
+    <string name="wav">WAV, full quality</string>
+    <string name="captions">Captions</string>
+    <string name="captions_line">For videos, as an SRT file</string>
+    <string name="save">Save</string>
+    <string name="save_minutes">Save, %1$s</string>
+    <string name="saving">Saving</string>
+    <string name="saving_line">%1$d of %2$d minutes. You can leave the app.</string>
+    <string name="saving_line_short">You can leave the app.</string>
+    <string name="cancel">Cancel</string>
+    <string name="saved">Saved</string>
+    <string name="saved_where">In Download, in the folder Bokbok</string>
+    <string name="saved_m4a">M4A, %1$s</string>
+    <string name="saved_wav">WAV, %1$s</string>
+    <string name="srt">SRT</string>
+    <string name="play_audio">Play the audio</string>
+    <string name="share">Share</string>
+    <string name="not_saved">Not saved</string>
+    <string name="not_saved_full">The phone ran out of space after %1$d of %2$d minutes.</string>
+    <string name="not_saved_failed">Making the file failed. Nothing was left behind.</string>
+    <string name="save_permission">Android needs your permission to put files into Download.</string>
+    <string name="untitled">Bokbok</string>
+
+    <!-- From elsewhere -->
+    <string name="link_title">That is only a link</string>
+    <string name="link_text">Select the text on the page, then choose Speak with Bokbok.</string>
+    <string name="no_text_title">No text in this file</string>
+    <string name="no_text_text">“%1$s” holds pictures of pages, and Bokbok cannot read those.</string>
+    <string name="locked_title">This book is locked</string>
+    <string name="locked_text">Its shop only lets its own app open it.</string>
+    <string name="unreadable_title">This file cannot be opened</string>
+    <string name="unreadable_text">Bokbok reads plain text, EPUB and PDF. “%1$s” is something else, or damaged.</string>
+    <string name="open_another">Open another file</string>
+    <string name="opening_file">Opening “%1$s”</string>
+    <string name="pages">Pages %1$d to %2$d</string>
+
+    <!-- Recent -->
+    <string name="recent">Recent</string>
+    <string name="recent_empty">Your texts and books are kept here</string>
+    <string name="recent_empty_line">Only on this phone.</string>
+    <string name="recent_line">%1$s, %2$s</string>
+    <string name="recent_playing">Playing, %1$s</string>
+    <string name="recent_chapter">chapter %1$d</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="remove">Remove %1$s</string>
+    <string name="removed">Removed “%1$s”</string>
+
+    <!-- Settings -->
+    <string name="downloads_and_voices">Downloads and voices</string>
+    <string name="on_this_phone">%1$d MB on this phone</string>
+    <string name="advanced">Advanced</string>
+    <string name="advanced_line">Graphics chip, fast mode, Chatterbox</string>
+    <string name="report">Report a problem</string>
+    <string name="report_line">Wrong sound or harmful speech</string>
+    <string name="about">About</string>
+    <string name="about_line">Version, licences, source code</string>
+    <string name="settings_privacy">Your texts and voices stay on this phone, unless you add a text to a report.</string>
+    <string name="mb">%1$d MB</string>
+    <string name="mb_in_app">%1$d MB, part of the app</string>
+    <string name="get">Get %1$s</string>
+    <string name="get_voice_maker">Get the voice maker</string>
+    <string name="delete_what">Delete %1$s</string>
+    <string name="your_voices">Your voices</string>
+    <string name="made_here">Made on this phone</string>
+    <string name="mix_line">A mix, %1$s</string>
+    <string name="delete_voice">Delete the voice %1$s</string>
+    <string name="delete_title">Delete %1$s?</string>
+    <string name="delete_voice_title">Delete “%1$s”?</string>
+    <string name="delete_voice_text">It cannot be brought back. Audio that you have saved stays.</string>
+    <string name="delete_engine_text">Getting it again is %1$d MB.</string>
+    <string name="delete_chatterbox_text">“%1$s” stays, but it needs Chatterbox to speak. Getting it again is %2$d MB.</string>
+    <string name="delete">Delete</string>
+    <string name="keep">Keep</string>
+    <string name="use_gpu">Use the graphics chip</string>
+    <string name="use_gpu_line">Off if speech sounds wrong on this phone.</string>
+    <string name="kitten_and_kokoro">Kitten and Kokoro</string>
+    <string name="chatterbox" translatable="false">Chatterbox</string>
+    <string name="fast_mode">Fast mode</string>
+    <string name="fast_mode_line">Quicker, with tiny differences in the sound.</string>
+    <string name="method_fast">Fast</string>
+    <string name="method_balanced">Balanced</string>
+    <string name="method_original">Original</string>
+    <string name="method_line">Your own voice always uses Original, which is closest to you.</string>
+    <string name="watermark">Mark its speech as computer-made</string>
+    <string name="watermark_line">People hardly hear it. Software can find it.</string>
+    <string name="defaults">Back to the defaults</string>
+    <string name="report_wrong">Wrong sound</string>
+    <string name="report_harmful">Harmful</string>
+    <string name="report_other">Other</string>
+    <string name="what_happened">What happened</string>
+    <string name="add_text">Add the text I played</string>
+    <string name="add_text_line">Otherwise only what you wrote is sent.</string>
+    <string name="send">Send</string>
+    <string name="report_sent">Thank you, it is sent</string>
+    <string name="report_failed">It could not be sent. Check the connection and try again.</string>
+    <string name="about_version">Bokbok %1$s</string>
+    <string name="about_engines">Speech by three open engines: KittenTTS by KittenML, Kokoro by hexgrad and Chatterbox by Resemble AI.</string>
+    <string name="licences">Licences</string>
+    <string name="privacy">Privacy</string>
+    <string name="source_code">Source code</string>
+    <string name="privacy_text">Bokbok has no accounts, no statistics and no tracking.\n\nYour texts, books, recordings and voices stay on this phone. Recordings are deleted once the voice is made. Voices and recordings are kept out of backups. Android’s own backup, if you use it, can hold your texts and books.\n\nThe network is used for two things: downloading a voice that you ask for, from Hugging Face, which sees your IP address; and sending a report, if you write one. A report holds what you wrote, the kind of problem and the version of the app, and the text you played only if you switch that on.</string>
+
+    <!-- Notifications -->
+    <string name="channel_work">Downloads and saving</string>
+
+    <!-- Lengths of time -->
+    <plurals name="seconds"><item quantity="one">%d second</item><item quantity="other">%d seconds</item></plurals>
+    <plurals name="minutes"><item quantity="one">%d minute</item><item quantity="other">%d minutes</item></plurals>
+    <string name="min_short">%1$d min</string>
+</resources>
