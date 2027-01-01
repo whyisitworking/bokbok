@@ -1,6 +1,7 @@
 package io.github.whyisitworking.bokbok.app.play
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -8,6 +9,8 @@ import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,18 +26,30 @@ private const val JUMP_SECONDS = 10
 class SessionPlayer(
     private val player: SpeechPlayer, private val now: StateFlow<NowPlaying>, scope: CoroutineScope,
 ) : SimpleBasePlayer(Looper.getMainLooper()) {
+    /** What Android was told last, from which it counts on by itself. */
+    private var told = PlayerState()
+    private var toldAt = 0L
+
     init {
         scope.launch(Dispatchers.Main) {
             // Not with every tick: Android counts the position on by itself.
             combine(player.state, now, ::Pair).distinctUntilChanged { (old, oldNow), (new, newNow) ->
                 old.phase == new.phase && old.sentence == new.sentence && old.isLocked == new.isLocked &&
-                    (new.total - old.total).absoluteValue <= 1.seconds && oldNow == newNow
+                    (new.total - old.total).absoluteValue <= 1.seconds && oldNow == newNow && !isElsewhere(new.played)
             }.collect { invalidateState() }
         }
     }
 
+    /** Whether a jump took the voice away from where Android takes it to be. */
+    private fun isElsewhere(played: Duration): Boolean {
+        val passed = if (told.phase == Phase.PLAYING) SystemClock.elapsedRealtime() - toldAt else 0L
+        return (played - told.played - passed.milliseconds).absoluteValue > 1.seconds
+    }
+
     override fun getState(): State {
         val state = player.state.value
+        told = state
+        toldAt = SystemClock.elapsedRealtime()
         val commands = Player.Commands.Builder()
             .addAll(Player.COMMAND_GET_CURRENT_MEDIA_ITEM, Player.COMMAND_GET_METADATA, Player.COMMAND_GET_TIMELINE)
         if (!state.isLocked) commands.addAll(
@@ -61,6 +76,8 @@ class SessionPlayer(
                 when (state.phase) {
                     Phase.GETTING_READY -> Player.STATE_BUFFERING
                     Phase.FINISHED -> Player.STATE_ENDED
+                    // No notification before the person has pressed Play; Play works from idle too.
+                    Phase.READY -> Player.STATE_IDLE
                     else -> Player.STATE_READY
                 }
             )

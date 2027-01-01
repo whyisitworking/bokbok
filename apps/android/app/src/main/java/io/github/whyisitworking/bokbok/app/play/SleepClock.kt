@@ -9,9 +9,12 @@ import kotlinx.coroutines.launch
 class SleepClock(private val scope: CoroutineScope, private val player: SpeechPlayer) : SleepTimer {
     override val state = MutableStateFlow<Sleep>(Sleep.Off)
     private var counting: Job? = null
+    /** A chapter that ends while the sound fades out is the last one too. */
+    private var isFading = false
 
     override fun set(sleep: Sleep) {
         counting?.cancel()
+        isFading = false
         state.value = sleep
         if (sleep !is Sleep.Minutes) return
         counting = scope.launch {
@@ -23,12 +26,16 @@ class SleepClock(private val scope: CoroutineScope, private val player: SpeechPl
                 if (seconds > 0) state.value = Sleep.Minutes((seconds + 59) / 60)
             }
             state.value = Sleep.Off
+            isFading = true
             player.fadeOut()
+            delay(6_000) // a little longer than the fade
+            isFading = false
         }
     }
 
     override fun stopsAtChapterEnd(): Boolean {
-        if (state.value != Sleep.EndOfChapter) return false
+        if (state.value != Sleep.EndOfChapter && !isFading) return false
+        isFading = false
         state.value = Sleep.Off
         return true
     }

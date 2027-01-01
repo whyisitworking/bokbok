@@ -18,8 +18,12 @@ class AndroidSoundRights(context: Context) : SoundRights {
         .apply { setReferenceCounted(false) }
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
         .setAudioAttributes(speechAttributes)
+        // Stops Android from lowering the volume by itself.
         .setWillPauseWhenDucked(true)
-        .setOnAudioFocusChangeListener { change -> if (change < 0) lose(otherCause()) }
+        // A short sound, such as a notification's, plays over the speech.
+        .setOnAudioFocusChangeListener { change ->
+            if (change < 0 && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) lose(otherCause())
+        }
         .build()
     private val headphonesOut = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {

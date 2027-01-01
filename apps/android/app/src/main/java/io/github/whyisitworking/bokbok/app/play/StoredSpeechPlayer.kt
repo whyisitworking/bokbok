@@ -93,6 +93,8 @@ class StoredSpeechPlayer(
     private var written = 0L
     private val chunks = ArrayDeque<Chunk>()
     private var lastHeard = 0L
+    /** [lastHeard] as it was when the state was last published. */
+    private var shownHeard = 0L
     /** Rises with each jump, so that what was under way before one is not taken for what comes after. */
     private var jumps = 0
     private var writing: Job? = null
@@ -163,6 +165,10 @@ class StoredSpeechPlayer(
         if (spans.isEmpty()) return@command
         // Right after a jump nothing is heard yet, so this is where that jump went.
         val from = position()
+        // A jump by time would start a last sentence that is still being made again.
+        if (seconds > 0 && from.sentence == spans.lastIndex && !isComplete(from.sentence)) {
+            return@command jump(Place(from.sentence, size(from.sentence)))
+        }
         val time = lengths.before(from.sentence) + from.offset.toDouble() / SAMPLE_RATE
         jumpToTime(time + seconds, forwardFrom = if (seconds > 0) from.sentence else null)
     }
@@ -335,6 +341,7 @@ class StoredSpeechPlayer(
     }
 
     private fun newStore(): SoundStore? = try {
+        folder.mkdirs() // it may have been removed while the app lives
         SoundStore(File(folder, "sound-${++stores}"), spans.size)
     } catch (e: IOException) {
         cause = Cause.FULL
@@ -344,7 +351,7 @@ class StoredSpeechPlayer(
     /** The voice or the like changes: the sound is made again, from the start of the sentence that is heard. */
     private fun change(edit: () -> Unit) {
         if (spans.isEmpty()) return edit()
-        val sentence = position().sentence
+        val sentence = if (hasFinished) 0 else position().sentence
         dropRun()
         store?.close()
         edit()
@@ -591,8 +598,12 @@ class StoredSpeechPlayer(
             return
         }
         val at = position()
+        val heard = heard()
+        // A track can leave its very last samples unplayed until more arrive: near the end, standing still is enough.
+        val isOut = heard >= written || heard == shownHeard && heard >= written - SAMPLE_RATE / 10
+        shownHeard = heard
         val isStarved = cursor.sentence < spans.size && !isComplete(cursor.sentence) &&
-            cursor.offset >= size(cursor.sentence) && heard() >= written
+            cursor.offset >= size(cursor.sentence) && isOut
         val phase = when {
             hasFinished -> Phase.FINISHED
             wantsPlay -> if (isStarved) Phase.GETTING_READY else Phase.PLAYING

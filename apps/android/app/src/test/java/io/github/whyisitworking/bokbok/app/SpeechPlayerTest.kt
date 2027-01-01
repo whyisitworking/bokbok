@@ -95,6 +95,22 @@ class SpeechPlayerTest {
         assertEquals(1.5f, s.engines.requests.last().third)
     }
 
+    @Test fun `a new voice after the end starts from the beginning`() = check(sentences(3)) { s ->
+        s.player.play(); pass(5_000)
+        s.player.setVoice(eleanor); pass(50)
+        s.player.play(); pass(100)
+        assertEquals(0, s.state.sentence)
+        assertTrue(s.output.firstPlace <= 1)
+    }
+
+    @Test fun `forward in an unfinished last sentence does not start it again`() =
+        check("This sentence about version 1.5 is the only one.") { s ->
+            s.engines.millisPerPiece = 2_000 // the engine of the test cuts at the point of 1.5
+            s.player.play(); pass(2_200)
+            s.player.jumpBy(10); pass(2_000)
+            assertTrue(s.output.firstPlace > s.text.indexOf('.'))
+        }
+
     @Test fun `makes only a little more than is needed`() = check(sentences(2000)) { s ->
         s.player.play(); pass(1_000)
         assertTrue("${s.engines.pieces}", s.engines.pieces in 100..300) // 45 seconds are about 210 of them

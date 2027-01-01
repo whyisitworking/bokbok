@@ -43,7 +43,7 @@ class TrackOutput : SoundOutput {
         val flush = synchronized(this) { flushes }
         var from = 0
         while (true) {
-            synchronized(this) {
+            val wait = synchronized(this) {
                 // A flush meanwhile throws these samples away too.
                 if (flush != flushes) return
                 val done = track.write(samples, from, count - from, AudioTrack.WRITE_NON_BLOCKING)
@@ -53,14 +53,16 @@ class TrackOutput : SoundOutput {
                     from += done
                     written += done
                 }
+                if (playing) 10L else 100L
             }
             if (from >= count) return
-            delay(10)
+            delay(wait)
         }
     }
 
     @Synchronized
     override fun play() {
+        repair()
         playing = true
         since = System.nanoTime()
         track.play()
@@ -74,6 +76,7 @@ class TrackOutput : SoundOutput {
 
     @Synchronized
     override fun flush() {
+        repair()
         track.pause()
         track.flush()
         written = 0
@@ -88,6 +91,11 @@ class TrackOutput : SoundOutput {
     override fun setVolume(volume: Float) {
         this.volume = volume
         track.setVolume(volume)
+    }
+
+    /** A [replace] that could not open the loudspeaker left a released track behind. */
+    private fun repair() {
+        if (track.state != AudioTrack.STATE_INITIALIZED) replace()
     }
 
     private fun replace() {
