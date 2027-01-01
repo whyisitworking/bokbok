@@ -25,9 +25,9 @@ extension AllTests { @Suite struct ChatterboxTests {
 
         // What was computed of the voice is there for the next time, and goes into no backup.
         let kept = folder.names("prepared")
-        #expect(kept.count == 1 && folder.names("prepared/\(kept[0])").count == 1)
+        #expect(kept.count == 1 && kept[0].hasSuffix(".prefix"))
         #expect(try prepared.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-        try folder.write(Data(count: 1), "prepared/of another model/voice")
+        try folder.write(Data(count: 1), "prepared/494047232-1/1.prefix") // as version 0.2.0
         _ = try await open()
         #expect(folder.names("prepared") == kept)
     }
@@ -98,7 +98,7 @@ extension AllTests { @Suite struct ChatterboxTests {
         #expect(folder.names("") == ["me.cbv", "prepared"])
         #expect(tts.voices == ["original"])
         // Only what was computed of the model's own voice is left.
-        #expect(folder.names("prepared/\(folder.names("prepared")[0])").count == 1)
+        #expect(folder.names("prepared").count == 1)
         await #expect(throws: BokbokError.unknownVoice("me")) { try await tts.speak(sentence, voice: "me") }
         await #expect(throws: BokbokError.unknownVoice("me")) { try await tts.removeVoice("me") }
         await expectEngineError { try await tts.removeVoice("original") }
@@ -166,13 +166,13 @@ extension AllTests { @Suite struct ChatterboxTests {
     @Test func deletedPreparedVoicesStayOutOfBackups() throws {
         let root = folder.url.appendingPathComponent("prepared", isDirectory: true)
         try deletePrepared(in: root) // nothing there yet
-        try folder.write(Data(count: 10), "model.ktw")
-        let inner = try preparedFolder(in: root, for: folder.url.appendingPathComponent("model.ktw"))
-        try Data(count: 10).write(to: inner.appendingPathComponent("1.prefix"))
+        try makePrepared(root)
+        try folder.write(Data(count: 10), "prepared/1.prefix")
+        try folder.write(Data(count: 10), "prepared/494047232-1/1.prefix") // as version 0.2.0
+        try makePrepared(root)
+        #expect(folder.names("prepared") == ["1.prefix"])
         try deletePrepared(in: root)
         #expect(folder.names("prepared").isEmpty)
-        // As an engine does that is still open.
-        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
         let values = try URL(fileURLWithPath: root.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(values.isExcludedFromBackup == true)
     }

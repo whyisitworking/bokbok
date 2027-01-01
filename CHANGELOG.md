@@ -9,6 +9,8 @@ here.
   files `chatterbox_turbo.ktw` and `.cbv` in C and Rust. A download of 769 MB. Its language part does 3.4 times the
   work, so it is slower. It has not yet been measured on phones. Voice files work with both models.
 - `deleteDownload` of either Chatterbox model deletes what was prepared of voices for both. It is computed again.
+- `removeVoice` deletes what either Chatterbox model computed from the voice. After the update, each voice is prepared once
+  more.
 
 ## 0.2.0, 2027-01-01
 
