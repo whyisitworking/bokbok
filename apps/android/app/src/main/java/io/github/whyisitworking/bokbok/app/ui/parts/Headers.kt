@@ -1,6 +1,7 @@
 package io.github.whyisitworking.bokbok.app.ui.parts
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import io.github.whyisitworking.bokbok.app.R
 import io.github.whyisitworking.bokbok.app.ui.Size
 import io.github.whyisitworking.bokbok.app.ui.Space
+import io.github.whyisitworking.bokbok.app.ui.page.TakesFirstFocus
 
 @Composable
 fun PageHeader(
@@ -75,7 +77,11 @@ fun Screen(
     ) {
         Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.widthIn(max = Size.content).fillMaxSize()) {
-                PageHeader(title, onBack, actions = actions)
+                // Over the header, so that it takes no room.
+                Box {
+                    TakesFirstFocus()
+                    PageHeader(title, onBack, actions = actions)
+                }
                 Column(
                     Modifier
                         .weight(1f)

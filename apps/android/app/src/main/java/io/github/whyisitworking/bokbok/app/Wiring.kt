@@ -76,6 +76,8 @@ class Wiring(context: Context) : AppParts {
     /** "Saved", or why it was not, must not lie over what comes next. A save that runs stays. */
     private fun closeSaved() {
         if (saver.state.value == SaveState.None || saver.state.value is SaveState.Making) return
+        // The saved file may be playing, and its button goes with the sheet.
+        previews.stop()
         saver.dismiss()
         if (pageModel.state.value.sheet == Sheet.Save) pageModel.show(null)
     }

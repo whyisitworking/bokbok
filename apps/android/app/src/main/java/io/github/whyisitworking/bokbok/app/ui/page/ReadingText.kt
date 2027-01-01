@@ -162,7 +162,8 @@ private fun Paragraph(
                 .pointerInput(text, start) {
                     detectTapGestures { tap ->
                         val at = layout?.getOffsetForPosition(tap) ?: return@detectTapGestures
-                        if (all.isNotEmpty()) jump(all.sentenceAt(start + at))
+                        // Right of the last words of a piece is its end, where the next piece begins.
+                        if (all.isNotEmpty()) jump(all.sentenceAt(start + at.coerceAtMost((length - 1).coerceAtLeast(0))))
                     }
                 }
                 .clearAndSetSemantics {},

@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +91,8 @@ fun PageScreen(
         hadText = !isEmpty
     }
     var asked by remember { mutableIntStateOf(0) }
+    // The player opens a new text on another thread, so its sentence is only known to be of the text that was just read.
+    var read by remember { mutableStateOf<String?>(null) }
 
     Surface(
         Modifier.fillMaxSize(),
@@ -114,13 +117,14 @@ fun PageScreen(
                         } else if (page.isEditing) {
                             TextBox(
                                 page.text,
-                                cursor = sentences.getOrNull(player.sentence)?.first ?: 0,
+                                cursor = sentences.getOrNull(player.sentence)?.first?.takeIf { read == page.text } ?: 0,
                                 readOnly = player.isLocked,
                                 wantsFocus = wantsFocus,
                                 onFocused = { wantsFocus = false },
                                 onTyped = actions.typed,
                             )
                         } else {
+                            SideEffect { read = page.text }
                             ReadingText(page.text, sentences, player, isBook, asked, onJump = {
                                 asked++
                                 actions.jumpTo(it)
@@ -236,13 +240,12 @@ private fun PageBody(
 private fun TextBox(
     text: String, cursor: Int, readOnly: Boolean, wantsFocus: Boolean, onFocused: () -> Unit, onTyped: (String, Int) -> Unit,
 ) {
-    fun opened() = TextFieldValue(text, TextRange(cursor.coerceIn(0, text.length)))
-    var field by remember { mutableStateOf(opened()) }
+    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(cursor.coerceIn(0, text.length)))) }
     // Only a new text from outside replaces the field: the one in the state may be a keystroke behind.
     var seen by remember { mutableStateOf(text) }
     if (text != seen) {
         seen = text
-        if (text != field.text) field = opened()
+        if (text != field.text) field = TextFieldValue(text, TextRange(0))
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(wantsFocus) {
