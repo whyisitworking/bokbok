@@ -1,18 +1,22 @@
 import Foundation
 
 nonisolated private let longestName = 80
+/// In UTF-8: file systems count bytes, and there is room for the extension.
+nonisolated private let longestBytes = 200
 nonisolated private let longestSuggestion = 40
 /// What one file system or another refuses in a name.
 nonisolated private let refused = CharacterSet(charactersIn: "\\/:*?\"<>|")
     .union(CharacterSet(charactersIn: "\u{0}"..."\u{1F}"))
     .union(CharacterSet(charactersIn: "\u{7F}"..."\u{9F}"))
 
-/// A name that every phone and computer takes: at most 80 characters, without the extension.
+/// A name that every phone and computer takes: at most 80 characters and 200 bytes, without the extension.
 nonisolated public func cleanFileName(_ name: String, fallback: String = Words.appName) -> String {
     let allowed = String(String.UnicodeScalarView(name.unicodeScalars.map { refused.contains($0) ? " " : $0 }))
     let oneLine = allowed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     let ends = CharacterSet(charactersIn: " .")
-    let clean = String(oneLine.trimmingCharacters(in: ends).prefix(longestName)).trimmingCharacters(in: ends)
+    var short = String(oneLine.trimmingCharacters(in: ends).prefix(longestName))
+    while short.utf8.count > longestBytes { short.removeLast() }
+    let clean = short.trimmingCharacters(in: ends)
     return clean.isEmpty ? fallback : clean
 }
 
