@@ -14,7 +14,6 @@ struct RootView: View {
     var body: some View {
         NavigationStack(path: $shell.path) {
             MainPage(parts: parts, shell: shell)
-                .background(SwipeBack())
                 .toolbar(.hidden, for: .navigationBar)
                 .navigationDestination(for: Route.self) { route in
                     RouteView(route, parts, shell).toolbar(.hidden, for: .navigationBar)

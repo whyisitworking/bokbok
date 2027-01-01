@@ -23,11 +23,11 @@ struct MainPage: View {
             .onChange(of: page.item == nil && page.text.isEmpty && page.opening == nil) { isNew in
                 wantsKeyboard = isNew
             }
-            .onChange(of: wantsKeyboard && shell.path.isEmpty && page.sheet == nil) { isDue in
-                guard isDue else { return }
-                wantsKeyboard = false
-                shell.focus += 1
-            }
+            .background(
+                Navigation(wantsKeyboard: wantsKeyboard && shell.path.isEmpty && page.sheet == nil) {
+                    wantsKeyboard = false
+                    shell.focus += 1
+                })
         }
         .background(Color.surface.ignoresSafeArea())
         .foregroundColor(.ink)
