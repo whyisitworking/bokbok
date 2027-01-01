@@ -24,12 +24,14 @@ fun MobileDataSheet(
     onClose: () -> Unit,
 ) {
     BottomSheet(stringResource(R.string.mobile_title), onClose) {
+        val total = megabytes(downloads.sumOf(size))
         Words(
-            stringResource(
-                R.string.mobile_text,
-                downloads.joinToString { it.title },
-                megabytes(downloads.sumOf(size)),
-            ),
+            // Two at most: Chatterbox and its voice maker.
+            if (downloads.size == 2) {
+                stringResource(R.string.mobile_text_two, downloads[0].title, downloads[1].title, total)
+            } else {
+                stringResource(R.string.mobile_text, downloads.single().title, total)
+            },
         )
         MainButton(stringResource(R.string.wait_for_wifi), onWait, R.drawable.ic_wifi, modifier = Modifier.fillMaxWidth())
         SoftButton(

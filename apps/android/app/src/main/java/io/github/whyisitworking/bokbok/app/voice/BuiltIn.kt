@@ -10,7 +10,8 @@ fun builtInVoices(model: Model): List<Voice> = when (model) {
     Model.MINI -> BokbokModel.MINI.voices
     Model.KOKORO -> BokbokModel.KOKORO.voices
     Model.CHATTERBOX -> return listOf(Voice(model, ChatterboxModel.NANO.voices.first().name, "Chatterbox"))
-}.map { Voice(model, it.name, it.name.substringAfter('_').replaceFirstChar(Char::uppercase)) }
+}.sortedByDescending { it.name == "otis" } // Otis is first in the Kitten lists; the rest stay as they are.
+    .map { Voice(model, it.name, it.name.substringAfter('_').replaceFirstChar(Char::uppercase)) }
 
 /** Kokoro's names begin with b for the British ones. */
 val Voice.isBritish get() = model == Model.KOKORO && name.startsWith("b")

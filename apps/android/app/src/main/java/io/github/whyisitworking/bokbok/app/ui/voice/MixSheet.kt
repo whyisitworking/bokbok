@@ -23,7 +23,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import io.github.whyisitworking.bokbok.app.R
 import io.github.whyisitworking.bokbok.app.ui.BokbokTheme
-import io.github.whyisitworking.bokbok.app.ui.Space
 import io.github.whyisitworking.bokbok.app.ui.parts.BottomSheet
 import io.github.whyisitworking.bokbok.app.ui.parts.IconAction
 import io.github.whyisitworking.bokbok.app.ui.parts.MainButton
@@ -60,7 +59,7 @@ fun MixSheet(
     val isTwo = first != second
 
     BottomSheet(stringResource(R.string.mix_two_voices), onClose) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             VoicePicker(stringResource(R.string.first_voice), first, voices) { firstName = it.name }
             VoicePicker(stringResource(R.string.second_voice), second, voices) { secondName = it.name }
         }

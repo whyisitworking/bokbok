@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Only the choices: texts would go to the cloud backup. -->
 <full-backup-content>
-    <include domain="database" path="." />
-    <include domain="file" path="items/" />
     <include domain="file" path="datastore/" />
 </full-backup-content>

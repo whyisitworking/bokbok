@@ -73,6 +73,7 @@
     <string name="stop_hearing">Stop</string>
     <string name="selected">Selected</string>
     <string name="get_size">Get %1$s, %2$d MB</string>
+    <string name="get_mb">Get %1$d MB</string>
     <string name="mix_two_voices">Mix two voices</string>
     <string name="share_of">Share of %1$s</string>
     <string name="percent">%1$d%%</string>
@@ -87,6 +88,7 @@
     <string name="too_old">This phone’s processor is too old for Chatterbox. Kitten and Kokoro work here.</string>
     <string name="mobile_title">You are on mobile data</string>
     <string name="mobile_text">%1$s is %2$d MB.</string>
+    <string name="mobile_text_two">%1$s and %2$s are %3$d MB.</string>
     <string name="wait_for_wifi">Wait for Wi-Fi</string>
     <string name="use_mobile">Use mobile data</string>
     <string name="no_space_title">Not enough space</string>
@@ -240,7 +242,7 @@
     <string name="licences">Licences</string>
     <string name="privacy">Privacy</string>
     <string name="source_code">Source code</string>
-    <string name="privacy_text">Bokbok has no accounts, no statistics and no tracking.\n\nYour texts, books, recordings and voices stay on this phone. Recordings are deleted once the voice is made. Voices and recordings are kept out of backups. Android’s own backup, if you use it, can hold your texts and books.\n\nThe network is used for two things: downloading a voice that you ask for, from Hugging Face, which sees your IP address; and sending a report, if you write one. A report holds what you wrote, the kind of problem and the version of the app, and the text you played only if you switch that on.</string>
+    <string name="privacy_text">Bokbok has no accounts, no statistics and no tracking.\n\nYour texts, books, recordings and voices stay on this phone. Recordings are deleted once the voice is made. Texts, books, voices and recordings are kept out of cloud backups. A direct move to a new phone can take your texts and books with it.\n\nThe network is used for two things: downloading a voice that you ask for, from Hugging Face, which sees your IP address; and sending a report, if you write one. A report holds what you wrote, the kind of problem and the version of the app, and the text you played only if you switch that on.</string>
 
     <!-- Notifications -->
     <string name="channel_work">Downloads and saving</string>

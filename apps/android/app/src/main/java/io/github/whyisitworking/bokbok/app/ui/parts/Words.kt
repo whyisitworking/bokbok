@@ -1,6 +1,11 @@
 package io.github.whyisitworking.bokbok.app.ui.parts
 
 import android.content.res.Resources
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainWidth
 import io.github.whyisitworking.bokbok.app.R
 import java.util.Locale
 import kotlin.math.max
@@ -31,3 +36,20 @@ fun computing(time: Duration): String {
 }
 
 fun speedText(speed: Float): String = String.format(Locale.US, "%.1f", speed)
+
+/**
+ * Words on one line, drawn smaller where they are wider than their place. Not Material's autoSize: on one
+ * line it left words cut off.
+ */
+internal fun Modifier.shrunkToFit(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+    val width = constraints.constrainWidth(placeable.width)
+    val scale = if (placeable.width > width) width.toFloat() / placeable.width else 1f
+    layout(width, placeable.height) {
+        placeable.placeWithLayer(0, 0) {
+            scaleX = scale
+            scaleY = scale
+            transformOrigin = TransformOrigin(0f, 0.5f)
+        }
+    }
+}

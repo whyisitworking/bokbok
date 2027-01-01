@@ -67,9 +67,13 @@ fun <T> Tabs(all: List<T>, chosen: T, title: @Composable (T) -> String, onChoose
                         .background(if (isChosen) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
+                    val style = MaterialTheme.typography.labelLarge
                     Text(
                         title(tab),
-                        style = MaterialTheme.typography.labelLarge,
+                        Modifier.padding(horizontal = Space.xs).shrunkToFit(),
+                        style = style,
+                        maxLines = 1,
+                        softWrap = false,
                         color = if (isChosen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )

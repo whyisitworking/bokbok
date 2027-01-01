@@ -119,9 +119,13 @@ private fun ReportPage(
                 onKind,
             )
             TextArea(stringResource(R.string.what_happened), words, onWords)
-            if (hasText) {
-                SwitchRow(stringResource(R.string.add_text), stringResource(R.string.add_text_line), addText, onAddText)
-            }
+            SwitchRow(
+                stringResource(R.string.add_text),
+                stringResource(R.string.add_text_line),
+                addText && hasText,
+                onAddText,
+                enabled = hasText,
+            )
         },
     )
 }

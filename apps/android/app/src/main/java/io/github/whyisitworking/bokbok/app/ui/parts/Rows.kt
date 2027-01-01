@@ -18,10 +18,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import io.github.whyisitworking.bokbok.app.ui.DIMMED
 import io.github.whyisitworking.bokbok.app.ui.Size
 import io.github.whyisitworking.bokbok.app.ui.Space
 
@@ -67,11 +69,20 @@ fun ListRow(
 }
 
 @Composable
-fun SwitchRow(title: String, line: String?, isOn: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun SwitchRow(
+    title: String,
+    line: String?,
+    isOn: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     ListRow(
         title = title,
         line = line,
-        modifier = modifier.toggleable(value = isOn, role = Role.Switch, onValueChange = onChange),
+        modifier = modifier
+            .alpha(if (enabled) 1f else DIMMED)
+            .toggleable(value = isOn, enabled = enabled, role = Role.Switch, onValueChange = onChange),
         end = {
             Switch(
                 checked = isOn,

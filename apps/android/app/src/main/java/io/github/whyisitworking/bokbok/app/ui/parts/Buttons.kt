@@ -22,11 +22,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import io.github.whyisitworking.bokbok.app.ui.DIMMED
+import io.github.whyisitworking.bokbok.app.ui.LARGE_LETTERS
 import io.github.whyisitworking.bokbok.app.ui.Size
 import io.github.whyisitworking.bokbok.app.ui.Space
 import io.github.whyisitworking.bokbok.app.ui.iconInset
@@ -49,13 +51,15 @@ private fun softColors() = ButtonDefaults.buttonColors(
 
 @Composable
 private fun BigButton(text: String, onClick: () -> Unit, icon: Int?, enabled: Boolean, colors: ButtonColors, modifier: Modifier) {
+    // With large letters two buttons side by side would cut their words.
+    val side = if (LocalDensity.current.fontScale > LARGE_LETTERS) Space.s else Space.xl
     Button(
         onClick = onClick,
         modifier = modifier.heightIn(min = Size.button),
         enabled = enabled,
         shape = CircleShape,
         colors = colors,
-        contentPadding = PaddingValues(horizontal = Space.xl, vertical = Space.s),
+        contentPadding = PaddingValues(horizontal = side, vertical = Space.s),
     ) {
         if (icon != null) {
             Icon(painterResource(icon), null, Modifier.size(Size.icon))
@@ -115,7 +119,8 @@ private fun Modifier.pulledOut(atStart: Boolean, atEnd: Boolean): Modifier = lay
     val placeable = measurable.measure(constraints)
     val start = if (atStart) iconInset.roundToPx() else 0
     val end = if (atEnd) iconInset.roundToPx() else 0
-    layout(placeable.width - start - end, placeable.height) { placeable.placeRelative(-start, 0) }
+    // A very narrow window leaves the button less than what is taken off.
+    layout((placeable.width - start - end).coerceAtLeast(0), placeable.height) { placeable.placeRelative(-start, 0) }
 }
 
 /** 72 x 56, primary, or outlineVariant with onSurfaceVariant if not enabled. */

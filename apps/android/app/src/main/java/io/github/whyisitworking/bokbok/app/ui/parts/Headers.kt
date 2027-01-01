@@ -47,7 +47,7 @@ fun PageHeader(
                 title,
                 Modifier.semantics { heading() },
                 style = if (line == null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
-                maxLines = 1,
+                maxLines = if (line == null) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (line != null) {

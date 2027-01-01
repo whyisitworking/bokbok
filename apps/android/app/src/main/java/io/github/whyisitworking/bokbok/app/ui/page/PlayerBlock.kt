@@ -22,12 +22,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,6 +49,7 @@ import io.github.whyisitworking.bokbok.app.ui.parts.RoundAction
 import io.github.whyisitworking.bokbok.app.ui.parts.clock
 import io.github.whyisitworking.bokbok.app.ui.parts.computing
 import io.github.whyisitworking.bokbok.app.ui.parts.inWords
+import io.github.whyisitworking.bokbok.app.ui.parts.shrunkToFit
 import io.github.whyisitworking.bokbok.app.ui.parts.speedText
 import kotlin.time.Duration.Companion.seconds
 
@@ -88,9 +92,10 @@ internal fun PlayerBlock(
                 IconAction(R.drawable.ic_edit, stringResource(R.string.edit_text), onPencil, enabled = usable, atEnd = true)
             }
         }
+        val narrow = LocalWindowInfo.current.containerDpSize.width < Size.narrow
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Space.l),
+            horizontalArrangement = Arrangement.spacedBy(if (narrow) Space.xs else Space.l),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
@@ -154,12 +159,16 @@ private fun Times(page: PageState, player: PlayerState) {
             unseen, style = style,
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-            Text(
-                message ?: clock(player.played),
-                Modifier.weight(1f),
-                color = if (message == null) quiet else MaterialTheme.colorScheme.onSurface,
-                style = style,
-            )
+            Box(Modifier.weight(1f)) {
+                // Always there, so that the screen reader says each new message. The running times are not said.
+                Text(
+                    message.orEmpty(),
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = style,
+                )
+                if (message == null) Text(clock(player.played), color = quiet, style = style)
+            }
             if (!toldSpeed) Text(clock(player.total), color = quiet, style = style)
         }
     }
@@ -243,6 +252,13 @@ private fun SpeedButton(speed: Float, enabled: Boolean, onClick: () -> Unit) {
             .semantics { contentDescription = name },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(value, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.titleMedium)
+        val style = MaterialTheme.typography.titleMedium
+        Text(
+            value,
+            Modifier.shrunkToFit().clearAndSetSemantics {},
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }

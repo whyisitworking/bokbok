@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <data-extraction-rules>
+    <!-- No texts, books or database in a cloud backup. -->
     <cloud-backup>
-        <include domain="database" path="." />
-        <include domain="file" path="items/" />
         <include domain="file" path="datastore/" />
     </cloud-backup>
     <device-transfer>

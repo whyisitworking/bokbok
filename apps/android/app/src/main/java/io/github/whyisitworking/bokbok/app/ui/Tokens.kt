@@ -16,6 +16,7 @@ object Size {
     val bar = 4.dp; val thumbWidth = 4.dp; val thumbHeight = 20.dp
     val content = 640.dp      // the widest the content gets
     val textArea = 152.dp; val line = 1.dp
+    val narrow = 390.dp       // a screen narrower than this has less room between things
 }
 
 object Corner { val small = 4.dp; val notice = 12.dp; val sheet = 28.dp }
@@ -23,6 +24,9 @@ object Corner { val small = 4.dp; val notice = 12.dp; val sheet = 28.dp }
 /** How far an icon button moves out, so that the icon itself stands on the edge: (48 - 24) / 2. */
 val iconInset = 12.dp
 const val DIMMED = 0.38f
+
+/** From this font scale on, buttons give their words more of the width. */
+const val LARGE_LETTERS = 1.3f
 
 internal val LightColors = lightColorScheme(
     surface = Color(0xFFFAFAFD),

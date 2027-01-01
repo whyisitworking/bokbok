@@ -259,7 +259,8 @@ private fun Held(download: Download, state: DownloadState, progress: Float, mega
     // Not asked for: the question about mobile data was closed without an answer.
     if (state == DownloadState.Absent) {
         SoftButton(
-            stringResource(R.string.get_size, title, megabytesToGet),
+            // It can be two downloads, so it names neither.
+            stringResource(R.string.get_mb, megabytesToGet),
             get,
             R.drawable.ic_download,
             modifier = Modifier.fillMaxWidth(),
