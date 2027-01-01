@@ -8,10 +8,10 @@ nonisolated public enum Incoming: Equatable, Sendable {
 
 /// What the Share menu left for the app, in the folder that both can reach. Off the main actor in the extension.
 nonisolated public struct Inbox: Sendable {
-    public init(_ folder: URL) { fatalError("Task 5") }
-    public func put(_ text: String) throws { fatalError("Task 5") }
+    public init(_ folder: URL) { fatalError("Task 4") }
+    public func put(_ text: String) throws { fatalError("Task 4") }
     /// Copies the file.
-    public func put(_ file: URL, name: String) throws { fatalError("Task 5") }
+    public func put(_ file: URL, name: String) throws { fatalError("Task 4") }
     /// All of it, the oldest first, and empties it. Texts do not play at once. Files are in the temporary folder then.
-    public func take() -> [Incoming] { fatalError("Task 5") }
+    public func take() -> [Incoming] { fatalError("Task 4") }
 }

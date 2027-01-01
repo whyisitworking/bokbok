@@ -10,7 +10,7 @@ nonisolated public struct Report: Sendable {
 }
 
 /// The same as from the Android app, keys sorted.
-nonisolated public func reportJSON(_ report: Report, version: String) -> Data { fatalError("Task 5") }
+nonisolated public func reportJSON(_ report: Report, version: String) -> Data { fatalError("Task 4") }
 
 /// False if it could not be sent, or if there is no address.
-public func sendReport(_ report: Report, to address: URL?, version: String) async -> Bool { fatalError("Task 5") }
+public func sendReport(_ report: Report, to address: URL?, version: String) async -> Bool { fatalError("Task 4") }

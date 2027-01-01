@@ -15,4 +15,4 @@ public struct RecentList: View {
 }
 
 /// Days of the calendar between two moments: 1 for yesterday evening, also shortly after midnight.
-nonisolated func daysAgo(_ date: Date, now: Date, calendar: Calendar = .current) -> Int { fatalError("Task 20") }
+nonisolated func daysAgo(_ date: Date, now: Date, calendar: Calendar = .current) -> Int { fatalError("Task 19") }
