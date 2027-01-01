@@ -9,6 +9,7 @@ import java.io.IOException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -40,12 +41,31 @@ class StoredLibrary(
         }
     }
 
-    override suspend fun addBook(title: String, chapters: List<BookChapter>): Long = database.withTransaction {
+    override suspend fun addBook(title: String, chapters: List<BookChapter>): Long {
+        // Also the removed ones. Read before the transaction, which a flow must not be read in.
+        val known = dao.recent().first().map { it.id } + dao.removed()
+        return database.withTransaction { reopen(known, title, chapters) ?: insertBook(title, chapters) }
+    }
+
+    /** The book of [ids] that has this title and these texts, moved to the top, with its place kept. Null if there is none. */
+    private suspend fun reopen(ids: List<Long>, title: String, chapters: List<BookChapter>): Long? {
+        val lengths = chapters.map { it.text.length }
+        val row = ids.firstNotNullOfOrNull { id ->
+            dao.find(id)?.takeIf { row ->
+                row.isBook && row.title == title && dao.chapters(id).map { it.characters } == lengths &&
+                    chapters.indices.all { text(id, it) == chapters[it].text }
+            }
+        } ?: return null
+        dao.update(row.copy(usedAt = now(), isRemoved = false))
+        return row.id
+    }
+
+    private suspend fun insertBook(title: String, chapters: List<BookChapter>): Long {
         val seconds = secondsFor(chapters.firstOrNull()?.text?.length ?: 0)
         val id = dao.insert(ItemRow(isBook = true, title = title, usedAt = now(), seconds = seconds))
         chapters.forEachIndexed { number, chapter -> write(id, number, chapter.text) }
         dao.insertChapters(chapters.mapIndexed { number, it -> ChapterRow(id, number, it.title, it.text.length) })
-        id
+        return id
     }
 
     override suspend fun chapters(id: Long): List<ChapterInfo> =
@@ -104,9 +124,13 @@ class StoredLibrary(
     }
 
     private fun titleOf(text: String): String {
-        val cut = text.replace(Regex("\\s+"), " ").trim().take(80)
+        val line = text.replace(Regex("\\s+"), " ").trim()
+        if (line.length <= 80) return line
+        val space = line.lastIndexOf(' ', 80)
+        var cut = line.take(if (space > 0) space else 80)
         // Half of an emoji would show as a broken sign.
-        return (if (cut.lastOrNull()?.isHighSurrogate() == true) cut.dropLast(1) else cut).trim()
+        if (cut.last().isHighSurrogate()) cut = cut.dropLast(1)
+        return cut.trimEnd(' ', ',', ';', ':') + "…"
     }
 
     private fun secondsFor(characters: Int) = (characters / 15.0).roundToInt().coerceAtLeast(1)

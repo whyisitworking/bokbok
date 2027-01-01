@@ -35,6 +35,8 @@ class AppSaver(
     private val create: (name: String, extension: String) -> DownloadFolder.Target,
     private val writer: (DownloadFolder.Target, m4a: Boolean) -> AudioWriter,
     private val writeText: (DownloadFolder.Target, String) -> Unit,
+    /** The name, or one like it that is free with each of the extensions. */
+    private val freeName: (name: String, extensions: List<String>) -> String = { name, _ -> name },
 ) : Saver {
     override val state: StateFlow<SaveState> field = MutableStateFlow<SaveState>(SaveState.None)
     private val waiting = AtomicReference<Pair<SaveRequest, String>?>(null)
@@ -87,7 +89,11 @@ class AppSaver(
     private suspend fun write(
         request: SaveRequest, text: String, sound: MadeSound, targets: MutableList<DownloadFolder.Target>,
     ): SaveState.Done = withContext(Dispatchers.IO) {
-        val audio = create(cleanFileName(request.name, fallbackName), if (request.m4a) "m4a" else "wav")
+        val extension = if (request.m4a) "m4a" else "wav"
+        var wanted = cleanFileName(request.name, fallbackName)
+        // The audio and its captions are found by their name, so it has to be free for both.
+        if (request.captions) wanted = freeName(wanted, listOf(extension, "srt"))
+        val audio = create(wanted, extension)
         targets += audio
         var samples = 0L
         writer(audio, request.m4a).use { writer ->
@@ -139,6 +145,7 @@ fun appSaver(context: Context, player: SpeechPlayer): AppSaver {
         writer = { target, m4a -> if (m4a) M4aWriter(target.file) else WavWriter(target.file) },
         // Not closed here: the target closes its file.
         writeText = { target, text -> FileOutputStream(target.file.fileDescriptor).write(text.toByteArray()) },
+        freeName = folder::freeName,
     )
 }
 

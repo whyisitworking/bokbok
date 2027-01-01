@@ -6,6 +6,7 @@ import io.github.whyisitworking.bokbok.app.save.AudioWriter
 import io.github.whyisitworking.bokbok.app.save.DownloadFolder
 import io.github.whyisitworking.bokbok.app.save.SaveRequest
 import io.github.whyisitworking.bokbok.app.save.SaveState
+import io.github.whyisitworking.bokbok.app.save.freeName
 import io.github.whyisitworking.bokbok.app.save.suggestedName
 import io.github.whyisitworking.bokbok.app.voice.Word
 import java.io.IOException
@@ -62,6 +63,10 @@ class SaverTest {
         saver.start(SaveRequest("Clip", false, false), "Hi there")
         runCatching { saver.run() }
         assertEquals(SaveState.None, saver.state.value); assertTrue(files.all { it.isDeleted }); assertEquals("unlock", player.calls.last())
+    }
+
+    @Test fun `audio gets a number if the name of its captions is taken`() {
+        assertEquals("x (1)", freeName("x", listOf("wav", "srt")) { it == "x.srt" })
     }
 
     @Test fun `suggests the first words as a name`() {

@@ -43,6 +43,16 @@ class LibraryTest {
         assertEquals(listOf("One", "Two"), library.chapters(id).map { it.title })
     }
 
+    @Test fun aBookOpenedAgainKeepsItsPlace() = runBlocking {
+        val chapters = listOf(BookChapter("One", "Text one"), BookChapter("Two", "Text two"))
+        val id = library.addBook("Alice", chapters)
+        library.update(id) { it.copy(chapter = 1, sentence = 7) }
+        val other = library.addText("Later"); library.remove(id)
+        assertEquals(id, library.addBook("Alice", chapters))
+        assertEquals(listOf(id, other), library.recent.first().map { it.id })
+        assertEquals(7, library.find(id)!!.sentence)
+    }
+
     @Test fun removingCanBeUndone() = runBlocking {
         val id = library.addText("Keep me"); val gone = library.addText("Not me")
         library.remove(id); library.remove(gone)

@@ -46,6 +46,8 @@ import io.github.whyisitworking.bokbok.app.text.sentenceAt
 import io.github.whyisitworking.bokbok.app.ui.Corner
 import io.github.whyisitworking.bokbok.app.ui.Space
 
+private const val LONGEST_PIECE = 1_000
+
 /**
  * The text while it is not typed in: what has been spoken has the strong colour, and a tap on a sentence jumps there.
  * [asked] counts the plays and jumps: each one makes the page follow the voice again.
@@ -55,8 +57,8 @@ internal fun ReadingText(
     text: String, sentences: List<IntRange>, player: PlayerState, isBook: Boolean, asked: Int, onJump: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val paragraphs = remember(text) { paragraphs(text) }
-    val layouts = remember(text) { mutableMapOf<Int, TextLayoutResult>() }
+    val paragraphs = remember(text, sentences) { paragraphs(text, sentences) }
+    val layouts = remember(paragraphs) { mutableMapOf<Int, TextLayoutResult>() }
     val list = rememberLazyListState()
     var follows by remember(text) { mutableStateOf(true) }
 
@@ -74,7 +76,7 @@ internal fun ReadingText(
     LaunchedEffect(asked) { follows = true }
     LaunchedEffect(running) { if (running) follows = true }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follows = false } }
-    LaunchedEffect(text, place) {
+    LaunchedEffect(paragraphs, place) {
         if (place == null || !follows) return@LaunchedEffect
         val index = paragraphs.sentenceAt(place)
         if (list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.scrollToItem(index)
@@ -113,10 +115,25 @@ internal fun ReadingText(
     }
 }
 
-/** The lines of the text, without their line breaks. */
-private fun paragraphs(text: String): List<IntRange> {
+/**
+ * The lines of the text, without their line breaks. A long line is cut where a sentence begins, because all of a piece is
+ * laid out again for every word. Nothing else sets the pieces apart, so they read as one paragraph.
+ */
+private fun paragraphs(text: String, sentences: List<IntRange>): List<IntRange> = buildList {
     var start = 0
-    return text.split('\n').map { line -> (start until start + line.length).also { start += line.length + 1 } }
+    for (line in text.split('\n')) {
+        val end = start + line.length
+        var from = start
+        while (end - from > LONGEST_PIECE) {
+            val most = from + LONGEST_PIECE
+            // The sentences may still be those of the text before.
+            val cut = sentences.getOrNull(sentences.sentenceAt(most))?.first?.takeIf { it > from } ?: most
+            add(from until cut)
+            from = cut
+        }
+        add(from until end)
+        start = end + 1
+    }
 }
 
 /** [spoken] and [mark] count from the start of the paragraph, so that only the paragraph with the word changes. */
