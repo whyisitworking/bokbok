@@ -128,10 +128,6 @@ nonisolated public func fakeWords(_ text: String) -> [Range<Int>] {
     }.map { $0.range.location..<$0.range.location + $0.range.length }
 }
 
-nonisolated extension Range<Int> {
-    public func moved(by distance: Int) -> Range<Int> { lowerBound + distance..<upperBound + distance }
-}
-
 /// Plays in the time of the test.
 public final class FakeOutput: SoundOutput {
     private let timing: any Timing

@@ -85,3 +85,7 @@ public protocol Microphone: AnyObject {
     func record(_ onSeconds: @escaping (Double) -> Void) async -> [Float]?
     func stop()
 }
+
+nonisolated extension Range<Int> {
+    public func moved(by distance: Int) -> Range<Int> { lowerBound + distance..<upperBound + distance }
+}
