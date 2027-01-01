@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds the shared code and its tests, and runs the suites that are named: ./check SentencesTests PageModelTests
+# Without names it only builds. "all" runs everything.
+cd "$(dirname "$0")/Kit" || exit 1
+out=$(swift build --build-tests 2>&1) || {
+    echo "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^[^ ].*(error|warning): |^ *[0-9]+ \||`- (error|note)' | grep -v '^error: SwiftCompile' | cut -c1-220 | head -60
+    exit 1
+}
+echo "$out" | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^/.*warning: ' | cut -c1-220 | sort -u
+[ $# -eq 0 ] && echo built && exit 0
+[ "$1" = all ] && names='.*' || names=$(echo "$*" | tr ' ' '|')
+swift test --skip-build --filter "^KitTests\\.($names)/" 2>&1 | grep -E '✘|✔ Test run|atal error|recorded|signal' | cut -c1-300 | head -60
