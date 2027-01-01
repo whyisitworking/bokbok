@@ -51,7 +51,9 @@ nonisolated public struct PieceCutter {
         }
         if let last = previous {
             // Nothing left to say in the sentence: it is complete without waiting for the next piece.
-            let rest = text.part(last.source.upperBound + offset..<sentences[current].upperBound)
+            // Kitten gives numbers on neighbouring lines one place, which can reach past the sentence.
+            let end = sentences[current].upperBound
+            let rest = text.part(min(last.source.upperBound + offset, end)..<end)
             isDone = !rest.contains { $0.isLetter || $0.isNumber }
             parts.append(part(piece, from..<piece.samples.count, words, isComplete: isDone))
         } else if !isDone {

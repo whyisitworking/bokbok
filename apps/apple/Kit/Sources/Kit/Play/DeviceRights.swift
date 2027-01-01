@@ -5,6 +5,8 @@ import AVFAudio
 public final class DeviceRights: SoundRights {
     public var onLost: ((Cause) -> Void)?
     private var isHeld = false
+    /// The app has one audio session for all of these, so the last one to give it back switches it off.
+    private static var holders = 0
 
     public init() {
         let center = NotificationCenter.default
@@ -30,14 +32,24 @@ public final class DeviceRights: SoundRights {
     }
 
     public func take() -> Bool {
-        if !isHeld { isHeld = activate() }
+        if !isHeld, activate() {
+            isHeld = true
+            Self.holders += 1
+        }
         return isHeld
     }
 
     public func giveBack() {
         guard isHeld else { return }
         isHeld = false
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Self.holders -= 1
+        // A moment later: switching off at once would cut the end of a pause, which falls to silence.
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            if Self.holders == 0 {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
     }
 
     @discardableResult

@@ -19,6 +19,10 @@ public final class SoundPreviews: Previews {
     /// Pauses `player` before it makes a sound.
     public init(engines: any Engines, player: any SpeechPlayer) {
         (self.engines, self.player) = (engines, player)
+        // The player goes on, from the lock screen or headphones too: a sample does not talk over it.
+        player.state.watch { [weak self] state in
+            if state.phase.isRunning, self?.playing.value != nil { self?.stop() }
+        }
         #if os(iOS)
         rights.onLost = { [weak self] _ in self?.stop() }
         #endif

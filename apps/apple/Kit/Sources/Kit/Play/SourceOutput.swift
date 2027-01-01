@@ -2,6 +2,8 @@ import AVFAudio
 import os
 
 private nonisolated let rate = 24_000
+/// 5 ms.
+private nonisolated let fall = 120
 
 /// `AVAudioEngine` with a source node that takes from a ring of one second.
 public final class SourceOutput: SoundOutput {
@@ -11,6 +13,8 @@ public final class SourceOutput: SoundOutput {
     private var changes: (any NSObjectProtocol)?
     private var isPlaying = false
     private var volume: Float = 1
+    /// Set from a pause until the engine pauses.
+    private var pausing: Task<Void, Never>?
     /// In samples. Kept from the last time the engine ran, so that a pause does not count as more being heard.
     private var latency = 0
     private var last = 0
@@ -46,6 +50,9 @@ public final class SourceOutput: SoundOutput {
     public func write(_ samples: [Int16]) { ring.write(samples) }
 
     public func play() throws {
+        pausing?.cancel()
+        pausing = nil
+        engine.mainMixerNode.outputVolume = volume
         ring.setPaused(false)
         do {
             if !engine.isRunning { try engine.start() }
@@ -59,7 +66,15 @@ public final class SourceOutput: SoundOutput {
     public func pause() {
         isPlaying = false
         ring.setPaused(true)
-        engine.pause()
+        pausing?.cancel()
+        // The engine runs a little longer, so that the sound can fall to silence.
+        pausing = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(30))
+            guard !Task.isCancelled, let self else { return }
+            pausing = nil
+            engine.pause()
+            engine.mainMixerNode.outputVolume = volume
+        }
     }
 
     public func flush() {
@@ -69,7 +84,8 @@ public final class SourceOutput: SoundOutput {
 
     public func setVolume(_ volume: Double) {
         self.volume = Float(volume)
-        engine.mainMixerNode.outputVolume = self.volume
+        // After a fade the volume goes back to 1 right after the pause: that must not be heard.
+        if pausing == nil { engine.mainMixerNode.outputVolume = self.volume }
     }
 
     private func connect() {
@@ -90,8 +106,23 @@ public final class SourceOutput: SoundOutput {
 
     private func restart() {
         connect()
-        // If it fails, the next play() tries again.
-        if isPlaying { try? engine.start() }
+        start(triesLeft: 5)
+    }
+
+    /// A new device may not be ready at once.
+    private func start(triesLeft: Int) {
+        guard isPlaying, !engine.isRunning else { return }
+        do {
+            try engine.start()
+        } catch {
+            guard triesLeft > 0 else { return }
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(500))
+                guard let self, !engine.isRunning else { return }
+                connect()
+                start(triesLeft: triesLeft - 1)
+            }
+        }
     }
 
     #if os(iOS)
@@ -127,6 +158,9 @@ private nonisolated final class Ring: @unchecked Sendable {
     private var pulled = 0
     private var silentSince = 0
     private var isPaused = true
+    /// The last sample of speech that was given, and how much of its fall to zero is left. For the reader only.
+    private var lastSample: Float = 0
+    private var fallLeft = 0
 
     init() {
         buffer.initialize(repeating: 0, count: capacity)
@@ -162,18 +196,24 @@ private nonisolated final class Ring: @unchecked Sendable {
         }
     }
 
-    /// For the audio thread: gives silence rather than wait.
+    /// For the audio thread. It waits for the lock, which is only held for a moment and passes on priority: giving up
+    /// would leave a hole in the speech.
     func pull(into out: UnsafeMutablePointer<Float>, count: Int) {
-        guard os_unfair_lock_trylock(lock) else {
-            out.update(repeating: 0, count: count)
-            return
-        }
+        os_unfair_lock_lock(lock)
         defer { os_unfair_lock_unlock(lock) }
         let taken = isPaused ? 0 : min(count, filled)
         let first = min(taken, capacity - start)
         out.update(from: buffer + start, count: first)
         (out + first).update(from: buffer, count: taken - first)
         (out + taken).update(repeating: 0, count: count - taken)
+        if taken > 0 { (lastSample, fallLeft) = (out[taken - 1], fall) }
+        // Where the speech stops, it falls to zero instead of jumping there, which would tick.
+        var at = taken
+        while at < count, fallLeft > 0 {
+            fallLeft -= 1
+            out[at] = lastSample * Float(fallLeft) / Float(fall)
+            at += 1
+        }
         start = (start + taken) % capacity
         filled -= taken
         pulled += taken
