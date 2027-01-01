@@ -24,7 +24,7 @@ struct VoicesSheet: View {
     }
 
     var body: some View {
-        SheetFrame(Words.voice, onClose: { parts.page.show(nil) }) {
+        SheetFrame(Words.voice, gap: Space.s, onClose: { parts.page.show(nil) }) {
             VStack(alignment: .leading, spacing: Space.s) {
                 Tabs(EngineName.allCases, chosen: engine, title: { $0.rawValue }) { engine = $0 }
                 if engine == .chatterbox && !parts.hasChatterbox {

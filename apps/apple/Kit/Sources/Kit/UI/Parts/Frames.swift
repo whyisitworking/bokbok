@@ -79,30 +79,26 @@ public struct Screen<Actions: View, Content: View, Bottom: View>: View {
 }
 
 /// What is inside a sheet or a popover: the title in titleLarge, `beside` and a cross in one row, then the parts with 16 between
-/// them (8 on the Mac). They scroll if there is too little room. The corners and the ground belong to who shows it.
+/// them. They scroll if there is too little room. The corners and the ground belong to who shows it.
 public struct SheetFrame<Beside: View, Content: View>: View {
     private let title: String
+    private let gap: CGFloat
     private let canClose: Bool
     private let onClose: () -> Void
     private let beside: Beside
     private let content: Content
 
     public init(
-        _ title: String, canClose: Bool = true, onClose: @escaping () -> Void, @ViewBuilder beside: () -> Beside = { EmptyView() },
-        @ViewBuilder content: () -> Content
+        _ title: String, gap: CGFloat = Space.l, canClose: Bool = true, onClose: @escaping () -> Void,
+        @ViewBuilder beside: () -> Beside = { EmptyView() }, @ViewBuilder content: () -> Content
     ) {
-        (self.title, self.canClose, self.onClose) = (title, canClose, onClose)
+        (self.title, self.gap, self.canClose, self.onClose) = (title, gap, canClose, onClose)
         (self.beside, self.content) = (beside(), content())
     }
 
     public var body: some View {
-        #if os(macOS)
-        let between = Space.s
-        #else
-        let between = Space.l
-        #endif
-        let parts = VStack(alignment: .leading, spacing: between) { content }.frame(maxWidth: .infinity, alignment: .leading)
-        VStack(spacing: between) {
+        let parts = VStack(alignment: .leading, spacing: gap) { content }.frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: gap) {
             HStack(spacing: Space.m) {
                 Text(title).letters(.titleLarge).accessibilityAddTraits(.isHeader)
                     .frame(maxWidth: .infinity, alignment: .leading)
