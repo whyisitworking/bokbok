@@ -14,7 +14,10 @@ struct MainPage: View {
         Watch(parts.page.state) { page in
             VStack(spacing: 0) {
                 header(page).frame(maxWidth: Size.content)
-                PageBody(line: Letters.headlineSmall.lineHeight * Letters.growth(typeSize), isKeyboardUp: isKeyboardUp) {
+                PageBody(
+                    line: Letters.headlineSmall.lineHeight * Letters.growth(typeSize), below: below(page),
+                    isKeyboardUp: isKeyboardUp
+                ) {
                     PageText(parts, shell)
                     VStack(spacing: 0) { PageNotice(parts) }
                     PlayerBlock(parts, shell)
@@ -37,6 +40,12 @@ struct MainPage: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             isKeyboardUp = false
         }
+    }
+
+    /// On an empty page ``PageText`` draws the buttons, and the notice over them, under its words.
+    private func below(_ page: PageState) -> CGFloat {
+        guard page.isEditing, page.text.isEmpty, page.opening == nil else { return 0 }
+        return page.notice == nil ? Size.button : Size.button + Size.button + Space.l
     }
 
     @ViewBuilder private func header(_ page: PageState) -> some View {
@@ -63,6 +72,8 @@ struct MainPage: View {
 /// than three lines, the notice goes; under a keyboard the player goes too.
 private struct PageBody: Layout {
     let line: CGFloat
+    /// What the text's view holds besides its words.
+    let below: CGFloat
     let isKeyboardUp: Bool
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -72,10 +83,12 @@ private struct PageBody: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let free = ProposedViewSize(width: bounds.width, height: nil)
         let notice = subviews[1].sizeThatFits(free).height, player = subviews[2].sizeThatFits(free).height
-        let least = Space.s + 3 * line
+        let least = Space.s + 3 * line + below
         let showsPlayer = !isKeyboardUp || bounds.height - player >= least
         let showsNotice = !isKeyboardUp && bounds.height - player - notice >= least
-        let text = max(bounds.height - (showsPlayer ? player : 0) - (showsNotice ? notice : 0), 0)
+        // Without the player, the empty page's buttons would stand on the keyboard.
+        let gap = below > 0 && !showsPlayer ? Space.s : 0
+        let text = max(bounds.height - (showsPlayer ? player : 0) - (showsNotice ? notice : 0) - gap, 0)
         // What is left out has to be placed too: far below the screen.
         let away = bounds.maxY + 2 * bounds.height
         subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: text))
