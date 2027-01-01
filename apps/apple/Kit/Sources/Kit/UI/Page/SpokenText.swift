@@ -55,10 +55,19 @@ extension NSAttributedString.Key {
 }
 
 extension NSTextStorage {
-    /// Gives the first line the letters of a title.
+    /// Gives the first line the letters of a title, with 16 below it.
     func setTitle(_ growth: CGFloat) {
         let line = mutableString.paragraphRange(for: NSRange(location: 0, length: 0))
-        addAttributes(spokenAttributes(growth, .titleLarge, below: Space.l), range: line)
+        let after = NSMaxRange(line)
+        let isEmptyLineNext = after < length && mutableString.character(at: after) == 10
+        addAttributes(spokenAttributes(growth, .titleLarge, below: isEmptyLineNext ? 0 : Space.l), range: line)
+        guard isEmptyLineNext else { return }
+        // The empty line is the whole gap.
+        let gap = NSMutableParagraphStyle()
+        (gap.minimumLineHeight, gap.maximumLineHeight) = (Space.l, Space.l)
+        let empty = NSRange(location: after, length: 1)
+        addAttribute(.paragraphStyle, value: gap, range: empty)
+        removeAttribute(.baselineOffset, range: empty)
     }
     /// Fills it with a text. In very long paragraphs, spaces between sentences become line breaks, so every place stays the same.
     func fill(_ text: String, _ attributes: [NSAttributedString.Key: Any]) {
