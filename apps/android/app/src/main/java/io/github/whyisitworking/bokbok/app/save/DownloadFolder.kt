@@ -29,6 +29,27 @@ class DownloadFolder(private val context: Context) {
         return if (Build.VERSION.SDK_INT >= 29) inMediaStore(name, extension, type) else inPublicFolder(name, extension, type)
     }
 
+    /** [name], or it with a number, so that this app has no file of that name with any of the [extensions]. */
+    fun freeName(name: String, extensions: List<String>): String {
+        val taken = if (Build.VERSION.SDK_INT >= 29) namesInMediaStore() else namesInPublicFolder()
+        return freeName(name, extensions) { file -> taken.any { it.equals(file, ignoreCase = true) } }
+    }
+
+    @RequiresApi(29)
+    private fun namesInMediaStore(): List<String> = context.contentResolver.query(
+        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+        arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+        "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+        arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$FOLDER/"),
+        null,
+    )?.use { rows -> generateSequence { if (rows.moveToNext()) rows.getString(0) else null }.toList() }.orEmpty()
+
+    private fun namesInPublicFolder(): List<String> = publicFolder().list()?.toList().orEmpty()
+
+    @Suppress("DEPRECATION")
+    private fun publicFolder() =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), FOLDER)
+
     interface Target {
         val file: ParcelFileDescriptor
         /** Without the extension. Android may have added a number. */
@@ -79,9 +100,8 @@ class DownloadFolder(private val context: Context) {
     }
 
     /** Before Android 10, with the permission to write, which the page asks for. */
-    @Suppress("DEPRECATION")
     private fun inPublicFolder(name: String, extension: String, type: String): Target {
-        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), FOLDER)
+        val folder = publicFolder()
         if (!folder.isDirectory && !folder.mkdirs()) throw IOException("No folder in Download")
         var number = 0
         var free = name
@@ -117,3 +137,9 @@ class DownloadFolder(private val context: Context) {
         }
     }
 }
+
+/** The first of "name", "name (1)", … that no file has with any of the [extensions]. */
+internal fun freeName(name: String, extensions: List<String>, taken: (String) -> Boolean): String =
+    generateSequence(0) { it + 1 }
+        .map { if (it == 0) name else "$name ($it)" }
+        .first { free -> extensions.none { taken("$free.$it") } }

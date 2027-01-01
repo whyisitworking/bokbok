@@ -180,12 +180,13 @@ private fun Header(page: PageState, actions: PageActions) {
 private fun TextBox(
     text: String, cursor: Int, readOnly: Boolean, wantsFocus: Boolean, onFocused: () -> Unit, onTyped: (String, Int) -> Unit,
 ) {
-    var field by remember { mutableStateOf(TextFieldValue(text, TextRange(cursor.coerceIn(0, text.length)))) }
+    fun opened() = TextFieldValue(text, TextRange(cursor.coerceIn(0, text.length)))
+    var field by remember { mutableStateOf(opened()) }
     // Only a new text from outside replaces the field: the one in the state may be a keystroke behind.
     var seen by remember { mutableStateOf(text) }
     if (text != seen) {
         seen = text
-        if (text != field.text) field = TextFieldValue(text, TextRange(text.length))
+        if (text != field.text) field = opened()
     }
     val focus = remember { FocusRequester() }
     LaunchedEffect(wantsFocus) {

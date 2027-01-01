@@ -9,12 +9,14 @@ import io.github.whyisitworking.bokbok.app.data.openDatabase
 import io.github.whyisitworking.bokbok.app.downloads.LibraryDownloads
 import io.github.whyisitworking.bokbok.app.page.AppPageModel
 import io.github.whyisitworking.bokbok.app.page.PageModel
+import io.github.whyisitworking.bokbok.app.page.Sheet
 import io.github.whyisitworking.bokbok.app.play.AndroidSoundRights
 import io.github.whyisitworking.bokbok.app.play.NowPlaying
 import io.github.whyisitworking.bokbok.app.play.Phase
 import io.github.whyisitworking.bokbok.app.play.SleepClock
 import io.github.whyisitworking.bokbok.app.play.StoredSpeechPlayer
 import io.github.whyisitworking.bokbok.app.play.TrackOutput
+import io.github.whyisitworking.bokbok.app.save.SaveState
 import io.github.whyisitworking.bokbok.app.save.appSaver
 import io.github.whyisitworking.bokbok.app.voice.AndroidMicrophone
 import io.github.whyisitworking.bokbok.app.voice.LibraryEngines
@@ -59,14 +61,23 @@ class Wiring(context: Context) : AppParts {
     )
     override val page: PageModel = object : PageModel by pageModel {
         override fun openText(text: String, playsAtOnce: Boolean) {
+            closeSaved()
             pageModel.openText(text, playsAtOnce)
             arrived.value = true
         }
 
         override fun openFile(file: File, name: String) {
+            closeSaved()
             pageModel.openFile(file, name)
             arrived.value = true
         }
+    }
+
+    /** "Saved", or why it was not, must not lie over what comes next. A save that runs stays. */
+    private fun closeSaved() {
+        if (saver.state.value == SaveState.None || saver.state.value is SaveState.Making) return
+        saver.dismiss()
+        if (pageModel.state.value.sheet == Sheet.Save) pageModel.show(null)
     }
 
     override val nowPlaying = page.state.map { state ->
