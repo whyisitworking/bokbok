@@ -484,14 +484,14 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
                 DispatchQueue.main.async { self.scroll(to: place == 0 ? 0 : self.line(place).midY - self.shown.height / 3, animated: false) }
             }
         }
-        let editable = content.isEditing && !content.isLocked
-        if isEditable != editable { isEditable = editable }
-        isSelectable = editable
-        if content.focus != old.focus {
-            becomeFirstResponder()
-            selectedRange = NSRange(location: min(content.cursor, content.text.length), length: 0)
-            scrollRangeToVisible(selectedRange)
+        // Later: a change of the first responder during SwiftUI's update makes it loop for ever.
+        // Read-only takes the keyboard away, so that waits too.
+        if isFirstResponder && (content.isLocked || !content.isEditing) {
+            DispatchQueue.main.async { self.allowTyping() }
+        } else {
+            allowTyping()
         }
+        if content.focus != old.focus { DispatchQueue.main.async { self.takeKeyboard() } }
         keeper.isFilling = false
         if content.text != old.text || content.version != old.version || content.sentences != old.sentences { elements = [:] }
         if content.isEditing != old.isEditing { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
@@ -504,6 +504,23 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
                 scroll(to: line.midY - shown.height / 3, animated: !UIAccessibility.isReduceMotionEnabled)
             }
         }
+    }
+
+    /// As the page is now.
+    private func allowTyping() {
+        let editable = keeper.content.isEditing && !keeper.content.isLocked
+        if isEditable != editable { isEditable = editable }
+        isSelectable = editable
+    }
+
+    /// Unless the page has changed meanwhile.
+    private func takeKeyboard() {
+        guard window != nil, isEditable, keeper.content.isEditing, !keeper.content.isLocked else { return }
+        becomeFirstResponder()
+        keeper.isFilling = true
+        selectedRange = NSRange(location: min(keeper.content.cursor, textStorage.length), length: 0)
+        keeper.isFilling = false
+        scrollRangeToVisible(selectedRange)
     }
 
     private var shown: CGRect { bounds.inset(by: adjustedContentInset) }
