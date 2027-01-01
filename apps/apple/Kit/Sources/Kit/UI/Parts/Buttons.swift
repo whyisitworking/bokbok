@@ -7,7 +7,7 @@ public struct MainButton: View {
     private let button: BigButton
 
     public init(_ text: String, icon: Symbol? = nil, action: @escaping () -> Void) {
-        button = BigButton(text: text, icon: icon, fill: .strong, ink: .onStrong, action: action)
+        button = BigButton(text: text, icon: icon, fill: .strong, ink: .onStrong, greys: true, action: action)
     }
     public var body: some View { button }
 }
@@ -17,20 +17,24 @@ public struct SoftButton: View {
     private let button: BigButton
 
     public init(_ text: String, icon: Symbol? = nil, action: @escaping () -> Void) {
-        button = BigButton(text: text, icon: icon, fill: .container, ink: .ink, action: action)
+        button = BigButton(text: text, icon: icon, fill: .container, ink: .ink, greys: false, action: action)
     }
     public var body: some View { button }
 }
 
 private struct BigButton: View {
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isEnabled) private var isEnabled
     let text: String
     let icon: Symbol?
     let fill: Color
     let ink: Color
+    /// Disabled, it turns grey like ``PlayButton``, and is not dimmed.
+    let greys: Bool
     let action: () -> Void
 
     var body: some View {
+        let isGrey = greys && !isEnabled
         Button(action: action) {
             HStack(spacing: Space.s) {
                 if let icon { icon.image() }
@@ -41,11 +45,11 @@ private struct BigButton: View {
             .padding(.vertical, Space.s)
             .frame(maxWidth: .infinity, minHeight: Size.button)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundColor(ink)
-            .background(fill, in: Capsule())
+            .foregroundColor(isGrey ? .faint : ink)
+            .background(isGrey ? Color.rowLine : fill, in: Capsule())
             .contentShape(Capsule())
         }
-        .partButton(Capsule())
+        .partButton(Capsule(), dims: !greys)
     }
 }
 
@@ -65,9 +69,8 @@ public struct SmallButton: View {
         Button(action: action) {
             HStack(spacing: Space.s) {
                 if let icon, !opens { icon.image(Size.smallIcon) }
-                // A single word is never broken in two.
-                Text(text).letters(.labelLarge).multilineTextAlignment(.center)
-                    .fixedSize(horizontal: !text.contains(" "), vertical: true)
+                // Squeezed, it shrinks and is never broken.
+                Text(text).letters(.labelLarge).lineLimit(1).minimumScaleFactor(0.5)
                 if opens { Symbol.arrowDropDown.image(Size.smallIcon) }
             }
             .padding(.leading, Space.l)
