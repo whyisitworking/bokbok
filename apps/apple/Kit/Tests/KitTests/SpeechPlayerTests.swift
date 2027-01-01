@@ -246,6 +246,19 @@ struct SpeechPlayerTests {
         await s.timing.pass(3)
         #expect(s.state.phase == .paused && s.output.volume == 1)
     }
+    @Test func `keeps the right to make sound for the next chapter`() async {
+        let s = Setup(sentences(10))  // about 1.9 seconds
+        await s.play(2.2)
+        #expect(s.state.phase == .finished && s.rights.isHeld)
+        s.player.open(s.text, voice: .standard, speed: 1, sentence: 0)
+        #expect(s.rights.isHeld)
+        await s.play(1.2)
+        #expect(s.state.phase == .playing && s.rights.isHeld)
+        await s.timing.pass(1)
+        #expect(s.state.phase == .finished && s.rights.isHeld)
+        await s.timing.pass(1)
+        #expect(!s.rights.isHeld)
+    }
     @Test func `another text forgets the one before`() async {
         let s = Setup(sentences(50))
         await s.play(1)

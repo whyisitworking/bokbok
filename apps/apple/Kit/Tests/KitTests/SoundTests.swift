@@ -61,6 +61,13 @@ struct PieceCutterTests {
         var nothing = PieceCutter("***", [0..<3], first: 0)
         #expect(nothing.end() == [Part(0, [], [], isComplete: true)])
     }
+    @Test func `a number that reaches into the next line is spoken`() {
+        var cutter = PieceCutter("Born in 1995\n1996", [0..<13, 13..<17], first: 0)
+        let words = [Word(0..<4, 0, 240), Word(5..<7, 240, 480), Word(8..<17, 480, 720), Word(8..<17, 720, 960)]
+        let parts = cutter.cut(Piece(Array(repeating: 0.5, count: 960), words))
+        #expect(parts.map(\.sentence) == [0] && parts[0].isComplete && parts[0].samples.count == 960)
+        #expect(cutter.end().map(\.sentence) == [1])
+    }
     @Test func `rounds like the library`() {
         #expect(toPcm([1, -1, 1.5, 0, 1 / 32767]) == [32767, -32767, 32767, 0, 1])
     }
