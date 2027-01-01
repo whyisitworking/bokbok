@@ -60,7 +60,7 @@ public final class StoredSpeechPlayer: SpeechPlayer {
     private var options = EngineOptions()
     private var store: SoundStore?
     private var stores = 0
-    private var lengths = Lengths([], speed: 1)
+    private var lengths = Lengths([], rate: charactersPerSecond)
 
     /// What goes to the output next.
     private var cursor = Place(0, 0)
@@ -117,8 +117,9 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         cause = nil
         (self.text, self.voice, askedSpeed) = (text, voice, speed)
         spans = splitSentences(text)
-        newSound()
+        newSound(rate: charactersPerSecond * self.speed)
         cursor = Place(max(min(sentence, spans.count - 1), 0), 0)
+        lengths.hold(before: cursor.sentence)
         sentences.set(spans)
         publish()
     }
@@ -232,6 +233,8 @@ public final class StoredSpeechPlayer: SpeechPlayer {
 
     public func unlock() {
         isLocked = false
+        // Saving has made sentences before the place: the time there is better known now, also if it is less.
+        (leastPlayed, leastFraction) = (0, 0)
         publish()
     }
 
@@ -373,6 +376,7 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         // After the flush, so that nothing of the old place is heard at full volume.
         endFade()
         cursor = place
+        lengths.hold(before: place.sentence)
         steer()
         fill()
     }
@@ -410,8 +414,8 @@ public final class StoredSpeechPlayer: SpeechPlayer {
     // MARK: - Making
 
     /// An empty store for the text as it is to be spoken now.
-    private func newSound() {
-        lengths = Lengths(spans, speed: speed)
+    private func newSound(rate: Double) {
+        lengths = Lengths(spans, rate: rate)
         computing = 0
         store = newStore()
     }
@@ -434,8 +438,12 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         let sentence = hasFinished ? 0 : position().sentence
         dropRun()
         store?.close()
+        var old = lengths
+        let oldSpeed = speed
         edit()
-        newSound()
+        // The rate and the time up to here are taken over, so that the place on the bar hardly moves.
+        newSound(rate: old.rate / oldSpeed * speed)
+        lengths.carry(&old, before: sentence, times: oldSpeed / speed)
         move(to: Place(sentence, 0))
         if store == nil { pauseNow(.full) }
         publish()

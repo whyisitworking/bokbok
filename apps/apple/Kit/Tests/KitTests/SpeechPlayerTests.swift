@@ -30,6 +30,36 @@ private final class Setup {
     var place: Int { output.heard == 0 ? 0 : Int(output.written[..<output.heard].last { $0 != 0 } ?? 0) }
 }
 
+/// The fake engines, speaking 18 characters a second, which is a fifth faster than the guess.
+private final class Faster: Engines {
+    private let fake: FakeEngines
+    init(_ fake: FakeEngines) { self.fake = fake }
+    func engine(for voice: Voice, options: EngineOptions) async throws -> any SpeechEngine {
+        Engine(try await fake.engine(for: voice, options: options))
+    }
+    func close() async {}
+    func forget(_ voice: Voice) async {}
+
+    private final class Engine: SpeechEngine {
+        let engine: any SpeechEngine
+        init(_ engine: any SpeechEngine) { self.engine = engine }
+        func speak(_ text: String, voice: Voice, speed: Double) -> any PieceSource {
+            Source(engine.speak(text, voice: voice, speed: speed))
+        }
+    }
+
+    private final class Source: PieceSource {
+        let source: any PieceSource
+        init(_ source: any PieceSource) { self.source = source }
+        func next() async throws -> Piece? {
+            guard let piece = try await source.next() else { return nil }
+            let long = 24_000 / 18
+            let samples = stride(from: 0, to: piece.samples.count, by: 240).flatMap { Array(repeating: piece.samples[$0], count: long) }
+            return Piece(samples, piece.words.map { Word($0.source, $0.start / 240 * long, $0.end / 240 * long) })
+        }
+    }
+}
+
 struct SpeechPlayerTests {
     @Test func `plays everything once, in order, and says how fast it was`() async {
         let s = Setup("One two. Three. Four five six.")
@@ -258,6 +288,28 @@ struct SpeechPlayerTests {
         #expect(s.state.phase == .finished && s.rights.isHeld)
         await s.timing.pass(1)
         #expect(!s.rights.isHeld)
+    }
+    @Test func `the clock runs on in a long chapter, also after a change of voice`() async {
+        let text = sentences(400), timing = FakeTiming()
+        let player = StoredSpeechPlayer(
+            engines: Faster(FakeEngines(text, timing)), output: FakeOutput(timing), rights: FakeRights(), timing: timing,
+            folder: temporaryFolder())
+        func grows() async -> Double {
+            let before = player.state.value.played
+            await timing.pass(20)
+            return player.state.value.played - before
+        }
+        player.open(text, voice: .standard, speed: 1, sentence: 200)
+        player.play()
+        await timing.pass(0.1)
+        let first = await grows()
+        #expect(abs(first - 20) < 0.5)
+        let fraction = player.state.value.fraction
+        player.set(voice: eleanor)
+        await timing.pass(0.1)
+        #expect(abs(player.state.value.fraction - fraction) < 0.05)
+        let second = await grows()
+        #expect(abs(second - 20) < 0.5)
     }
     @Test func `another text forgets the one before`() async {
         let s = Setup(sentences(50))
