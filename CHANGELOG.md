@@ -3,6 +3,13 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
+## Unreleased
+
+- Chatterbox Turbo, a larger model beside Chatterbox Nano: `ChatterboxModel.TURBO` in Kotlin, `.turbo` in Swift, and the
+  files `chatterbox_turbo.ktw` and `.cbv` in C and Rust. A download of 769 MB. Its language part does 3.4 times the
+  work, so it is slower. It has not yet been measured on phones. Voice files work with both models.
+- `deleteDownload` of either Chatterbox model deletes what was prepared of voices for both. It is computed again.
+
 ## 0.2.0, 2027-01-01
 
 - Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It

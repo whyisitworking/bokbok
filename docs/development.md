@@ -8,7 +8,7 @@ How to build the Rust library for a device, how it is made, and how to test it. 
 | Folder | Contents |
 |---|---|
 | `src`, `tests` | The library in Rust, its command-line tools (`src/bin`) and its tests |
-| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it, [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) for Chatterbox Nano |
+| `include` | The C headers: [`bokbok.h`](../include/bokbok.h) for apps, [`bokbok_lowlevel.h`](../include/bokbok_lowlevel.h) for the parts behind it, [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) for Chatterbox |
 | `swift`, `Package.swift` | The Swift package |
 | `android` | The two Kotlin libraries |
 | `examples` | A demo app for iOS and one for Android |
@@ -146,7 +146,8 @@ code.
 ### Chatterbox Nano
 
 It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
-memory and the device code with the other models, and nothing else.
+memory and the device code with the other models, and nothing else. Chatterbox Turbo is the same engine: only its
+language model is larger, with 3.4 times the work.
 
 - **Language model:** int8, always on the CPU, up to four pieces side by side. Speech tokens are chosen one after the
   other, so a GPU would mostly wait.
@@ -198,7 +199,8 @@ The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
 
 **Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano chatterbox_nano_clone`, then the same with `--features chatterbox,vulkan` and
 `-- --include-ignored`. The comparison with PyTorch also needs `probes` and [what these scripts
-make](../reference/chatterbox/README.md).
+make](../reference/chatterbox/README.md). Chatterbox Turbo is `scripts/fetch-models.sh chatterbox_turbo`, once it has
+been uploaded.
 
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)

@@ -226,6 +226,8 @@ class ChatterboxSpeakTest {
     @Test fun filesAndVoices() = test {
         assertEquals("chatterbox_nano", ChatterboxModel.NANO.fileName)
         assertEquals(listOf("original"), ChatterboxModel.NANO.voices.map { it.name })
+        assertEquals("chatterbox_turbo", ChatterboxModel.TURBO.fileName)
+        assertEquals(listOf("original"), ChatterboxModel.TURBO.voices.map { it.name })
         val files = ChatterboxModelFiles(File(folder.root, "chatterbox_nano")).files
         assertEquals(listOf("chatterbox_nano.ktw", "chatterbox_nano.cbv"), files.names)
         val missing = assertThrows<BokbokException.ModelMissing> { files.check() }

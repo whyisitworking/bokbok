@@ -19,6 +19,12 @@ chatterbox-revision edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba
 636290b2748b366b3de4cbc0cd107a868661606ba9610c312ea4fdecd1c42ed4 494047232 chatterbox_nano.ktw
 199700adf24470fd341717834771dfed05ccc4e38a0ab1b649b6bfdacfbd11f4    165440 chatterbox_nano.cbv
 
-# What makes a voice from a recording, for Chatterbox Nano. Again a revision of its own. Only by name, too.
+# Chatterbox Turbo, the larger model, for the two packages. Again a revision of its own, and only by name. It has not
+# been uploaded: the zeros stand for its revision, and while they are there, nothing can be released.
+turbo-revision 0000000000000000000000000000000000000000
+8d4f35af92d47c00593ec691c1c608c25afba92350ad3a49cc602ac5cb599a3e 768391808 chatterbox_turbo.ktw
+95615fd7ac8709c428289a2e4de051e6495723cec206976bc98ed336b2ccc080    165440 chatterbox_turbo.cbv
+
+# What makes a voice from a recording, for Chatterbox Nano and Turbo. Again a revision of its own. Only by name, too.
 clone-revision 76b5da0eb18b4019118d42a4cad1a91e0758d2c9
 6ed82141d7dfcbd24820c186eec2f75e630351f757155fecd69a80cc5556b599 268290816 chatterbox_nano_clone.ktw

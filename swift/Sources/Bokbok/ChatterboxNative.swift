@@ -35,7 +35,7 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
 
     static func checkDevice() throws {
         guard ChatterboxTTS.isSupported else {
-            throw BokbokError.engine("Chatterbox Nano needs an iPhone or iPad with an A13 or a later chip.")
+            throw BokbokError.engine("Chatterbox needs an iPhone or iPad with an A13 or a later chip.")
         }
     }
 

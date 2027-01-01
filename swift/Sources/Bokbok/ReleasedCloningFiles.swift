@@ -1,4 +1,4 @@
-/// What makes voices for Chatterbox Nano in this release, on Hugging Face. One line for each file, which scripts can
+/// What makes voices for Chatterbox in this release, on Hugging Face. One line for each file, which scripts can
 /// read. Again a revision of its own.
 enum ReleasedCloningFiles {
     static let revision = "76b5da0eb18b4019118d42a4cad1a91e0758d2c9"

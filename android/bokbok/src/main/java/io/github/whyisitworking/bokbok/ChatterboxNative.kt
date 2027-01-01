@@ -73,7 +73,7 @@ private fun chatterboxVoices(tts: Long) = voiceNames { ChatterboxNative.voiceNam
 internal fun checkChatterboxSupport() {
     if (!Native.loaded) throw BokbokException.UnsupportedDevice()
     if (!ChatterboxNative.isSupported()) {
-        throw BokbokException.UnsupportedDevice("Chatterbox Nano needs a processor with ARMv8.2.")
+        throw BokbokException.UnsupportedDevice("Chatterbox needs a processor with ARMv8.2.")
     }
 }
 

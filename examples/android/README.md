@@ -1,6 +1,6 @@
 # Android demo
 
-A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the five
+A small Jetpack Compose app in black and white, laid out like the [iOS demo](../ios/README.md). Choose one of the six
 models in the list, where its row shows the progress of the download. Then type a text, pick a voice and a speed, and
 press Speak, the button that stays at the bottom. The word that is heard is highlighted in the text. You can pause the
 speech, and a call, another app that takes the sound, or unplugged headphones pause it too.
@@ -8,8 +8,9 @@ speech, and a call, another app that takes the sound, or unplugged headphones pa
 "Runs on" switches between the CPU and the GPU. Afterwards a card slides in for each, with a large figure for how many
 times faster than real time the library was, so you can compare them. "Fast mode" gives up a little accuracy for speed.
 
-Chatterbox Nano has its own engine, and other options: no speed, three methods, and the GPU unless you choose the CPU.
-It can also speak with your own voice: tap "Voice", then "Make a voice from a recording". The app shows a text to read
+Chatterbox Nano and the larger, slower Chatterbox Turbo have their own engine, and other options: no speed, three
+methods, and the GPU unless you choose the CPU. They can also speak with your own voice, and a voice made once works
+with both: tap "Voice", then "Make a voice from a recording". The app shows a text to read
 aloud, and makes the voice on the phone. This needs another download, of 268 MB, and the permission to use the microphone,
 which the app asks for when you press Record. Only record your own voice, or one you may use. The recording is only in
 memory and gone when the voice is made. The voice stays in the app's private files, outside of backups, until you delete it.
@@ -29,7 +30,7 @@ Set `ANDROID_HOME`, or write `sdk.dir=…` into `android/local.properties` as we
 library from this repository, and looks for the SDK in both places. Then open `examples/android` in Android Studio and
 press Run.
 
-The app contains no model. Choosing one, of 55 to 494 MB, downloads it from
+The app contains no model. Choosing one, of 55 to 769 MB, downloads it from
 [Hugging Face](https://huggingface.co/gareeeb/bokbok). After that it works offline.
 
 To measure speed, use the release build, which is 2.9 MB and shrunk by R8:

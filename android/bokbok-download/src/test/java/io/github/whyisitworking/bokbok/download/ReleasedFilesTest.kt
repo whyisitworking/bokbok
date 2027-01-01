@@ -37,6 +37,14 @@ class ReleasedFilesTest {
         assertEquals(494, ChatterboxModel.NANO.downloadSize / 1_000_000)
     }
 
+    @Test fun chatterboxTurbo() {
+        assertEquals(
+            listOf("chatterbox_turbo.ktw", "chatterbox_turbo.cbv"),
+            RELEASED_TURBO_FILES.getValue(ChatterboxModel.TURBO).map { it.name },
+        )
+        assertEquals(768, ChatterboxModel.TURBO.downloadSize / 1_000_000)
+    }
+
     @Test fun cloning() {
         assertEquals(listOf("chatterbox_nano_clone.ktw"), RELEASED_CLONING_FILES.getValue(ChatterboxCloning).map { it.name })
         assertEquals(268, ChatterboxCloning.downloadSize / 1_000_000)
@@ -50,6 +58,15 @@ class ReleasedFilesTest {
         val files = (RELEASED_CHATTERBOX_FILES.values + RELEASED_CLONING_FILES.values).flatten()
         val isRelease = System.getProperty("bokbok.allModels").toBoolean()
         assumeTrue("its files", isRelease || files.all { File(System.getProperty("bokbok.models")!!, it.name).exists() })
+        check(files)
+    }
+
+    /** As for [hashesOfChatterbox]. */
+    @Test fun hashesOfTurbo() {
+        val files = RELEASED_TURBO_FILES.values.flatten()
+        val isRelease = System.getProperty("bokbok.allModels").toBoolean()
+        val models = System.getProperty("bokbok.models")!!
+        assumeTrue("its files", isRelease || files.all { File(models, it.name).exists() })
         check(files)
     }
 
