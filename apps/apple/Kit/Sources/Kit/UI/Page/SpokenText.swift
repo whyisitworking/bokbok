@@ -20,6 +20,10 @@ struct SpokenContent: Equatable {
     /// Rises when the keyboard is wanted: with the pencil.
     var focus = 0
     var growth: CGFloat = 1
+    /// The first line is the title of a chapter.
+    var hasTitle = false
+    /// Stands where the text will be, while there is none.
+    var hint = ""
 }
 
 struct SpokenActions {
@@ -28,11 +32,12 @@ struct SpokenActions {
 }
 
 /// The attributes of all of the text.
-func spokenAttributes(_ growth: CGFloat) -> [NSAttributedString.Key: Any] {
+func spokenAttributes(_ growth: CGFloat, _ letters: Letters = .headlineSmall, below: CGFloat = 0) -> [NSAttributedString.Key: Any] {
     let style = NSMutableParagraphStyle()
-    let line = Letters.headlineSmall.lineHeight * growth
+    let line = letters.lineHeight * growth
     (style.minimumLineHeight, style.maximumLineHeight) = (line, line)
-    let font = Letters.headlineSmall.font(growth: growth)
+    style.paragraphSpacing = below
+    let font = letters.font(growth: growth)
     #if os(macOS)
     let raised = (line - font.ascender + font.descender) / 2
     #else
@@ -50,6 +55,11 @@ extension NSAttributedString.Key {
 }
 
 extension NSTextStorage {
+    /// Gives the first line the letters of a title.
+    func setTitle(_ growth: CGFloat) {
+        let line = mutableString.paragraphRange(for: NSRange(location: 0, length: 0))
+        addAttributes(spokenAttributes(growth, .titleLarge, below: Space.l), range: line)
+    }
     /// Fills it with a text. In very long paragraphs, spaces between sentences become line breaks, so every place stays the same.
     func fill(_ text: String, _ attributes: [NSAttributedString.Key: Any]) {
         let all = NSMutableAttributedString(string: text, attributes: attributes)
@@ -107,6 +117,22 @@ extension SpokenText {
         var follows = true
         /// While the view is filled from here, its own messages say nothing new.
         var isFilling = false
+
+        /// The view has to be drawn anew, not only the changed words: the hint comes, goes or changes.
+        func changesHint(from old: SpokenContent) -> Bool {
+            content.version != old.version || content.growth != old.growth || content.hint != old.hint
+        }
+        /// The same while typing, with the first character and without the last.
+        func changesHint(length: Int) -> Bool { content.text.isEmpty != (length == 0) }
+        /// The words of a sentence, as a screen reader says them.
+        func spoken(_ sentence: Int) -> String {
+            content.text.part(content.sentences[sentence]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var hintAttributes: [NSAttributedString.Key: Any] {
+            var attributes = spokenAttributes(content.growth)
+            attributes[.foregroundColor] = PlatformColor(.faint)
+            return attributes
+        }
     }
     func makeCoordinator() -> Keeper { Keeper() }
 }
@@ -121,7 +147,8 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
     private let keeper: SpokenText.Keeper
     let layout = SpokenLayout()
     let words: SpokenTextView
-    private var isMoving = false
+    /// The text view's own, so that it can be emptied for another page.
+    private let undo = UndoManager()
 
     init(_ keeper: SpokenText.Keeper) {
         self.keeper = keeper
@@ -135,6 +162,7 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         super.init(frame: .zero)
         words.keepStorage(storage)
         words.delegate = self
+        words.keeper = keeper
         words.drawsBackground = false
         words.isRichText = false
         words.allowsUndo = true
@@ -155,6 +183,14 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     @objc private func scrolledByHand() { keeper.follows = false }
+    /// A wheel says nothing about live scrolling.
+    override func scrollWheel(with event: NSEvent) {
+        if event.scrollingDeltaY != 0 { scrolledByHand() }
+        super.scrollWheel(with: event)
+    }
+    override class var isCompatibleWithResponsiveScrolling: Bool { true }
+
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
 
     /// The text is at most 640 wide, 24 from the left; its scroller is at the edge of the window.
     override func tile() {
@@ -175,8 +211,9 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         if content.version != old.version || content.growth != old.growth || words.typingAttributes[.font] == nil {
             let attributes = spokenAttributes(content.growth)
             words.textStorage!.fill(content.text, attributes)
+            if content.hasTitle { words.textStorage!.setTitle(content.growth) }
             words.typingAttributes = attributes
-            words.undoManager?.removeAllActions(withTarget: words.textStorage!)
+            undo.removeAllActions()
             if content.version != old.version {
                 keeper.follows = true
                 words.setSelectedRange(NSRange(location: min(content.cursor, content.text.length), length: 0))
@@ -192,6 +229,9 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
             words.scrollRangeToVisible(words.selectedRange())
         }
         keeper.isFilling = false
+        words.setAccessibilityPlaceholderValue(content.hint)
+        if content.text != old.text || content.version != old.version || content.sentences != old.sentences { words.elements = [:] }
+        if keeper.changesHint(from: old) { words.needsDisplay = true }
         layout.show(spoken: content.spokenUntil, marked: content.marked)
         if content.asked != old.asked { keeper.follows = true }
         if !content.isEditing, let place = content.place, keeper.follows, place != old.place || content.asked != old.asked {
@@ -233,7 +273,10 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         keeper.actions.jump(keeper.content.sentences.sentence(at: place))
     }
 
-    func textDidChange(_ notification: Notification) { tell() }
+    func textDidChange(_ notification: Notification) {
+        if keeper.changesHint(length: words.textStorage!.length) { words.needsDisplay = true }
+        tell()
+    }
     func textViewDidChangeSelection(_ notification: Notification) { tell() }
     private func tell() {
         if keeper.isFilling || !keeper.content.isEditing { return }
@@ -242,7 +285,7 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         if words.textStorage!.needsBreaks(at: cursor.location) {
             keeper.isFilling = true
             words.textStorage!.fill(text, spokenAttributes(keeper.content.growth))
-            words.undoManager?.removeAllActions(withTarget: words.textStorage!)
+            undo.removeAllActions()
             words.setSelectedRange(cursor)
             keeper.isFilling = false
         }
@@ -252,6 +295,9 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
 
 final class SpokenTextView: NSTextView {
     var onClick: (CGPoint) -> Void = { _ in }
+    var keeper: SpokenText.Keeper?
+    /// The sentences that a screen reader has asked for. They have to be held.
+    var elements: [Int: SentenceElement] = [:]
     private var kept: NSTextStorage?
     /// A text view does not hold its storage if it was made outside.
     func keepStorage(_ storage: NSTextStorage) { kept = storage }
@@ -261,6 +307,78 @@ final class SpokenTextView: NSTextView {
     }
     /// Only the words, in the page's letters.
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let keeper, textStorage!.length == 0 else { return }
+        let origin = textContainerOrigin, size = CGSize(width: textContainer!.size.width, height: bounds.height - origin.y)
+        (keeper.content.hint as NSString).draw(
+            with: CGRect(origin: origin, size: size), options: .usesLineFragmentOrigin, attributes: keeper.hintAttributes)
+    }
+
+    private var isReading: Bool { keeper?.content.isEditing == false }
+
+    override func accessibilityRole() -> NSAccessibility.Role? { isReading ? .group : super.accessibilityRole() }
+    override func accessibilityValue() -> String? { isReading ? nil : super.accessibilityValue() }
+    /// While reading: the sentences that are in sight.
+    override func accessibilityChildren() -> [Any]? {
+        guard let keeper, isReading else { return super.accessibilityChildren() }
+        let sentences = keeper.content.sentences
+        if sentences.isEmpty { return [] }
+        let shown = (enclosingScrollView?.contentView.bounds ?? bounds)
+            .offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+        let glyphs = layoutManager!.glyphRange(forBoundingRect: shown, in: textContainer!)
+        let places = layoutManager!.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let first = sentences.sentence(at: places.location)
+        let last = sentences.sentence(at: max(NSMaxRange(places) - 1, places.location))
+        return (first...last).map { element($0) }
+    }
+
+    private func element(_ sentence: Int) -> SentenceElement {
+        if let element = elements[sentence] { return element }
+        let element = SentenceElement { [weak self] in self?.keeper?.actions.jump(sentence) }
+        element.setAccessibilityRole(.staticText)
+        element.setAccessibilityLabel(keeper!.spoken(sentence))
+        element.setAccessibilityParent(self)
+        element.frame = { [weak self] in self?.frame(of: sentence) ?? .zero }
+        elements[sentence] = element
+        return element
+    }
+
+    /// On the screen.
+    private func frame(of sentence: Int) -> CGRect {
+        guard let sentences = keeper?.content.sentences, sentences.indices.contains(sentence) else { return .zero }
+        let glyphs = layoutManager!.glyphRange(forCharacterRange: NSRange(sentences[sentence]), actualCharacterRange: nil)
+        let box = layoutManager!.boundingRect(forGlyphRange: glyphs, in: textContainer!)
+        return NSAccessibility.screenRect(fromView: self, rect: box.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y))
+    }
+}
+
+/// One sentence, for a screen reader. The system calls it on the main thread.
+nonisolated final class SentenceElement: NSAccessibilityElement {
+    private let press: @MainActor @Sendable () -> Void
+    var frame: @MainActor @Sendable () -> CGRect = { .zero }
+
+    init(_ press: @escaping @MainActor @Sendable () -> Void) {
+        self.press = press
+        super.init()
+        setAccessibilityCustomActions([
+            NSAccessibilityCustomAction(name: Words.playFromHere) {
+                MainActor.assumeIsolated { press() }
+                return true
+            }
+        ])
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        let press = press
+        MainActor.assumeIsolated { press() }
+        return true
+    }
+    override func accessibilityFrame() -> NSRect {
+        let frame = frame
+        return MainActor.assumeIsolated { frame() }
+    }
 }
 #else
 extension SpokenText: UIViewRepresentable {
@@ -271,6 +389,9 @@ extension SpokenText: UIViewRepresentable {
 final class SpokenTextView: UITextView, UITextViewDelegate {
     private let keeper: SpokenText.Keeper
     private let layout = SpokenLayout()
+    /// The sentences that a screen reader has asked for.
+    private var elements: [Int: SentenceElement] = [:]
+    private var laidOut = CGSize.zero
 
     init(_ keeper: SpokenText.Keeper) {
         self.keeper = keeper
@@ -288,6 +409,8 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
         keyboardDismissMode = .interactive
         smartQuotesType = .no
         smartDashesType = .no
+        // The hint is drawn anew after a turn of the phone.
+        contentMode = .redraw
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -298,6 +421,24 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
             textContainerInset = UIEdgeInsets(top: Space.s, left: side, bottom: Space.s, right: side)
         }
         super.layoutSubviews()
+        // The keyboard or a turn of the phone changes the size: the line with the cursor stays in sight.
+        if bounds.size != laidOut {
+            laidOut = bounds.size
+            if isFirstResponder {
+                DispatchQueue.main.async {
+                    if let end = self.selectedTextRange?.end { self.scrollRectToVisible(self.caretRect(for: end), animated: false) }
+                }
+            }
+        }
+    }
+
+    override func draw(_ rect: CGRect) {
+        super.draw(rect)
+        guard textStorage.length == 0 else { return }
+        let size = CGSize(width: textContainer.size.width, height: bounds.height)
+        (keeper.content.hint as NSString).draw(
+            with: CGRect(origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top), size: size),
+            options: .usesLineFragmentOrigin, attributes: keeper.hintAttributes, context: nil)
     }
 
     func show(_ content: SpokenContent, _ actions: SpokenActions) {
@@ -309,6 +450,7 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
         if content.version != old.version || content.growth != old.growth || typingAttributes[.paragraphStyle] == nil {
             let attributes = spokenAttributes(content.growth)
             textStorage.fill(content.text, attributes)
+            if content.hasTitle { textStorage.setTitle(content.growth) }
             typingAttributes = attributes
             if content.version != old.version {
                 undoManager?.removeAllActions()
@@ -327,6 +469,9 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
             scrollRangeToVisible(selectedRange)
         }
         keeper.isFilling = false
+        if content.text != old.text || content.version != old.version || content.sentences != old.sentences { elements = [:] }
+        if content.isEditing != old.isEditing { UIAccessibility.post(notification: .layoutChanged, argument: nil) }
+        if keeper.changesHint(from: old) { setNeedsDisplay() }
         layout.show(spoken: content.spokenUntil, marked: content.marked)
         if content.asked != old.asked { keeper.follows = true }
         if !content.isEditing, let place = content.place, keeper.follows, place != old.place || content.asked != old.asked {
@@ -358,7 +503,10 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { keeper.follows = false }
-    func textViewDidChange(_ textView: UITextView) { tell() }
+    func textViewDidChange(_ textView: UITextView) {
+        if keeper.changesHint(length: textStorage.length) { setNeedsDisplay() }
+        tell()
+    }
     func textViewDidChangeSelection(_ textView: UITextView) { tell() }
     private func tell() {
         if keeper.isFilling || !keeper.content.isEditing { return }
@@ -372,6 +520,59 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
             keeper.isFilling = false
         }
         keeper.actions.typed(text, cursor.upperBound)
+    }
+
+    // While reading, the view is a list of its sentences, made one by one as they are asked for.
+    private var isReading: Bool { !keeper.content.isEditing }
+
+    override var isAccessibilityElement: Bool {
+        get { !isReading && super.isAccessibilityElement }
+        set { super.isAccessibilityElement = newValue }
+    }
+    override var accessibilityLabel: String? {
+        get { textStorage.length == 0 ? keeper.content.hint : super.accessibilityLabel }
+        set { super.accessibilityLabel = newValue }
+    }
+    override func accessibilityElementCount() -> Int {
+        isReading ? keeper.content.sentences.count : super.accessibilityElementCount()
+    }
+    override func accessibilityElement(at index: Int) -> Any? {
+        guard isReading else { return super.accessibilityElement(at: index) }
+        guard keeper.content.sentences.indices.contains(index) else { return nil }
+        let element = elements[index] ?? element(index)
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(keeper.content.sentences[index]), actualCharacterRange: nil)
+        element.accessibilityFrameInContainerSpace = layout.boundingRect(forGlyphRange: glyphs, in: textContainer)
+            .offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
+        return element
+    }
+    override func index(ofAccessibilityElement element: Any) -> Int {
+        guard isReading else { return super.index(ofAccessibilityElement: element) }
+        return (element as? SentenceElement)?.sentence ?? NSNotFound
+    }
+
+    private func element(_ sentence: Int) -> SentenceElement {
+        let element = SentenceElement(accessibilityContainer: self)
+        element.sentence = sentence
+        element.press = { [weak self] in self?.keeper.actions.jump(sentence) }
+        element.accessibilityLabel = keeper.spoken(sentence)
+        element.accessibilityTraits = .staticText
+        element.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: Words.playFromHere) { [weak element] _ in
+                element?.press()
+                return true
+            }
+        ]
+        elements[sentence] = element
+        return element
+    }
+}
+
+final class SentenceElement: UIAccessibilityElement {
+    var sentence = 0
+    var press: () -> Void = {}
+    override func accessibilityActivate() -> Bool {
+        press()
+        return true
     }
 }
 #endif
