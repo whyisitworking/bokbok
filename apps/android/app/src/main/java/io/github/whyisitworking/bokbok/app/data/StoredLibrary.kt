@@ -124,9 +124,13 @@ class StoredLibrary(
     }
 
     private fun titleOf(text: String): String {
-        val cut = text.replace(Regex("\\s+"), " ").trim().take(80)
+        val line = text.replace(Regex("\\s+"), " ").trim()
+        if (line.length <= 80) return line
+        val space = line.lastIndexOf(' ', 80)
+        var cut = line.take(if (space > 0) space else 80)
         // Half of an emoji would show as a broken sign.
-        return (if (cut.lastOrNull()?.isHighSurrogate() == true) cut.dropLast(1) else cut).trim()
+        if (cut.last().isHighSurrogate()) cut = cut.dropLast(1)
+        return cut.trimEnd(' ', ',', ';', ':') + "…"
     }
 
     private fun secondsFor(characters: Int) = (characters / 15.0).roundToInt().coerceAtLeast(1)

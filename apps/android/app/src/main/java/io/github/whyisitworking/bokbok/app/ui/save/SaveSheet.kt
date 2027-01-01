@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +32,7 @@ import io.github.whyisitworking.bokbok.app.save.SaveRequest
 import io.github.whyisitworking.bokbok.app.save.SaveState
 import io.github.whyisitworking.bokbok.app.ui.BokbokTheme
 import io.github.whyisitworking.bokbok.app.ui.Space
+import io.github.whyisitworking.bokbok.app.ui.page.TakesFirstFocus
 import io.github.whyisitworking.bokbok.app.ui.parts.BottomSheet
 import io.github.whyisitworking.bokbok.app.ui.parts.IconAction
 import io.github.whyisitworking.bokbok.app.ui.parts.LinkButton
@@ -94,7 +96,10 @@ fun SaveSheet(
     BottomSheet(title, actions.close, canClose = state !is SaveState.Making) {
         when (state) {
             SaveState.None -> {
-                NameField(stringResource(R.string.name), name, { name = it })
+                Box {
+                    TakesFirstFocus()
+                    NameField(stringResource(R.string.name), name, { name = it })
+                }
                 Tabs(
                     listOf(true, false),
                     isM4a,

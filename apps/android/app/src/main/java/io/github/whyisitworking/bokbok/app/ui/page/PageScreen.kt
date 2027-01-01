@@ -1,14 +1,18 @@
 package io.github.whyisitworking.bokbok.app.ui.page
 
 import android.content.res.Configuration
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -26,7 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -34,6 +42,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewParameter
 import androidx.compose.ui.tooling.preview.PreviewParameterProvider
+import androidx.compose.ui.unit.Constraints
 import io.github.whyisitworking.bokbok.app.R
 import io.github.whyisitworking.bokbok.app.data.ChapterInfo
 import io.github.whyisitworking.bokbok.app.data.Item
@@ -88,10 +97,12 @@ fun PageScreen(
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            TakesFirstFocus()
             Column(Modifier.widthIn(max = Size.content).fillMaxSize()) {
                 Header(page, actions)
-                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Space.l)) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                PageBody(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    text = {
                         val opening = page.opening
                         if (opening != null) {
                             Text(
@@ -115,24 +126,27 @@ fun PageScreen(
                                 actions.jumpTo(it)
                             })
                         }
-                    }
-                    PageNotice(page, download, actions, Modifier.padding(horizontal = Space.l))
-                    if (page.isEditing && page.text.isEmpty() && page.opening == null) {
-                        Row(Modifier.padding(horizontal = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
-                            val half = Modifier.weight(1f)
-                            SoftButton(stringResource(R.string.paste), actions.paste, R.drawable.ic_content_paste, modifier = half)
-                            SoftButton(stringResource(R.string.open_file), actions.openFile, R.drawable.ic_folder_open, modifier = half)
-                        }
-                    }
-                }
-                PlayerBlock(
-                    page, player, sleep, actions,
-                    onPencil = {
-                        wantsFocus = true
-                        actions.edit()
                     },
-                    onAsked = { asked++ },
-                )
+                    notice = { PageNotice(page, download, actions, Modifier.padding(horizontal = Space.l)) },
+                    buttons = {
+                        if (page.isEditing && page.text.isEmpty() && page.opening == null) {
+                            Row(Modifier.padding(horizontal = Space.l), horizontalArrangement = Arrangement.spacedBy(Space.s)) {
+                                val half = Modifier.weight(1f)
+                                SoftButton(stringResource(R.string.paste), actions.paste, R.drawable.ic_content_paste, modifier = half)
+                                SoftButton(stringResource(R.string.open_file), actions.openFile, R.drawable.ic_folder_open, modifier = half)
+                            }
+                        }
+                    },
+                ) {
+                    PlayerBlock(
+                        page, player, sleep, actions,
+                        onPencil = {
+                            wantsFocus = true
+                            actions.edit()
+                        },
+                        onAsked = { asked++ },
+                    )
+                }
             }
         }
     }
@@ -172,6 +186,48 @@ private fun Header(page: PageState, actions: PageActions) {
                 )
             },
         )
+    }
+}
+
+/** Android before 9 gives the focus to the first thing that can be typed in, and the keyboard comes up with it. */
+@Composable
+internal fun TakesFirstFocus() {
+    // Something without a size is passed over.
+    if (Build.VERSION.SDK_INT < 28) Box(Modifier.size(Size.line).focusTarget())
+}
+
+/**
+ * The text, and below it the notice, the buttons and the player. The text comes first where there is little room. Under
+ * a keyboard the notice goes, and then whatever would leave less than two lines: the player first of all, as it is the
+ * largest. Without a keyboard the notice goes if it would leave less than three.
+ */
+@Composable
+private fun PageBody(
+    modifier: Modifier, text: @Composable () -> Unit, notice: @Composable () -> Unit, buttons: @Composable () -> Unit,
+    player: @Composable () -> Unit,
+) {
+    val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val lineHeight = MaterialTheme.typography.headlineSmall.lineHeight
+    Layout(listOf(text, notice, buttons, player), modifier) { (texts, notices, buttonRows, players), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val gap = Space.l.roundToPx()
+        val line = lineHeight.roundToPx()
+        var left = constraints.maxHeight
+        /** [lines] of text must stay, or it is left out. Null: it is shown whatever the text keeps. */
+        fun below(measurables: List<Measurable>, space: Int, lines: Int?) = measurables.firstOrNull()?.measure(loose)
+            ?.takeIf { lines == null || left - it.height - space >= Space.s.roundToPx() + lines * line }
+            ?.also { left = (left - it.height - space).coerceAtLeast(0) }
+        val controls = below(players, 0, if (keyboardUp) 2 else null)
+        val row = below(buttonRows, gap, if (keyboardUp) 2 else null)
+        val card = if (keyboardUp) null else below(notices, gap, 3)
+        val words = texts.first().measure(Constraints.fixed(constraints.maxWidth, left))
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            words.place(0, 0)
+            card?.place(0, left + gap)
+            val bottom = constraints.maxHeight - (controls?.height ?: 0)
+            row?.place(0, bottom - row.height)
+            controls?.place((constraints.maxWidth - controls.width) / 2, bottom)
+        }
     }
 }
 
