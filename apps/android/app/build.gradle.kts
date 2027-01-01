@@ -78,6 +78,7 @@ dependencies {
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.test.runner)
+    androidTestImplementation(libs.test.rules)
     androidTestImplementation(libs.coroutines.test)
     androidTestImplementation(libs.compose.ui.test)
 }
