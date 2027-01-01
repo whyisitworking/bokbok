@@ -34,6 +34,11 @@ interface AppParts {
 
 class BokbokApp : Application() {
     lateinit var parts: AppParts
+
+    override fun onCreate() {
+        super.onCreate()
+        parts = Wiring(this)
+    }
 }
 
 val Context.parts: AppParts get() = (applicationContext as BokbokApp).parts
