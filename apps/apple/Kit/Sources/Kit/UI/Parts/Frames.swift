@@ -109,10 +109,15 @@ public struct SheetFrame<Beside: View, Content: View>: View {
             }
             .frame(minHeight: Size.target)
             .fixedSize(horizontal: false, vertical: true)
+            #if os(macOS)
             ViewThatFits(in: .vertical) {
                 parts
                 ScrollView { parts }
             }
+            #else
+            // Always in the scroll view: the keyboard makes the sheet smaller, and a view built anew loses it.
+            ScrollView { parts }.scrollBounceBehavior(.basedOnSize)
+            #endif
         }
         .padding(.top, Space.s)
         .padding([.horizontal, .bottom], Space.l)
