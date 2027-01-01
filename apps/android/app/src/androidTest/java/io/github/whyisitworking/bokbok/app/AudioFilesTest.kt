@@ -72,7 +72,7 @@ class AudioFilesTest {
             write(target, make(target.file))
             val uri = Uri.parse(target.show())
             val (length, click) = listen(uri)
-            assertEquals(extension, 3.0, length, 0.1)
+            assertEquals(extension, 3.0, length, if (extension == "m4a") 0.15 else 0.1) // AAC ends in some silence
             assertEquals(extension, 2.0, click, 0.1) // captions stay in step
             context.contentResolver.delete(uri, null, null)
         }
