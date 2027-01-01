@@ -19,6 +19,15 @@ struct SpokenTextTests {
         view.words.insertText("X", replacementRange: NSRange(location: 0, length: 0))
         #expect(typed == "X" + text)
     }
+    @Test func `a line break typed at a break of the screen stays`() throws {
+        let text = String(repeating: "And then we went on to the next one. ", count: 500)
+        var typed = ""
+        let view = view(SpokenContent(text: text, version: 1), SpokenActions(typed: { text, _ in typed = text }))
+        let place = (view.words.string as NSString).range(of: "\n").location + 1
+        // As autocorrection and input methods do: at a place of their own.
+        view.words.insertText("\n", replacementRange: NSRange(location: place, length: 0))
+        #expect(typed == text.part(0..<place) + "\n" + text.part(place..<text.length))
+    }
     @Test func `each sentence is an element that plays from there`() throws {
         var jumps: [Int] = []
         let text = "One here. Two here. Three here."

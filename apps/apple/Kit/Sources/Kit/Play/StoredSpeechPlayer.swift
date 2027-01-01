@@ -6,6 +6,8 @@ private let block = 1_200
 private let tickSeconds = 0.03
 private let fadeSteps = 50
 private let fadeStepSeconds = 0.1
+private let rightsSeconds = 1.0
+private let stallSeconds = 3.0
 
 public final class StoredSpeechPlayer: SpeechPlayer {
     /// A place in the sound: a sentence, and samples from its beginning.
@@ -73,6 +75,11 @@ public final class StoredSpeechPlayer: SpeechPlayer {
     private var chunks: [Chunk] = []
     private var ticking: Later?
     private var fading: Later?
+    /// Set while the right to make sound is kept after the end.
+    private var releasing: Later?
+    /// What was heard when it last moved, and when that was.
+    private var movedTo = 0
+    private var movedAt: Double?
 
     private var run: Run?
     /// Seconds that the engine took for this sound.
@@ -102,7 +109,8 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         flush()
         endFade()
         stopTicking()
-        rights.giveBack()
+        // Right after the end the right is kept: the next chapter may ask for it from the locked screen.
+        if releasing == nil { rights.giveBack() }
         store?.close()
         wantsPlay = false
         hasStarted = false
@@ -122,6 +130,8 @@ public final class StoredSpeechPlayer: SpeechPlayer {
             cause = .otherSound
             return publish()
         }
+        keepRights()
+        movedAt = nil
         if store == nil { store = newStore() }
         if store == nil {
             pauseNow(.full)
@@ -228,8 +238,20 @@ public final class StoredSpeechPlayer: SpeechPlayer {
     // MARK: - Playing
 
     private func pauseNow(_ cause: Cause?) {
-        output.pause()
+        stop(cause)
+        keepRights()
         rights.giveBack()
+    }
+
+    /// Ends the timer that would give the right back.
+    private func keepRights() {
+        releasing?.cancel()
+        releasing = nil
+    }
+
+    /// Silent and not wanted, with the right to make sound as it is.
+    private func stop(_ cause: Cause?) {
+        output.pause()
         wantsPlay = false
         self.cause = cause
         endFade()
@@ -251,9 +273,24 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         if !wantsPlay { return }
         steer()
         fill()
+        watchOutput()
         if wantsPlay, cursor.sentence >= spans.count, output.heard >= written { reachEnd() }
         startTicking()
         publish()
+    }
+
+    /// An output can stop without saying so, as after a change of device.
+    private func watchOutput() {
+        if !wantsPlay { return }
+        let heard = output.heard
+        guard let since = movedAt, heard == movedTo, heard < written else {
+            (movedTo, movedAt) = (heard, timing.now)
+            return
+        }
+        if timing.now - since < stallSeconds { return }
+        // Only once, until it has moved again.
+        movedAt = .infinity
+        do { try output.play() } catch { pauseNow(.failed) }
     }
 
     /// Gives the output all that it has room for and that is ready.
@@ -284,15 +321,20 @@ public final class StoredSpeechPlayer: SpeechPlayer {
     private func reachEnd() {
         // A fade is the sleep timer: finishing would start the next chapter.
         let isFading = fading != nil
-        pauseNow(nil)
-        if isFading { return }
+        if isFading { return pauseNow(nil) }
         if let store, store.firstMissing(from: 0) == spans.count, spans.indices.allSatisfy({ store.size($0) == 0 }) {
             // There was nothing to say.
+            pauseNow(nil)
             hasStarted = false
             cursor = Place(0, 0)
             chunks = []
         } else {
+            stop(nil)
             hasFinished = true
+            releasing = timing.after(rightsSeconds) { [weak self] in
+                self?.releasing = nil
+                self?.rights.giveBack()
+            }
         }
     }
 
@@ -320,6 +362,7 @@ public final class StoredSpeechPlayer: SpeechPlayer {
         output.flush()
         chunks = []
         written = 0
+        movedAt = nil
         hasFinished = false
         leastPlayed = 0
         leastFraction = 0

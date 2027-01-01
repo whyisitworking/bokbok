@@ -24,10 +24,11 @@ public final class PageModel {
     private var edited = false
     private var typing: Later?
     private var placing: Later?
+    /// The newest file that is being read, or was.
+    private var reading: Task<Void, Never>?
     private var isPlaceDue = false
     private var previous: ItemID?
     private var offered: [Download: Voice] = [:]
-    private var mobile: [Download: Bool] = [:]
     /// Closed by the person, but perhaps not yet gone from the states.
     private var dismissed: Set<Download> = []
 
@@ -157,8 +158,15 @@ public final class PageModel {
             state.change { $0.opening = nil }
             return
         }
-        let (version, text) = (state.value.version, state.value.text)
-        Task {
+        let before = reading
+        let atCall = (state.value.version, state.value.text)
+        reading = Task {
+            // One after the other. What the file before put on the page is not the person's doing.
+            if let before {
+                await before.value
+                if !isLocked { state.change { $0.opening = name } }
+            }
+            let (version, text) = before == nil ? atCall : (state.value.version, state.value.text)
             let read = await reader.read(file, name: name)
             try? FileManager.default.removeItem(at: file)
             if state.value.opening == name { state.change { $0.opening = nil } }
@@ -297,7 +305,8 @@ public final class PageModel {
             choose(voice)
         case .downloading(let download):
             if case .stopped = downloads.states.value[download] {
-                downloads.start(download, mobileToo: mobile[download] ?? false)
+                let wanted = preferences.choices.value.wanted.first { $0.download == download }
+                downloads.start(download, mobileToo: wanted?.mobileToo ?? false)
             }
         case nil:
             break
@@ -391,10 +400,9 @@ public final class PageModel {
         if isBook { return true }
         let text = state.value.text
         if isBlank(text) {
-            if state.value.item != nil {
-                preferences.change { $0.openItem = nil }
-                state.change { $0.item = nil }
-            }
+            // Also without an item: after all was deleted, the one before is still noted as open.
+            preferences.change { $0.openItem = nil }
+            state.change { $0.item = nil }
             return true
         }
         do {
@@ -587,7 +595,6 @@ public final class PageModel {
     private func fetch(_ wanted: [Download], voice: Voice?, mobileToo: Bool) {
         for download in wanted {
             if let voice { offered[download] = voice }
-            mobile[download] = mobileToo
             dismissed.remove(download)
             downloads.start(download, mobileToo: mobileToo)
         }

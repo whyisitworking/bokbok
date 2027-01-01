@@ -38,15 +38,27 @@ public final class LibraryDownloads: Downloads {
     private var tryAgain = false
     private var shown = ContinuousClock.now - .seconds(1)
     private var showLater: Task<Void, Never>?
+    /// `.none` at the start may only mean that the network has not answered yet.
+    private var isUnanswered: Bool
 
     /// What is wanted is in ``Choices/wanted``.
     public init(source: any DownloadSource, connection: Live<Connection>, preferences: any Preferences) {
         (self.source, self.connection, self.preferences) = (source, connection, preferences)
+        isUnanswered = connection.value == .none
         connection.watch { [weak self] _ in
+            self?.isUnanswered = false
             self?.failed = []
             self?.update()
         }
         update()
+        if isUnanswered {
+            // Without a network the answer is `.none` again, which nobody is told of.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                self?.isUnanswered = false
+                self?.publish()
+            }
+        }
     }
 
     public func size(_ download: Download) -> Int64 { source.size(download) }
@@ -56,6 +68,8 @@ public final class LibraryDownloads: Downloads {
     public func start(_ download: Download, mobileToo: Bool) {
         noSpace[download] = nil
         failed.remove(download)
+        // So that the same lack of space is told again.
+        publish()
         preferences.change { choices in
             if let at = choices.wanted.firstIndex(where: { $0.download == download }) {
                 choices.wanted[at].mobileToo = mobileToo
@@ -191,7 +205,7 @@ public final class LibraryDownloads: Downloads {
         let total = source.size(download)
         if running?.download == download { return .running(received: received, total: total) }
         if connection.value == .mobile, !wanted.mobileToo { return .waitingForWifi }
-        if connection.value == .none || failed.contains(download) {
+        if (connection.value == .none && !isUnanswered) || failed.contains(download) {
             return .stopped(received: source.received(download), total: total)
         }
         return .waiting
@@ -299,7 +313,8 @@ public final class BokbokSource: DownloadSource {
 
 /// Follows the network for as long as the app runs.
 public func followConnection() -> Live<Connection> {
-    let connection = Live(Connection.wifi)
+    // Nothing starts before the first answer.
+    let connection = Live(Connection.none)
     let monitor = NWPathMonitor()
     // Holding itself keeps it alive.
     monitor.pathUpdateHandler = { @Sendable [monitor] path in

@@ -17,7 +17,11 @@ public final class MediaKeys {
     }
 
     private func follow(_ state: PlayerState) {
-        if state.phase == .empty || state.phase == .ready { return takeAway() }
+        if hasNothing(state) {
+            // One task later: between two chapters the text is opened, and played at once.
+            if isShown { Task { if hasNothing(player.state.value) { takeAway() } } }
+            return
+        }
         if !isShown {
             if !state.phase.isRunning { return }
             isShown = true
@@ -26,6 +30,8 @@ public final class MediaKeys {
         }
         show(state)
     }
+
+    private func hasNothing(_ state: PlayerState) -> Bool { state.phase == .empty || state.phase == .ready }
 
     private func show(_ state: PlayerState) {
         let shown = content(), now = ProcessInfo.processInfo.systemUptime
