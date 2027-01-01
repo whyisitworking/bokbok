@@ -251,4 +251,29 @@ struct PageModelTests {
         s.page.openText("Kept for later.", playsAtOnce: true)
         #expect(s.library.recent.value.count == 2 && s.state.text == text)
     }
+    @Test func `a text that was deleted does not come back`() async {
+        let s = Setup()
+        s.page.typed("", cursor: 0)
+        await s.timing.pass(1)
+        #expect(s.preferences.choices.value.openItem == nil)
+    }
+    @Test func `of two shared files the last one is on the page`() async {
+        let s = Setup()
+        let page = PageModel(
+            library: s.library, shelf: s.shelf, preferences: s.preferences, player: s.player, sleep: s.sleep,
+            downloads: s.downloads, engines: s.engines, reader: NamedReader(), timing: s.timing, sampleText: "")
+        page.openFile(temporaryFolder().appending(path: "one"), name: "one.txt")
+        page.openFile(temporaryFolder().appending(path: "two"), name: "two.txt")
+        await s.timing.pass(1)
+        #expect(page.state.value.text == "two.txt")
+        page.openFile(temporaryFolder().appending(path: "three"), name: "three.txt")
+        page.openFile(temporaryFolder().appending(path: "four"), name: "scan.pdf")
+        await s.timing.pass(1)
+        #expect(page.state.value.text == "three.txt" && page.state.value.sheet == .noText(file: "scan.pdf"))
+        #expect(page.state.value.opening == nil)
+    }
+}
+
+private final class NamedReader: FileReader {
+    func read(_ file: URL, name: String) async -> ReadFile { name.hasSuffix(".pdf") ? .noText : .text(name) }
 }

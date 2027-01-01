@@ -126,6 +126,16 @@ extension SpokenText {
         var follows = true
         /// While the view is filled from here, its own messages say nothing new.
         var isFilling = false
+        /// Where the person's last change went.
+        private var typedRange: NSRange?
+
+        func willType(_ text: String, at range: NSRange) { typedRange = NSRange(location: range.location, length: text.length) }
+        /// What was typed is never a break of the screen, though the view may give it the mark of the one before.
+        func unmarkTyped(_ storage: NSTextStorage) {
+            guard let typedRange, NSMaxRange(typedRange) <= storage.length else { return }
+            storage.removeAttribute(.soft, range: typedRange)
+            self.typedRange = nil
+        }
 
         /// The view has to be drawn anew, not only the changed words: the hint comes, goes or changes.
         func changesHint(from old: SpokenContent) -> Bool {
@@ -282,6 +292,10 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         keeper.actions.jump(keeper.content.sentences.sentence(at: place))
     }
 
+    func textView(_ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?) -> Bool {
+        if let replacementString, !undo.isUndoing, !undo.isRedoing { keeper.willType(replacementString, at: range) }
+        return true
+    }
     func textDidChange(_ notification: Notification) {
         if keeper.changesHint(length: words.textStorage!.length) { words.needsDisplay = true }
         tell()
@@ -290,6 +304,7 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
     private func tell() {
         if keeper.isFilling || !keeper.content.isEditing { return }
         layout.show(spoken: 0, marked: nil)
+        keeper.unmarkTyped(words.textStorage!)
         let cursor = words.selectedRange(), text = words.textStorage!.plain
         if words.textStorage!.needsBreaks(at: cursor.location) {
             keeper.isFilling = true
@@ -512,6 +527,10 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { keeper.follows = false }
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText: String) -> Bool {
+        if undoManager?.isUndoing != true, undoManager?.isRedoing != true { keeper.willType(replacementText, at: range) }
+        return true
+    }
     func textViewDidChange(_ textView: UITextView) {
         if keeper.changesHint(length: textStorage.length) { setNeedsDisplay() }
         tell()
@@ -520,6 +539,7 @@ final class SpokenTextView: UITextView, UITextViewDelegate {
     private func tell() {
         if keeper.isFilling || !keeper.content.isEditing { return }
         layout.show(spoken: 0, marked: nil)
+        keeper.unmarkTyped(textStorage)
         let cursor = selectedRange, text = textStorage.plain
         if textStorage.needsBreaks(at: cursor.location) {
             keeper.isFilling = true

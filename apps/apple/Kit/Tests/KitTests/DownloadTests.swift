@@ -128,4 +128,13 @@ struct DownloadTests {
         await s.downloads.delete(.kokoro)
         #expect(s[.kokoro] == .absent)
     }
+    @Test func `says again that there is no space`() {
+        let s = Setup()
+        s.source.free = 210
+        var told = 0
+        s.downloads.states.watch { if case .noSpace = $0[.kokoro] { told += 1 } }
+        s.downloads.start(.kokoro, mobileToo: false)
+        s.downloads.start(.kokoro, mobileToo: false)
+        #expect(told == 2)
+    }
 }
