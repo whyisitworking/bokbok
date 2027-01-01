@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import io.github.whyisitworking.bokbok.app.R
+import io.github.whyisitworking.bokbok.app.downloads.Download
+import io.github.whyisitworking.bokbok.app.downloads.DownloadState
 import io.github.whyisitworking.bokbok.app.downloads.megabytes
 import io.github.whyisitworking.bokbok.app.ui.BokbokTheme
 import io.github.whyisitworking.bokbok.app.ui.Size
@@ -62,6 +64,8 @@ class OwnActions(
     val use: (Voice) -> Unit,
     val back: () -> Unit,
     val openAndroidSettings: () -> Unit,
+    /** Starts, or starts again, what is still to be downloaded. */
+    val get: () -> Unit = {},
 )
 
 /** @param hearing The key of what is heard now: on these screens, only the recording or the new voice. */
@@ -81,7 +85,7 @@ fun OwnVoiceScreens(
         is OwnStep.Read -> ReadScreen(step.problem, null, isMicrophoneRefused, actions)
         is OwnStep.Recording -> ReadScreen(null, step.seconds, isMicrophoneRefused, actions)
         is OwnStep.Listen -> ListenScreen(step.seconds, name, { name = it }, hearing != null, actions)
-        is OwnStep.Downloading -> DownloadingScreen(step, actions)
+        is OwnStep.Downloading -> DownloadingScreen(step, megabytesToGet, actions)
         is OwnStep.Making -> MakingScreen(step.name, actions)
         is OwnStep.Ready -> ReadyScreen(step.voice, hearing != null, actions)
     }
@@ -216,14 +220,49 @@ private fun HearButton(isHearing: Boolean, label: Int, hear: () -> Unit, stop: (
 }
 
 @Composable
-private fun DownloadingScreen(step: OwnStep.Downloading, actions: OwnActions) {
+private fun DownloadingScreen(step: OwnStep.Downloading, megabytesToGet: Int, actions: OwnActions) {
     WaitingScreen(actions.back) {
-        Text(stringResource(R.string.downloading), style = MaterialTheme.typography.headlineMedium)
-        ProgressLine(if (step.total > 0) step.received.toFloat() / step.total else 0f)
-        Text(
-            stringResource(R.string.own_downloading_line, megabytes(step.received), megabytes(step.total)),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        val held = step.held
+        val progress = if (step.total > 0) step.received.toFloat() / step.total else 0f
+        if (held == null) {
+            Text(stringResource(R.string.downloading), style = MaterialTheme.typography.headlineMedium)
+            ProgressLine(progress)
+            Text(
+                stringResource(R.string.own_downloading_line, megabytes(step.received), megabytes(step.total)),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Held(held.first, held.second, progress, megabytesToGet, actions.get)
+        }
+    }
+}
+
+/** The same words as for the other downloads, and a way on where it does not go on by itself. */
+@Composable
+private fun Held(download: Download, state: DownloadState, progress: Float, megabytesToGet: Int, get: () -> Unit) {
+    val title = download.title
+    val words = when (state) {
+        DownloadState.WaitingForWifi -> stringResource(R.string.starts_on_wifi, title)
+        DownloadState.Waiting -> stringResource(R.string.download_waits, title)
+        is DownloadState.Stopped ->
+            stringResource(R.string.download_stopped, title, megabytes(state.received), megabytes(state.total))
+        is DownloadState.NoSpace ->
+            stringResource(R.string.no_space_text, title, megabytes(state.needed), megabytes(state.free))
+        else -> null
+    }
+    if (words != null) Text(words, style = MaterialTheme.typography.titleLarge)
+    ProgressLine(progress)
+    if (state is DownloadState.Stopped || state is DownloadState.NoSpace) {
+        SoftButton(stringResource(R.string.try_again), get, R.drawable.ic_refresh, modifier = Modifier.fillMaxWidth())
+    }
+    // Not asked for: the question about mobile data was closed without an answer.
+    if (state == DownloadState.Absent) {
+        SoftButton(
+            stringResource(R.string.get_size, title, megabytesToGet),
+            get,
+            R.drawable.ic_download,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
