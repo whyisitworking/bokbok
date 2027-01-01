@@ -48,7 +48,7 @@ public final class Board {
     static let texts = ["Main": Words.sampleText, "Preparing": Words.sampleText, "Playing": Words.sampleText, "Done": Words.sampleText]
 
     // The examples of the board.
-    static let script = "Welcome back to the channel. Today we are fixing a bike that has not moved in ten years."
+    static let script = "Welcome back to the channel. Today we are fixing a bike that has not moved in ten years. First, let us see if the wheels still turn."
     static let alice =
         "Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do. Once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it."
     static let chapters = [

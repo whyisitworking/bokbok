@@ -129,7 +129,7 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
         storage.addLayoutManager(layout)
         layout.allowsNonContiguousLayout = true
         layout.addTextContainer(container)
-        container.widthTracksTextView = true
+        container.widthTracksTextView = false
         container.lineFragmentPadding = 0
         words = SpokenTextView(frame: .zero, textContainer: container)
         super.init(frame: .zero)
@@ -156,11 +156,14 @@ final class SpokenScroll: NSScrollView, NSTextViewDelegate {
 
     @objc private func scrolledByHand() { keeper.follows = false }
 
-    /// The text is at most 640 wide, in the middle, and 24 from the edges; its scroller is at the edge of the window.
+    /// The text is at most 640 wide, 24 from the left; its scroller is at the edge of the window.
     override func tile() {
         super.tile()
-        let side = max((contentSize.width - Size.content) / 2, Space.edge)
-        if words.textContainerInset.width != side { words.textContainerInset = CGSize(width: side, height: Space.s) }
+        let width = max(min(contentSize.width - 2 * Space.edge, Size.content), 1)
+        if words.textContainer!.size.width != width {
+            words.textContainer!.size = CGSize(width: width, height: .greatestFiniteMagnitude)
+            words.textContainerInset = CGSize(width: Space.edge, height: Space.s)
+        }
     }
 
     func show(_ content: SpokenContent, _ actions: SpokenActions) {
