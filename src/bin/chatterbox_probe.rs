@@ -1,4 +1,4 @@
-//! Speaks with Chatterbox Nano into a WAV file, for the comparisons in `reference/chatterbox`.
+//! Speaks with Chatterbox into a WAV file, for the comparisons in `reference/chatterbox`.
 use bokbok::{allocated_bytes, audio, Accelerator, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str =
     "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--voices FILE.cbv] [--method fast|balanced|original] [--seed N] \
-[--threads N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
+[--threads N] [--together N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
 [--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ] [--watermark]
-MODEL is a path like models/chatterbox_nano, for its files .ktw and .cbv. --voices has other voices than those of the .cbv.
+MODEL is a path like models/chatterbox_nano or models/chatterbox_turbo, for its files .ktw and .cbv. --voices has other voices than those of the .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
+--together has the language model speak so many pieces side by side, 1 to 8.
 --noise has the CPU's vocoder use other noise.
 --dump writes, as JSON, what the model said for every piece, when its words are heard and what made the sound.
 --tokens speaks what a file says instead of choosing: a line for every piece, text tokens, a bar and speech tokens, all
@@ -31,6 +32,7 @@ struct Options {
     method: ChatterboxMethod,
     seed: u64,
     threads: Option<usize>,
+    together: Option<usize>,
     gpu: bool,
     allow_cpu: bool,
     words: bool,
@@ -63,6 +65,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
             }
             "--seed" => options.seed = value()?.parse()?,
             "--threads" => options.threads = Some(value()?.parse()?),
+            "--together" => options.together = Some(value()?.parse()?),
             "--gpu" => options.gpu = true,
             "--allow-cpu" => options.allow_cpu = true,
             "--words" => options.words = true,
@@ -161,6 +164,12 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
     let mut tts = tts.method(options.method).watermark(options.watermark);
     if let Some(threads) = options.threads {
         tts = tts.threads(threads)?;
+    }
+    if let Some(pieces) = options.together {
+        if !(1..=8).contains(&pieces) {
+            return Err("--together takes 1 to 8".into());
+        }
+        tts.set_side_by_side(pieces);
     }
     if options.gpu {
         tts = tts.cpu_fallback(options.allow_cpu).accelerator(Accelerator::Gpu)?;

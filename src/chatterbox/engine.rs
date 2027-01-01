@@ -75,6 +75,8 @@ pub struct ChatterboxTts {
     /// Which weights these are. Files from before there was such a record have none.
     identity: Option<[u8; IDENTITY]>,
     cache_folder: Option<PathBuf>,
+    /// Pieces that the language model speaks side by side, after the first.
+    width: usize,
     /// CPUs for the language model and for the sound part, if they are fixed.
     #[cfg(feature = "probes")]
     cpus: Option<[Vec<usize>; 2]>,
@@ -175,6 +177,7 @@ impl ChatterboxTts {
             ready: None,
             identity,
             cache_folder: None,
+            width: WIDTH,
             #[cfg(feature = "probes")]
             cpus: None,
             #[cfg(test)]
@@ -406,7 +409,7 @@ impl ChatterboxTts {
     /// Speaks a text piece by piece, with the first voice if none is named. Every step of the iterator computes. Played
     /// one after another, the pieces are the whole.
     pub fn stream<'a>(&'a mut self, text: &str, voice: Option<&str>) -> Result<ChatterboxStream<'a>> {
-        self.stream_side_by_side(text, voice, WIDTH)
+        self.stream_side_by_side(text, voice, self.width)
     }
 
     fn stream_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxStream<'_>> {
@@ -416,7 +419,7 @@ impl ChatterboxTts {
 
     /// As [`stream`](Self::stream), for those who cannot borrow the engine for so long.
     pub(crate) fn begin(&mut self, text: &str, voice: Option<&str>) -> Result<ChatterboxReading> {
-        self.begin_side_by_side(text, voice, WIDTH)
+        self.begin_side_by_side(text, voice, self.width)
     }
 
     fn begin_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxReading> {
@@ -438,7 +441,7 @@ impl ChatterboxTts {
         let (texts, said): (Vec<_>, Vec<_>) = script.into_iter().unzip();
         let mut stream = self.stream("", None)?;
         let pieces = texts.into_iter().map(|tokens| Piece { tokens, words: Vec::new() }).collect();
-        stream.reading.speaking = Speaking::new(pieces, stream.tts.seed, WIDTH);
+        stream.reading.speaking = Speaking::new(pieces, stream.tts.seed, stream.tts.width);
         stream.reading.speaking.script = Some(said);
         Ok(stream)
     }
@@ -453,6 +456,13 @@ impl ChatterboxTts {
             && pin_current_thread(sound[0]);
         self.cpus = Some([language, sound]);
         done
+    }
+
+    /// Has the language model speak so many pieces side by side, 1 to 8, to measure what that gains.
+    #[cfg(feature = "probes")]
+    #[doc(hidden)]
+    pub fn set_side_by_side(&mut self, pieces: usize) {
+        self.width = pieces;
     }
 
     /// Measures the stages from the next text on.
