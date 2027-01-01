@@ -84,18 +84,11 @@ final class ShareController: UIViewController {
 
     private func putText(_ provider: NSItemProvider, into inbox: Inbox) async -> Outcome {
         await withCheckedContinuation { done in
-            _ = provider.loadObject(ofClass: String.self) { @Sendable text, error in
-                guard let text else { return done.resume(returning: .failed(error, name: nil)) }
-                // Many apps share a link as text. The same rule as on the page.
-                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"), !trimmed.contains(where: \.isWhitespace) {
-                    return done.resume(returning: .link)
-                }
-                do {
-                    try inbox.put(text)
-                    done.resume(returning: .ready)
-                } catch {
-                    done.resume(returning: .failed(error, name: nil))
+            // Safari packs selected text as an object, which only `loadItem` unpacks; others give plain bytes.
+            provider.loadItem(forTypeIdentifier: UTType.plainText.identifier) { @Sendable item, _ in
+                if let text = item as? String { return done.resume(returning: .putting(text, into: inbox)) }
+                _ = provider.loadObject(ofClass: String.self) { @Sendable text, error in
+                    done.resume(returning: text.map { .putting($0, into: inbox) } ?? .failed(error, name: nil))
                 }
             }
         }
@@ -105,6 +98,20 @@ final class ShareController: UIViewController {
 nonisolated private enum Outcome: Sendable {
     case ready, link, full
     case unreadable(String?)
+
+    static func putting(_ text: String, into inbox: Inbox) -> Outcome {
+        // Many apps share a link as text. The same rule as on the page.
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://"), !trimmed.contains(where: \.isWhitespace) {
+            return .link
+        }
+        do {
+            try inbox.put(text)
+            return .ready
+        } catch {
+            return .failed(error, name: nil)
+        }
+    }
 
     static func failed(_ error: Error?, name: String?) -> Outcome {
         var next = error as NSError?
