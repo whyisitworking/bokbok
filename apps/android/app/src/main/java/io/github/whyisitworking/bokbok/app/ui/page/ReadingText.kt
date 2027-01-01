@@ -71,7 +71,8 @@ internal fun ReadingText(
     val place = (if (running) player.word?.first ?: sentence?.first else sentence?.first)
         ?.takeIf { it >= 0 && it < text.length }
 
-    LaunchedEffect(asked, running) { follows = true }
+    LaunchedEffect(asked) { follows = true }
+    LaunchedEffect(running) { if (running) follows = true }
     LaunchedEffect(list) { list.interactionSource.interactions.collect { if (it is DragInteraction.Start) follows = false } }
     LaunchedEffect(text, place) {
         if (place == null || !follows) return@LaunchedEffect

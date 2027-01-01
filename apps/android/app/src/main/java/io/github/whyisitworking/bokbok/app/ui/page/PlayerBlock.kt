@@ -84,7 +84,7 @@ internal fun PlayerBlock(
             Box(Modifier.weight(1f)) { VoiceButton(page.voice.title, free, actions.voice) }
             if (page.item?.isBook == true) {
                 SleepButton(sleep, usable, actions.sleep)
-            } else if (!page.isEditing && (player.phase.isRunning || player.phase == Phase.PAUSED)) {
+            } else if (!page.isEditing) {
                 IconAction(R.drawable.ic_edit, stringResource(R.string.edit_text), onPencil, enabled = usable, atEnd = true)
             }
         }
@@ -106,7 +106,8 @@ internal fun PlayerBlock(
             RoundAction(
                 if (running) R.drawable.ic_pause else R.drawable.ic_play_arrow,
                 stringResource(if (running) R.string.pause else R.string.play),
-                { onAsked(); actions.playOrPause() },
+                // Pausing leaves the text where the person has scrolled to.
+                { if (!running) onAsked(); actions.playOrPause() },
                 enabled = usable, modifier = Modifier.testTag("play"),
             )
             IconAction(

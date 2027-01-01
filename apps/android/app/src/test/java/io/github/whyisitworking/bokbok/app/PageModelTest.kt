@@ -1,9 +1,11 @@
 package io.github.whyisitworking.bokbok.app
 
+import android.database.sqlite.SQLiteFullException
 import io.github.whyisitworking.bokbok.app.books.BookChapter
 import io.github.whyisitworking.bokbok.app.books.FileReader
 import io.github.whyisitworking.bokbok.app.books.ReadFile
 import io.github.whyisitworking.bokbok.app.data.Choices
+import io.github.whyisitworking.bokbok.app.data.Library
 import io.github.whyisitworking.bokbok.app.data.VoiceShelf
 import io.github.whyisitworking.bokbok.app.downloads.Download
 import io.github.whyisitworking.bokbok.app.downloads.DownloadState
@@ -61,12 +63,17 @@ class PageModelTest {
         override fun set(sleep: Sleep) { state.value = sleep }
         override fun stopsAtChapterEnd() = stops
     }
+    private class FullLibrary(private val inner: Library) : Library by inner {
+        var isFull = false
+        override suspend fun addText(text: String) = if (isFull) throw SQLiteFullException() else inner.addText(text)
+    }
     private class Setup(test: TestScope, first: Choices = Choices(), prepare: suspend (FakeLibrary) -> Unit = {}) {
         val library = FakeLibrary().also { runBlocking { prepare(it) } }
         val player = FakePlayer(); val downloads = FakeDownloads(); val sleep = FakeSleep()
         val preferences = FakePreferences(first)
         var file: ReadFile = ReadFile.NoText
-        val page = AppPageModel(test.backgroundScope, library, FakeShelf(), preferences, player, sleep, downloads,
+        val full = FullLibrary(library)
+        val page = AppPageModel(test.backgroundScope, full, FakeShelf(), preferences, player, sleep, downloads,
             object : FileReader { override suspend fun read(file: File, name: String) = this@Setup.file }, "Hello there. I am Otis.")
         val state get() = page.state.value
         fun finish() { player.state.value = player.state.value.copy(phase = Phase.FINISHED) }
@@ -186,5 +193,35 @@ class PageModelTest {
         assertTrue(s.state.tellsSpeed); assertTrue(s.state.isEditing)
         s.page.playOrPause(); settle(); assertFalse(s.state.tellsSpeed); end(); settle()
         assertFalse(s.state.tellsSpeed)
+    }
+
+    @Test fun `tapping the open text in Recent changes nothing`() = runTest {
+        val s = Setup(this); settle()
+        s.page.playOrPause(); settle()
+        val calls = s.player.calls.toList()
+        s.page.open(s.state.item!!.id); settle()
+        assertEquals(calls, s.player.calls)
+    }
+
+    @Test fun `the place of a book is the one from when it was stored`() = runTest {
+        val s = Setup(this); settle()
+        s.file = ReadFile.Book("Alice", book)
+        s.page.openFile(File.createTempFile("alice", ""), "alice.epub"); settle()
+        s.page.playOrPause(); settle(); s.playing(2); s.page.store()
+        s.player.open("Another text.", DEFAULT_VOICE, 1f) // the player has moved on before the job runs
+        settle()
+        assertEquals(2, s.library.find(s.state.item!!.id)!!.sentence)
+    }
+
+    @Test fun `a full phone keeps the typed text and speaks it`() = runTest {
+        val s = Setup(this); settle()
+        s.page.newText(); settle()
+        s.full.isFull = true
+        s.page.typed("My script.", 10); settle()
+        assertEquals("pause FULL", s.player.calls.last())
+        s.page.playOrPause(); settle()
+        assertTrue("open 'My script.' PICO/otis 1.0 0" in s.player.calls); assertEquals("play", s.player.calls.last())
+        s.page.newText(); settle()
+        assertEquals("My script.", s.state.text)
     }
 }

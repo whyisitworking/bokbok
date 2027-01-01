@@ -1,5 +1,6 @@
 package io.github.whyisitworking.bokbok.app.page
 
+import android.database.sqlite.SQLiteException
 import io.github.whyisitworking.bokbok.app.books.FileReader
 import io.github.whyisitworking.bokbok.app.books.ReadFile
 import io.github.whyisitworking.bokbok.app.data.Item
@@ -10,6 +11,7 @@ import io.github.whyisitworking.bokbok.app.downloads.Download
 import io.github.whyisitworking.bokbok.app.downloads.DownloadState
 import io.github.whyisitworking.bokbok.app.downloads.Downloads
 import io.github.whyisitworking.bokbok.app.downloads.download
+import io.github.whyisitworking.bokbok.app.play.Cause
 import io.github.whyisitworking.bokbok.app.play.Phase
 import io.github.whyisitworking.bokbok.app.play.PlayerState
 import io.github.whyisitworking.bokbok.app.play.SleepTimer
@@ -25,6 +27,7 @@ import io.github.whyisitworking.bokbok.app.voice.Voice
 import io.github.whyisitworking.bokbok.app.voice.builtInVoices
 import io.github.whyisitworking.bokbok.app.voice.findVoice
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -89,6 +92,9 @@ class AppPageModel(
                     job()
                 } catch (e: IOException) {
                     // A full phone or a lost file must not end the app. What was not stored is tried again.
+                    if (e !is FileNotFoundException) tellFull()
+                } catch (e: SQLiteException) {
+                    tellFull()
                 }
             }
         }
@@ -99,11 +105,16 @@ class AppPageModel(
 
     override fun newText() {
         if (isLocked) return
-        pages++
+        val shown = page.value.item
+        val at = player.state.value.sentence
+        val from = ++pages
         // The page is empty at once: what is typed next must not be taken for a change of the old text.
         page.update { it.copy(item = null, text = "", isEditing = true, chapters = emptyList(), tellsSpeed = false) }
         enqueue {
-            leave()
+            if (!leave(from, at)) {
+                page.update { it.copy(item = shown, text = draft) }
+                return@enqueue
+            }
             val old = itemId.takeIf { draft.isNotBlank() }
             itemId = null
             isBook = false
@@ -117,11 +128,13 @@ class AppPageModel(
                 playerText = ""
                 player.open("", voice, speed)
             }
-            if (old != null) previous = old
+            // It may have been deleted in Recent while it was open.
+            val isKept = old != null && library.recent.first().any { it.id == old }
+            if (isKept) previous = old
             page.update {
                 it.copy(
                     item = null, voice = voice, speed = speed, isEnglish = true,
-                    notice = if (old != null) Notice.LastTextInRecent else it.notice,
+                    notice = if (isKept) Notice.LastTextInRecent else it.notice,
                 )
             }
         }
@@ -184,40 +197,47 @@ class AppPageModel(
 
     override fun open(id: Long) {
         if (isLocked) return
+        val from = pages
+        val at = player.state.value.sentence
         enqueue {
-            leave()
-            load(id)
+            if (id == itemId) return@enqueue
+            if (leave(from, at)) load(id)
         }
     }
 
     override fun openText(text: String, playsAtOnce: Boolean) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        val from = pages
+        val at = player.state.value.sentence
         enqueue {
             if (ADDRESS.matches(trimmed)) {
                 if (!isLocked) page.update { it.copy(sheet = Sheet.OnlyLink) }
             } else if (isLocked) {
                 library.addText(trimmed)
             } else {
-                leave()
+                if (!leave(from, at)) return@enqueue
                 val old = itemId.takeIf { draft.isNotBlank() }
                 load(library.addText(trimmed))
+                if (playsAtOnce) play()
+                // After play(), which takes this notice away.
                 if (old != null) {
                     previous = old
                     page.update { it.copy(notice = Notice.LastTextInRecent) }
                 }
-                if (playsAtOnce) play()
             }
         }
     }
 
     override fun openFile(file: File, name: String) {
+        val from = pages
+        val at = player.state.value.sentence
         enqueue {
             try {
                 if (!isLocked) {
                     page.update { it.copy(opening = name) }
                     player.pause()
-                    leave()
+                    if (!leave(from, at)) return@enqueue
                 }
                 when (val read = reader.read(file, name)) {
                     is ReadFile.Text -> keep(library.addText(read.text))
@@ -324,7 +344,10 @@ class AppPageModel(
     }
 
     override fun store() {
-        enqueue { leave() }
+        val from = pages
+        val at = player.state.value.sentence
+        // Not leave(): the voice goes on while the app is in the background.
+        enqueue { if (save()) savePlace(from, at) else tellFull() }
     }
 
     private fun enqueue(job: suspend () -> Unit) {
@@ -366,12 +389,21 @@ class AppPageModel(
             it.copy(
                 item = item, text = text, isEditing = !item.isBook, chapters = chapters, voice = voice, speed = speed,
                 isEnglish = isEnglish(text), tellsSpeed = false,
-            )
+            ).withoutLastText()
         }
     }
 
-    /** Puts the typed text into the library. */
-    private suspend fun save() {
+    /** Puts the typed text into the library. False if it could not be stored. */
+    private suspend fun save(): Boolean = try {
+        write()
+        true
+    } catch (e: IOException) {
+        false
+    } catch (e: SQLiteException) {
+        false
+    }
+
+    private suspend fun write() {
         if (isBook) return
         val text = draft
         if (text.isBlank()) {
@@ -397,31 +429,54 @@ class AppPageModel(
 
     /** [save], and the player gets the text. */
     private suspend fun flush(sentence: Int = 0) {
-        save()
+        val isKept = save()
         val text = draft
-        if (text == playerText) return
-        playerText = text
-        player.open(text, page.value.voice, page.value.speed, sentence)
-        page.update { it.copy(isEnglish = isEnglish(text)) }
+        if (text != playerText) {
+            playerText = text
+            player.open(text, page.value.voice, page.value.speed, sentence)
+            page.update { it.copy(isEnglish = isEnglish(text)) }
+        }
+        // After open(), which forgets why it paused.
+        if (!isKept) tellFull()
     }
 
-    private suspend fun savePlace() {
+    /** [from] and [sentence] are from when the job was queued: by now another book or chapter may be open. */
+    private suspend fun savePlace(from: Int, sentence: Int) {
         val id = itemId
-        if (id == null || !isBook) return
-        val sentence = player.state.value.sentence
-        if (library.find(id)?.sentence != sentence) library.update(id) { it.copy(sentence = sentence) }
+        if (from != pages || id == null || !isBook) return
+        try {
+            if (library.find(id)?.sentence != sentence) library.update(id) { it.copy(sentence = sentence) }
+        } catch (e: SQLiteException) {
+            // A place that is lost must not keep the person on this book.
+            tellFull()
+        }
     }
 
-    /** Everything of the page is stored. */
-    private suspend fun leave() {
-        save()
-        savePlace()
+    private fun queuePlace() {
+        val from = pages
+        val at = player.state.value.sentence
+        enqueue { savePlace(from, at) }
+    }
+
+    /** Before another page. False, and told, if this one has to stay because its text could not be stored. */
+    private suspend fun leave(from: Int, sentence: Int): Boolean {
+        val isKept = save()
+        if (isKept) savePlace(from, sentence) else player.pause(Cause.FULL)
+        return isKept
+    }
+
+    /** The words come with a pause, so nothing is said while the voice is heard. */
+    private fun tellFull() {
+        if (!player.state.value.phase.isRunning) player.pause(Cause.FULL)
     }
 
     private fun play() {
         player.play()
-        page.update { it.copy(isEditing = false, tellsSpeed = false) }
+        page.update { it.copy(isEditing = false, tellsSpeed = false).withoutLastText() }
     }
+
+    private fun PageState.withoutLastText() =
+        if (notice == Notice.LastTextInRecent) copy(notice = downloading()) else this
 
     /** What came from a file. While a file is being saved it only goes to Recent. */
     private suspend fun keep(id: Long) {
@@ -438,13 +493,18 @@ class AppPageModel(
         placing = scope.launch {
             while (isPlaceDue) {
                 isPlaceDue = false
-                enqueue { savePlace() }
+                queuePlace()
                 delay(PLACE_MILLIS)
             }
         }
     }
 
     private suspend fun finished(ended: PlayerState) {
+        if (!save()) {
+            page.update { it.copy(isEditing = true) }
+            tellFull()
+            return
+        }
         val id = itemId ?: return
         val item = library.find(id) ?: return
         if (item.isBook) nextChapter(item) else textFinished(item, ended)
@@ -479,7 +539,7 @@ class AppPageModel(
                     val from = pages
                     enqueue { if (from == pages) finished(now) }
                 }
-                if (changed && now.phase == Phase.PAUSED) enqueue { savePlace() }
+                if (changed && now.phase == Phase.PAUSED) queuePlace()
                 if (moved && isBook) placeChanged()
             }
         }
