@@ -220,13 +220,16 @@ impl Active {
 
 #[cfg(test)]
 mod tests {
-    use super::super::language::tests::{cases, closeness, floats, golden, load, CASES};
+    use super::super::language::tests::{cases, closeness, floats, golden_of, load, Case, CASES};
     use super::*;
 
     const FILE: &str = "chatterbox_nano.ktw";
 
     fn pieces(order: &[usize]) -> Vec<Piece> {
-        let cases = cases();
+        pieces_of(&cases("chatterbox_nano"), order)
+    }
+
+    fn pieces_of(cases: &[Case], order: &[usize]) -> Vec<Piece> {
         order.iter().map(|&i| Piece { tokens: cases[i].text.clone(), words: Vec::new() }).collect()
     }
 
@@ -298,10 +301,20 @@ mod tests {
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn the_same_numbers_give_pytorchs_tokens() {
-        let golden = golden();
-        let mut speaking = Speaking::new(pieces(&[0, 1, 2, 3, 4]), 0, 4);
+        gives_pytorchs_tokens("chatterbox_nano");
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn turbo_the_same_numbers_give_pytorchs_tokens() {
+        gives_pytorchs_tokens("chatterbox_turbo");
+    }
+
+    fn gives_pytorchs_tokens(name: &str) {
+        let (golden, cases) = (golden_of(name), cases(name));
+        let mut speaking = Speaking::new(pieces_of(&cases, &[0, 1, 2, 3, 4]), 0, 4);
         speaking.hooks.numbers = CASES.map(|name| floats(&golden, &format!("{name}.uniform"))).into();
-        for (spoken, case) in speak("chatterbox_nano_fp32.ktw", speaking).iter().zip(cases()) {
+        for (spoken, case) in speak(&format!("{name}_fp32.ktw"), speaking).iter().zip(cases) {
             assert_eq!(spoken.tokens, case.tokens[..case.tokens.len() - 1]);
             assert!(closeness(&case.shares[..spoken.shares.len()], &spoken.shares) > 60.0);
         }
