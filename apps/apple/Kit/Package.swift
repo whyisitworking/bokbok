@@ -6,9 +6,7 @@ let package = Package(
     name: "Kit",
     platforms: [.iOS("16.4"), .macOS("13.3")],
     products: [.library(name: "Kit", targets: ["Kit"])],
-    // This checkout's library, built with scripts/build-xcframework.sh: Chatterbox Turbo is in no release yet. For a release
-    // of the apps: .package(url: "https://github.com/whyisitworking/bokbok", exact: "<the first version with Turbo>")
-    dependencies: [.package(name: "bokbok", path: "../../..")],
+    dependencies: [.package(url: "https://github.com/whyisitworking/bokbok", exact: "0.3.0")],
     targets: [
         .target(
             name: "Kit",
