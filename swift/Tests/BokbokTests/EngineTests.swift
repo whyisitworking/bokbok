@@ -422,12 +422,6 @@ extension AllTests { @Suite struct EngineTests {
         try await Task.sleep(for: .milliseconds(20))
         return task
     }
-
-    private func pieces(_ stream: SpeechStream) async throws -> [[Float]] {
-        var pieces: [[Float]] = []
-        for try await piece in stream { pieces.append(piece.samples) }
-        return pieces
-    }
 } }
 
 /// The words of a text of one piece from a new engine, without the package.

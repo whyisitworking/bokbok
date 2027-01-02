@@ -62,7 +62,7 @@ class SpeechModel(private val app: Application) : AndroidViewModel(app) {
     var progress by mutableStateOf<DownloadProgress?>(null)
         private set
 
-    /** Each engine keeps its own. Chatterbox Nano is made for the GPU. */
+    /** Each engine keeps its own. Chatterbox is made for the GPU. */
     private var bokbokOptions by mutableStateOf(Options(Accelerator.CPU))
     private var chatterboxOptions by mutableStateOf(Options(Accelerator.GPU))
     var options

@@ -21,6 +21,20 @@ python settings_goldens.py              # models/chatterbox_nano_settings_golden
 python -m pytest test_convert.py
 ```
 
+Chatterbox Turbo has a larger language part and is otherwise the same. Its weights are
+[ResembleAI/chatterbox-turbo](https://huggingface.co/ResembleAI/chatterbox-turbo) at `749d1c1`, also MIT. The language
+part alone is enough beside Nano's download; a full download of Turbo works as well. `test_convert.py` needs it too.
+
+```bash
+hf download ResembleAI/chatterbox-turbo t3_turbo_v1.safetensors --revision 749d1c1a46eb10492095d68fbcf55691ccf137cd
+python convert.py --model turbo         # models/chatterbox_turbo.ktw and .cbv
+python convert.py --model turbo --precision fp32
+python goldens.py --model turbo         # models/chatterbox_turbo_golden.ktw, about 6 minutes
+python judge.py original short 0-9 --model turbo      # judge.py takes --model too; its clips are in models/gate_turbo
+```
+
+Making voices needs nothing else: both models use Nano's `chatterbox_nano_clone.ktw`.
+
 Then, in the root of the repository:
 
 ```bash

@@ -38,6 +38,13 @@ func files(of model: BokbokModel) -> BokbokModelFiles {
 
 func pico() -> BokbokModelFiles { files(of: .pico) }
 
+/// The samples of each piece.
+func pieces(_ stream: SpeechStream) async throws -> [[Float]] {
+    var pieces: [[Float]] = []
+    for try await piece in stream { pieces.append(piece.samples) }
+    return pieces
+}
+
 /// The pieces of a text from a new engine, without the package.
 func speakWithTheCApi(_ text: String) throws -> [[Float]] {
     let tts = try #require(bb_tts_open(pico().url.path, 2), "\(String(cString: bb_last_error()))")

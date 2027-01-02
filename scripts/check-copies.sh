@@ -53,6 +53,7 @@ released() {
 }
 released revision ${swift}Files.swift ${kotlin}Files.kt
 released chatterbox-revision ${swift}ChatterboxFiles.swift ${kotlin}ChatterboxFiles.kt
+released turbo-revision ${swift}TurboFiles.swift ${kotlin}TurboFiles.kt
 released clone-revision ${swift}CloningFiles.swift ${kotlin}CloningFiles.kt
 revision=$(sed -n 's/^revision //p' scripts/models.txt)
 [ "$(grep -oE '\<[0-9a-f]{40}\>' docs/apps.md)" = "$revision" ] || wrong "docs/apps.md should name the revision $revision, once"

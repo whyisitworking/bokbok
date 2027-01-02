@@ -10,8 +10,8 @@ import Foundation
 ///
 /// It says one text at a time: a new one ends the current one. To speak two at once, open two.
 public final class BokbokTTS: Sendable {
-    /// The trade between speed and fidelity. On Apple devices the exact mode is the fastest, so all three run as
-    /// that one.
+    /// The trade between speed and fidelity. On the CPU of Apple devices the exact mode is the fastest, so all three run
+    /// as that one. With ``Accelerator/gpu``, ``fast`` is the fastest: the GPU then computes the text model too.
     ///
     /// Minor versions may add cases, so a `switch` needs an `@unknown default`.
     #if hasAttribute(nonexhaustive)
@@ -41,6 +41,14 @@ public final class BokbokTTS: Sendable {
     /// The names of the voices. The first is the default. ``BokbokModel/voices`` tells more about them.
     public let voices: [String]
 
+    /// What is in use now. With `cpuFallback`, it turns into ``Accelerator/cpu`` if the GPU fails on the way, as it can
+    /// when the app goes to the background. To ask for the GPU again, call ``use(_:)``. Without `cpuFallback` it is also
+    /// ``Accelerator/cpu`` after the GPU has failed, but nothing is spoken until a call of ``use(_:)`` succeeds.
+    public var accelerator: Accelerator { engine.accelerator.inUse }
+
+    /// Why the GPU is not in use although it was asked for, or nil if there is no such problem.
+    public var acceleratorProblem: String? { engine.accelerator.problem }
+
     private let core: Core
     var engine: Engine { core.engine }
 
@@ -50,6 +58,10 @@ public final class BokbokTTS: Sendable {
     ///   - files: Where the model is.
     ///   - threads: How many threads compute, 1 to 64. As many as there are fast cores is best: iPhones have two.
     ///   - precision: The trade between speed and fidelity.
+    ///   - accelerator: What does the heaviest part of the work.
+    ///   - cpuFallback: Whether the CPU does what the GPU cannot, also in the middle of a text: ``accelerator`` and
+    ///     ``acceleratorProblem`` then tell. Without it, you get ``BokbokError/acceleratorFailed(_:)`` and decide what
+    ///     to do.
     ///   - managesAudioSession: On iOS, whether ``speak(_:voice:speed:onWord:)`` activates an audio session for
     ///     speech, which lowers the sound of other apps, and releases it at the end. Turn it off if the app
     ///     has a session of its own, for example because it also records or plays music. It has no effect on macOS.
@@ -60,22 +72,28 @@ public final class BokbokTTS: Sendable {
     ///     If it is off, the app has to do all of this itself, and also to call ``pause()`` or ``stop()`` when the
     ///     headphones are unplugged.
     ///   - interruptions: Whether the speech ends or pauses when the system stops the sound.
-    /// - Throws: ``BokbokError/modelMissing(file:)``, ``BokbokError/modelDamaged(_:)``, or ``BokbokError/engine(_:)``
-    ///   if the system lacks something, such as memory. The files are probably good then.
+    /// - Throws: ``BokbokError/modelMissing(file:)``, ``BokbokError/modelDamaged(_:)``,
+    ///   ``BokbokError/acceleratorFailed(_:)``, or ``BokbokError/engine(_:)`` if the system lacks something, such as
+    ///   memory. The files are probably good then.
     public convenience init(
-        _ files: BokbokModelFiles, threads: Int = 2, precision: Precision = .exact, managesAudioSession: Bool = true,
-        interruptions: InterruptionBehavior = .stop
+        _ files: BokbokModelFiles, threads: Int = 2, precision: Precision = .exact, accelerator: Accelerator = .cpu,
+        cpuFallback: Bool = false, managesAudioSession: Bool = true, interruptions: InterruptionBehavior = .stop
     ) async throws {
-        try await self.init(files, threads: threads, precision: precision, interruptions: interruptions) {
+        try await self.init(
+            files, threads: threads, precision: precision, accelerator: accelerator, cpuFallback: cpuFallback,
+            interruptions: interruptions
+        ) {
             Player(managesAudioSession: managesAudioSession)
         }
     }
 
     init(
-        _ files: BokbokModelFiles, threads: Int = 2, precision: Precision = .exact,
-        interruptions: InterruptionBehavior = .stop, makeOutput: @escaping @Sendable () -> any AudioOutput
+        _ files: BokbokModelFiles, threads: Int = 2, precision: Precision = .exact, accelerator: Accelerator = .cpu,
+        cpuFallback: Bool = false, interruptions: InterruptionBehavior = .stop, makeOutput: @escaping @Sendable () -> any AudioOutput
     ) async throws {
-        let engine = try await Engine.open { try BokbokNative(files, threads: threads, precision: precision) }
+        let engine = try await Engine.open(accelerator: accelerator) {
+            try BokbokNative(files, threads: threads, precision: precision, cpuFallback: cpuFallback)
+        }
         core = Core(engine: engine, interruptions: interruptions, makeOutput: makeOutput)
         voices = engine.voices
     }
@@ -120,8 +138,9 @@ public final class BokbokTTS: Sendable {
     /// - Throws: ``BokbokError`` for a voice or speed that does not exist, which does not end the current speech;
     ///   ``BokbokError/interrupted`` when the system stops the sound; ``BokbokError/replaced`` when a newer text takes
     ///   over; ``BokbokError/audioOutput(_:)`` when the sound cannot be played; ``BokbokError/closed`` after
-    ///   ``close()``; ``BokbokError/modelDamaged(_:)`` when the damage shows only now; ``BokbokError/engine(_:)`` for
-    ///   anything else that goes wrong while it computes; and `CancellationError`.
+    ///   ``close()``; ``BokbokError/modelDamaged(_:)`` when the damage shows only now;
+    ///   ``BokbokError/acceleratorFailed(_:)`` when the GPU fails and the CPU may not take over;
+    ///   ``BokbokError/engine(_:)`` for anything else that goes wrong while it computes; and `CancellationError`.
     @discardableResult
     public func speak(
         _ text: String, voice: String? = nil, speed: Float = 1, onWord: (@Sendable (SpokenWord) -> Void)? = nil
@@ -169,7 +188,8 @@ public final class BokbokTTS: Sendable {
     ///
     /// The speech begins with the first step of the loop, and the loop is also what throws: ``BokbokError`` for a voice
     /// or speed that does not exist, ``BokbokError/replaced`` when a newer text takes over, ``BokbokError/closed``
-    /// after ``close()``, ``BokbokError/modelDamaged(_:)`` when the damage shows only now, ``BokbokError/engine(_:)``
+    /// after ``close()``, ``BokbokError/modelDamaged(_:)`` when the damage shows only now,
+    /// ``BokbokError/acceleratorFailed(_:)`` when the GPU fails and the CPU may not take over, ``BokbokError/engine(_:)``
     /// for anything else that goes wrong while it computes, and `CancellationError` when the task is cancelled. A
     /// request with an unknown voice or a wrong speed does not end the current speech.
     ///
@@ -206,14 +226,26 @@ public final class BokbokTTS: Sendable {
     ///   ``BokbokError/storage(_:)`` when the file cannot be written, or would be larger than the 4 GB of the format,
     ///   which are 24 hours; ``BokbokError`` for a voice or speed that does not exist, which does not end the current
     ///   speech; ``BokbokError/replaced`` when a newer text takes over; ``BokbokError/closed`` after ``close()``;
-    ///   ``BokbokError/modelDamaged(_:)`` when the damage shows only now; and ``BokbokError/engine(_:)`` for anything
-    ///   else that goes wrong while it computes.
+    ///   ``BokbokError/modelDamaged(_:)`` when the damage shows only now; ``BokbokError/acceleratorFailed(_:)`` when the
+    ///   GPU fails and the CPU may not take over; and ``BokbokError/engine(_:)`` for anything else that goes wrong while
+    ///   it computes.
     @discardableResult
     public func save(
         _ text: String, to url: URL, voice: String? = nil, speed: Float = 1
     ) async throws -> SpeechResult {
         try await core.save(text, to: url, voice: voice, Manner(speed: speed))
     }
+
+    /// Changes what does the heaviest part of the work, after the piece that is being computed. The speech goes on.
+    /// Preparing the GPU took up to 1.4 s on an iPhone 14 Pro the first time, and up to 0.5 s from then on.
+    ///
+    /// Whether the CPU may take over stays as it was when opening. An app that speaks in the background of an iPhone can
+    /// change to ``Accelerator/cpu`` when it goes there, and back when it returns.
+    ///
+    /// - Throws: ``BokbokError/acceleratorFailed(_:)`` if the GPU cannot be used and the CPU may not take over. It then
+    ///   says nothing more until a call of this succeeds. ``BokbokError/closed`` after ``close()``, and
+    ///   `CancellationError`.
+    public func use(_ accelerator: Accelerator) async throws { try await engine.use(accelerator) }
 
     /// Ends the current speech and frees the memory. Returns at once: a piece that is being computed finishes in the
     /// background. Without this, the same happens once neither the engine nor a stream of it is in use.

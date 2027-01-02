@@ -70,9 +70,25 @@ Beside a load that never lets the GPU rest, at 37 °C, Nano changed to normal pr
 at 3.5×, and the text of two minutes at 6.5×, without a pause. The load drew 20 and 15 frames a second beside them, instead
 of 34 and 27. After the load, still at normal priority, 52 of 263 frames came late while a list scrolled.
 
+### Chatterbox Turbo on Android
+
+Measured on 2027-01-02 on the same phone, on the GPU, `BALANCED`, without the watermark, and while charging, with
+`chatterbox_probe`. Android reported no thermal limit. Nano beside it, in the same session.
+
+| | Turbo | Nano |
+|---|---|---|
+| A sentence of 4 to 5 seconds | 3.4× | 6.7 to 7.9× |
+| A text of two and a half minutes, at 30 °C | 8.5× | 15.0× |
+| The same, at 33 to 36 °C | 7.0× | 14.4× |
+| First sound of that text | 2.2 to 2.6 s | 0.9 to 1.1 s |
+| Most memory in use, without the mapped model file | 664 MB | 548 MB |
+
+Six times that text without a pause, 16 minutes of speech, slowed Turbo from 8.2× to 6.2×, where it stayed. On the CPU
+with `FAST`, a sentence ran at 1.8 to 2.2×.
+
 ### iPhone
 
-Times faster than real time, on an iPhone 14 Pro in standard mode, which is the quickest there.
+Times faster than real time, on the CPU of an iPhone 14 Pro in standard mode, which is the quickest there.
 
 | | 1 thread | 2 threads | "Hello there.", 2 threads | Peak memory, 2 threads |
 |---|---|---|---|---|
@@ -86,6 +102,18 @@ times with Kokoro, 7.3 to 8.3 with mini, 31 to 35 with nano, and 79 to 86 with p
 Kokoro 2.1 to 2.7 seconds, and nano half a second.
 
 ONNX Runtime has not been measured on the iPhone. [Raw data](../benchmarks/iphone-14-pro_2026-12-24.txt)
+
+Through Metal, with 2 threads, on 2027-01-02. The first figure is from a cool phone, the second from a warm one:
+
+| | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| Standard, on the CPU for comparison | 47×, 48× | 88×, 91× | 9.3×, 6.6× | 9.4×, 6.5× |
+| Standard | 49×, 48× | 120×, 122× | 17.7×, 15.9× | 18.1×, 13.4× |
+| `fast` | 50×, 50× | 130×, 123× | 18.6×, 18.6× | 18.8×, 14.7× |
+
+Kokoro's peak memory was 828 MB in standard mode, against 544 MB on the CPU. In the background, iOS refused all work on the
+GPU with an error, 86 times out of 86, and none came back unfinished. While a list scrolled at 120 Hz and Kokoro spoke, 1 of
+2481 frames came late; without speech, 2 of 2411. [Raw data](../benchmarks/iphone-14-pro_metal_2027-01-02.txt)
 
 ### How this was measured
 

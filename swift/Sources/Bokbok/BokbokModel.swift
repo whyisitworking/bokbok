@@ -63,7 +63,11 @@ extension LocalFiles {
     /// download.
     func error(_ message: String, kind: Int32) -> BokbokError {
         let reason = shortened(message, from: names)
-        return kind == BB_ERROR_DAMAGED_FILE ? .modelDamaged(reason) : .engine(reason)
+        return switch kind {
+        case BB_ERROR_DAMAGED_FILE: .modelDamaged(reason)
+        case BB_ERROR_ACCELERATOR: .acceleratorFailed(reason)
+        default: .engine(reason)
+        }
     }
 }
 

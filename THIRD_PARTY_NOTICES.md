@@ -21,7 +21,7 @@ package. It was written from that package's observable output only, without its 
 | `src/fe/misaki/hints.rs` | misaki 0.9.4, `misaki/en.py` (`G2P.preprocess`) | Apache-2.0 (`licenses/Apache-2.0-misaki.txt`) | © hexgrad | Ported to Rust, without the flags for numbers. |
 | `src/tts/speech.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
 
-### Chatterbox Nano
+### Chatterbox
 
 Only in the Android package. All of it is written anew in Rust, after the Python code below.
 
@@ -45,6 +45,9 @@ is a sinc filter with Kaiser's window, written from the textbook formulas.
 
 The model files `chatterbox_nano.ktw` and `chatterbox_nano.cbv` hold the weights and the voice of
 [ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano), and Perth's: MIT, © 2025 Resemble AI.
+`chatterbox_turbo.ktw` and `chatterbox_turbo.cbv` hold the weights and the voice of
+[ResembleAI/chatterbox-turbo](https://huggingface.co/ResembleAI/chatterbox-turbo) at commit
+749d1c1a46eb10492095d68fbcf55691ccf137cd, and Perth's: MIT, © 2025 Resemble AI.
 `chatterbox_nano_clone.ktw`, which only making a voice needs, holds more weights from there, and filters computed with
 librosa and torchaudio.
 
@@ -89,7 +92,7 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 | LLVM's `libunwind` | `libbokbok.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
 | Start-up code of Android's C library | `libbokbok.so` (`crtbegin_so.o`), `libbokbok_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
 
-## Packages in the Rust library built for Macs with `--features metal`
+## Packages in the Rust library built with `--features metal`, as in the Swift package
 
 | Package | Licence |
 |---|---|

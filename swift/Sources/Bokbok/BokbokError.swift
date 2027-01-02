@@ -33,6 +33,9 @@ public enum BokbokError: LocalizedError, Equatable {
     /// No voice can be made from the recording. The message says why, such as that it is too short. See
     /// ``ChatterboxCloningFiles/makeVoice(samples:sampleRate:name:to:)``.
     case recording(String)
+    /// The ``Accelerator`` that was asked for cannot do the work on this device, or failed in the middle of a text, and
+    /// the CPU may not take over. To go on, call ``BokbokTTS/use(_:)``, for example with ``Accelerator/cpu``.
+    case acceleratorFailed(String)
     /// Anything else that the library reports, also when the system lacks something to open a model.
     case engine(String)
 
@@ -51,6 +54,7 @@ public enum BokbokError: LocalizedError, Equatable {
         case .download(let message): "The model could not be downloaded: \(message)"
         case .storage(let message): "A file could not be written or deleted: \(message)"
         case .recording(let message): "No voice can be made from this recording: \(message)"
+        case .acceleratorFailed(let message): "The GPU cannot do the work: \(message)"
         case .engine(let message): "The speech engine failed: \(message)"
         }
     }

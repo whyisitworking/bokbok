@@ -3,6 +3,21 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
+## Unreleased
+
+- Swift: `BokbokTTS` can use the GPU, with `accelerator: .gpu`. It needs iOS 26 or macOS 26, and an A14, M1 or later chip.
+  The default is still the CPU, and the CPU takes over only with `cpuFallback: true`. `use(_:)` changes it at any time. On
+  an iPhone 14 Pro, Kokoro and mini ran about twice as fast. See the [app guide](docs/apps.md#on-iphones-and-macs).
+- Swift: a new error, `BokbokError.acceleratorFailed`.
+- Swift: the library adds about 0.2 MB more to an app, also to one that does not use the GPU.
+- C and Rust: `--features metal` works for iPhones and iPads too.
+- Chatterbox Turbo, a larger model beside Chatterbox Nano: `ChatterboxModel.TURBO` in Kotlin, `.turbo` in Swift, and the
+  files `chatterbox_turbo.ktw` and `.cbv` in C and Rust. A download of 769 MB. Its language part does 3.4 times the
+  work, so it is about half as fast. Voice files work with both models.
+- `deleteDownload` of either Chatterbox model deletes what was prepared of voices for both. It is computed again.
+- `removeVoice` deletes what either Chatterbox model computed from the voice. After the update, each voice is prepared once
+  more.
+
 ## 0.2.0, 2027-01-01
 
 - Android: Chatterbox Nano, a second engine that speaks with more expression, as `ChatterboxTts` and `ChatterboxModel`. It

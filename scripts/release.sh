@@ -38,7 +38,7 @@ change the version in both files, and run scripts/make-licences.sh"
 
 export BB_MODELS="$root/models"
 scripts/fetch-models.sh
-scripts/fetch-models.sh chatterbox_nano chatterbox_nano_clone
+scripts/fetch-models.sh chatterbox_nano chatterbox_turbo chatterbox_nano_clone
 scripts/check-downloads.sh # the files above can be right while their address is wrong
 
 simulator=$(xcrun simctl list devices available | sed -n 's/^ *iPhone.* (\([0-9A-F-]\{36\}\)) .*/\1/p' | tail -1)

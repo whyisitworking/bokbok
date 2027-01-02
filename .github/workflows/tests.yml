@@ -36,7 +36,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo fmt --check
-          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,vulkan,probes; do
+          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,metal chatterbox,vulkan,probes; do
             cargo clippy --release --locked --all-targets --features "$feature" -- -D warnings
           done
           cargo doc --locked --no-deps --document-private-items --features metal
@@ -44,9 +44,11 @@ jobs:
         run: |
           oldest=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
           rustup toolchain install "$oldest" --profile minimal
-          for feature in "" vulkan metal chatterbox chatterbox,vulkan; do
+          for feature in "" vulkan metal chatterbox chatterbox,vulkan chatterbox,metal; do
             cargo "+$oldest" check --locked --features "$feature"
           done
+          rustup target add aarch64-apple-ios --toolchain "$oldest"
+          cargo "+$oldest" check --locked --features chatterbox,metal --target aarch64-apple-ios
       - uses: ./.github/actions/models
       - name: Tests
         run: |

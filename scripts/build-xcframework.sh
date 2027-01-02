@@ -13,6 +13,9 @@ target_dir="$root/target/xcframework"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+# Keeps the builder's name out of messages, also those of the packages that the library uses.
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+
 # In a folder named after the module, where the compiler looks too: Xcode copies the headers of all XCFrameworks of
 # an app into one place, and two module maps at the top would collide.
 mkdir -p "$work/include/CBokbok"
@@ -32,9 +35,8 @@ slice() {
     if ! rustup target list --installed | grep -qx "$1"; then
         echo "error: Rust target missing. Run: rustup target add $1" >&2; exit 1
     fi
-    cargo rustc --release --locked --lib --crate-type staticlib --features chatterbox --target "$1" \
-        --manifest-path "$root/Cargo.toml" --target-dir "$target_dir" \
-        -- --remap-path-prefix "$HOME=/build" # keeps the builder's name out of messages
+    cargo rustc --release --locked --lib --crate-type staticlib --features chatterbox,metal --target "$1" \
+        --manifest-path "$root/Cargo.toml" --target-dir "$target_dir"
     mkdir "$work/$1"
     # Links the library with the parts of Rust that it needs into one object that shows the C API only. Otherwise an app
     # could not contain a second library made with Rust: both would bring the same symbols. -S leaves out what is for
@@ -45,6 +47,9 @@ slice() {
 
     # Without the bitcode in Rust's standard library, which can be too new for this Xcode's nm. The linker ignores it.
     symbols=$(xcrun nm --no-llvm-bc -gU "$work/$1/libbokbok.a" | awk 'NF == 3 { print $3 }' | LC_ALL=C sort)
+    ! grep -aqF "$HOME/" "$work/$1/libbokbok.a" || {
+        echo "error: the library for $1 contains the path $HOME" >&2; exit 1
+    }
     [ -n "$symbols" ] && [ "$symbols" = "$api" ] || {
         echo "error: the library for $1 should show the functions of the two headers and nothing else, and shows:
 $symbols" >&2; exit 1

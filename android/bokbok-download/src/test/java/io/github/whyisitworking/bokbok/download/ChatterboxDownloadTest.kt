@@ -57,11 +57,35 @@ class ChatterboxDownloadTest {
         for ((name, size) in listOf("nano.ktw" to 65_449_024L, "nano_en.ktv" to 5_222_896L, "en_frontend.ktf" to 24_652_160L)) {
             RandomAccessFile(File(released, name), "rw").use { it.setLength(size) }
         }
-        assertFalse(chatterboxStore(app).isDownloaded(ChatterboxModel.NANO))
+        assertFalse(chatterboxStore(app, ChatterboxModel.NANO).isDownloaded(ChatterboxModel.NANO))
         // Deletes every folder it does not know, so it must have one of its own.
-        ChatterboxModel.NANO.deleteWithVoices(app, chatterboxStore(app))
+        ChatterboxModel.NANO.deleteWithVoices(app, chatterboxStore(app, ChatterboxModel.NANO))
         assertTrue(store(app).isDownloaded(BokbokModel.NANO))
         assertEquals(3, released.list()!!.size)
+    }
+
+    /** With the folder, revision, names and sizes of version 0.2.0. Turbo has a folder and a revision of its own. */
+    @Test fun chatterboxNanoAndTurboDoNotDisturbEachOther() = runBlocking {
+        fun put(folder: File, vararg files: Pair<String, Long>) {
+            folder.mkdirs()
+            for ((name, size) in files) RandomAccessFile(File(folder, name), "rw").use { it.setLength(size) }
+        }
+        val nano = chatterboxStore(app, ChatterboxModel.NANO)
+        val turbo = chatterboxStore(app, ChatterboxModel.TURBO)
+        val nanoFolder = File(app, "bokbok-chatterbox/edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba")
+        val turboFolder = File(app, "bokbok-chatterbox-turbo/$TURBO_REVISION")
+        put(nanoFolder, "chatterbox_nano.ktw" to 494_047_232L, "chatterbox_nano.cbv" to 165_440L)
+        assertTrue(nano.isDownloaded(ChatterboxModel.NANO))
+        assertFalse(turbo.isDownloaded(ChatterboxModel.TURBO))
+        val turboFiles = RELEASED_TURBO_FILES.getValue(ChatterboxModel.TURBO).map { it.name to it.size }
+        put(turboFolder, *turboFiles.toTypedArray())
+        assertTrue(turbo.isDownloaded(ChatterboxModel.TURBO))
+        ChatterboxModel.TURBO.deleteWithVoices(app, turbo)
+        assertTrue(nano.isDownloaded(ChatterboxModel.NANO))
+        put(turboFolder, *turboFiles.toTypedArray())
+        ChatterboxModel.NANO.deleteWithVoices(app, nano)
+        assertFalse(nano.isDownloaded(ChatterboxModel.NANO))
+        assertTrue(turbo.isDownloaded(ChatterboxModel.TURBO))
     }
 
     @Test fun bothNanosAtOnce() = runBlocking {

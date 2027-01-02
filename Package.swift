@@ -24,7 +24,7 @@ let package = Package(
             dependencies: ["CBokbok"],
             path: "swift/Sources/Bokbok",
             resources: [.process("Resources")],
-            linkerSettings: [.linkedFramework("Accelerate")]
+            linkerSettings: [.linkedFramework("Accelerate"), .linkedFramework("Metal")]
         ),
         .testTarget(
             name: "BokbokTests",

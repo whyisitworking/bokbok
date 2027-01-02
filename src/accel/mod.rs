@@ -43,7 +43,7 @@ pub enum Accelerator {
     /// Nothing but the CPU.
     #[default]
     Cpu,
-    /// The GPU, through Vulkan or, on a Mac, Metal. Needs the crate feature `vulkan` or `metal`.
+    /// The GPU, through Vulkan or, on Apple devices, Metal. Needs the crate feature `vulkan` or `metal`.
     Gpu,
 }
 
@@ -118,7 +118,7 @@ fn new_gpu(core: &VocoderCore) -> Result<Box<dyn Backend>> {
 
 #[cfg(not(gpu))]
 fn new_gpu(_: &VocoderCore) -> Result<Box<dyn Backend>> {
-    Err(Error::new("this library was built without GPU support (crate feature `vulkan`, or `metal` for Macs)"))
+    Err(Error::new("this library was built without GPU support (crate feature `vulkan`, or `metal` for Apple devices)"))
 }
 
 /// Prepares a backend for the text model, and makes sure that it runs that correctly. If this fails, the backend must
