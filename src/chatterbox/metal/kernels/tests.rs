@@ -382,13 +382,15 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
     let written = |bytes: Range<usize>| Extent { bytes, rows: None };
     match dispatch.grid {
         Grid::SimdGroups(groups) => {
-            let conv = kernels.convs.iter().find(|(_, kernel)| is(kernel)).map(|(shape, _)| (*shape, false));
+            let convs = kernels.convs.iter().chain(&kernels.exact);
+            let conv = convs.clone().find(|(_, kernel)| is(kernel)).map(|(shape, _)| (*shape, false));
+            let size = if kernels.exact.iter().any(|(_, kernel)| is(kernel)) { 4 } else { 2 };
             let linear = kernels.linears.iter().find(|(_, kernel)| is(kernel)).map(|((shape, _), _)| (*shape, true));
             if let Some((Shape { inputs, outputs, taps }, to_halves)) = conv.or(linear) {
                 let parts = outputs / shape([outputs, inputs, taps]).width();
                 let steps = (groups / parts * TILE) as i32;
                 assert!(groups % parts == 0 && steps >= p.len && p.len > 0, "{p:?}");
-                let weights = [0..2 * taps * inputs * outputs, 0..4 * outputs];
+                let weights = [0..size * taps * inputs * outputs, 0..4 * outputs];
                 if to_halves {
                     let input = 2 * inputs * HALO..2 * inputs * row(steps);
                     let [weights, bias] = weights;
@@ -396,7 +398,7 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
                     return (vec![input, weights, bias], vec![output]);
                 }
                 let last = steps - 1 - p.pad + (taps as i32 - 1) * p.dilation;
-                let input = 2 * inputs * row(-p.pad)..2 * inputs * row(last + 1);
+                let input = size * inputs * row(-p.pad)..size * inputs * row(last + 1);
                 let (first, last) = (row(p.shift), row(p.shift + (steps - 1) * p.stride));
                 assert_eq!(at(p.width), outputs);
                 let output = 4 * outputs * first..4 * outputs * (last + 1);
@@ -449,6 +451,9 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
             } else if is(&kernels.average) {
                 assert_eq!(count, len + 2 * HALO);
                 (vec![signal(4, len); 3], vec![written(0..8 * fours * count)])
+            } else if is(&kernels.average_singles) {
+                assert_eq!(count, len + 2 * HALO);
+                (vec![signal(4, len); 3], vec![written(0..16 * fours * count)])
             } else if is(&kernels.add) {
                 assert_eq!(count, len);
                 (vec![signal(4, len)], vec![written(signal(4, len)), written(signal(4, len))])
@@ -533,13 +538,13 @@ impl Kernels {
     pub fn name(&self, kernel: &Kernel) -> String {
         let is = |other: &Kernel| std::ptr::eq(kernel, other);
         let size = |Shape { inputs, outputs, taps }: Shape| format!("{inputs} to {outputs}, {taps} taps");
-        if let Some((shape, _)) = self.convs.iter().find(|(_, kernel)| is(kernel)) {
+        if let Some((shape, _)) = self.convs.iter().chain(&self.exact).find(|(_, kernel)| is(kernel)) {
             return format!("conv, {}", size(*shape));
         }
         if let Some(((shape, _), _)) = self.linears.iter().find(|(_, kernel)| is(kernel)) {
             return format!("linear, {}", size(*shape));
         }
-        let others: [(&str, &[Kernel]); 9] = [
+        let others: [(&str, &[Kernel]); 10] = [
             ("norm", &self.norms),
             ("attention", &self.attend[..1]),
             ("attention with distances", &self.attend[1..]),
@@ -547,6 +552,7 @@ impl Kernels {
             ("copy", std::slice::from_ref(&self.copy)),
             ("snake", std::slice::from_ref(&self.snake)),
             ("average", std::slice::from_ref(&self.average)),
+            ("average", std::slice::from_ref(&self.average_singles)),
             ("add", std::slice::from_ref(&self.add)),
             ("add", std::slice::from_ref(&self.duplicate)),
         ];

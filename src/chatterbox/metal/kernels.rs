@@ -23,7 +23,7 @@ const WRITTEN: usize = 256;
 
 /// The sizes of all layers whose result is added up in singles, `[outputs, inputs, taps]`: first the encoder's and the
 /// decoder's, then the vocoder's.
-const CONVS: [[usize; 3]; 28] = [
+const CONVS: [[usize; 3]; 26] = [
     [512, 512, 1],
     [512, 512, 3],
     [512, 512, 4],
@@ -37,7 +37,6 @@ const CONVS: [[usize; 3]; 28] = [
     [256, 512, 3],
     [256, 1024, 1],
     [80, 256, 1],
-    [512, 80, 7],
     [256, 512, 2],
     [128, 256, 2],
     [128, 256, 3],
@@ -51,8 +50,9 @@ const CONVS: [[usize; 3]; 28] = [
     [64, 64, 3],
     [64, 64, 7],
     [64, 64, 11],
-    [18, 64, 7],
 ];
+/// The vocoder's first and last, which are in singles: what goes in and comes out there decides over the sound.
+const EXACT: [[usize; 3]; 2] = [[512, 80, 7], [18, 64, 7]];
 /// Of the layers from halves to halves.
 const LINEARS: [([usize; 3], Active); 5] = [
     ([1536, 512, 1], Active::None),
@@ -64,6 +64,8 @@ const LINEARS: [([usize; 3], Active); 5] = [
 
 pub struct Kernels {
     convs: Vec<(Shape, Kernel)>,
+    /// For each of [`EXACT`].
+    exact: Vec<(Shape, Kernel)>,
     linears: Vec<((Shape, Active), Kernel)>,
     /// For each of [`NormKind`].
     norms: [Kernel; 4],
@@ -73,6 +75,7 @@ pub struct Kernels {
     attend: [Kernel; 2],
     pub snake: Kernel,
     pub average: Kernel,
+    pub average_singles: Kernel,
     pub add: Kernel,
     /// `copy` in `vocoder.metal`.
     pub duplicate: Kernel,
@@ -88,7 +91,7 @@ pub struct Device {
 
 /// A linear layer or a convolution.
 pub struct GpuLayer {
-    /// `[tap][input][output]`, in halves.
+    /// `[tap][input][output]`, in halves, or in singles for [`EXACT`].
     weights: Buffer,
     bias: Buffer,
     pub shape: Shape,
@@ -253,6 +256,13 @@ impl Kernels {
             );
             names.push(name);
         }
+        let exact = EXACT.map(shape);
+        for shape in &exact {
+            let Shape { inputs, outputs, taps } = shape;
+            let name = format!("{}_exact", shape.name());
+            instantiate(&mut source, &name, &format!("conv<{inputs}, {outputs}, {taps}, {}, float>", shape.width()));
+            names.push(name);
+        }
         for (name, instance) in [
             ("norm_halves", "normalize<half4, false>"),
             ("norm_singles", "normalize<float4, false>"),
@@ -266,18 +276,20 @@ impl Kernels {
             instantiate(&mut source, name, instance);
             names.push(name.to_owned());
         }
-        names.extend(["snake", "average", "add", "copy", "repeat"].map(str::to_owned));
+        names.extend(["snake", "average", "average_singles", "add", "copy", "repeat"].map(str::to_owned));
         let mut kernels = compile_all(&gpu.library(&source)?, &names)?.into_iter();
         let mut next = || kernels.next().expect("one for each name");
         Ok(Self {
             convs: convs.iter().map(|shape| (*shape, next())).collect(),
             linears: linears.iter().map(|linear| (*linear, next())).collect(),
+            exact: exact.into_iter().map(|shape| (shape, next())).collect(),
             norms: [next(), next(), next(), next()],
             halve: next(),
             copy: next(),
             attend: [next(), next()],
             snake: next(),
             average: next(),
+            average_singles: next(),
             add: next(),
             duplicate: next(),
             repeat: next(),
@@ -290,19 +302,31 @@ impl GpuLayer {
     pub fn new(device: &Device, weights: &[f32], bias: Option<&[f32]>, size: [usize; 3]) -> Result<Self> {
         let ([outputs, inputs, taps], shape) = (size, shape(size));
         check!(weights.len() == outputs * inputs * taps, "wrong number of weights");
-        let Kernels { convs, linears, .. } = &device.kernels;
-        let is_known = convs.iter().any(|(known, _)| *known == shape) || linears.iter().any(|((l, _), _)| *l == shape);
+        let Kernels { convs, exact, linears, .. } = &device.kernels;
+        let is = |(known, _): &(Shape, Kernel)| *known == shape;
+        let is_exact = exact.iter().any(is);
+        let is_known = is_exact || convs.iter().any(is) || linears.iter().any(|((known, _), _)| *known == shape);
         check!(is_known, "no kernel for a layer with {inputs} inputs, {outputs} outputs and {taps} taps");
-        let mut buffer = device.gpu.buffer(2 * shape.outputs * shape.inputs * taps)?;
+        let count = shape.outputs * shape.inputs * taps;
+        let place = |o: usize, at: usize| (at % taps * shape.inputs + at / taps) * shape.outputs + o;
+        let bias = bias.map_or_else(|| device.channels(&vec![0.0; outputs]), |bias| device.channels(bias))?;
+        if is_exact {
+            let mut buffer = device.gpu.buffer(4 * count)?;
+            let to = buffer.singles_mut();
+            for (o, weights) in weights.chunks_exact(inputs * taps).enumerate() {
+                weights.iter().enumerate().for_each(|(at, weight)| to[place(o, at)] = *weight);
+            }
+            return Ok(Self { weights: buffer, bias, shape });
+        }
+        let mut buffer = device.gpu.buffer(2 * count)?;
         let to = buffer.halves_mut();
         let mut row = vec![0; inputs * taps];
         for (o, weights) in weights.chunks_exact(inputs * taps).enumerate() {
             half::from_singles(weights, &mut row);
             for (at, weight) in row.iter().enumerate() {
-                to[(at % taps * shape.inputs + at / taps) * shape.outputs + o] = *weight;
+                to[place(o, at)] = *weight;
             }
         }
-        let bias = bias.map_or_else(|| device.channels(&vec![0.0; outputs]), |bias| device.channels(bias))?;
         Ok(Self { weights: buffer, bias, shape })
     }
 
@@ -420,7 +444,8 @@ pub fn causal<'a>(
     conv(kernels, x, layer, y, axis.stride, Push { pad: back as i32, flag: add.into(), ..axis.push() })
 }
 
-/// The `conv` of `vocoder.metal` for so many steps, which are rounded up to a multiple of [`TILE`].
+/// The `conv` of `vocoder.metal` for so many steps, which are rounded up to a multiple of [`TILE`]. `x` is in halves, or in
+/// singles for [`EXACT`].
 pub fn conv<'a>(
     kernels: &'a Kernels,
     x: &'a Buffer,
@@ -429,7 +454,7 @@ pub fn conv<'a>(
     steps: usize,
     push: Push,
 ) -> Dispatch<'a> {
-    let known = kernels.convs.iter().find(|(known, _)| *known == layer.shape);
+    let known = kernels.convs.iter().chain(&kernels.exact).find(|(known, _)| *known == layer.shape);
     Dispatch {
         kernel: &known.expect("a convolution that has a kernel").1,
         bindings: [x, &layer.weights, &layer.bias, y].map(|buffer| (buffer, 0)).into(),

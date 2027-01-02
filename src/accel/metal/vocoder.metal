@@ -11,12 +11,14 @@
 // Products of half-precision numbers, added up in single precision. Each SIMD group computes TILE steps of WIDTH
 // channels. On an M5, 16 steps are 1.5 times faster than 32 for nano and 1.1 times for pico. Of 96 channels, 32 at a
 // time are as fast as all; 48 channels are best left together.
-template <int INPUTS, int OUTPUTS, int TAPS, int WIDTH>
-[[kernel]] void conv(device half* x [[buffer(0)]], device half* weights [[buffer(1)]],
+//
+// With `float` as the NUMBER all of it is in single precision.
+template <int INPUTS, int OUTPUTS, int TAPS, int WIDTH, typename Number = half>
+[[kernel]] void conv(device Number* x [[buffer(0)]], device Number* weights [[buffer(1)]],
                      device const float* bias [[buffer(2)]], device float* y [[buffer(3)]],
                      constant Push& p [[buffer(4)]], uint group [[threadgroup_position_in_grid]]) {
-  using Steps = tensor<device half, extents<int, INPUTS, TILE>, tensor_inline>;
-  using Weights = tensor<device half, extents<int, WIDTH, INPUTS>, tensor_inline>;
+  using Steps = tensor<device Number, extents<int, INPUTS, TILE>, tensor_inline>;
+  using Weights = tensor<device Number, extents<int, WIDTH, INPUTS>, tensor_inline>;
   using Out = tensor<device float, extents<int, WIDTH, TILE>, tensor_inline>;
   constexpr auto descriptor =
       matmul2d_descriptor(TILE, WIDTH, INPUTS, false, false, false, matmul2d_descriptor::mode::multiply_accumulate);
@@ -163,9 +165,10 @@ kernel void copy(device const float4* a [[buffer(0)]], device float4* b [[buffer
   b[at] = a[at];
 }
 
-// x = leaky_relu of the average of a, b and, if there are three streams, c, rounded to half precision.
-kernel void average(device const float4* a [[buffer(0)]], device const float4* b [[buffer(1)]],
-                    device const float4* c [[buffer(2)]], device half4* x [[buffer(3)]],
+// x = leaky_relu of the average of a, b and, if there are three streams, c, rounded to half precision or not.
+template <typename Result>
+[[kernel]] void average(device const float4* a [[buffer(0)]], device const float4* b [[buffer(1)]],
+                    device const float4* c [[buffer(2)]], device Result* x [[buffer(3)]],
                     constant Push& p [[buffer(4)]],
                     uint2 id [[thread_position_in_grid]], uint2 grid [[threads_per_grid]]) {
   const uint at = id.y * grid.x + id.x;
@@ -175,5 +178,7 @@ kernel void average(device const float4* a [[buffer(0)]], device const float4* b
     return;
   }
   const float4 v = STREAMS == 3 ? (a[at] + b[at] + c[at]) / 3.0f : (a[at] + b[at]) / 2.0f;
-  x[at] = half4(select(v, v * p.scale, v < 0.0f));
+  x[at] = Result(select(v, v * p.scale, v < 0.0f));
 }
+template [[host_name("average")]] [[kernel]] decltype(average<half4>) average<half4>;
+template [[host_name("average_singles")]] [[kernel]] decltype(average<float4>) average<float4>;
