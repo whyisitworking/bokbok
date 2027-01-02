@@ -3,7 +3,7 @@
 All notable changes. Until 1.0, a new minor version (0.x) can change the API; what to change in your app is then written
 here.
 
-## Unreleased
+## 0.3.0, 2027-01-02
 
 - Swift: `BokbokTTS` can use the GPU, with `accelerator: .gpu`. It needs iOS 26 or macOS 26, and an A14, M1 or later chip.
   The default is still the CPU, and the CPU takes over only with `cpuFallback: true`. `use(_:)` changes it at any time. On

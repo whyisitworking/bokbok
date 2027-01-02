@@ -16,7 +16,7 @@ and enter `https://github.com/whyisitworking/bokbok`, with the rule Up to Next M
 both lines:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.2.0")) // for the package
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.3.0")) // for the package
 .product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
@@ -44,8 +44,8 @@ cannot call directly. The packages are on Maven Central:
 
 ```kotlin
 dependencies {
-    implementation("io.github.whyisitworking:bokbok:0.2.0")
-    implementation("io.github.whyisitworking:bokbok-download:0.2.0") // adds the INTERNET permission
+    implementation("io.github.whyisitworking:bokbok:0.3.0")
+    implementation("io.github.whyisitworking:bokbok-download:0.3.0") // adds the INTERNET permission
 }
 ```
 

@@ -147,7 +147,7 @@ faster than real time with the GPU, and about 4 times without. It runs on iPhone
 Add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.2.0")) // for the package
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.3.0")) // for the package
 .product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
@@ -167,7 +167,7 @@ try await tts.speak("Hello from Swift.")
 The package is on Maven Central:
 
 ```kotlin
-implementation("io.github.whyisitworking:bokbok-download:0.2.0")
+implementation("io.github.whyisitworking:bokbok-download:0.3.0")
 ```
 
 Then, in a coroutine:
@@ -338,7 +338,7 @@ KittenTTS and Kokoro, against the original Python models: how texts are read, an
 Chatterbox needs a newer processor than the rest: an A13 or later on iPhones, and ARMv8.2 with half precision and dot
 products on Android. Only Nano has been measured, on the OnePlus.
 
-x86-64 and Windows are not supported. This is version 0.2.0. See the [limits](docs/apps.md#limits).
+x86-64 and Windows are not supported. This is version 0.3.0. See the [limits](docs/apps.md#limits).
 
 ## Licence
 
