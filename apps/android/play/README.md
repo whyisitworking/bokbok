@@ -12,13 +12,13 @@ the first upload. Listing, notes and pictures are in this folder; `graphics/stor
 3. **The upload key.** Made once; keep a copy of the file and the password elsewhere:
 
    ```bash
-   keytool -genkeypair -v -keystore ~/.android/bokbok-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
+   keytool -genkeypair -v -keystore ~/android/keystores/bokbok-upload.jks -alias upload -keyalg RSA -keysize 4096 -validity 10000
    ```
 
    Then in `~/.gradle/gradle.properties`, never in the repository:
 
    ```properties
-   BOKBOK_UPLOAD_STORE_FILE=/Users/<you>/.android/bokbok-upload.jks
+   BOKBOK_UPLOAD_STORE_FILE=/Users/<you>/android/keystores/bokbok-upload.jks
    BOKBOK_UPLOAD_STORE_PASSWORD=
    BOKBOK_UPLOAD_KEY_ALIAS=upload
    BOKBOK_UPLOAD_KEY_PASSWORD=
