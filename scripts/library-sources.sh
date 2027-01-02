@@ -13,7 +13,7 @@ esac
 
 # Everything but what is known not to matter, so that anything new counts, such as a build.rs.
 files=$(git ls-tree -r HEAD |
-    grep -vE '[[:space:]](\.github|android|benchmarks|docs|examples|licenses|reference|scripts|swift/Sources|swift/Tests|tests)/' |
+    grep -vE '[[:space:]](\.github|android|apps|benchmarks|docs|examples|licenses|reference|scripts|swift/Sources|swift/Tests|tests)/' |
     grep -vE '[[:space:]]([^/]*\.md|LICENSE|Package\.swift|\.gitignore|rustfmt\.toml)$'
     git ls-tree HEAD scripts/build-xcframework.sh)
 for expected in Cargo.toml Cargo.lock rust-toolchain.toml src/ include/ swift/CBokbok/ scripts/build-xcframework.sh; do
