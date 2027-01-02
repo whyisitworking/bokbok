@@ -16,10 +16,10 @@ import io.github.whyisitworking.bokbok.app.ui.parts.SoftButton
 import io.github.whyisitworking.bokbok.app.voice.Model
 import io.github.whyisitworking.bokbok.app.voice.Voice
 
-/** [ownVoice] is the label of the first own voice, or null if there is none. */
+/** [ownVoice] is the label of an own voice that cannot speak without this download, or null. */
 @Composable
 fun DeleteDownloadSheet(download: Download, size: Long, ownVoice: String?, onDelete: () -> Unit, onKeep: () -> Unit) {
-    val text = if (download == Download.CHATTERBOX && ownVoice != null) {
+    val text = if (ownVoice != null) {
         stringResource(R.string.delete_chatterbox_text, ownVoice, megabytes(size))
     } else {
         stringResource(R.string.delete_engine_text, megabytes(size))

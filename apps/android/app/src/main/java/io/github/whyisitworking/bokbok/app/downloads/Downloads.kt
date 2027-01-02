@@ -5,7 +5,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.StateFlow
 
 enum class Download(val title: String) {
-    NANO("Kitten Nano"), MINI("Kitten Mini"), KOKORO("Kokoro"), CHATTERBOX("Chatterbox"), VOICE_MAKER("Voice maker")
+    NANO("Kitten Nano"), MINI("Kitten Mini"), KOKORO("Kokoro"), CHATTERBOX("Chatterbox Nano"), TURBO("Chatterbox Turbo"),
+    VOICE_MAKER("Voice maker")
 }
 
 /** Null for Pico, which is part of the app. */
@@ -15,6 +16,7 @@ val Model.download: Download? get() = when (this) {
     Model.MINI -> Download.MINI
     Model.KOKORO -> Download.KOKORO
     Model.CHATTERBOX -> Download.CHATTERBOX
+    Model.TURBO -> Download.TURBO
 }
 
 /** Sizes in bytes. */

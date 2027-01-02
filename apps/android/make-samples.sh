@@ -40,3 +40,5 @@ say KOKORO kokoro \
     bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis
 "$bin/chatterbox_probe" "$models/chatterbox_nano" "$sentence" "$work/out.wav" --voice original --method balanced --watermark
 encode CHATTERBOX original
+"$bin/chatterbox_probe" "$models/chatterbox_turbo" "$sentence" "$work/out.wav" --voice original --method balanced --watermark
+encode TURBO original

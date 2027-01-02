@@ -34,6 +34,7 @@ class FirstSoundBenchmark {
             when (model) {
                 Model.PICO -> BokbokModel.PICO.fromAssets(context)
                 Model.CHATTERBOX -> ChatterboxModel.NANO.download(context)
+                Model.TURBO -> ChatterboxModel.TURBO.download(context)
                 else -> BokbokModel.valueOf(model.name).download(context)
             }
             val voice = builtInVoices(model).first()

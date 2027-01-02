@@ -27,7 +27,7 @@ internal fun PageNotice(page: PageState, download: DownloadState?, actions: Page
             modifier = modifier,
         )
         is Notice.DownloadReady -> NoticeCard(
-            stringResource(R.string.ready_notice, notice.voice.label),
+            stringResource(R.string.ready_notice, notice.voice.readyName),
             action = { LinkButton(stringResource(R.string.use_it), actions.acceptNotice) },
             modifier = modifier,
         )

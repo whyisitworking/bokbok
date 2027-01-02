@@ -40,7 +40,7 @@ class LibraryEngines(context: Context, private val voices: File) : Engines {
     )
 
     override suspend fun get(voice: Voice, options: EngineOptions): SpeechEngine = mutex.withLock {
-        val key = if (voice.model == Model.CHATTERBOX) {
+        val key = if (voice.model.engine == EngineName.CHATTERBOX) {
             val method = if (voice.isOwn) Method.ORIGINAL else options.method
             Key(voice.model, options.gpu, method = method, watermark = options.watermark)
         } else {
@@ -64,10 +64,11 @@ class LibraryEngines(context: Context, private val voices: File) : Engines {
 
     private suspend fun open(key: Key): LibraryEngine {
         val accelerator = if (key.gpu) Accelerator.GPU else Accelerator.CPU
-        if (key.model == Model.CHATTERBOX) {
+        if (key.model.engine == EngineName.CHATTERBOX) {
             if (!ChatterboxTts.isSupported) throw EngineFault(EngineFault.Kind.UNSUPPORTED)
-            if (!ChatterboxModel.NANO.isDownloaded(context)) throw EngineFault(EngineFault.Kind.MISSING)
-            val files = ChatterboxModel.NANO.download(context)
+            val model = if (key.model == Model.TURBO) ChatterboxModel.TURBO else ChatterboxModel.NANO
+            if (!model.isDownloaded(context)) throw EngineFault(EngineFault.Kind.MISSING)
+            val files = model.download(context)
             val method = when (key.method!!) {
                 Method.FAST -> ChatterboxMethod.FAST
                 Method.BALANCED -> ChatterboxMethod.BALANCED

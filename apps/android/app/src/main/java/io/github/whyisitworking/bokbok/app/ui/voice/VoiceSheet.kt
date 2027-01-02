@@ -18,9 +18,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.tooling.preview.Preview
@@ -44,6 +46,7 @@ import io.github.whyisitworking.bokbok.app.voice.Model
 import io.github.whyisitworking.bokbok.app.voice.Voice
 import io.github.whyisitworking.bokbok.app.voice.builtInVoices
 import io.github.whyisitworking.bokbok.app.voice.isBritish
+import io.github.whyisitworking.bokbok.app.voice.ownVoices
 
 class VoiceActions(
     val choose: (Voice) -> Unit,
@@ -51,7 +54,7 @@ class VoiceActions(
     val stop: () -> Unit,
     val get: (Download, Voice?) -> Unit,
     val mix: (Model) -> Unit,
-    val addOwn: () -> Unit,
+    val addOwn: (Model) -> Unit,
     val close: () -> Unit,
 )
 
@@ -69,6 +72,9 @@ fun VoiceSheet(
     var kitten by rememberSaveable {
         mutableStateOf(if (chosen.model.engine == EngineName.KITTEN) chosen.model else Model.PICO)
     }
+    var chatterbox by rememberSaveable {
+        mutableStateOf(if (chosen.model.engine == EngineName.CHATTERBOX) chosen.model else Model.CHATTERBOX)
+    }
     var british by rememberSaveable { mutableStateOf(chosen.isBritish) }
     var tapped by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -82,19 +88,22 @@ fun VoiceSheet(
             val model = when (engine) {
                 EngineName.KITTEN -> kitten
                 EngineName.KOKORO -> Model.KOKORO
-                EngineName.CHATTERBOX -> Model.CHATTERBOX
+                EngineName.CHATTERBOX -> chatterbox
             }
             Text(
                 when (engine) {
                     EngineName.KITTEN -> stringResource(R.string.kitten_line)
                     EngineName.KOKORO -> stringResource(R.string.kokoro_line, builtInVoices(Model.KOKORO).size)
-                    EngineName.CHATTERBOX -> stringResource(R.string.chatterbox_line)
+                    EngineName.CHATTERBOX ->
+                        stringResource(if (model == Model.TURBO) R.string.turbo_line else R.string.chatterbox_line)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (engine == EngineName.KITTEN) {
-                Tabs(Model.entries.filter { it.engine == EngineName.KITTEN }, kitten, { it.size }, { kitten = it })
+            if (engine != EngineName.KOKORO) {
+                Tabs(Model.entries.filter { it.engine == engine }, model, { it.size }, {
+                    if (engine == EngineName.KITTEN) kitten = it else chatterbox = it
+                })
             }
             if (engine == EngineName.KOKORO) {
                 val american = stringResource(R.string.american)
@@ -102,9 +111,10 @@ fun VoiceSheet(
                 Tabs(listOf(false, true), british, { if (it) britishName else american }, { british = it })
             }
 
-            val (own, mixes) = shelf.filter { it.model == model }.partition { it.isOwn }
-            val voices = (own + builtInVoices(model) + mixes).filter { model != Model.KOKORO || it.isBritish == british }
-            val marked = voices.find { it.key == tapped } ?: voices.find { it.key == chosen.key } ?: voices.first()
+            val mixes = shelf.filter { it.model == model && !it.isOwn }
+            val voices = (ownVoices(model, shelf) + builtInVoices(model) + mixes).filter { model != Model.KOKORO || it.isBritish == british }
+            val marked = voices.find { it.key == tapped } ?: voices.find { it.key == chosen.key }
+                ?: voices.find { it.name == chosen.name } ?: voices.first()
             val download = model.download
             val isHere = download == null || downloads[download] == DownloadState.Ready
             // The sheet scrolls as well, so the list needs a height of its own.
@@ -117,23 +127,26 @@ fun VoiceSheet(
                             voice,
                             isMarked = voice.key == marked.key,
                             isHeard = voice.key == hearing,
+                            // Only a built-in voice has a sample in the app.
+                            canHear = isHere || !(voice.isOwn || voice.isMix),
                             onClick = { if (isHere) actions.choose(voice) else tapped = voice.key },
                             onHear = { actions.hear(voice) },
                             onStop = actions.stop,
                         )
                     }
-                    if (model == Model.CHATTERBOX) {
+                    if (engine == EngineName.CHATTERBOX) {
                         ListRow(
                             stringResource(R.string.add_own_voice),
                             lead = R.drawable.ic_mic,
-                            onClick = actions.addOwn,
+                            onClick = { actions.addOwn(model) },
                             end = { Icon(painterResource(R.drawable.ic_add), null, Modifier.size(Size.icon)) },
                         )
                     }
                 }
             }
 
-            if (download != null && !isHere) {
+            // With Chatterbox its room stays, so that nothing moves between Nano and Turbo.
+            if (download != null && (!isHere || engine == EngineName.CHATTERBOX)) {
                 val isComing = when (downloads[download]) {
                     DownloadState.WaitingForWifi, DownloadState.Waiting, is DownloadState.Running -> true
                     else -> false
@@ -142,8 +155,10 @@ fun VoiceSheet(
                     stringResource(R.string.get_size, model.title, megabytes(size(download))),
                     onClick = { actions.get(download, marked) },
                     icon = R.drawable.ic_download,
-                    enabled = !isComing,
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isHere && !isComing,
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (isHere) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier,
+                    ),
                 )
             }
             if (isHere && model.canMix) {
@@ -162,6 +177,7 @@ private fun VoiceRow(
     voice: Voice,
     isMarked: Boolean,
     isHeard: Boolean,
+    canHear: Boolean,
     onClick: () -> Unit,
     onHear: () -> Unit,
     onStop: () -> Unit,
@@ -177,6 +193,7 @@ private fun VoiceRow(
                 if (isHeard) R.drawable.ic_stop else R.drawable.ic_play_arrow,
                 if (isHeard) stringResource(R.string.stop_hearing) else stringResource(R.string.hear, voice.label),
                 if (isHeard) onStop else onHear,
+                enabled = canHear,
                 atEnd = true,
             )
         },
@@ -225,6 +242,10 @@ private fun KokoroReadyPreview() = PreviewSheet(builtInVoices(Model.KOKORO).firs
 @LightAndDark
 @Composable
 private fun ChatterboxPreview() = PreviewSheet(builtInVoices(Model.CHATTERBOX).first())
+
+@LightAndDark
+@Composable
+private fun TurboPreview() = PreviewSheet(builtInVoices(Model.TURBO).first())
 
 @LightAndDark
 @Composable

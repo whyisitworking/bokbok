@@ -2,6 +2,7 @@ package io.github.whyisitworking.bokbok.app
 
 import io.github.whyisitworking.bokbok.app.voice.DEFAULT_VOICE
 import io.github.whyisitworking.bokbok.app.voice.Model
+import io.github.whyisitworking.bokbok.app.voice.Voice
 import io.github.whyisitworking.bokbok.app.voice.builtInVoices
 import io.github.whyisitworking.bokbok.app.voice.findVoice
 import io.github.whyisitworking.bokbok.app.voice.isBritish
@@ -21,5 +22,10 @@ class BuiltInTest {
         assertEquals("Heart · Kokoro", findVoice("KOKORO/af_heart", emptyList()).title)
         assertEquals(DEFAULT_VOICE, findVoice("CHATTERBOX/own-1", emptyList()))
         assertEquals(DEFAULT_VOICE, findVoice(null, emptyList()))
+    }
+
+    @Test fun `an own voice is found again with Turbo`() {
+        val me = Voice(Model.CHATTERBOX, "own-1", "Me", "own-1.cbv")
+        assertEquals(me.copy(model = Model.TURBO), findVoice("TURBO/own-1", listOf(me)))
     }
 }

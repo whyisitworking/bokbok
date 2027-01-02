@@ -65,4 +65,9 @@ class OwnVoiceTest {
         maker.start(); maker.record(); runCurrent(); maker.make("Me"); runCurrent()
         assertEquals(OwnStep.Read(OwnStep.Problem.NoVoice), maker.step.value)
     }
+
+    @Test fun `with only Turbo there, no other Chatterbox is asked for`() = runTest {
+        val maker = OwnVoiceMaker(backgroundScope, Fake(15f), Ready(Download.TURBO), Shelf(), { _, _, _ -> }, { 77 })
+        assertEquals(listOf(Download.VOICE_MAKER), maker.missing)
+    }
 }

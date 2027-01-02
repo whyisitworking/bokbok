@@ -5,6 +5,7 @@ import io.github.whyisitworking.bokbok.app.data.VoiceShelf
 import io.github.whyisitworking.bokbok.app.downloads.Download
 import io.github.whyisitworking.bokbok.app.downloads.DownloadState
 import io.github.whyisitworking.bokbok.app.downloads.Downloads
+import io.github.whyisitworking.bokbok.app.downloads.download
 import io.github.whyisitworking.bokbok.download.ChatterboxCloning
 import io.github.whyisitworking.bokbok.makeVoice
 import java.io.File
@@ -54,10 +55,22 @@ class OwnVoiceMaker(
     private val state = MutableStateFlow<OwnStep>(OwnStep.Start)
     val step: StateFlow<OwnStep> = state.asStateFlow()
 
+    /** Nano or Turbo, as the person came from its list. The other one speaks if only that is there. */
+    var preferred = Model.CHATTERBOX
+
+    /** Fixed from the start of a recording on. */
+    private var model: Model? = null
+
+    private fun bestModel(): Model {
+        val other = if (preferred == Model.TURBO) Model.CHATTERBOX else Model.TURBO
+        return if (!isThere(preferred.download) && isThere(other.download)) other else preferred
+    }
+
+    private fun isThere(download: Download?) = downloads.states.value[download] == DownloadState.Ready
+
     /** Of Chatterbox and the voice maker. */
     val missing: List<Download>
-        get() = listOf(Download.CHATTERBOX, Download.VOICE_MAKER)
-            .filter { downloads.states.value[it] != DownloadState.Ready }
+        get() = listOfNotNull((model ?: bestModel()).download, Download.VOICE_MAKER).filterNot(::isThere)
 
     var recording: FloatArray? = null
         private set
@@ -70,6 +83,7 @@ class OwnVoiceMaker(
     /** The downloads are started by the page's `get`. */
     fun start() {
         leave()
+        model = bestModel()
         wanted = missing
         state.value = OwnStep.Read()
     }
@@ -113,7 +127,7 @@ class OwnVoiceMaker(
                 withContext(NonCancellable) { shelf.add(voice) }
                 ensureActive()
                 recording = null
-                state.value = OwnStep.Ready(voice)
+                state.value = OwnStep.Ready(voice.copy(model = model ?: bestModel()))
             } catch (e: CancellationException) {
                 // The person left: the library cannot be interrupted, so what it has made is deleted.
                 withContext(NonCancellable) {
@@ -133,6 +147,7 @@ class OwnVoiceMaker(
         microphone.stop()
         job?.cancel()
         recording = null
+        model = null
         state.value = OwnStep.Start
     }
 

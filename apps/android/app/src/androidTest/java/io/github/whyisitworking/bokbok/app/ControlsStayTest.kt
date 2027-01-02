@@ -3,11 +3,16 @@ package io.github.whyisitworking.bokbok.app
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import io.github.whyisitworking.bokbok.app.data.ChapterInfo
 import io.github.whyisitworking.bokbok.app.data.Item
+import io.github.whyisitworking.bokbok.app.downloads.Download
+import io.github.whyisitworking.bokbok.app.downloads.DownloadState
 import io.github.whyisitworking.bokbok.app.page.Notice
 import io.github.whyisitworking.bokbok.app.page.PageState
 import io.github.whyisitworking.bokbok.app.play.Cause
@@ -18,8 +23,11 @@ import io.github.whyisitworking.bokbok.app.play.Sleep
 import io.github.whyisitworking.bokbok.app.ui.BokbokTheme
 import io.github.whyisitworking.bokbok.app.ui.page.PageActions
 import io.github.whyisitworking.bokbok.app.ui.page.PageScreen
+import io.github.whyisitworking.bokbok.app.ui.voice.VoiceActions
+import io.github.whyisitworking.bokbok.app.ui.voice.VoiceSheet
 import io.github.whyisitworking.bokbok.app.voice.Model
 import io.github.whyisitworking.bokbok.app.voice.Voice
+import io.github.whyisitworking.bokbok.app.voice.builtInVoices
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
@@ -68,5 +76,19 @@ class ControlsStayTest {
             assertEquals("$state", first - "recent", places() - "recent")
             assertEquals("$state", first.getValue("recent").second, places().getValue("recent").second)
         }
+    }
+
+    @Test fun nothingMovesBetweenNanoAndTurbo() {
+        val chosen = builtInVoices(Model.CHATTERBOX).first()
+        val actions = VoiceActions({}, {}, {}, { _, _ -> }, {}, {}, {})
+        compose.setContent {
+            BokbokTheme { VoiceSheet(chosen, emptyList(), mapOf(Download.CHATTERBOX to DownloadState.Ready), { 769_000_000 }, true, null, actions) }
+        }
+        fun places() = listOf("Kitten", "Nano", "Turbo", "Add your own voice").map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        val first = places()
+        compose.onNodeWithText("Get Chatterbox", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Turbo").performClick()
+        compose.onNodeWithText("Get Chatterbox Turbo, 769 MB").assertIsDisplayed()
+        assertEquals(first, places())
     }
 }

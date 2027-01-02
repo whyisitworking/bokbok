@@ -114,7 +114,14 @@ fun AppSheets(app: Wiring, openFile: () -> Unit, showDownloads: () -> Unit, addO
         is Sheet.DeleteDownload -> {
             val shelf by app.shelf.voices.collectAsStateWithLifecycle()
             DeleteDownloadSheet(
-                sheet.download, app.downloads.size(sheet.download), shelf.firstOrNull { it.isOwn }?.label,
+                sheet.download, app.downloads.size(sheet.download), shelf.firstOrNull { it.isOwn }?.label?.takeIf { _ ->
+                    val other = when (sheet.download) {
+                        Download.CHATTERBOX -> Download.TURBO
+                        Download.TURBO -> Download.CHATTERBOX
+                        else -> null
+                    }
+                    other != null && app.downloads.states.value[other] != DownloadState.Ready
+                },
                 onDelete = {
                     close()
                     val isChosen = page.voice.model.download == sheet.download
@@ -127,7 +134,7 @@ fun AppSheets(app: Wiring, openFile: () -> Unit, showDownloads: () -> Unit, addO
             sheet.voice,
             onDelete = {
                 close()
-                delete(app, page.voice.key == sheet.voice.key) { app.shelf.delete(sheet.voice) }
+                delete(app, page.voice.isSameAs(sheet.voice)) { app.shelf.delete(sheet.voice) }
             },
             onKeep = close,
         )
@@ -160,7 +167,7 @@ private fun Voices(app: Wiring, page: PageState, close: () -> Unit, addOwn: () -
             // Closed first: `get` may put the question about mobile data in its place.
             get = { download, voice -> close(); app.page.get(download, voice) },
             mix = { app.previews.stop(); app.page.show(Sheet.Mix(it)) },
-            addOwn = { close(); addOwn() },
+            addOwn = { model -> close(); app.ownVoice.preferred = model; addOwn() },
             close = close,
         ),
     )

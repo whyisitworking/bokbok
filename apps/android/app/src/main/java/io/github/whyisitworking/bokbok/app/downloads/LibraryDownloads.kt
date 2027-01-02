@@ -101,6 +101,7 @@ class LibraryDownloads(context: Context, scope: CoroutineScope) : Downloads {
                 Download.MINI -> BokbokModel.MINI.deleteDownload(context)
                 Download.KOKORO -> BokbokModel.KOKORO.deleteDownload(context)
                 Download.CHATTERBOX -> ChatterboxModel.NANO.deleteDownload(context)
+                Download.TURBO -> ChatterboxModel.TURBO.deleteDownload(context)
                 Download.VOICE_MAKER -> ChatterboxCloning.deleteDownload(context)
             }
         } finally {
@@ -113,6 +114,7 @@ class LibraryDownloads(context: Context, scope: CoroutineScope) : Downloads {
         Download.MINI -> BokbokModel.MINI.isDownloaded(context)
         Download.KOKORO -> BokbokModel.KOKORO.isDownloaded(context)
         Download.CHATTERBOX -> ChatterboxModel.NANO.isDownloaded(context)
+        Download.TURBO -> ChatterboxModel.TURBO.isDownloaded(context)
         Download.VOICE_MAKER -> ChatterboxCloning.isDownloaded(context)
     }
 
@@ -178,6 +180,7 @@ internal fun downloadSize(download: Download): Long = when (download) {
     Download.MINI -> BokbokModel.MINI.downloadSize
     Download.KOKORO -> BokbokModel.KOKORO.downloadSize
     Download.CHATTERBOX -> ChatterboxModel.NANO.downloadSize
+    Download.TURBO -> ChatterboxModel.TURBO.downloadSize
     Download.VOICE_MAKER -> ChatterboxCloning.downloadSize
 }
 
@@ -193,6 +196,7 @@ private fun onDisk(context: Context, download: Download): Long {
         Download.MINI -> "bokbok" to listOf("mini", "en_frontend")
         Download.KOKORO -> "bokbok" to listOf("kokoro", "en_frontend")
         Download.CHATTERBOX -> "bokbok-chatterbox" to listOf("chatterbox_nano")
+        Download.TURBO -> "bokbok-chatterbox-turbo" to listOf("chatterbox_turbo")
         Download.VOICE_MAKER -> "bokbok-chatterbox-cloning" to listOf("chatterbox_nano_clone")
     }
     return File(context.noBackupFilesDir, folder).walk()

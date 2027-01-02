@@ -70,6 +70,7 @@ class DownloadWorker(context: Context, parameters: WorkerParameters) : Coroutine
             Download.MINI -> BokbokModel.MINI.download(context) { received(it.received) }
             Download.KOKORO -> BokbokModel.KOKORO.download(context) { received(it.received) }
             Download.CHATTERBOX -> ChatterboxModel.NANO.download(context) { received(it.received) }
+            Download.TURBO -> ChatterboxModel.TURBO.download(context) { received(it.received) }
             Download.VOICE_MAKER -> ChatterboxCloning.download(context) { received(it.received) }
         }
     }
