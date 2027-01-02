@@ -1,0 +1,30 @@
+import Kit
+
+/// The words that only the Mac has: its menus, and the question before quitting.
+extension Words {
+    static let aboutBokbok = "About \(appName)"
+    static let settingsMenu = "Settings…"
+    static let services = "Services"
+    static let hide = "Hide \(appName)"
+    static let hideOthers = "Hide Others"
+    static let showAll = "Show All"
+    static let quitBokbok = "Quit \(appName)"
+    static let fileMenu = "File"
+    static let openMenu = "Open…"
+    static let saveMenu = "Save audio…"
+    static let closeWindow = "Close Window"
+    static let editMenu = "Edit"
+    static let redo = "Redo"
+    static let cut = "Cut"
+    static let copy = "Copy"
+    static let selectAll = "Select All"
+    static let playMenu = "Controls"
+    static let playFromEditor = "Play from the editor"
+    static let windowMenu = "Window"
+    static let minimize = "Minimize"
+    static let zoom = "Zoom"
+    static let quit = "Quit"
+    static let quitTitle = "Quit \(appName) now?"
+    static let quitWhileSaving = "The file that is being saved will be lost."
+    static let quitWhileMaking = "The voice that is being made will be lost."
+}

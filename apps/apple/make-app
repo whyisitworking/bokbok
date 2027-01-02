@@ -1,0 +1,14 @@
+#!/bin/sh
+# Builds an app: ./make-app iphone | ./make-app mac. The result is in build/.
+cd "$(dirname "$0")" || exit 1
+case $1 in
+iphone) scheme=Bokbok to='generic/platform=iOS Simulator' app=build/Build/Products/Debug-iphonesimulator/Bokbok.app ;;
+mac) scheme=BokbokMac to='platform=macOS,arch=arm64' app=build/mac/Build/Products/Debug/Bokbok.app ;;
+*) echo "iphone or mac?"; exit 1 ;;
+esac
+folder=build; [ "$1" = mac ] && folder=build/mac
+out=$(xcodebuild -project Bokbok.xcodeproj -scheme $scheme -configuration Debug -destination "$to" -derivedDataPath $folder build 2>&1)
+status=$?
+echo "$out" | grep -E '(error|warning): ' | grep -v 'appintentsmetadata\|Metadata extraction' | sort -u | cut -c1-240 | head -40
+[ $status -eq 0 ] && echo "built $app"
+exit $status

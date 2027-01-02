@@ -15,7 +15,7 @@ func closed(_ precision: BokbokTTS.Precision) {
 func closed(_ error: BokbokError) {
     switch error {
     case .modelMissing, .modelDamaged, .unknownVoice, .speedOutOfRange, .interrupted, .replaced, .closed, .audioOutput,
-        .download, .storage, .recording, .engine: break
+        .download, .storage, .recording, .acceleratorFailed, .engine: break
     }
 }
 #endif

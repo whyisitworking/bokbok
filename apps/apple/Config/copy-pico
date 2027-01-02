@@ -1,0 +1,9 @@
+#!/bin/sh
+# Puts Kitten Pico into the app. The models are never in git: scripts/fetch-models.sh gets them.
+# The folder is $BOKBOK_MODELS, or the one named in ~/.config/bokbok/models.
+set -e
+from=${BOKBOK_MODELS:-$(cat "$HOME/.config/bokbok/models" 2>/dev/null || true)}
+for name in pico.ktw pico_en.ktv en_frontend.ktf; do
+    [ -f "$from/$name" ] || { echo "error: no $name in '$from'. Write the folder with the models into ~/.config/bokbok/models."; exit 1; }
+    cp -c "$from/$name" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/" 2>/dev/null || cp "$from/$name" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/"
+done
