@@ -115,6 +115,31 @@ Kokoro's peak memory was 828 MB in standard mode, against 544 MB on the CPU. In 
 GPU with an error, 86 times out of 86, and none came back unfinished. While a list scrolled at 120 Hz and Kokoro spoke, 1 of
 2481 frames came late; without speech, 2 of 2411. [Raw data](../benchmarks/iphone-14-pro_metal_2027-01-02.txt)
 
+### Chatterbox on Apple devices
+
+Times faster than real time, with 2 threads, on 2027-01-02. On the iPhone 14 Pro in balanced mode, in two rounds on a phone that
+was warm and then hot; on the Mac with an M5, in balanced and fast mode.
+
+| | Nano, CPU | Nano, GPU | Turbo, CPU | Turbo, GPU |
+|---|---|---|---|---|
+| iPhone, a text of two minutes | 4.2×, 3.5× | 7.9×, 6.7× | 2.8×, 2.4× | 4.8×, 4.2× |
+| iPhone, a sentence of about 5 seconds | 4.8×, 2.8 to 3.2× | 7.4 to 7.8× | 2.0 to 2.1× | 1.6 to 3.3× |
+| Mac, a text of 22 seconds, balanced | 7.4× | 26.0× | 4.8× | 9.1× |
+| Mac, the same, fast | 9.2× | 27.5× | 5.5× | 9.3× |
+| Mac, a sentence of about 5 seconds, balanced | 7.1× | 18.8× | 4.4× | 6.9× |
+
+On the Mac's GPU, the language part, which stays on the CPU, took 76 to 93% of Nano's time and 91 to 97% of Turbo's. A
+cloned voice, with Nano on the hot iPhone, spoke the two minutes at 5.4× with the GPU and 2.8× without.
+
+When the iPhone was locked while Nano spoke on the GPU, the CPU took over in the middle of a piece, and the GPU was in use
+again after unlocking. Of 72 pieces none was missing, cut short or out of order.
+
+300 clips of each model from the Mac's GPU were compared with the same clips from the CPU. All averages were within the limits:
+0.06 more misheard words in 100 at most, and 0.01 dB in clearness. Some single clips differ more than the limits for single
+clips allow, as on Android's GPU: with Nano in pitch, its variation, loudness, clearness and, in one clip, likeness, and with
+Turbo in loudness.
+Raw data: [iPhone](../benchmarks/iphone-14-pro_chatterbox_2027-01-02.txt), [Mac](../benchmarks/mac-m5_chatterbox_metal_2027-01-02.txt)
+
 ### How this was measured
 
 - **Both phones:** the same 12 pieces of text, 68 to 78 seconds of speech depending on the model. Turning text into

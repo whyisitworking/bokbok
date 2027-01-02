@@ -62,6 +62,59 @@ extension AllTests { @Suite struct ChatterboxTests {
         await #expect(throws: BokbokError.closed) { try await tts.removeVoice("me") }
     }
 
+    // MARK: The GPU
+
+    @Test(.needsChatterbox, .enabled(if: hasGPU)) func theGPUSpeaks() async throws {
+        let onCPU = try await samples(open().stream(sentence))
+        let tts = try await open(accelerator: .gpu)
+        #expect(tts.accelerator == .gpu && tts.acceleratorProblem == nil)
+        let onGPU = try await samples(tts.stream(sentence))
+        #expect(tts.accelerator == .gpu && tts.acceleratorProblem == nil)
+        try #require(onGPU.count == onCPU.count && !onGPU.isEmpty)
+        #expect(onGPU != onCPU, "one can tell who spoke")
+        // Not sample by sample, as the phases may differ: the loudness of every 20 ms.
+        func levels(_ samples: [Float]) -> [Double] {
+            stride(from: 0, to: samples.count - 480, by: 480).map { start in
+                10 * log10(samples[start..<start + 480].reduce(1e-6) { $0 + Double($1 * $1) } / 480)
+            }
+        }
+        let differences = zip(levels(onCPU), levels(onGPU)).map { abs($0 - $1) }
+        #expect(differences.reduce(0, +) / Double(differences.count) < 0.5)
+    }
+
+    @Test(.needsChatterbox, .enabled(if: !hasGPU)) func withoutAGPUItSaysWhy() async throws {
+        await #expect(throws: BokbokError.self) { _ = try await open(accelerator: .gpu) }
+        let tts = try await open(accelerator: .gpu, cpuFallback: true)
+        #expect(tts.accelerator == .cpu && tts.acceleratorProblem?.isEmpty == false)
+        try await tts.use(.cpu)
+        #expect(tts.acceleratorProblem == nil)
+    }
+
+    /// With an added voice: the change must not go back to the first.
+    @Test(.needsChatterbox, .enabled(if: hasGPU)) func changesInTheMiddleOfAText() async throws {
+        let file = folder.url.appendingPathComponent("me.cbv")
+        try await makeVoice(try await recording.value, name: "Me", to: file)
+        let text = twoPieces + " " + twoPieces
+        let tts = try await open()
+        try await tts.addVoice(file)
+        let lengths = try await pieces(tts.stream(text, voice: "me")).map(\.count)
+        try #require(lengths.count >= 3)
+        var (found, stream) = ([Int](), tts.stream(text, voice: "me").makeAsyncIterator())
+        while let piece = try await stream.next() {
+            found.append(piece.samples.count)
+            if found.count == 1 {
+                try await tts.use(.gpu)
+                #expect(tts.accelerator == .gpu)
+            } else if found.count == 2 {
+                #expect(tts.accelerator == .gpu)
+                try await tts.use(.cpu)
+                #expect(tts.accelerator == .cpu)
+            }
+        }
+        #expect(found == lengths)
+        #expect(tts.accelerator == .cpu && tts.acceleratorProblem == nil)
+    }
+
     // MARK: Voices
 
     @Test(.needsChatterbox) func clonesAVoice() async throws {
@@ -255,9 +308,11 @@ extension AllTests { @Suite struct ChatterboxTests {
     // MARK: Helpers
 
     private func open(
+        accelerator: Accelerator = .cpu, cpuFallback: Bool = false,
         makeOutput: @escaping @Sendable () -> any AudioOutput = { FakeOutput() }
     ) async throws -> ChatterboxTTS {
-        try await ChatterboxTTS(nano, prepared: prepared, makeOutput: makeOutput)
+        try await ChatterboxTTS(
+            nano, accelerator: accelerator, cpuFallback: cpuFallback, prepared: prepared, makeOutput: makeOutput)
     }
 
     private func makeVoice(_ samples: [Float], name: String, to url: URL) async throws {

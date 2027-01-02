@@ -87,6 +87,8 @@ pub struct Push {
     pub groups: i32,
     pub width: i32,
     pub scale: f32,
+    pub start: i32,
+    pub input_width: i32,
 }
 
 /// How often to run a kernel.

@@ -8,7 +8,7 @@
 //!
 //! An utterance is one submission. It cannot be cut up along time, because the normalisations look at all of it.
 //! The text model has its own kernels and its own file: [`text`].
-mod device;
+pub(crate) mod device;
 mod packing;
 mod recorder;
 mod text;
@@ -21,7 +21,8 @@ use crate::model::{AdaIn, Bert, CoreInputs, VocoderCore, BINS};
 use crate::runtime::Runtime;
 use crate::tensor::Tensor;
 use device::{Buffer, Gpu, Kernel, Library};
-use packing::{most_channels, padded, Packer};
+pub(crate) use packing::padded;
+use packing::{most_channels, Packer};
 use recorder::Recorder;
 use std::fmt::Write;
 use std::panic::resume_unwind;
@@ -30,9 +31,9 @@ use text::TextModel;
 
 /// Time steps before and after the signal in every tensor. More than the longest reach of a convolution, and than what
 /// the last tile adds to that.
-const HALO: usize = 64;
+pub(crate) const HALO: usize = 64;
 /// Time steps that one invocation of a convolution computes.
-const TILE: usize = 16;
+pub(crate) const TILE: usize = 16;
 /// Time steps that one invocation of `moments` adds up.
 const ROWS: usize = 256;
 /// The matrix products take channels in multiples of this.
@@ -54,10 +55,10 @@ struct Kernels {
 
 /// What a convolution's kernel is made for. Channels are rounded up to [`CHANNELS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Shape {
-    inputs: usize,
-    outputs: usize,
-    taps: usize,
+pub(crate) struct Shape {
+    pub inputs: usize,
+    pub outputs: usize,
+    pub taps: usize,
 }
 
 pub(super) struct MetalVocoder {
@@ -252,7 +253,7 @@ impl Kernels {
 }
 
 /// Makes these kernels in one thread each. It takes a while the first time, and Metal does it on the calling thread.
-fn compile_all<T: AsRef<str> + Sync>(library: &Library, names: &[T]) -> Result<Vec<Kernel>> {
+pub(crate) fn compile_all<T: AsRef<str> + Sync>(library: &Library, names: &[T]) -> Result<Vec<Kernel>> {
     std::thread::scope(|scope| {
         let spawn = |name: &'_ T| {
             let name = name.as_ref().to_owned();
@@ -269,7 +270,7 @@ fn compile<const N: usize>(library: &Library, names: [&str; N]) -> Result<[Kerne
 }
 
 /// The source code of all kernels, with convolutions of these shapes and an average of this many streams.
-fn source(shapes: &[Shape], streams: usize) -> String {
+pub(crate) fn source(shapes: &[Shape], streams: usize) -> String {
     let mut source = format!("constant int HALO = {HALO}, TILE = {TILE}, ROWS = {ROWS}, STREAMS = {streams};\n");
     source += include_str!("common.metal");
     source += include_str!("vocoder.metal");
@@ -281,7 +282,7 @@ fn source(shapes: &[Shape], streams: usize) -> String {
 }
 
 /// Adds a kernel to the source: an instance of a template, under a name of its own.
-fn instantiate(source: &mut String, name: &str, instance: &str) {
+pub(crate) fn instantiate(source: &mut String, name: &str, instance: &str) {
     // Writing to a string cannot fail.
     let _ = writeln!(source, "template [[host_name(\"{name}\")]] [[kernel]] decltype({instance}) {instance};");
 }
@@ -382,7 +383,7 @@ impl Memory for Work {
 const COPIED: usize = 1024;
 
 /// Copies a tensor into the kernels' layout, halos included.
-fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer) {
+pub(crate) fn write(rt: &mut Runtime, x: &Tensor, buffer: &mut Buffer) {
     write_behind(rt, 0, x, buffer);
 }
 
@@ -407,7 +408,7 @@ fn write_behind(rt: &mut Runtime, first: usize, x: &Tensor, buffer: &mut Buffer)
 }
 
 /// The reverse of [`write()`].
-fn read(rt: &mut Runtime, buffer: &mut Buffer, x: &mut Tensor) {
+pub(crate) fn read(rt: &mut Runtime, buffer: &mut Buffer, x: &mut Tensor) {
     let channels = padded(x.channels());
     let from = &buffer.singles()[HALO * channels..];
     rt.pool.for_each_row(x, |c, row| {

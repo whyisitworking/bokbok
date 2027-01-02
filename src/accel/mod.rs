@@ -9,7 +9,7 @@ mod common;
 #[cfg(gpu)]
 mod job;
 #[cfg(metal)]
-mod metal;
+pub(crate) mod metal;
 mod offload;
 mod self_test;
 #[cfg(vulkan)]

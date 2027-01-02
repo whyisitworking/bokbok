@@ -40,7 +40,7 @@ impl Excitation {
     }
 
     /// Without a pitch, for these normal numbers, one for each sample.
-    #[cfg(any(test, vulkan))]
+    #[cfg(any(test, gpu))]
     pub fn of_noise(&self, rt: &mut Runtime, mut noise: Vec<f32>) -> Vec<f32> {
         self.merge(&mut noise);
         let pitch = vec![0.0; noise.len() / FRAME];

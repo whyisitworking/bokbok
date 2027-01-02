@@ -31,9 +31,15 @@ protocol SpeechModel: Sendable {
     /// Returns what is in use from now on, and why if that is something else. If this throws, the model speaks only
     /// after another call that does not.
     func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?)
+    /// Computes what the first speech would wait for. Once, after the first `use`.
+    func prepare() throws
     /// Turns into the CPU if the accelerator fails on the way.
     func acceleratorInUse() -> Accelerator
     func free()
+}
+
+extension SpeechModel {
+    func prepare() throws {}
 }
 
 /// The native engine on a queue of its own, which makes every native call: they compute for long and cannot be
@@ -124,7 +130,9 @@ final class Engine: Sendable {
                 continuation.resume(with: Result {
                     let model = try load()
                     do {
-                        return Engine(model: model, accelerator: try model.use(accelerator), queue: queue)
+                        let inUse = try model.use(accelerator)
+                        try model.prepare()
+                        return Engine(model: model, accelerator: inUse, queue: queue)
                     } catch {
                         model.free()
                         throw error
@@ -414,7 +422,7 @@ struct BokbokNative: SpeechModel, @unchecked Sendable {
 /// More than 64 would be an error.
 func nativeThreads(_ threads: Int) -> Int32 { Int32(min(max(threads, 1), 64)) }
 
-private extension Accelerator {
+extension Accelerator {
     var native: Int32 {
         switch self {
         case .cpu: BB_ACCELERATOR_CPU
