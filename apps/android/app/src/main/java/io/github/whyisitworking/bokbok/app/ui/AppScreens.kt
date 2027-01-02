@@ -290,6 +290,7 @@ private fun AdvancedPage(app: Wiring, back: () -> Unit) {
 @Composable
 private fun OwnVoicePage(app: Wiring, back: () -> Unit, home: () -> Unit) {
     val context = LocalContext.current
+    val testSentence = stringResource(R.string.own_test_sentence)
     val maker = app.ownVoice
     val step by maker.step.collectAsStateWithLifecycle()
     val states by app.downloads.states.collectAsStateWithLifecycle()
@@ -345,8 +346,7 @@ private fun OwnVoicePage(app: Wiring, back: () -> Unit, home: () -> Unit) {
         hearVoice = { voice ->
             stopHearing()
             app.player.pause()
-            val sentence = context.getString(R.string.own_test_sentence)
-            speaking = scope.launch { speak(app, voice, sentence) }
+            speaking = scope.launch { speak(app, voice, testSentence) }
         },
         stopHearing = stopHearing,
         use = { voice ->

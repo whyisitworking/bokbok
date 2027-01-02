@@ -1,0 +1,1 @@
+The first release of Bokbok: read texts and books aloud, save speech as audio with captions, and make your own voice. Everything is made on your phone.

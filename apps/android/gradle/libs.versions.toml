@@ -2,7 +2,7 @@
 agp = "9.2.1"
 kotlin = "2.4.0"
 ksp = "2.3.16"
-bokbok = "0.2.0"
+bokbok = "0.3.0"
 coroutines = "1.10.2"
 composeBom = "2026.06.00"
 activityCompose = "1.13.0"

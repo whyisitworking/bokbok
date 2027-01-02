@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The upload key for Google Play, in ~/.gradle/gradle.properties. play/README.md says how to make it.
+val uploadKey: String? = providers.gradleProperty("BOKBOK_UPLOAD_STORE_FILE").orNull
+
 android {
     namespace = "io.github.whyisitworking.bokbok.app"
     compileSdk {
@@ -20,13 +23,21 @@ android {
         ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
         buildConfigField("String", "REPORT_URL", "\"${providers.gradleProperty("bokbokReportUrl").getOrElse("")}\"")
     }
+    signingConfigs {
+        if (uploadKey != null) create("upload") {
+            storeFile = file(uploadKey)
+            storePassword = providers.gradleProperty("BOKBOK_UPLOAD_STORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("BOKBOK_UPLOAD_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("BOKBOK_UPLOAD_KEY_PASSWORD").get()
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Enough for your own phone. A published app needs a key of its own.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without the upload key, the debug one: enough for your own phone, and Google Play refuses it.
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
         }
     }
     compileOptions {

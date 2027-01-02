@@ -113,6 +113,7 @@ fun AppSheets(app: Wiring, openFile: () -> Unit, showDownloads: () -> Unit, addO
             FileProblemSheet(sheet, onOpenAnother = { close(); openFile() }, onClose = close)
         is Sheet.DeleteDownload -> {
             val shelf by app.shelf.voices.collectAsStateWithLifecycle()
+            val states by app.downloads.states.collectAsStateWithLifecycle()
             DeleteDownloadSheet(
                 sheet.download, app.downloads.size(sheet.download), shelf.firstOrNull { it.isOwn }?.label?.takeIf { _ ->
                     val other = when (sheet.download) {
@@ -120,7 +121,7 @@ fun AppSheets(app: Wiring, openFile: () -> Unit, showDownloads: () -> Unit, addO
                         Download.TURBO -> Download.CHATTERBOX
                         else -> null
                     }
-                    other != null && app.downloads.states.value[other] != DownloadState.Ready
+                    other != null && states[other] != DownloadState.Ready
                 },
                 onDelete = {
                     close()

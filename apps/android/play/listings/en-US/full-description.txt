@@ -1,0 +1,36 @@
+Bokbok reads your text aloud, and turns it into an audio file when you need one. The speech is made on your phone. Paste a text, press Play, and follow each word as it is spoken.
+
+READ ANYTHING IN ENGLISH
+• Type, paste, or share text from another app
+• Open plain text, EPUB and PDF files
+• Books keep their chapters and your place
+• Listen with the screen locked, with a sleep timer
+• Tap a word to go on from there
+
+SAVE IT AS AUDIO
+• M4A or WAV, in your Download folder
+• Captions as an SRT file, for your video editor
+
+CHOOSE A VOICE
+• Kitten: the quickest. One size is part of the app and works at once
+• Kokoro: the most voices, 28 of them, American and British
+• Chatterbox: the most expressive
+• Mix two Kitten or Kokoro voices into a new one
+
+YOUR OWN VOICE
+• Read a short text aloud, and Bokbok makes a voice that sounds like you
+• The recording stays on your phone and is deleted once the voice is made
+• Only for your own voice, or one whose owner has agreed
+
+PRIVATE
+• No account and no tracking
+• Your texts, books and voices stay on your phone
+• The internet is needed only to download more voices, and for a problem report if you choose to send one
+
+GOOD TO KNOW
+• Bokbok reads English only
+• Needs Android 8 or later on a 64-bit phone. Chatterbox needs a newer processor
+• More voices are downloads of 55 to 769 MB, and the app tells you the size first
+• PDFs that only hold pictures of pages, and books locked by their shop, cannot be read
+
+Bokbok is open source. Its speech comes from three open models: KittenTTS by KittenML, Kokoro by hexgrad and Chatterbox by Resemble AI. Bokbok is not affiliated with them.

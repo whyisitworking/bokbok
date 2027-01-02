@@ -1,0 +1,10 @@
+# For playpub. Run it in apps/android.
+package = "io.github.whyisitworking.bokbok.app"
+# The key of the Zero Alpha developer account. Never in a repository.
+credentials = "~/.config/play-release/zeroalpha.json"
+bundle = "app/build/outputs/bundle/release/app-release.aab"
+
+[images]
+icon = "play/graphics/icon-512.png"
+feature_graphic = "play/graphics/feature-graphic.png"
+phone_screenshots = "play/graphics/phone/*.png"
