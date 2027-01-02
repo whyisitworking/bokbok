@@ -1,5 +1,5 @@
 //! Speaks with Chatterbox into a WAV file, for the comparisons in `reference/chatterbox`.
-use bokbok::{allocated_bytes, audio, Accelerator, ChatterboxMethod, ChatterboxTts, SAMPLE_RATE};
+use bokbok::{allocated_bytes, audio, Accelerator, ChatterboxMethod, ChatterboxSampling, ChatterboxTts, SAMPLE_RATE};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt::Write;
@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 const USAGE: &str =
     "usage: chatterbox_probe MODEL TEXT OUT.wav [--voice NAME] [--voices FILE.cbv] [--method fast|balanced|original] [--seed N] \
-[--threads N] [--together N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
+[--temperature X] [--threads N] [--together N] [--gpu] [--allow-cpu] [--words] [--profile] [--dump FILE] [--noise N] \
 [--cache FOLDER] [--repeat N] [--tokens FILE] [--cpus LIST] [--memory] [--pitch HZ] [--watermark]
 MODEL is a path like models/chatterbox_nano or models/chatterbox_turbo, for its files .ktw and .cbv. --voices has other voices than those of the .cbv.
 With --gpu it is an error if the CPU makes the sound of any piece, unless --allow-cpu is given.
@@ -31,6 +31,7 @@ struct Options {
     voices: Option<String>,
     method: ChatterboxMethod,
     seed: u64,
+    temperature: Option<f32>,
     threads: Option<usize>,
     together: Option<usize>,
     gpu: bool,
@@ -64,6 +65,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, Box<dyn Erro
                 }
             }
             "--seed" => options.seed = value()?.parse()?,
+            "--temperature" => options.temperature = Some(value()?.parse()?),
             "--threads" => options.threads = Some(value()?.parse()?),
             "--together" => options.together = Some(value()?.parse()?),
             "--gpu" => options.gpu = true,
@@ -187,6 +189,11 @@ fn speak(options: Options, watch: &Watch) -> Result<(), Box<dyn Error>> {
         }
     }
     tts.seed(options.seed);
+    if let Some(temperature) = options.temperature {
+        let mut sampling = ChatterboxSampling::default();
+        sampling.temperature = temperature;
+        tts.set_sampling(sampling)?;
+    }
     if let Some(noise) = options.noise {
         tts.set_noise(noise);
     }
