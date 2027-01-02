@@ -731,7 +731,7 @@ mod tests {
         overlapping_changes_nothing_in(with(Pretender::new(("", 0, false)).0));
     }
 
-    #[cfg(vulkan)]
+    #[cfg(gpu)]
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn overlapping_changes_nothing_with_a_gpu() {
@@ -1147,7 +1147,7 @@ mod tests {
         assert!(error.contains("perth.0.weight"), "{error}");
     }
 
-    #[cfg(vulkan)]
+    #[cfg(gpu)]
     #[test]
     #[ignore = "prints times"]
     fn speed_of_a_long_text() {

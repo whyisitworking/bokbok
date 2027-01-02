@@ -3,7 +3,7 @@ use super::decoder::{Clip, Decoder, Method, FRAMES};
 use super::sampling::Random;
 use super::vocoder::{is_voiced, Vocoder, LOOP};
 use super::voice::Voice;
-#[cfg(any(test, vulkan))]
+#[cfg(any(test, gpu))]
 use super::voice::{BANDS, SOUNDS};
 use crate::accel::Accelerator;
 use crate::error::{check, Error, Result};
@@ -29,7 +29,7 @@ impl Networks {
 
 /// What [`Vocoder::spectrum`] gets besides the spectrogram.
 #[derive(Clone, Copy)]
-#[cfg_attr(not(any(test, vulkan)), allow(dead_code))]
+#[cfg_attr(not(any(test, gpu)), allow(dead_code))]
 pub(super) enum Source<'a> {
     /// This excitation.
     Fresh(&'a [f32]),
@@ -152,7 +152,7 @@ impl Sound {
 
     /// Moves to a new backend, if that computes the right things. The CPU does its half of the test before the backend
     /// is made, and gives back the memory for it: so both never need theirs at the same time.
-    #[cfg(any(test, vulkan))]
+    #[cfg(any(test, gpu))]
     fn open_with(
         &mut self,
         rt: &mut Runtime,
@@ -392,7 +392,7 @@ impl Sound {
 
 /// Two seconds of made-up speech, clip included, as the CPU computes it. There are more kinds of GPUs and drivers than
 /// anyone can try, and some have bugs; better slow than noise.
-#[cfg(any(test, vulkan))]
+#[cfg(any(test, gpu))]
 pub(super) struct SelfTest {
     voice: Voice,
     tokens: Vec<u32>,
@@ -404,7 +404,7 @@ pub(super) struct SelfTest {
     spectra: [Tensor; 2],
 }
 
-#[cfg(any(test, vulkan))]
+#[cfg(any(test, gpu))]
 impl SelfTest {
     /// Together they use all that the GPU has for the decoder.
     const METHODS: [Method; 2] = [Method::Fast, Method::Balanced];
@@ -485,7 +485,7 @@ impl SelfTest {
 }
 
 /// Signal to noise in dB, without `edge` steps at both ends. Not a number if either is not finite.
-#[cfg(any(test, vulkan))]
+#[cfg(any(test, gpu))]
 fn ratio(expected: &Tensor, found: &Tensor, edge: usize) -> f64 {
     let (mut signal, mut noise) = (0.0, f64::MIN_POSITIVE);
     for (expected, found) in expected.rows().zip(found.rows()) {

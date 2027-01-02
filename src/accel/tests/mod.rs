@@ -23,7 +23,8 @@ pub(crate) fn share_gpu() -> RwLockReadGuard<'static, ()> {
     GPU.read().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[cfg(vulkan)]
+#[cfg(gpu)]
+#[cfg_attr(not(feature = "chatterbox"), allow(dead_code))]
 pub(crate) fn alone_on_gpu() -> std::sync::RwLockWriteGuard<'static, ()> {
     GPU.write().unwrap_or_else(PoisonError::into_inner)
 }
