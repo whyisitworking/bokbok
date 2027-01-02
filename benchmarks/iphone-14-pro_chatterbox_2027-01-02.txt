@@ -1,0 +1,115 @@
+iPhone 14 Pro (A16), iOS 27.2.1, 2027-01-02: Chatterbox through the Swift package in a release build, the model's own voice,
+balanced, 2 threads, watermark on. "own" is a cloned voice, which speaks with the original method. Each block is an app
+started anew, so "at most" is the most memory it had used, without the mapped model file. "thermal" is iOS's state: 0 nominal,
+1 fair, 2 serious. The phone was warm from the start, and got warmer.
+First a list that scrolls by itself: 20 s of silence, then with Nano on the GPU, then on the CPU.
+Not tested with Chatterbox: the locked screen in the middle of a piece.
+
+ 20.14 s active silence: display link 12 late of 2391, interval 8.34 ms; Metal layer 13 late of 2388, usual 8.34 ms, longest 16.7 ms
+ 24.90 s active nano gpu open after 1.35 s
+ 44.14 s active gpu: display link 0 late of 2469, interval 8.34 ms; Metal layer 0 late of 2469, usual 8.34 ms, longest 8.3 ms
+ 44.64 s active speech over
+ 48.30 s active nano cpu open after 0.65 s
+ 68.15 s active cpu: display link 0 late of 2457, interval 8.34 ms; Metal layer 0 late of 2456, usual 8.34 ms, longest 8.3 ms
+ 69.74 s active speech over
+ 72.74 s active DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:gpu thermal 1
+open after 1.322621708 seconds
+warm-up: 4.64 s of speech in 0.617 s = 7.52 x, 1 pieces, first after 0.616 s, peak sample 0.41, memory 526, at most 526 MB, thermal 1, gpu
+sentence: 4.64 s of speech in 0.594 s = 7.82 x, 1 pieces, first after 0.593 s, peak sample 0.41, memory 526, at most 526 MB, thermal 1, gpu
+sentence: 4.64 s of speech in 0.605 s = 7.67 x, 1 pieces, first after 0.604 s, peak sample 0.41, memory 526, at most 526 MB, thermal 1, gpu
+sentence: 4.64 s of speech in 0.627 s = 7.40 x, 1 pieces, first after 0.626 s, peak sample 0.41, memory 526, at most 526 MB, thermal 1, gpu
+two minutes: 117.36 s of speech in 14.936 s = 7.86 x, 13 pieces, first after 1.284 s, peak sample 0.77, memory 593, at most 603 MB, thermal 1, gpu
+sentence after: 4.64 s of speech in 0.596 s = 7.79 x, 1 pieces, first after 0.595 s, peak sample 0.41, memory 570, at most 603 MB, thermal 1, gpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:cpu thermal 1
+open after 0.616499416 seconds
+warm-up: 4.64 s of speech in 0.954 s = 4.87 x, 1 pieces, first after 0.953 s, peak sample 0.41, memory 320, at most 320 MB, thermal 1, cpu
+sentence: 4.64 s of speech in 0.956 s = 4.86 x, 1 pieces, first after 0.955 s, peak sample 0.41, memory 320, at most 320 MB, thermal 1, cpu
+sentence: 4.64 s of speech in 0.964 s = 4.81 x, 1 pieces, first after 0.963 s, peak sample 0.41, memory 320, at most 320 MB, thermal 1, cpu
+sentence: 4.64 s of speech in 0.968 s = 4.79 x, 1 pieces, first after 0.968 s, peak sample 0.41, memory 320, at most 320 MB, thermal 1, cpu
+two minutes: 117.36 s of speech in 28.158 s = 4.17 x, 13 pieces, first after 1.874 s, peak sample 0.78, memory 412, at most 412 MB, thermal 1, cpu
+sentence after: 4.64 s of speech in 1.174 s = 3.95 x, 1 pieces, first after 1.174 s, peak sample 0.41, memory 412, at most 412 MB, thermal 1, cpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## turbo:gpu thermal 1
+open after 3.005076875 seconds
+warm-up: 5.24 s of speech in 1.551 s = 3.38 x, 1 pieces, first after 1.551 s, peak sample 0.39, memory 599, at most 617 MB, thermal 1, gpu
+sentence: 5.24 s of speech in 1.578 s = 3.32 x, 1 pieces, first after 1.578 s, peak sample 0.39, memory 574, at most 617 MB, thermal 1, gpu
+sentence: 5.24 s of speech in 2.235 s = 2.34 x, 1 pieces, first after 2.234 s, peak sample 0.39, memory 544, at most 617 MB, thermal 1, gpu
+sentence: 5.24 s of speech in 2.405 s = 2.18 x, 1 pieces, first after 2.404 s, peak sample 0.39, memory 544, at most 617 MB, thermal 1, gpu
+two minutes: 124.88 s of speech in 26.128 s = 4.78 x, 13 pieces, first after 3.473 s, peak sample 0.54, memory 708, at most 708 MB, thermal 2, gpu
+sentence after: 5.24 s of speech in 1.591 s = 3.29 x, 1 pieces, first after 1.591 s, peak sample 0.39, memory 708, at most 708 MB, thermal 2, gpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## turbo:cpu thermal 2
+open after 0.80752075 seconds
+warm-up: 5.24 s of speech in 2.977 s = 1.76 x, 1 pieces, first after 2.977 s, peak sample 0.39, memory 354, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.546 s = 2.06 x, 1 pieces, first after 2.546 s, peak sample 0.39, memory 354, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.497 s = 2.10 x, 1 pieces, first after 2.497 s, peak sample 0.39, memory 352, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.494 s = 2.10 x, 1 pieces, first after 2.494 s, peak sample 0.39, memory 352, at most 354 MB, thermal 2, cpu
+two minutes: 124.88 s of speech in 44.363 s = 2.81 x, 13 pieces, first after 4.879 s, peak sample 0.54, memory 527, at most 527 MB, thermal 2, cpu
+sentence after: 5.24 s of speech in 2.234 s = 2.35 x, 1 pieces, first after 2.233 s, peak sample 0.39, memory 401, at most 528 MB, thermal 2, cpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:gpu:own thermal 2
+open after 1.534940625 seconds
+warm-up: 4.52 s of speech in 1.062 s = 4.26 x, 1 pieces, first after 1.061 s, peak sample 0.31, memory 434, at most 510 MB, thermal 2, gpu
+sentence: 4.52 s of speech in 0.897 s = 5.04 x, 1 pieces, first after 0.896 s, peak sample 0.31, memory 419, at most 510 MB, thermal 2, gpu
+sentence: 4.52 s of speech in 0.949 s = 4.76 x, 1 pieces, first after 0.949 s, peak sample 0.31, memory 407, at most 510 MB, thermal 2, gpu
+sentence: 4.52 s of speech in 1.062 s = 4.26 x, 1 pieces, first after 1.062 s, peak sample 0.31, memory 407, at most 510 MB, thermal 2, gpu
+two minutes: 118.08 s of speech in 21.903 s = 5.39 x, 13 pieces, first after 3.398 s, peak sample 0.61, memory 504, at most 510 MB, thermal 2, gpu
+sentence after: 4.52 s of speech in 0.947 s = 4.77 x, 1 pieces, first after 0.947 s, peak sample 0.31, memory 494, at most 510 MB, thermal 2, gpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:cpu:own thermal 2
+open after 0.629604125 seconds
+warm-up: 4.52 s of speech in 2.109 s = 2.14 x, 1 pieces, first after 2.108 s, peak sample 0.31, memory 141, at most 287 MB, thermal 2, cpu
+sentence: 4.52 s of speech in 2.188 s = 2.07 x, 1 pieces, first after 2.187 s, peak sample 0.31, memory 141, at most 287 MB, thermal 2, cpu
+sentence: 4.52 s of speech in 2.059 s = 2.20 x, 1 pieces, first after 2.058 s, peak sample 0.31, memory 141, at most 287 MB, thermal 2, cpu
+sentence: 4.52 s of speech in 2.014 s = 2.24 x, 1 pieces, first after 2.014 s, peak sample 0.31, memory 141, at most 287 MB, thermal 2, cpu
+two minutes: 118.08 s of speech in 41.470 s = 2.85 x, 13 pieces, first after 3.478 s, peak sample 0.61, memory 234, at most 287 MB, thermal 2, cpu
+sentence after: 4.52 s of speech in 1.858 s = 2.43 x, 1 pieces, first after 1.858 s, peak sample 0.31, memory 139, at most 287 MB, thermal 2, cpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## turbo:cpu thermal 2
+open after 0.638989709 seconds
+warm-up: 5.24 s of speech in 2.271 s = 2.31 x, 1 pieces, first after 2.271 s, peak sample 0.39, memory 354, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.693 s = 1.95 x, 1 pieces, first after 2.693 s, peak sample 0.39, memory 354, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.755 s = 1.90 x, 1 pieces, first after 2.754 s, peak sample 0.39, memory 354, at most 354 MB, thermal 2, cpu
+sentence: 5.24 s of speech in 2.639 s = 1.99 x, 1 pieces, first after 2.638 s, peak sample 0.39, memory 352, at most 354 MB, thermal 2, cpu
+two minutes: 124.88 s of speech in 52.266 s = 2.39 x, 13 pieces, first after 5.334 s, peak sample 0.54, memory 528, at most 528 MB, thermal 2, cpu
+sentence after: 5.24 s of speech in 2.564 s = 2.04 x, 1 pieces, first after 2.564 s, peak sample 0.39, memory 401, at most 530 MB, thermal 2, cpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## turbo:gpu thermal 2
+open after 1.676325417 seconds
+warm-up: 5.24 s of speech in 1.557 s = 3.37 x, 1 pieces, first after 1.556 s, peak sample 0.39, memory 568, at most 568 MB, thermal 2, gpu
+sentence: 5.24 s of speech in 1.742 s = 3.01 x, 1 pieces, first after 1.742 s, peak sample 0.39, memory 552, at most 568 MB, thermal 2, gpu
+sentence: 5.24 s of speech in 3.186 s = 1.64 x, 1 pieces, first after 3.186 s, peak sample 0.39, memory 544, at most 568 MB, thermal 2, gpu
+sentence: 5.24 s of speech in 2.550 s = 2.05 x, 1 pieces, first after 2.549 s, peak sample 0.39, memory 544, at most 568 MB, thermal 2, gpu
+two minutes: 124.88 s of speech in 29.847 s = 4.18 x, 13 pieces, first after 3.951 s, peak sample 0.54, memory 708, at most 717 MB, thermal 2, gpu
+sentence after: 5.24 s of speech in 1.650 s = 3.18 x, 1 pieces, first after 1.649 s, peak sample 0.39, memory 708, at most 717 MB, thermal 2, gpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:cpu thermal 2
+open after 1.128510833 seconds
+warm-up: 4.64 s of speech in 2.110 s = 2.20 x, 1 pieces, first after 2.109 s, peak sample 0.41, memory 320, at most 320 MB, thermal 2, cpu
+sentence: 4.64 s of speech in 1.644 s = 2.82 x, 1 pieces, first after 1.644 s, peak sample 0.41, memory 320, at most 320 MB, thermal 2, cpu
+sentence: 4.64 s of speech in 1.477 s = 3.14 x, 1 pieces, first after 1.476 s, peak sample 0.41, memory 320, at most 320 MB, thermal 2, cpu
+sentence: 4.64 s of speech in 1.469 s = 3.16 x, 1 pieces, first after 1.469 s, peak sample 0.41, memory 320, at most 320 MB, thermal 2, cpu
+two minutes: 117.36 s of speech in 33.613 s = 3.49 x, 13 pieces, first after 2.912 s, peak sample 0.78, memory 412, at most 412 MB, thermal 2, cpu
+sentence after: 4.64 s of speech in 1.310 s = 3.54 x, 1 pieces, first after 1.310 s, peak sample 0.41, memory 393, at most 412 MB, thermal 2, cpu
+DONE
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## nano:gpu thermal 2
+open after 1.5361465 seconds
+warm-up: 4.64 s of speech in 0.627 s = 7.39 x, 1 pieces, first after 0.627 s, peak sample 0.41, memory 530, at most 530 MB, thermal 2, gpu
+sentence: 4.64 s of speech in 0.594 s = 7.81 x, 1 pieces, first after 0.593 s, peak sample 0.41, memory 530, at most 530 MB, thermal 2, gpu
+sentence: 4.64 s of speech in 0.611 s = 7.59 x, 1 pieces, first after 0.611 s, peak sample 0.41, memory 530, at most 530 MB, thermal 2, gpu
+sentence: 4.64 s of speech in 0.622 s = 7.46 x, 1 pieces, first after 0.621 s, peak sample 0.41, memory 530, at most 530 MB, thermal 2, gpu
+two minutes: 117.36 s of speech in 17.420 s = 6.74 x, 13 pieces, first after 1.297 s, peak sample 0.77, memory 597, at most 607 MB, thermal 2, gpu
+sentence after: 4.64 s of speech in 0.658 s = 7.05 x, 1 pieces, first after 0.658 s, peak sample 0.41, memory 574, at most 607 MB, thermal 2, gpu
+DONE

@@ -136,7 +136,8 @@ try await tts.speak("This is me.", voice: "me")
 
 It needs more than the other models: 494 MB of files with Nano, or 769 MB with the larger Turbo, and a recent phone. On
 Android, use it with the GPU: with Nano, the OnePlus 13 made a text of two minutes 12 to 13 times faster than real
-time at 35 °C, and 6.4 times at 49 °C. On iPhones with an A13 or later, and on Macs, it runs on the CPU.
+time at 35 °C, and 6.4 times at 49 °C. On an iPhone 14 Pro, Nano spoke such a text 7 to 8 times
+faster than real time with the GPU, and about 4 times without. It runs on iPhones with an A13 or later, and on Macs.
 [How to open it, and its limits](docs/apps.md#chatterbox-nano)
 
 ## Use it in an app

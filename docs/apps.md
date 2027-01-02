@@ -286,7 +286,8 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
 - **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next
   time. `deleteDownload` of Nano or Turbo deletes what was kept for both, and it is computed again when needed.
 - **One voice of its own,** besides those that you add. One speed, no mixes, and English only.
-- **On iPhones and Macs it runs on the CPU.** The figures above are for Android.
+- **On iPhones and Macs** it uses the CPU unless you [ask for the GPU](#on-iphones-and-macs). The figures above are for
+  Android.
 - **Word times are estimates,** taken from where the model looks in the text while it speaks. Compared with a speech
   recogniser's alignment, the word shown was the one heard 88.5% of the time. Half of the words began within 41 ms of the
   time given, and nine in ten within 163 ms.
@@ -580,14 +581,14 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
 
 ### On iPhones and Macs
 
-In Swift, `BokbokTTS` can use the GPU through Metal. It too is off by default:
+In Swift, `BokbokTTS` and `ChatterboxTTS` can use the GPU through Metal. It too is off by default:
 
 ```swift
 let tts = try await BokbokTTS(files, accelerator: .gpu, cpuFallback: true)
 ```
 
 It needs iOS 26 or macOS 26, and a chip from the A14 or M1 on. Elsewhere, and in the simulator, opening throws
-`BokbokError.acceleratorFailed`, or the CPU takes over if you allow it. `ChatterboxTTS` runs on the CPU.
+`BokbokError.acceleratorFailed`, or the CPU takes over if you allow it.
 
 Times faster than real time, in standard mode with 2 threads:
 
@@ -597,12 +598,18 @@ Times faster than real time, in standard mode with 2 threads:
 | mini | 9.3× | 17.7× | 14× | 62× |
 | pico | 88× | 120× | 149× | 250× |
 | nano | 47× | 49× | 73× | 127× |
+| Chatterbox Nano | 3.5 to 4.2× | 6.7 to 7.9× | 7.4× | 26× |
+| Chatterbox Turbo | 2.4 to 2.8× | 4.2 to 4.8× | 4.8× | 9.1× |
 
-- **Use it for Kokoro and mini.** On the iPhone, nano gains next to nothing.
-- **It takes more memory:** 828 MB at the peak with Kokoro on the iPhone, instead of 544 MB.
+- **Use it for Kokoro, mini and Chatterbox.** On the iPhone, nano gains next to nothing.
+- **It takes more memory:** 828 MB at the peak with Kokoro on the iPhone, instead of 544 MB. Chatterbox
+  Nano took 607 MB instead of 412, and Turbo 717 MB instead of 530.
+- **Chatterbox's language part stays on the CPU,** which is why Turbo gains less. [Measurements](results.md#chatterbox-on-apple-devices)
+- **Chatterbox refuses a piece of more than 28 s** there too, the voice's recording included, unless the CPU may take over.
 - **`.fast` is the fastest mode there,** most of all on the Mac: the text model then runs on the GPU too.
   [Measurements](results.md#iphone)
 - **Open the engine early.** Preparing the GPU took up to 1.4 s on the iPhone the first time, and up to 0.5 s from then on.
+  Opening Chatterbox with it took 1.3 to 1.5 s with Nano, and 1.7 to 3 s with Turbo.
 - **Not in the background of an iPhone.** As soon as the app is there, also behind the locked screen, iOS refuses the work
   with an error. If your app speaks there, allow `cpuFallback`: the GPU can stop before your app hears that it is in the
   background. The speech then goes on with the CPU, and stays there until you ask for the GPU again. The
@@ -614,7 +621,9 @@ Times faster than real time, in standard mode with 2 threads:
   ```
 
   `use` can be called at any time. It waits for the piece that is being computed, and the speech goes on.
-- **Scrolling stays smooth:** while Kokoro spoke on the iPhone's GPU, 1 of 2481 frames of a list came late.
+- **Scrolling stays smooth:** while Kokoro spoke on the iPhone's GPU, 1 of 2481 frames of a list came late, and with
+  Chatterbox Nano none of 2469.
+- **Not tested:** the locked screen while Chatterbox speaks. Kokoro was tried.
 - **Not measured:** battery use, other iPhones, and Macs other than an M5.
 
 In C and Rust, the library has to be [built for the GPU](development.md#with-the-gpu): with `--features vulkan` for

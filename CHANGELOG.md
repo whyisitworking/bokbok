@@ -8,6 +8,9 @@ here.
 - Swift: `BokbokTTS` can use the GPU, with `accelerator: .gpu`. It needs iOS 26 or macOS 26, and an A14, M1 or later chip.
   The default is still the CPU, and the CPU takes over only with `cpuFallback: true`. `use(_:)` changes it at any time. On
   an iPhone 14 Pro, Kokoro and mini ran about twice as fast. See the [app guide](docs/apps.md#on-iphones-and-macs).
+- Swift: `ChatterboxTTS` can use the GPU in the same way. On an iPhone 14 Pro, Nano ran about 1.9 times as fast, and Turbo 1.7
+  times. In C and Rust, build with `--features chatterbox,metal`.
+- C: `bb_chatterbox_set_accelerator` no longer ends the current text, which goes on with the new accelerator.
 - Swift: a new error, `BokbokError.acceleratorFailed`.
 - Swift: the library adds about 0.2 MB more to an app, also to one that does not use the GPU.
 - C and Rust: `--features metal` works for iPhones and iPads too.
