@@ -26,16 +26,43 @@ pub(super) const STOP: u32 = 6562;
 /// Tokens that are best read in one pass.
 pub(super) const TOGETHER: usize = 8;
 
-const WIDTH: usize = 768;
-const LAYERS: usize = 12;
-const HEADS: usize = 12;
-const HEAD: usize = WIDTH / HEADS;
+/// Features of one attention head.
+const HEAD: usize = 64;
+/// No model is wider than this, so that a damaged file cannot ask for any amount of memory.
+const WIDEST: usize = 4096;
 /// The longest input that the model has seen.
 const POSITIONS: usize = 8196;
 /// Attention heads that follow the text.
 const TIMING: usize = 4;
 
+/// How large the model is, which differs between Chatterbox Nano and Turbo.
+#[derive(Clone, Copy)]
+pub(super) struct Size {
+    width: usize,
+    layers: usize,
+    /// Of one layer.
+    heads: usize,
+}
+
+impl Size {
+    /// As the weights say.
+    fn new(weights: &Weights) -> Result<Self> {
+        let shape = weights.shape("t3.text_emb.weight")?;
+        let &[TEXTS, width] = shape else {
+            return Err(Error::new(format!("t3.text_emb.weight has the shape {shape:?}")));
+        };
+        check!(
+            width > 0 && width % HEAD == 0 && width <= WIDEST,
+            "the language model is {width} wide, not a multiple of {HEAD} up to {WIDEST}"
+        );
+        let layers = (0..).take_while(|i| weights.has(&format!("t3.tfmr.h.{i}.ln_1.weight"))).count();
+        check!(layers >= 1, "the language model has no layers");
+        Ok(Self { width, layers, heads: width / HEAD })
+    }
+}
+
 pub(super) struct Language {
+    size: Size,
     layers: Vec<Layer>,
     norm: Norm,
     head: Linear,
@@ -95,38 +122,38 @@ impl Prefix {
     }
 
     /// The length of [`to_bytes`](Self::to_bytes) for so many positions.
-    pub fn file_bytes(len: usize) -> usize {
-        LAYERS
-            * HEADS
-            * Self::shapes(len)
-                .map(|(outputs, inputs)| OwnInt8Matrix::file_bytes(outputs, inputs))
-                .iter()
-                .sum::<usize>()
+    pub fn file_bytes(len: usize, size: Size) -> usize {
+        size.layers * size.heads * Self::head_bytes(len)
+    }
+
+    fn head_bytes(len: usize) -> usize {
+        Self::shapes(len).map(|(outputs, inputs)| OwnInt8Matrix::file_bytes(outputs, inputs)).iter().sum()
     }
 
     /// Only in int8.
     pub fn to_bytes(&self) -> Option<Vec<u8>> {
         let PrefixStore::Int8(heads) = &self.store else { return None };
-        let mut bytes = Vec::with_capacity(Self::file_bytes(self.len));
+        let mut bytes = Vec::with_capacity(heads.len() * Self::head_bytes(self.len));
         heads.iter().flatten().for_each(|matrix| matrix.write(&mut bytes));
         Some(bytes)
     }
 
     /// None if that is not the right number of bytes.
-    pub fn from_bytes(len: usize, mut bytes: &[u8]) -> Option<Self> {
+    pub fn from_bytes(len: usize, size: Size, mut bytes: &[u8]) -> Option<Self> {
         let mut next = |(outputs, inputs)| {
             let matrix;
             (matrix, bytes) = bytes.split_at_checked(OwnInt8Matrix::file_bytes(outputs, inputs))?;
             OwnInt8Matrix::read(outputs, inputs, matrix)
         };
         let [keys, values] = Self::shapes(len);
-        let heads = (0..LAYERS * HEADS).map(|_| Some([next(keys)?, next(values)?])).collect::<Option<_>>()?;
+        let heads = (0..size.layers * size.heads).map(|_| Some([next(keys)?, next(values)?])).collect::<Option<_>>()?;
         bytes.is_empty().then_some(Self { len, store: PrefixStore::Int8(heads) })
     }
 }
 
 /// The keys and values of one sentence, after those of the voice.
 pub(super) struct Cache {
+    size: Size,
     store: Store,
     len: usize,
     /// Text tokens among them, which come first.
@@ -141,7 +168,7 @@ enum Store {
 /// [`BLOCK`] positions of every head: keys `[position / 64][feature][64 positions]`, then values `[position][feature]`.
 struct Block<T>(Vec<[T; COLUMN]>);
 
-/// A cache grows by this many positions, 4.7 MB in half precision.
+/// A cache grows by this many positions: in half precision 4.7 MB for Chatterbox Nano, 12.6 MB for Turbo.
 const BLOCK: usize = 128;
 /// Columns of one head in a block.
 const HEAD_COLUMNS: usize = BLOCK / COLUMN * HEAD + BLOCK;
@@ -174,43 +201,46 @@ pub(super) struct Output {
 
 impl Language {
     pub fn new(weights: &Weights) -> Result<Self> {
+        let size = Size::new(weights)?;
+        let Size { width, layers, heads } = size;
         let layer = |i: usize| {
             let linear = |name: &str, [outputs, inputs]: [usize; 2]| {
                 Linear::new(weights, &format!("t3.tfmr.h.{i}.{name}"), [outputs, inputs])
             };
             Ok(Layer {
                 norms: [
-                    Norm::new(weights, &format!("t3.tfmr.h.{i}.ln_1"))?,
-                    Norm::new(weights, &format!("t3.tfmr.h.{i}.ln_2"))?,
+                    Norm::new(weights, &format!("t3.tfmr.h.{i}.ln_1"), width)?,
+                    Norm::new(weights, &format!("t3.tfmr.h.{i}.ln_2"), width)?,
                 ],
-                projections: linear("attn.c_attn", [3 * WIDTH, WIDTH])?,
-                attention_out: linear("attn.c_proj", [WIDTH, WIDTH])?,
-                inner: linear("mlp.c_fc", [4 * WIDTH, WIDTH])?,
-                out: linear("mlp.c_proj", [WIDTH, 4 * WIDTH])?,
+                projections: linear("attn.c_attn", [3 * width, width])?,
+                attention_out: linear("attn.c_proj", [width, width])?,
+                inner: linear("mlp.c_fc", [4 * width, width])?,
+                out: linear("mlp.c_proj", [width, 4 * width])?,
             })
         };
-        let head = Linear::new(weights, "t3.speech_head", [SPEECHES, WIDTH])?;
+        let head = Linear::new(weights, "t3.speech_head", [SPEECHES, width])?;
         let is_int8 = matches!(head.matrix, Matrix::Int8(_));
-        check!(!is_int8 || cpu::has_dotprod(), "Chatterbox Nano needs a CPU with int8 dot products (ARMv8.2)");
+        check!(!is_int8 || cpu::has_dotprod(), "Chatterbox needs a CPU with int8 dot products (ARMv8.2)");
         let texts = "t3.text_emb.weight";
         let timing = weights.i32("timing.heads")?;
         let is_known =
-            |&[layer, head]: &[i32; 2]| (0..LAYERS as i32).contains(&layer) && (0..HEADS as i32).contains(&head);
+            |&[layer, head]: &[i32; 2]| (0..layers as i32).contains(&layer) && (0..heads as i32).contains(&head);
         let timing: Vec<_> = timing.as_chunks().0.iter().filter(|pair| is_known(pair)).collect();
         let timing =
-            timing.into_iter().map(|&[layer, head]| layer as usize * HEADS + head as usize).collect::<Vec<_>>();
+            timing.into_iter().map(|&[layer, head]| layer as usize * heads + head as usize).collect::<Vec<_>>();
         Ok(Self {
-            layers: (0..LAYERS).map(layer).collect::<Result<_>>()?,
-            norm: Norm::new(weights, "t3.tfmr.ln_f")?,
+            size,
+            layers: (0..layers).map(layer).collect::<Result<_>>()?,
+            norm: Norm::new(weights, "t3.tfmr.ln_f", width)?,
             head,
-            speaker: Linear::new(weights, "t3.cond_enc.spkr_enc", [WIDTH, 256])?,
+            speaker: Linear::new(weights, "t3.cond_enc.spkr_enc", [width, 256])?,
             texts: if is_int8 {
-                Table::Halves(weights.halves(texts, TEXTS * WIDTH)?)
+                Table::Halves(weights.halves(texts, TEXTS * width)?)
             } else {
-                Table::Floats(weights.f32(texts, TEXTS * WIDTH)?)
+                Table::Floats(weights.f32(texts, TEXTS * width)?)
             },
-            speeches: weights.f32("t3.speech_emb.weight", SPEECHES * WIDTH)?,
-            positions: weights.f32("t3.tfmr.wpe.weight", POSITIONS * WIDTH)?,
+            speeches: weights.f32("t3.speech_emb.weight", SPEECHES * width)?,
+            positions: weights.f32("t3.tfmr.wpe.weight", POSITIONS * width)?,
             timing: timing.try_into().map_err(|_| Error::new("timing.heads does not name four heads"))?,
         })
     }
@@ -223,7 +253,11 @@ impl Language {
     pub fn cache(&self) -> Cache {
         let store =
             if self.is_int8() && cpu::has_fp16() { Store::Halves(Vec::new()) } else { Store::Floats(Vec::new()) };
-        Cache { store, len: 0, texts: 0 }
+        Cache { size: self.size, store, len: 0, texts: 0 }
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
     }
 
     /// How many positions a voice takes: how it sounds, then what it says.
@@ -233,17 +267,17 @@ impl Language {
 
     /// Reads a voice.
     pub fn prefix(&self, rt: &mut Runtime, voice: &Voice) -> Prefix {
-        let len = Self::positions(voice);
-        let mut embedded = vec![0.0; len * WIDTH];
-        let (speaker, prompt) = embedded.split_at_mut(WIDTH);
+        let (len, width) = (Self::positions(voice), self.size.width);
+        let mut embedded = vec![0.0; len * width];
+        let (speaker, prompt) = embedded.split_at_mut(width);
         self.speaker.run(&mut rt.pool, &voice.speaker, speaker);
-        for (x, &id) in prompt.as_chunks_mut::<WIDTH>().0.iter_mut().zip(&voice.prompt) {
+        for (x, &id) in prompt.chunks_exact_mut(width).zip(&voice.prompt) {
             self.embed(Id::Speech(id), x);
         }
         let nothing = Prefix { len: 0, store: PrefixStore::Int8(Vec::new()) };
         let mut cache = self.cache();
-        for x in embedded.chunks_mut(TOGETHER * WIDTH) {
-            let positions = cache.extend(x.len() / WIDTH);
+        for x in embedded.chunks_mut(TOGETHER * width) {
+            let positions = cache.extend(x.len() / width);
             let of = vec![0; positions.len()];
             self.layers(rt, &nothing, &mut [&mut cache], &Tokens { of, positions, wanted: Vec::new() }, x);
         }
@@ -253,11 +287,12 @@ impl Language {
     }
 
     fn embed(&self, id: Id, x: &mut [f32]) {
+        let width = self.size.width;
         match (id, &self.texts) {
-            (Id::Speech(id), _) => x.copy_from_slice(row(&self.speeches, id as usize)),
-            (Id::Text(id), Table::Floats(texts)) => x.copy_from_slice(row(texts, id as usize)),
+            (Id::Speech(id), _) => x.copy_from_slice(row(&self.speeches, id as usize, width)),
+            (Id::Text(id), Table::Floats(texts)) => x.copy_from_slice(row(texts, id as usize, width)),
             (Id::Text(id), Table::Halves(texts)) => {
-                let numbers = row(texts, id as usize).as_chunks().0;
+                let numbers = row(texts, id as usize, width).as_chunks().0;
                 x.as_chunks_mut().0.iter_mut().zip(numbers).for_each(|(x, half)| F32x4::from_half(half).store(x));
             }
         }
@@ -273,9 +308,10 @@ impl Language {
         inputs: &[Input],
         out: &mut Output,
     ) {
-        let mut x = vec![0.0; inputs.len() * WIDTH];
+        let width = self.size.width;
+        let mut x = vec![0.0; inputs.len() * width];
         let mut positions = Vec::with_capacity(inputs.len());
-        for (input, x) in inputs.iter().zip(x.as_chunks_mut::<WIDTH>().0.iter_mut()) {
+        for (input, x) in inputs.iter().zip(x.chunks_exact_mut(width)) {
             self.embed(input.id, x);
             let cache = &mut *caches[input.of];
             if matches!(input.id, Id::Text(_)) {
@@ -293,9 +329,9 @@ impl Language {
         for head in heads {
             out.shares.iter_mut().zip(head).for_each(|(mean, share)| *mean += share / TIMING as f32);
         }
-        let mut normed = vec![0.0; tokens.wanted.len() * WIDTH];
-        for (y, &t) in normed.as_chunks_mut::<WIDTH>().0.iter_mut().zip(&tokens.wanted) {
-            self.norm.run(row(&x, t), y);
+        let mut normed = vec![0.0; tokens.wanted.len() * width];
+        for (y, &t) in normed.chunks_exact_mut(width).zip(&tokens.wanted) {
+            self.norm.run(row(&x, t, width), y);
         }
         out.logits.resize(tokens.wanted.len() * SPEECHES, 0.0);
         if !normed.is_empty() {
@@ -312,37 +348,37 @@ impl Language {
         tokens: &Tokens,
         x: &mut [f32],
     ) -> [Vec<f32>; TIMING] {
-        for (x, position) in x.as_chunks_mut::<WIDTH>().0.iter_mut().zip(&tokens.positions) {
-            let learned = row(&self.positions, prefix.len + position);
+        let width = self.size.width;
+        for (x, position) in x.chunks_exact_mut(width).zip(&tokens.positions) {
+            let learned = row(&self.positions, prefix.len + position, width);
             x.iter_mut().zip(learned).for_each(|(x, learned)| *x += learned);
         }
         let count = tokens.of.len();
-        let mut normed = vec![0.0; count * WIDTH];
-        let mut projected = vec![0.0; count * 3 * WIDTH];
-        let mut inner = vec![0.0; count * 4 * WIDTH];
-        let mut out = vec![0.0; count * WIDTH];
+        let mut normed = vec![0.0; count * width];
+        let mut projected = vec![0.0; count * 3 * width];
+        let mut inner = vec![0.0; count * 4 * width];
+        let mut out = vec![0.0; count * width];
         let mut shares = Default::default();
         let pool = &mut rt.pool;
         for (l, layer) in self.layers.iter().enumerate() {
             layer.norms[0].run_all(x, &mut normed);
             layer.projections.run(pool, &normed, &mut projected);
-            let of_tokens =
-                tokens.of.iter().zip(&tokens.positions).zip(projected.as_chunks::<{ 3 * WIDTH }>().0.iter());
+            let of_tokens = tokens.of.iter().zip(&tokens.positions).zip(projected.chunks_exact(3 * width));
             of_tokens.for_each(|((of, position), projected)| caches[*of].put(l, *position, projected));
             self.attend(pool, prefix, caches, tokens, l, &projected, &mut normed, &mut shares);
             layer.attention_out.run(pool, &normed, &mut out);
             x.iter_mut().zip(&out).for_each(|(x, y)| *x += y);
             layer.norms[1].run_all(x, &mut normed);
             layer.inner.run(pool, &normed, &mut inner);
-            let mut parts: Vec<_> = inner.as_chunks_mut::<{ 4 * WIDTH }>().0.iter_mut().collect();
-            pool.for_each_mut(&mut parts, |_, x| gelu(&mut **x));
+            let mut parts: Vec<_> = inner.chunks_exact_mut(4 * width).collect();
+            pool.for_each_mut(&mut parts, |_, x| gelu(x));
             layer.out.run(pool, &inner, &mut out);
             x.iter_mut().zip(&out).for_each(|(x, y)| *x += y);
         }
         shares
     }
 
-    /// `out` is `[token][768]`.
+    /// `out` is `[token][width]`.
     #[allow(clippy::too_many_arguments)]
     fn attend(
         &self,
@@ -356,31 +392,32 @@ impl Language {
         shares: &mut [Vec<f32>; TIMING],
     ) {
         let count = tokens.of.len();
-        let mut heads: [(Vec<f32>, Vec<f32>); HEADS] = Default::default();
+        let Size { width, heads: count_of_heads, .. } = self.size;
+        let mut heads: Vec<(Vec<f32>, Vec<f32>)> = vec![Default::default(); count_of_heads];
         // With one token a head takes a few microseconds, so two threads get them in pairs.
         let per_task = if count == 1 && pool.threads() < 4 { 2 } else { 1 };
         let mut tasks: Vec<_> = heads.chunks_mut(per_task).collect();
         pool.for_each_mut(&mut tasks, |task, heads| {
             for (i, (context, shares)) in heads.iter_mut().enumerate() {
                 let head = task * per_task + i;
-                let follows_text = self.timing.contains(&(layer * HEADS + head));
-                let queries = projected.as_chunks::<{ 3 * WIDTH }>().0.iter().flat_map(|p| &p[head * HEAD..][..HEAD]);
+                let follows_text = self.timing.contains(&(layer * count_of_heads + head));
+                let queries = projected.chunks_exact(3 * width).flat_map(|p| &p[head * HEAD..][..HEAD]);
                 let queries: Vec<f32> = queries.copied().collect();
                 *context = head_context(
                     prefix,
                     caches,
                     tokens,
-                    layer * HEADS + head,
+                    layer * count_of_heads + head,
                     &queries,
                     follows_text.then_some(shares),
                 );
             }
         });
         for (head, (context, own_shares)) in heads.into_iter().enumerate() {
-            for (out, context) in out.as_chunks_mut::<WIDTH>().0.iter_mut().zip(context.as_chunks::<HEAD>().0.iter()) {
+            for (out, context) in out.chunks_exact_mut(width).zip(context.as_chunks::<HEAD>().0.iter()) {
                 out[head * HEAD..][..HEAD].copy_from_slice(context);
             }
-            if let Some(i) = self.timing.iter().position(|&timing| timing == layer * HEADS + head) {
+            if let Some(i) = self.timing.iter().position(|&timing| timing == layer * count_of_heads + head) {
                 shares[i] = own_shares;
             }
         }
@@ -474,20 +511,22 @@ impl Cache {
     fn extend(&mut self, count: usize) -> Vec<usize> {
         let new = self.len..self.len + count;
         self.len = new.end;
+        let heads = self.size.layers * self.size.heads;
         match &mut self.store {
-            Store::Halves(blocks) => grow(blocks, new.end),
-            Store::Floats(blocks) => grow(blocks, new.end),
+            Store::Halves(blocks) => grow(blocks, new.end, heads),
+            Store::Floats(blocks) => grow(blocks, new.end, heads),
         }
         new.collect()
     }
 
     /// Keeps the keys and values of a token, which follow its queries in `projected`.
     fn put(&mut self, layer: usize, position: usize, projected: &[f32]) {
-        for head in 0..HEADS {
-            let part = |part: usize| &projected[part * WIDTH + head * HEAD..][..HEAD];
+        let Size { width, heads, .. } = self.size;
+        for head in 0..heads {
+            let part = |part: usize| &projected[part * width + head * HEAD..][..HEAD];
             match &mut self.store {
-                Store::Halves(blocks) => put(blocks, layer * HEADS + head, position, part(1), part(2)),
-                Store::Floats(blocks) => put(blocks, layer * HEADS + head, position, part(1), part(2)),
+                Store::Halves(blocks) => put(blocks, layer * heads + head, position, part(1), part(2)),
+                Store::Floats(blocks) => put(blocks, layer * heads + head, position, part(1), part(2)),
             }
         }
     }
@@ -509,7 +548,7 @@ impl Cache {
 
     /// The keys and values of every head as int8.
     fn to_int8(&self, pool: &mut ThreadPool) -> Vec<[OwnInt8Matrix; 2]> {
-        let mut heads: Vec<_> = iter::repeat_with(|| None).take(LAYERS * HEADS).collect();
+        let mut heads: Vec<_> = iter::repeat_with(|| None).take(self.size.layers * self.size.heads).collect();
         pool.for_each_mut(&mut heads, |head, matrices| {
             let [keys, values] = match &self.store {
                 Store::Halves(blocks) => unpacked(blocks, head, self.len, |&x| first(F32x4::from_half(&[x; 4]))),
@@ -524,9 +563,9 @@ impl Cache {
     }
 }
 
-fn grow<T: Cell>(blocks: &mut Vec<Block<T>>, len: usize) {
+fn grow<T: Cell>(blocks: &mut Vec<Block<T>>, len: usize, heads: usize) {
     while blocks.len() * BLOCK < len {
-        blocks.push(Block(vec![[T::default(); COLUMN]; LAYERS * HEADS * HEAD_COLUMNS]));
+        blocks.push(Block(vec![[T::default(); COLUMN]; heads * HEAD_COLUMNS]));
     }
 }
 
@@ -578,8 +617,8 @@ fn unpacked<T>(blocks: &[Block<T>], head: usize, len: usize, value: impl Fn(&T) 
     out
 }
 
-fn row<T>(table: &[T], i: usize) -> &[T] {
-    &table[i * WIDTH..][..WIDTH]
+fn row<T>(table: &[T], i: usize, width: usize) -> &[T] {
+    &table[i * width..][..width]
 }
 
 fn first(x: F32x4) -> f32 {
@@ -605,16 +644,13 @@ fn gelu(x: &mut [f32]) {
 }
 
 impl Norm {
-    fn new(weights: &Weights, name: &str) -> Result<Self> {
-        Ok(Self(weights.f32(&format!("{name}.weight"), WIDTH)?, weights.f32(&format!("{name}.bias"), WIDTH)?))
+    fn new(weights: &Weights, name: &str, width: usize) -> Result<Self> {
+        Ok(Self(weights.f32(&format!("{name}.weight"), width)?, weights.f32(&format!("{name}.bias"), width)?))
     }
 
     fn run_all(&self, x: &[f32], out: &mut [f32]) {
-        x.as_chunks::<WIDTH>()
-            .0
-            .iter()
-            .zip(out.as_chunks_mut::<WIDTH>().0.iter_mut())
-            .for_each(|(x, out)| self.run(x, out));
+        let width = self.0.len();
+        x.chunks_exact(width).zip(out.chunks_exact_mut(width)).for_each(|(x, out)| self.run(x, out));
     }
 
     /// Mean 0 and variance 1, then what was learned.
@@ -626,8 +662,9 @@ impl Norm {
             }
             lanes.iter().sum::<f32>()
         };
-        let mean = sum(&|x| x) / WIDTH as f32;
-        let variance = sum(&|x| (x - mean) * (x - mean)) / WIDTH as f32;
+        let width = self.0.len() as f32;
+        let mean = sum(&|x| x) / width;
+        let variance = sum(&|x| (x - mean) * (x - mean)) / width;
         let scale = 1.0 / (variance + 1e-5).sqrt();
         let learned = self.0.iter().zip(self.1.iter());
         out.iter_mut().zip(x).zip(learned).for_each(|((y, x), (gain, bias))| *y = (x - mean) * scale * gain + bias);
@@ -695,8 +732,13 @@ pub(super) mod tests {
         pub shares: Vec<f32>,
     }
 
+    /// Chatterbox Nano's.
     pub fn golden() -> Weights {
-        Weights::open(model("chatterbox_nano_golden.ktw")).unwrap()
+        golden_of("chatterbox_nano")
+    }
+
+    pub fn golden_of(name: &str) -> Weights {
+        Weights::open(model(&format!("{name}_golden.ktw"))).unwrap()
     }
 
     pub fn floats(golden: &Weights, name: &str) -> Vec<f32> {
@@ -707,8 +749,8 @@ pub(super) mod tests {
         golden.i32(name).unwrap().iter().map(|&token| token as u32).collect()
     }
 
-    pub fn cases() -> Vec<Case> {
-        let golden = golden();
+    pub fn cases(model_name: &str) -> Vec<Case> {
+        let golden = golden_of(model_name);
         let case = |name: &str| Case {
             text: tokens(&golden, &format!("{name}.text")),
             tokens: tokens(&golden, &format!("{name}.tokens")),
@@ -721,7 +763,8 @@ pub(super) mod tests {
     pub fn load(file: &str) -> (Runtime, Language, Prefix) {
         let mut rt = Runtime::new(4).unwrap();
         let language = Language::new(&Weights::open(model(file)).unwrap()).unwrap();
-        let voice = Voices::load(model("chatterbox_nano.cbv")).unwrap().voice("original").unwrap();
+        let name = file.trim_end_matches(".ktw").trim_end_matches("_fp32");
+        let voice = Voices::load(model(&format!("{name}.cbv"))).unwrap().voice("original").unwrap();
         let prefix = language.prefix(&mut rt, &voice);
         (rt, language, prefix)
     }
@@ -788,8 +831,18 @@ pub(super) mod tests {
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn logits_and_shares_match_pytorch() {
-        let (mut rt, language, prefix) = load("chatterbox_nano_fp32.ktw");
-        let cases = cases();
+        matches_pytorch("chatterbox_nano");
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn turbo_logits_and_shares_match_pytorch() {
+        matches_pytorch("chatterbox_turbo");
+    }
+
+    fn matches_pytorch(name: &str) {
+        let (mut rt, language, prefix) = load(&format!("{name}_fp32.ktw"));
+        let cases = cases(name);
         let read = read(&mut rt, &language, &prefix, &cases.iter().collect::<Vec<_>>());
         for ((case, name), [logits, shares]) in cases.iter().zip(CASES).zip(&read) {
             let (logits, shares) = (closeness(&case.logits, logits), closeness(&case.shares, shares));
@@ -801,8 +854,18 @@ pub(super) mod tests {
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn int8_stays_close() {
-        let (mut rt, language, prefix) = load("chatterbox_nano.ktw");
-        let cases = cases();
+        int8_of("chatterbox_nano");
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn turbo_int8_stays_close() {
+        int8_of("chatterbox_turbo");
+    }
+
+    fn int8_of(name: &str) {
+        let (mut rt, language, prefix) = load(&format!("{name}.ktw"));
+        let cases = cases(name);
         let read = read(&mut rt, &language, &prefix, &cases.iter().collect::<Vec<_>>());
         let rows = |x: &[f32]| x.as_chunks::<SPEECHES>().0.iter().map(|row| row.to_vec()).collect::<Vec<_>>();
         let pairs =
@@ -820,8 +883,18 @@ pub(super) mod tests {
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn sentences_do_not_influence_each_other() {
-        let (mut rt, language, prefix) = load("chatterbox_nano.ktw");
-        let mut cases = cases();
+        side_by_side("chatterbox_nano");
+    }
+
+    #[test]
+    #[ignore = "needs the files of reference/chatterbox"]
+    fn turbo_sentences_do_not_influence_each_other() {
+        side_by_side("chatterbox_turbo");
+    }
+
+    fn side_by_side(name: &str) {
+        let (mut rt, language, prefix) = load(&format!("{name}.ktw"));
+        let mut cases = cases(name);
         cases.iter_mut().for_each(|case| case.tokens.truncate(60));
         let four: Vec<_> = cases.iter().take(4).collect();
         let together = read(&mut rt, &language, &prefix, &four);
@@ -834,7 +907,7 @@ pub(super) mod tests {
     #[ignore = "needs the files of reference/chatterbox"]
     fn a_cache_can_be_used_again() {
         let (mut rt, language, prefix) = load("chatterbox_nano.ktw");
-        let mut cases = cases();
+        let mut cases = cases("chatterbox_nano");
         cases[1].tokens.truncate(150);
         let mut caches = [language.cache()];
         read_with(&mut rt, &language, &prefix, &[&cases[1]], &mut caches);
@@ -847,27 +920,30 @@ pub(super) mod tests {
     #[test]
     #[ignore = "prints times"]
     fn speed_of_language() {
-        let (_, language, prefix) = load("chatterbox_nano.ktw");
-        let cases = cases();
-        for threads in [1, 2] {
-            let mut rt = Runtime::new(threads).unwrap();
-            for together in [1, 4] {
-                let mut caches: Vec<_> = (0..together).map(|_| language.cache()).collect();
-                let mut caches: Vec<_> = caches.iter_mut().collect();
-                let mut out = Output::default();
-                let mut best = f64::MAX;
-                for _ in 0..5 {
-                    caches.iter_mut().for_each(|cache| cache.clear());
-                    let start = std::time::Instant::now();
-                    for id in [START].iter().chain(&cases[1].tokens) {
-                        let input = |of| Input { id: Id::Speech(*id), of, wants: true };
-                        let inputs: Vec<_> = (0..together).map(input).collect();
-                        language.pass(&mut rt, &prefix, &mut caches, &inputs, &mut out);
+        for name in ["chatterbox_nano", "chatterbox_turbo"] {
+            let (_, language, prefix) = load(&format!("{name}.ktw"));
+            let mut tokens = cases(name).swap_remove(1).tokens;
+            tokens.truncate(50);
+            for threads in [1, 2, 3, 4] {
+                let mut rt = Runtime::new(threads).unwrap();
+                for together in [1, 4, 6, 8] {
+                    let mut caches: Vec<_> = (0..together).map(|_| language.cache()).collect();
+                    let mut caches: Vec<_> = caches.iter_mut().collect();
+                    let mut out = Output::default();
+                    let mut best = f64::MAX;
+                    for _ in 0..3 {
+                        caches.iter_mut().for_each(|cache| cache.clear());
+                        let start = std::time::Instant::now();
+                        for id in [START].iter().chain(&tokens) {
+                            let input = |of| Input { id: Id::Speech(*id), of, wants: true };
+                            let inputs: Vec<_> = (0..together).map(input).collect();
+                            language.pass(&mut rt, &prefix, &mut caches, &inputs, &mut out);
+                        }
+                        best = best.min(start.elapsed().as_secs_f64());
                     }
-                    best = best.min(start.elapsed().as_secs_f64());
+                    let time = best * 1e3 / ((tokens.len() + 1) * together) as f64;
+                    println!("{name}, {threads} threads, {together} together: {time:.3} ms a token");
                 }
-                let tokens = (cases[1].tokens.len() + 1) * together;
-                println!("{threads} threads, {together} together: {:.3} ms a token", best * 1e3 / tokens as f64);
             }
         }
     }

@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 """Save what the original gives, for the tests in `src/chatterbox`: models/chatterbox_nano_golden.ktw.
 
-    python goldens.py            # everything, about 3 minutes
+    python goldens.py [--model nano|turbo] [--out ../../models]     # everything, about 3 minutes for Nano
 
 The model speaks with its own voice. Random numbers are saved with the results. `torch.multinomial` cannot be replayed,
 so tokens are drawn here: from one uniform number each, by a running sum over the tokens in the order of their numbers.
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import sys
@@ -57,8 +58,8 @@ def probabilities(logits: torch.Tensor, earlier: list[int]) -> torch.Tensor:
 class Original:
     """The parts of the original, one by one."""
 
-    def __init__(self):
-        self.model = load()
+    def __init__(self, model: str = "nano"):
+        self.model, self.heads = load(model=model), TIMING_HEADS[model]
         self.voice = self.model.conds
         self.frozen = None                      # tokens of the clip that see nothing but each other
         for module in (decoder_module, encoder_module):
@@ -112,7 +113,7 @@ class Original:
         config._attn_implementation = usual
         begin = layers[0].shape[-1] - len(tokens) - text.shape[1]
         heads = torch.stack([layers[layer][0, head, -len(tokens):, begin:begin + text.shape[1]]
-                             for layer, head in TIMING_HEADS])
+                             for layer, head in self.heads])
         return (heads / heads.sum(2, keepdim=True)).mean(0)
 
     def spectrogram(self, tokens: torch.Tensor, noise: torch.Tensor, times: list[float], frozen: bool,
@@ -265,7 +266,11 @@ def add(out: Writer, name: str, value) -> None:
 
 
 def main() -> None:
-    out, original = Writer(), Original()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", choices=tuple(TIMING_HEADS), default="nano")
+    parser.add_argument("--out", type=Path, default=ROOT / "models")
+    arguments = parser.parse_args()
+    out, original = Writer(), Original(arguments.model)
     for name, value in reading(original).items():
         add(out, f"reading.{name}", value)
     for seed, (name, text) in enumerate(CASES.items()):
@@ -281,7 +286,8 @@ def main() -> None:
     for i, text in enumerate(TEXTS[::2]):
         for key, value in timing_case(original, text, i).items():
             add(out, f"timing.{i}.{key}", value)
-    path = ROOT / "models/chatterbox_nano_golden.ktw"
+    arguments.out.mkdir(parents=True, exist_ok=True)
+    path = arguments.out / f"chatterbox_{arguments.model}_golden.ktw"
     print(f"{path}: {out.save(path) / 1e6:.0f} MB")
 
 

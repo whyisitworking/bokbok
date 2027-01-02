@@ -209,23 +209,22 @@ class ChatterboxSpeakTest {
         assertEquals("lost", chatterbox.acceleratorProblem)
     }
 
-    @Test fun whatWasPreparedForOtherFilesIsDeleted() {
-        val model = folder.newFile("model.ktw").apply { writeText("one") }
+    @Test fun whatTheOtherModelPreparedStays() {
         val root = File(folder.root, "prepared")
-        val first = preparedFolder(root, model)
+        deleteOldPrepared(root)
         assertFalse("nothing to delete yet", root.exists())
-        first.mkdirs()
-        File(first, "voice.prefix").writeText("x")
-        assertEquals(first, preparedFolder(root, model))
-        assertTrue(File(first, "voice.prefix").exists())
-        model.writeText("another")
-        val second = preparedFolder(root, model)
-        assertFalse(second == first || first.exists())
+        val old = File(root, "494047232-1").apply { mkdirs() }
+        File(old, "voice.prefix").writeText("x")
+        File(root, "voice.prefix").writeText("x")
+        deleteOldPrepared(root)
+        assertEquals(listOf("voice.prefix"), root.list()!!.toList())
     }
 
     @Test fun filesAndVoices() = test {
         assertEquals("chatterbox_nano", ChatterboxModel.NANO.fileName)
         assertEquals(listOf("original"), ChatterboxModel.NANO.voices.map { it.name })
+        assertEquals("chatterbox_turbo", ChatterboxModel.TURBO.fileName)
+        assertEquals(listOf("original"), ChatterboxModel.TURBO.voices.map { it.name })
         val files = ChatterboxModelFiles(File(folder.root, "chatterbox_nano")).files
         assertEquals(listOf("chatterbox_nano.ktw", "chatterbox_nano.cbv"), files.names)
         val missing = assertThrows<BokbokException.ModelMissing> { files.check() }

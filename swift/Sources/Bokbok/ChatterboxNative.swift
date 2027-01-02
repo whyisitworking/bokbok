@@ -21,8 +21,8 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
             throw files.error(lastError(), kind: bb_last_error_kind())
         }
         // Without the folder, nothing is kept: the first speech then takes longer, and that is all.
-        let folder = try? preparedFolder(in: prepared, for: files.url.appendingPathExtension("ktw"))
-        guard bb_chatterbox_set_cache_folder(tts, folder?.path) == 0,
+        let isReady = (try? makePrepared(prepared)) != nil
+        guard bb_chatterbox_set_cache_folder(tts, isReady ? prepared.path : nil) == 0,
             bb_chatterbox_set_method(tts, method?.native ?? BB_CHATTERBOX_AUTO) == 0,
             bb_chatterbox_set_watermark(tts, watermark ? 1 : 0) == 0,
             bb_chatterbox_prepare(tts, nil) == 0
@@ -35,7 +35,7 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
 
     static func checkDevice() throws {
         guard ChatterboxTTS.isSupported else {
-            throw BokbokError.engine("Chatterbox Nano needs an iPhone or iPad with an A13 or a later chip.")
+            throw BokbokError.engine("Chatterbox needs an iPhone or iPad with an A13 or a later chip.")
         }
     }
 
@@ -68,7 +68,7 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
     }
 
     func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?) {
-        guard accelerator == .cpu else { throw BokbokError.acceleratorFailed("Chatterbox Nano runs on the CPU") }
+        guard accelerator == .cpu else { throw BokbokError.acceleratorFailed("Chatterbox runs on the CPU") }
         return (.cpu, nil)
     }
 
@@ -107,23 +107,21 @@ func checkedPlainVoice(_ voice: String, among voices: [String]) throws -> String
     return known
 }
 
-/// The folder in `root` for this file of a model, without a backup, since it is as private as the voices. Deletes those
-/// of other files, which nobody would use any more.
-func preparedFolder(in root: URL, for model: URL) throws -> URL {
-    let file = try FileManager.default.attributesOfItem(atPath: model.resolvingSymlinksInPath().path)
-    let (size, date) = (file[.size] as? Int64 ?? 0, file[.modificationDate] as? Date ?? .distantPast)
-    let folder = root.appendingPathComponent("\(size)-\(Int64(date.timeIntervalSince1970 * 1000))", isDirectory: true)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+/// Makes the folder `root`, without a backup, since it is as private as the voices. The files of all models are in it, so
+/// that the library finds all that was computed from a voice when it is removed. Deletes the folders that version 0.2.0
+/// made there, one for each file of a model.
+func makePrepared(_ root: URL) throws {
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     var (root, values) = (root, URLResourceValues())
     values.isExcludedFromBackup = true
     try root.setResourceValues(values)
-    for name in try FileManager.default.contentsOfDirectory(atPath: root.path) where name != folder.lastPathComponent {
-        try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+    for file in try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])
+    where try file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+        try? FileManager.default.removeItem(at: file)
     }
-    return folder
 }
 
-/// Not `root` itself: an engine that is open goes on writing there, and only `root` is kept out of backups.
+/// Not `root` itself: an engine that is open goes on writing there, and `root` is kept out of backups.
 func deletePrepared(in root: URL) throws {
     guard FileManager.default.fileExists(atPath: root.path) else { return }
     for name in try FileManager.default.contentsOfDirectory(atPath: root.path) {

@@ -96,8 +96,8 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - **2.4 MB** of native code in an Android app, plus the model
 - **No ML framework.** Its own engine in Rust, down to the [matrix kernels and shaders](#how-it-works)
 - **Offline.** The words never have to leave the phone
-- **Your own voice,** [made on the device](#your-own-voice) from 10 to 15 seconds of speech, with Chatterbox Nano
-- **5 models, up to 28 voices,** and you can [mix them](#what-you-can-do) with KittenTTS and Kokoro
+- **Your own voice,** [made on the device](#your-own-voice) from 10 to 15 seconds of speech, with Chatterbox
+- **6 models, up to 28 voices,** and you can [mix them](#what-you-can-do) with KittenTTS and Kokoro
 - **15,111 of 15,111** test texts read [exactly like the original](#how-it-is-tested)
 - **42 hours of speech** without a crash, in eight test runs of 5 minutes on a Mac
 
@@ -112,7 +112,7 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 
 ## Your own voice
 
-Chatterbox Nano speaks with the most expression of the five models, and in a voice that it has heard for a few seconds.
+Chatterbox speaks with more expression than KittenTTS and Kokoro, and in a voice that it has heard for a few seconds.
 The recording becomes a small voice file on the device, and is sent nowhere.
 
 ```kotlin
@@ -131,12 +131,13 @@ try await tts.addVoice(url) // tts is a ChatterboxTTS
 try await tts.speak("This is me.", voice: "me")
 ```
 
-**Only clone your own voice, or one whose speaker agreed.** Chatterbox Nano's speech carries a
+**Only clone your own voice, or one whose speaker agreed.** Chatterbox's speech carries a
 [watermark](docs/apps.md#the-watermark) that is hard to hear, unless you switch it off.
 
-It needs more than the other models: 494 MB of files, and a recent phone. On Android, use it with the GPU: the OnePlus 13
-made a text of two minutes 12 to 13 times faster than real time at 35 °C, and 6.4 times at 49 °C. On iPhones with an A13
-or later, and on Macs, it runs on the CPU. [How to open it, and its limits](docs/apps.md#chatterbox-nano)
+It needs more than the other models: 494 MB of files with Nano, or 769 MB with the larger Turbo, and a recent phone. On
+Android, use it with the GPU: with Nano, the OnePlus 13 made a text of two minutes 12 to 13 times faster than real
+time at 35 °C, and 6.4 times at 49 °C. On iPhones with an A13 or later, and on Macs, it runs on the CPU.
+[How to open it, and its limits](docs/apps.md#chatterbox-nano)
 
 ## Use it in an app
 
@@ -211,7 +212,7 @@ for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
 | Save a WAV file | `try await tts.save("Hi.", to: url)` | `tts.save("Hi.", file)` |
 | Get the samples as they are made | `for try await piece in tts.stream("Hi.") { }` | `tts.stream("Hi.").collect { piece -> }` |
 
-Chatterbox Nano does all of this too, except changing the speed.
+Chatterbox does all of this too, except changing the speed.
 
 **Mix a new voice.** With KittenTTS and Kokoro, a mix of the same model's voices works wherever a voice is asked for. This
 one is 70 parts Eleanor and 30 parts Otis:
@@ -238,6 +239,7 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 | KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
 | Kokoro-82M | 28 | 364 MB | The widest choice of voices |
 | [Chatterbox Nano](docs/apps.md#chatterbox-nano) | 1, and [your own](#your-own-voice) | 494 MB | The most expression |
+| [Chatterbox Turbo](docs/apps.md#chatterbox-turbo) | 1, and [your own](#your-own-voice) | 769 MB | The larger Chatterbox: slower, not yet measured on phones |
 
 <details>
 <summary>Which one, and why the files are this large</summary>
@@ -245,7 +247,8 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 <br>
 
 mini and Kokoro need about eight times the computing of nano. On Android, use them with the GPU. The CPU of an iPhone 14
-Pro is enough for them, and its GPU about twice as fast. Chatterbox Nano is an engine of its own, and needs the GPU on Android in practice.
+Pro is enough for them, and its GPU about twice as fast. Chatterbox is an engine of its own, and needs the GPU on Android
+in practice.
 
 The weights of KittenTTS and Kokoro are kept in full precision, so the files are larger than KittenML's int8 ones: 65 MB
 against 17 MB for nano. The rest is voices and pronunciation data.
@@ -278,7 +281,7 @@ flowchart LR
   A[Your text] --> B[Pronunciation] --> C[Text model] --> D[Decoder] --> E[Vocoder] --> F[24 kHz sound]
 ```
 
-This is how KittenTTS and Kokoro speak. Chatterbox Nano has a [design of its own](docs/development.md#chatterbox-nano): a
+This is how KittenTTS and Kokoro speak. Chatterbox has a [design of its own](docs/development.md#chatterbox-nano): a
 language model chooses the sounds one after the other, and a decoder and a vocoder make them audible.
 
 <details>
@@ -331,8 +334,8 @@ KittenTTS and Kokoro, against the original Python models: how texts are read, an
 | macOS 13.3 or later on Apple silicon | Tested on an M5 |
 | Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
 
-Chatterbox Nano needs a newer processor than the rest: an A13 or later on iPhones, and ARMv8.2 with half precision and dot
-products on Android. It has been measured only on the OnePlus.
+Chatterbox needs a newer processor than the rest: an A13 or later on iPhones, and ARMv8.2 with half precision and dot
+products on Android. Only Nano has been measured, on the OnePlus.
 
 x86-64 and Windows are not supported. This is version 0.2.0. See the [limits](docs/apps.md#limits).
 
@@ -342,6 +345,6 @@ x86-64 and Windows are not supported. This is version 0.2.0. See the [limits](do
 [return as a text](docs/apps.md#speaking).
 
 The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS), for Kokoro by
-[hexgrad](https://github.com/hexgrad/kokoro), and for Chatterbox Nano by [Resemble
+[hexgrad](https://github.com/hexgrad/kokoro), and for Chatterbox by [Resemble
 AI](https://github.com/resemble-ai/chatterbox). This is an independent port, not a release of any of them. There are
 [other Rust ports](docs/apps.md#related-projects) too.

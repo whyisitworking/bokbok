@@ -3,7 +3,8 @@ plugins {
     alias(libs.plugins.maven.publish)
 }
 
-description = "Bokbok: English text to speech with KittenTTS 2, Kokoro and Chatterbox Nano, on the device and without a network"
+description =
+    "Bokbok: English text to speech with KittenTTS 2, Kokoro and Chatterbox, on the device and without a network"
 
 val repository: File = rootProject.file("..")
 val rustTarget = "aarch64-linux-android"

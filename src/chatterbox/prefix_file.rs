@@ -3,7 +3,9 @@
 //! ```text
 //! "CBPF" u32 version, u64 key, u64 length, u64 checksum, then the data
 //! ```
-use super::language::Prefix;
+//!
+//! The name is `{voice}-{key}.prefix`, so that all files of a voice can be deleted without the model that made them.
+use super::language::{Prefix, Size};
 use super::voice::Voice;
 use crate::error::{Error, Result};
 use std::fs;
@@ -46,18 +48,40 @@ impl Hash {
     }
 }
 
-/// Of everything that the prefix depends on: the model's `identity`, and what the language model hears of the voice.
-pub(super) fn key(identity: &[u8; IDENTITY], voice: &Voice) -> u64 {
-    let mut hash = Hash::new();
-    hash.add(&VERSION.to_le_bytes());
-    hash.add(identity);
-    hash.add(&voice.speaker.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
-    hash.add(&voice.prompt.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
-    hash.0
+/// Names the file of a prefix.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Key {
+    /// Of what the language model hears of the voice.
+    voice: u64,
+    /// Of everything that the prefix depends on.
+    all: u64,
 }
 
-fn path(folder: &Path, key: u64) -> PathBuf {
-    folder.join(format!("{key:016x}.prefix"))
+/// Of the model's `identity`, and what the language model hears of the voice.
+pub(super) fn key(identity: &[u8; IDENTITY], voice: &Voice) -> Key {
+    let mut all = Hash::new();
+    all.add(&VERSION.to_le_bytes());
+    all.add(identity);
+    hear(&mut all, voice);
+    let mut of_voice = Hash::new();
+    hear(&mut of_voice, voice);
+    Key { voice: of_voice.0, all: all.0 }
+}
+
+/// Adds what the language model hears of the voice.
+fn hear(hash: &mut Hash, voice: &Voice) {
+    hash.add(&voice.speaker.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+    hash.add(&voice.prompt.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>());
+}
+
+fn path(folder: &Path, key: Key) -> PathBuf {
+    folder.join(format!("{:016x}-{:016x}.prefix", key.voice, key.all))
+}
+
+/// Whether version 0.2.0 named a file so, which does not tell the voice.
+fn is_old(name: &str) -> bool {
+    name.strip_suffix(".prefix")
+        .is_some_and(|key| key.len() == 16 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
 fn header(key: u64, data: &[u8]) -> [u8; HEADER] {
@@ -71,9 +95,9 @@ fn header(key: u64, data: &[u8]) -> [u8; HEADER] {
 }
 
 /// The prefix of a voice with so many positions, if its file is there and whole.
-pub(super) fn read(folder: &Path, key: u64, positions: usize) -> Option<Prefix> {
+pub(super) fn read(folder: &Path, key: Key, size: Size, positions: usize) -> Option<Prefix> {
     let file = fs::File::open(path(folder, key)).ok()?;
-    let expected = HEADER + Prefix::file_bytes(positions);
+    let expected = HEADER + Prefix::file_bytes(positions, size);
     // Before there is memory for it.
     if file.metadata().ok()?.len() != expected as u64 {
         return None;
@@ -82,44 +106,68 @@ pub(super) fn read(folder: &Path, key: u64, positions: usize) -> Option<Prefix> 
     // One more, to notice if it has grown.
     file.take(expected as u64 + 1).read_to_end(&mut bytes).ok()?;
     let (start, data) = bytes.split_at_checked(HEADER)?;
-    if start != header(key, data) {
+    if start != header(key.all, data) {
         return None;
     }
-    Prefix::from_bytes(positions, data)
+    Prefix::from_bytes(positions, size, data)
 }
 
 /// What goes wrong is ignored, as the file only saves time.
-pub(super) fn write(folder: &Path, key: u64, prefix: &Prefix) {
+pub(super) fn write(folder: &Path, key: Key, prefix: &Prefix) {
     let Some(data) = prefix.to_bytes() else { return };
     let _ = try_write(folder, key, &data);
 }
 
-/// Deletes what was computed from a voice.
-pub(super) fn remove(folder: &Path, key: u64) -> Result<()> {
-    let path = path(folder, key);
-    match fs::remove_file(&path) {
-        Err(source) if source.kind() != io::ErrorKind::NotFound => Err(Error::File { path, source }),
-        _ => Ok(()),
+/// Deletes what was computed from a voice, whatever model computed it, and all files of version 0.2.0, as nobody can
+/// tell whose those are. Nothing else in the folder is touched.
+pub(super) fn remove(folder: &Path, voice: &Voice) -> Result<()> {
+    let mut hash = Hash::new();
+    hear(&mut hash, voice);
+    let of_voice = format!("{:016x}-", hash.0);
+    let failed = |path: PathBuf, source| Err(Error::File { path, source });
+    let files = match fs::read_dir(folder) {
+        Ok(files) => files,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return failed(folder.to_owned(), source),
+    };
+    let mut result = Ok(());
+    for file in files {
+        let failure = match file {
+            Ok(file) => {
+                let name = file.file_name().to_string_lossy().into_owned();
+                if !name.starts_with(&of_voice) && !is_old(&name) {
+                    continue;
+                }
+                match fs::remove_file(file.path()) {
+                    Err(source) if source.kind() != io::ErrorKind::NotFound => failed(file.path(), source),
+                    _ => continue,
+                }
+            }
+            Err(source) => failed(folder.to_owned(), source),
+        };
+        // The first, after all were tried.
+        result = result.and(failure);
     }
+    result
 }
 
 /// Under another name first, so that nobody ever reads half of it.
-fn try_write(folder: &Path, key: u64, data: &[u8]) -> io::Result<()> {
+fn try_write(folder: &Path, key: Key, data: &[u8]) -> io::Result<()> {
     static COUNT: AtomicUsize = AtomicUsize::new(0);
     fs::create_dir_all(folder)?;
     let ours = format!(".{}-", std::process::id());
-    // What a process left that was killed while it wrote.
+    // What a process left that was killed while it wrote, and what version 0.2.0 kept.
     for file in fs::read_dir(folder)?.flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".unfinished") && !name.contains(&ours) {
+        if name.ends_with(".unfinished") && !name.contains(&ours) || is_old(&name) {
             let _ = fs::remove_file(file.path());
         }
     }
     let path = path(folder, key);
     let own = format!("{}-{}.unfinished", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed));
     let unfinished = path.with_extension(own);
-    let written =
-        fs::write(&unfinished, [&header(key, data)[..], data].concat()).and_then(|()| fs::rename(&unfinished, path));
+    let written = fs::write(&unfinished, [&header(key.all, data)[..], data].concat())
+        .and_then(|()| fs::rename(&unfinished, path));
     if written.is_err() {
         // There may be nothing.
         let _ = fs::remove_file(&unfinished);
@@ -139,21 +187,25 @@ mod tests {
         Voices::load(model("chatterbox_nano.cbv")).unwrap().voice("original").unwrap()
     }
 
+    const KEY: Key = Key { voice: 1, all: 5 };
+
     #[test]
     #[ignore = "needs the files of reference/chatterbox"]
     fn a_damaged_file_is_ignored() {
-        let (_, _, prefix) = load("chatterbox_nano.ktw");
+        let (_, language, prefix) = load("chatterbox_nano.ktw");
+        let size = language.size();
         let positions = Language::positions(&voice());
         let folder = temporary("damaged");
-        write(&folder, 5, &prefix);
-        let file = path(&folder, 5);
+        write(&folder, KEY, &prefix);
+        let file = path(&folder, KEY);
         let whole = fs::read(&file).unwrap();
         let read = |bytes: &[u8]| {
             fs::write(&file, bytes).unwrap();
-            super::read(&folder, 5, positions)
+            super::read(&folder, KEY, size, positions)
         };
         assert!(read(&whole).unwrap().to_bytes() == prefix.to_bytes());
-        assert!(super::read(&folder, 6, positions).is_none() && super::read(&folder, 5, positions - 64).is_none());
+        assert!(super::read(&folder, Key { all: 6, ..KEY }, size, positions).is_none());
+        assert!(super::read(&folder, KEY, size, positions - 64).is_none());
         // Magic, version, key, length, checksum, and the data at the start, in the middle and at the end.
         for at in [0, 4, 8, 16, 24, HEADER, whole.len() / 2, whole.len() - 1] {
             for bit in [0, 7] {
@@ -187,11 +239,38 @@ mod tests {
     fn what_a_killed_app_left_is_removed() {
         let folder = temporary("left");
         fs::create_dir_all(&folder).unwrap();
-        let [left, other] = ["0000000000000005.1-0.unfinished", "of the app.txt"].map(|name| folder.join(name));
+        let [left, other] =
+            ["0000000000000001-0000000000000005.1-0.unfinished", "of the app.txt"].map(|name| folder.join(name));
         fs::write(&left, "x").unwrap();
         fs::write(&other, "x").unwrap();
-        try_write(&folder, 6, &[1, 2, 3]).unwrap();
-        assert!(!left.exists() && other.exists() && path(&folder, 6).exists());
+        try_write(&folder, KEY, &[1, 2, 3]).unwrap();
+        assert!(!left.exists() && other.exists() && path(&folder, KEY).exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Of both models, which share the folder, and of version 0.2.0.
+    #[test]
+    fn a_removed_voice_leaves_no_file() {
+        let folder = temporary("removed");
+        let voice = |prompt| Voice {
+            name: String::new(),
+            origin: String::new(),
+            licence: String::new(),
+            speaker: vec![0.5],
+            prompt: vec![prompt],
+            clip: Vec::new(),
+            clip_mel: Vec::new(),
+            clip_speaker: Vec::new(),
+        };
+        remove(&folder, &voice(1)).unwrap();
+        let keys = [(1, 1), (2, 1), (1, 2)].map(|(model, prompt)| key(&[model; IDENTITY], &voice(prompt)));
+        keys.into_iter().for_each(|key| try_write(&folder, key, &[1, 2, 3]).unwrap());
+        let [old, app] = ["0123456789abcdef.prefix", "of the app.prefix"].map(|name| folder.join(name));
+        fs::write(&old, "x").unwrap();
+        fs::write(&app, "x").unwrap();
+        remove(&folder, &voice(1)).unwrap();
+        assert_eq!(keys.map(|key| path(&folder, key).exists()), [false, false, true]);
+        assert!(!old.exists() && app.exists());
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -213,6 +292,6 @@ mod tests {
         let mut other = voice;
         other.prompt.pop();
         others.push(key(&[1; IDENTITY], &other));
-        assert!(others.iter().all(|other| *other != first));
+        assert!(others.iter().all(|other| other.all != first.all));
     }
 }

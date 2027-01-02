@@ -39,13 +39,15 @@ def int8(shape, data):
 
 
 @pytest.fixture(scope="module")
-def expected():
-    return convert.tensors(source.load())
+def expected(request):
+    return convert.tensors(source.load(model=request.param))
 
 
-@pytest.mark.parametrize("precision", ["fp32", "mixed"])
-def test_values_survive(expected, precision, tmp_path):
-    weights, voice = map(read, convert.convert(source.folder(), tmp_path, precision))
+# Turbo differs from Nano only in the size of the language part, so one precision is enough for it.
+@pytest.mark.parametrize("expected, model, precision", [("nano", "nano", "fp32"), ("nano", "nano", "mixed"),
+                                                        ("turbo", "turbo", "mixed")], indirect=["expected"])
+def test_values_survive(expected, model, precision, tmp_path):
+    weights, voice = map(read, convert.convert(source.folder(model), tmp_path, precision, model))
     kinds = set()
     for name, value in expected.items():
         kind, shape, data = weights[name]
@@ -114,7 +116,7 @@ def test_identity_changes_with_every_record():
 
 
 def test_wrong_file_is_refused(tmp_path):
-    for name in source.FILES:
+    for name in source.FILES["nano"]:
         (tmp_path / name).symlink_to((source.folder() / name).resolve())
     (tmp_path / "conds.pt").unlink()
     (tmp_path / "conds.pt").write_bytes(b"something else")

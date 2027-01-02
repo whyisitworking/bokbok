@@ -1,4 +1,4 @@
-//! Chatterbox Nano, `bb_chatterbox_*` in `bokbok_chatterbox.h`.
+//! Chatterbox Nano and Turbo, `bb_chatterbox_*` in `bokbok_chatterbox.h`.
 use super::speaking::{BbWord, Latest};
 use super::{accelerator, c_string, export, free, guard, into_handle, null, path, text};
 use crate::chatterbox::{ChatterboxCloner, ChatterboxMethod, ChatterboxReading, ChatterboxSampling, ChatterboxTts};

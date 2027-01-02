@@ -11,7 +11,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * What makes voices from recordings, with [makeVoice]. Only for that: Chatterbox Nano speaks without it, also with a voice
+ * What makes voices from recordings, with [makeVoice]. Only for that: Chatterbox speaks without it, also with a voice
  * that was made before.
  */
 public object ChatterboxCloning {

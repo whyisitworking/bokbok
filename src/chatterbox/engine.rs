@@ -1,7 +1,7 @@
 //! The way in: text, a voice and a seed become speech, piece by piece.
 use super::decoder::{Decoder, Method};
 use super::language::{Language, Prefix};
-use super::prefix_file::{self, IDENTITY};
+use super::prefix_file::{self, Key, IDENTITY};
 use super::sampling::{ChatterboxSampling, Random};
 use super::sound::{Networks, Sound};
 use super::speaking::{Speaking, Spoken};
@@ -46,7 +46,7 @@ pub enum ChatterboxMethod {
     Original,
 }
 
-/// Chatterbox Nano, with voices made from recordings.
+/// Chatterbox Nano or Turbo, with voices made from recordings.
 ///
 /// The same text, voice and seed give the same speech every time, as long as the same hardware computes it.
 pub struct ChatterboxTts {
@@ -75,6 +75,8 @@ pub struct ChatterboxTts {
     /// Which weights these are. Files from before there was such a record have none.
     identity: Option<[u8; IDENTITY]>,
     cache_folder: Option<PathBuf>,
+    /// Pieces that the language model speaks side by side, after the first.
+    width: usize,
     /// CPUs for the language model and for the sound part, if they are fixed.
     #[cfg(feature = "probes")]
     cpus: Option<[Vec<usize>; 2]>,
@@ -119,7 +121,8 @@ impl ChatterboxTts {
     }
 
     /// Opens the model of this name: for `models/chatterbox_nano`, the files `chatterbox_nano.ktw` and
-    /// `chatterbox_nano.cbv` in `models`. They must not change while the engine exists.
+    /// `chatterbox_nano.cbv` in `models`, and `models/chatterbox_turbo` likewise. They must not change while the engine
+    /// exists.
     pub fn open(model: impl AsRef<Path>) -> Result<Self> {
         let model = model.as_ref();
         let named = |suffix| {
@@ -174,6 +177,7 @@ impl ChatterboxTts {
             ready: None,
             identity,
             cache_folder: None,
+            width: WIDTH,
             #[cfg(feature = "probes")]
             cpus: None,
             #[cfg(test)]
@@ -195,8 +199,9 @@ impl ChatterboxTts {
         Ok(())
     }
 
-    /// Where to keep what is computed from each voice, 7.5 MB, so that it is there at once the next time. The folder is
-    /// made if need be, and may be emptied at any time. By default nothing is kept.
+    /// Where to keep what is computed from each voice, 7.5 MB for Chatterbox Nano and about 20 MB for Turbo, so that it
+    /// is there at once the next time. The folder is made if need be, and may be emptied at any time. By default nothing
+    /// is kept.
     ///
     /// **These files are as private as the voices:** whoever has one can speak with that voice. Name a folder that only
     /// the app can read, and empty it when a voice is deleted.
@@ -334,8 +339,8 @@ impl ChatterboxTts {
         Ok(())
     }
 
-    /// Forgets an added voice, and deletes what the [cache folder](Self::cache_folder) has of it. Ends the text that it
-    /// speaks. The model's own voices stay.
+    /// Forgets an added voice, after it has deleted what the [cache folder](Self::cache_folder) has of it, whichever
+    /// model computed that. Ends the text that it speaks. The model's own voices stay.
     pub fn remove_voice(&mut self, name: &str) -> Result<()> {
         if is_among(self.voices.names(), name) {
             return Err(Error::new(format!("the voice {name:?} is the model's own")));
@@ -343,8 +348,8 @@ impl ChatterboxTts {
         let Some(at) = self.added.iter().position(|voice| voice.name.eq_ignore_ascii_case(name)) else {
             return Err(Error::UnknownVoice(name.to_owned()));
         };
-        if let Some((folder, key)) = self.cache_of(&self.added[at]) {
-            prefix_file::remove(folder, key)?;
+        if let Some(folder) = &self.cache_folder {
+            prefix_file::remove(folder, &self.added[at])?;
         }
         self.added.remove(at);
         self.names.remove(self.voices.names().len() + at);
@@ -379,7 +384,7 @@ impl ChatterboxTts {
     }
 
     /// The folder and the key for what is computed from this voice, if it is to be kept.
-    fn cache_of(&self, voice: &Voice) -> Option<(&Path, u64)> {
+    fn cache_of(&self, voice: &Voice) -> Option<(&Path, Key)> {
         let folder = self.cache_folder.as_deref().filter(|_| self.language.is_int8());
         folder.zip(self.identity.as_ref()).map(|(folder, id)| (folder, prefix_file::key(id, voice)))
     }
@@ -387,8 +392,8 @@ impl ChatterboxTts {
     /// From the cache folder if it is there.
     fn prefix(&mut self, voice: &Voice) -> Prefix {
         let cache = self.cache_of(voice).map(|(folder, key)| (folder.to_owned(), key));
-        if let Some(prefix) =
-            cache.as_ref().and_then(|(folder, key)| prefix_file::read(folder, *key, Language::positions(voice)))
+        let (size, positions) = (self.language.size(), Language::positions(voice));
+        if let Some(prefix) = cache.as_ref().and_then(|(folder, key)| prefix_file::read(folder, *key, size, positions))
         {
             self.rt.stage_done("voice from the cache");
             return prefix;
@@ -404,7 +409,7 @@ impl ChatterboxTts {
     /// Speaks a text piece by piece, with the first voice if none is named. Every step of the iterator computes. Played
     /// one after another, the pieces are the whole.
     pub fn stream<'a>(&'a mut self, text: &str, voice: Option<&str>) -> Result<ChatterboxStream<'a>> {
-        self.stream_side_by_side(text, voice, WIDTH)
+        self.stream_side_by_side(text, voice, self.width)
     }
 
     fn stream_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxStream<'_>> {
@@ -414,7 +419,7 @@ impl ChatterboxTts {
 
     /// As [`stream`](Self::stream), for those who cannot borrow the engine for so long.
     pub(crate) fn begin(&mut self, text: &str, voice: Option<&str>) -> Result<ChatterboxReading> {
-        self.begin_side_by_side(text, voice, WIDTH)
+        self.begin_side_by_side(text, voice, self.width)
     }
 
     fn begin_side_by_side(&mut self, text: &str, voice: Option<&str>, width: usize) -> Result<ChatterboxReading> {
@@ -436,7 +441,7 @@ impl ChatterboxTts {
         let (texts, said): (Vec<_>, Vec<_>) = script.into_iter().unzip();
         let mut stream = self.stream("", None)?;
         let pieces = texts.into_iter().map(|tokens| Piece { tokens, words: Vec::new() }).collect();
-        stream.reading.speaking = Speaking::new(pieces, stream.tts.seed, WIDTH);
+        stream.reading.speaking = Speaking::new(pieces, stream.tts.seed, stream.tts.width);
         stream.reading.speaking.script = Some(said);
         Ok(stream)
     }
@@ -451,6 +456,13 @@ impl ChatterboxTts {
             && pin_current_thread(sound[0]);
         self.cpus = Some([language, sound]);
         done
+    }
+
+    /// Has the language model speak so many pieces side by side, 1 to 8, to measure what that gains.
+    #[cfg(feature = "probes")]
+    #[doc(hidden)]
+    pub fn set_side_by_side(&mut self, pieces: usize) {
+        self.width = pieces;
     }
 
     /// Measures the stages from the next text on.

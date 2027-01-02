@@ -232,7 +232,8 @@ val files = BokbokModel.NANO.fromAssets(context)
 
 A second engine. It speaks with more expression than the models above, and with [your own voice](#your-own-voice). It needs
 more of everything: a download of 494 MB, more memory, and on Android in practice the GPU. It is by [Resemble
-AI](https://huggingface.co/ResembleAI/chatterbox-nano).
+AI](https://huggingface.co/ResembleAI/chatterbox-nano). There is also [Chatterbox Turbo](#chatterbox-turbo), a larger
+model. What this section measures was measured with Nano.
 
 ```kotlin
 import io.github.whyisitworking.bokbok.Accelerator
@@ -282,8 +283,8 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
   text of two minutes was then spoken without gaps at 6.5 times real time, and the load drew 15 to 20 frames a second
   instead of 27 to 34. While a list scrolled after that, a fifth of its frames came late. Opening beside the load took 8 s
   instead of 2. If the load begins while Nano speaks, the change needs about 300 MB more for a while.
-- **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next time,
-  and `deleteDownload` deletes it together with the model.
+- **Open it early and once.** Opening also prepares the voice. Part of that is kept in the app's files for the next
+  time. `deleteDownload` of Nano or Turbo deletes what was kept for both, and it is computed again when needed.
 - **One voice of its own,** besides those that you add. One speed, no mixes, and English only.
 - **On iPhones and Macs it runs on the CPU.** The figures above are for Android.
 - **Word times are estimates,** taken from where the model looks in the text while it speaks. Compared with a speech
@@ -291,10 +292,20 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
   time given, and nine in ten within 163 ms.
 - **It can misspeak,** as the original does: now and then it repeats, drops or changes a word.
 
+### Chatterbox Turbo
+
+The larger model, by [Resemble AI](https://huggingface.co/ResembleAI/chatterbox-turbo): a download of 769 MB. It differs
+from Nano only in its language part, which has 3.4 times the work, so it is slower. It has not yet been measured on
+phones.
+
+Ask for `ChatterboxModel.TURBO`, in Swift `ChatterboxModel.turbo`, in place of Nano. Its two files are
+`chatterbox_turbo.ktw` and `chatterbox_turbo.cbv`. The engine, the options, the voice of its own and your voice files
+are the same, and each of the two models is downloaded and deleted on its own.
+
 ### Your own voice
 
-Nano can speak with a voice that it has heard for a few seconds. **Only clone your own voice, or one whose speaker
-agreed,** and let your app say so where people record.
+Nano and Turbo can speak with a voice that they have heard for a few seconds. **Only clone your own voice, or one whose
+speaker agreed,** and let your app say so where people record.
 
 ```kotlin
 import io.github.whyisitworking.bokbok.download.ChatterboxCloning
@@ -316,8 +327,8 @@ url)` and `try await tts.addVoice(url)`.
   start: how the voice speaks comes from the first 15 seconds. If no voice can be made of it, the error is
   `BokbokException.Recording`, in Swift `BokbokError.recording`, and says why.
 - **Voices belong to the engine that they were added to.** Add them again after each opening. Added again under the same
-  name, a voice is replaced. `removeVoice` forgets one, and deletes what was computed from it; delete its file yourself.
-  Do both in this order: without the voice, what was computed from it stays until the model is deleted.
+  name, a voice is replaced. `removeVoice` forgets one, and deletes what was computed from it, by both models; delete
+  its file yourself. Do both in this order: without the voice, what was computed from it stays until a model is deleted.
 - **Voice files are personal data.** Whoever has one can speak with that voice. Keep them where only your app can read
   them, and out of backups.
 - **The method:** added voices use `ORIGINAL` unless `open` names another one. It is slower than `BALANCED`, and closer to
@@ -553,7 +564,7 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
 - **You decide what happens without it.** Where there is no suitable GPU, `open` throws
   `BokbokException.AcceleratorFailed`, and so does speaking if the GPU fails in the middle of a text. You can then open the
   engine again with `Accelerator.CPU`, or tell the user.
-- **Chatterbox Nano can also refuse a single sentence** without `cpuFallback`: when memory is short, or when the sentence
+- **Chatterbox can also refuse a single sentence** without `cpuFallback`: when memory is short, or when the sentence
   is too long for the GPU. That is more than 28 s, the voice's own recording of up to 10 s included. The error is the
   same, its message says which, and the engine can still speak other texts.
 - **Or let the CPU take over,** with `cpuFallback = true`: the speech goes on, but can be several times slower.
@@ -657,7 +668,7 @@ cc say.c -Iinclude -Ltarget/release -lbokbok -o say
 
 - `bb_last_error_kind()` tells a damaged file or an unknown voice from other errors. Do not search the message for that.
 - Keep the three files of a model next to each other: `bb_tts_open` finds them all from the one path.
-- [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) is for [Chatterbox Nano](#chatterbox-nano). It needs a library
+- [`bokbok_chatterbox.h`](../include/bokbok_chatterbox.h) is for [Chatterbox](#chatterbox-nano). It needs a library
   built with `--features chatterbox`, and `vulkan` besides for the GPU.
 - Each call of `bb_tts_next` computes a piece. Use a thread of its own for this, not the one that plays the sound.
 - Ship [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) and the texts in
@@ -703,11 +714,12 @@ raises its stress. The other models do not know them: there, spell a name the wa
   among themselves, by up to 9 dB.
 - Fast speech needs more than a word. From about three times the speed, nano hardly says a single short word such as
   "No.", as in KittenML's own code. At four times, very short texts can lose some of their sound with mini too.
-- [Chatterbox Nano](#chatterbox-nano) has limits of its own.
+- [Chatterbox](#chatterbox-nano) has limits of its own.
 - The emotion tags in KittenML's demos, such as `[joyful]`, belong to their 1.7B model and do not work with these
   models.
-- Speech is computed in pieces that usually last up to 20 seconds, and at most 31, or 41 with Chatterbox Nano. On the CPU, memory grows by about 4
-  MB for each second in a piece, or 12 MB with mini and Kokoro. That was not measured with Chatterbox Nano.
+- Speech is computed in pieces that usually last up to 20 seconds, and at most 31, or 41 with Chatterbox. On the CPU,
+  memory grows by about 4 MB for each second in a piece, or 12 MB with mini and Kokoro. That was not measured with
+  Chatterbox.
 
 ## Related projects
 

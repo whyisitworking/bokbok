@@ -21,7 +21,7 @@ package. It was written from that package's observable output only, without its 
 | `src/fe/misaki/hints.rs` | misaki 0.9.4, `misaki/en.py` (`G2P.preprocess`) | Apache-2.0 (`licenses/Apache-2.0-misaki.txt`) | © hexgrad | Ported to Rust, without the flags for numbers. |
 | `src/tts/speech.rs` (`timed`, the times of words) | Kokoro `kokoro/pipeline.py` (`join_timestamps`) | Apache-2.0 (`licenses/Apache-2.0-Kokoro.txt`) | © hexgrad | Ported to Rust. A word after punctuation begins with its first sound. |
 
-### Chatterbox Nano
+### Chatterbox
 
 Only in the Android package. All of it is written anew in Rust, after the Python code below.
 
@@ -45,6 +45,9 @@ is a sinc filter with Kaiser's window, written from the textbook formulas.
 
 The model files `chatterbox_nano.ktw` and `chatterbox_nano.cbv` hold the weights and the voice of
 [ResembleAI/chatterbox-nano](https://huggingface.co/ResembleAI/chatterbox-nano), and Perth's: MIT, © 2025 Resemble AI.
+`chatterbox_turbo.ktw` and `chatterbox_turbo.cbv` hold the weights and the voice of
+[ResembleAI/chatterbox-turbo](https://huggingface.co/ResembleAI/chatterbox-turbo) at commit
+749d1c1a46eb10492095d68fbcf55691ccf137cd, and Perth's: MIT, © 2025 Resemble AI.
 `chatterbox_nano_clone.ktw`, which only making a voice needs, holds more weights from there, and filters computed with
 librosa and torchaudio.
 
