@@ -36,7 +36,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo fmt --check
-          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,metal chatterbox,vulkan,probes; do
+          for feature in "" vulkan metal probes chatterbox chatterbox,vulkan chatterbox,metal chatterbox,vulkan,probes chatterbox,metal,probes; do
             cargo clippy --release --locked --all-targets --features "$feature" -- -D warnings
           done
           cargo doc --locked --no-deps --document-private-items --features metal

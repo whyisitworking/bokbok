@@ -26,7 +26,7 @@ final class SpeechModel: ObservableObject {
     }
     @Published var voice = "" { didSet { if voice != oldValue { dropResult() } } }
     @Published var speed: Float = 1 { didSet { if speed != oldValue { dropResult() } } }
-    /// Whether the user wants the GPU. Chatterbox Nano runs on the CPU all the same.
+    /// Whether the user wants the GPU.
     @Published var wantsGPU = false { didSet { if wantsGPU != oldValue { dropResult(); changeAccelerator() } } }
     /// What the engine uses now, and why that is not the GPU if it should be.
     @Published private(set) var accelerator = Accelerator.cpu
@@ -152,7 +152,7 @@ final class SpeechModel: ObservableObject {
     }
 
     private func changeAccelerator() {
-        guard let tts = tts as? BokbokTTS else { return }
+        guard let tts else { return }
         Task { [wantedAccelerator] in
             do { try await tts.use(wantedAccelerator) } catch { self.error = error.localizedDescription }
             showAccelerator()
@@ -160,7 +160,6 @@ final class SpeechModel: ObservableObject {
     }
 
     private func showAccelerator() {
-        let tts = tts as? BokbokTTS
         (accelerator, acceleratorProblem) = (tts?.accelerator ?? .cpu, tts?.acceleratorProblem)
     }
 

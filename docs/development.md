@@ -145,14 +145,14 @@ code.
 
 ### Chatterbox Nano
 
-It is built with `--features chatterbox`, and `vulkan` besides for the GPU. It shares the kernels, the
+It is built with `--features chatterbox`, and `vulkan` or `metal` besides for the GPU. It shares the kernels, the
 memory and the device code with the other models, and nothing else. Chatterbox Turbo is the same engine: only its
 language model is larger, with 3.4 times the work.
 
 - **Language model:** int8, always on the CPU, up to four pieces side by side. Speech tokens are chosen one after the
   other, so a GPU would mostly wait.
 - **Sound:** the encoder, which stays on the CPU, a decoder that turns noise into a spectrogram, and a vocoder. With
-  Vulkan the last two run on the GPU, while the CPU chooses the next pieces' tokens.
+  Vulkan or Metal the last two run on the GPU, while the CPU chooses the next pieces' tokens.
 - **What the GPU keeps:** the voice's clip for the methods that compute it beforehand, and five seconds of the
   vocoder's noise as its blocks make it, repeated without a seam. A piece in which the network finds a pitch gets its
   excitation from the CPU instead. So the GPU's samples differ from the CPU's by that noise.
@@ -211,7 +211,7 @@ alone can miss on a Mac. What it finds does not fail a test, but is printed with
 the tests with `cargo test --release --features vulkan --target aarch64-linux-android --no-run`, then push and run them
 with `adb`.
 
-**Chatterbox Nano:** `cargo test --release --features chatterbox,probes,vulkan -- --include-ignored` needs
+**Chatterbox Nano:** `cargo test --release --features chatterbox,probes,vulkan -- --include-ignored`, or with `metal`, needs
 [its own files](../reference/chatterbox/README.md). Whether it still sounds like the original is for `judge.py` there to
 say: it measures hundreds of clips, and compares the GPU with the CPU clip by clip.
 

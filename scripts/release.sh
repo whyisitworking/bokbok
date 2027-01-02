@@ -69,6 +69,8 @@ cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- 
 BB_ACCELERATE=0 cargo test --release --locked --features chatterbox,vulkan --test chatterbox -- --include-ignored
 cargo test --release --locked --features chatterbox,vulkan --lib -- --include-ignored \
     capi::chatterbox the_watermark a_file_without_the_watermark
+BB_REQUIRE_GPU=1 cargo test --release --locked --features chatterbox,metal --test chatterbox -- --include-ignored
+BB_REQUIRE_GPU=1 cargo test --release --locked --features chatterbox,metal --lib -- --include-ignored capi::chatterbox
 swift test
 # What is for iOS only is neither compiled nor tested on the Mac.
 xcodebuild test -quiet -scheme Bokbok -destination "platform=iOS Simulator,id=$simulator" -derivedDataPath .build/ios

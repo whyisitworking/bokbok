@@ -14,7 +14,7 @@ use crate::spectral::Fourier;
 use crate::tensor::{Tensor, PAD};
 use crate::weights::{View, Weights};
 use std::f32::consts::{FRAC_PI_2, PI};
-#[cfg(any(test, vulkan))]
+#[cfg(any(test, gpu))]
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -105,7 +105,7 @@ impl Vocoder {
 
     /// The excitation without a pitch, for `frames` frames from `first` on, of noise that repeats every [`LOOP`] frames and
     /// is always the same.
-    #[cfg(any(test, vulkan))]
+    #[cfg(any(test, gpu))]
     pub fn looped(&self, rt: &mut Runtime, first: usize, frames: usize) -> Vec<f32> {
         let mut round = vec![0.0; LOOP * FRAME];
         Random::new(1, 0).normal(&mut round);
@@ -140,7 +140,7 @@ impl Vocoder {
     }
 
     /// What the excitation blocks of each stage start from, for these frames only. The last stage has one step more.
-    #[cfg(any(test, vulkan))]
+    #[cfg(any(test, gpu))]
     pub fn steering(&self, rt: &mut Runtime, excitation: &[f32], frames: Range<usize>) -> [Tensor; 3] {
         // The transform and the convolutions behind it look less than a frame away.
         let near = frames.start.saturating_sub(1)..(frames.end + 1).min(excitation.len() / FRAME);

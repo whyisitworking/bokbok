@@ -5,7 +5,7 @@ import Testing
 @testable import Bokbok
 
 /// Whether the library can use the GPU here. The simulator has none with Metal 4.
-private let hasGPU: Bool = {
+let hasGPU: Bool = {
     #if targetEnvironment(simulator)
     return false
     #else

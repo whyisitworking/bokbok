@@ -82,7 +82,8 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
   texts have, except on the iPhone. That mode can shift the length of a sound by 25 ms.
 - The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on iPhones and Macs with iOS 26 or
   macOS 26.
-- Chatterbox Nano is [measured apart](docs/results.md#chatterbox-nano-on-android).
+- Chatterbox is measured apart, [on Android](docs/results.md#chatterbox-nano-on-android) and [on Apple
+  devices](docs/results.md#chatterbox-on-apple-devices).
 
 [Method, memory, accuracy and raw data](docs/results.md)
 
@@ -136,7 +137,9 @@ try await tts.speak("This is me.", voice: "me")
 
 It needs more than the other models: 494 MB of files with Nano, or 769 MB with the larger Turbo, and a recent phone. On
 Android, use it with the GPU: with Nano, the OnePlus 13 made a text of two minutes 12 to 13 times faster than real
-time at 35 °C, and 6.4 times at 49 °C. On iPhones with an A13 or later, and on Macs, it runs on the CPU.
+time at 35 °C, and 6.4 times at 49 °C. On an iPhone 14 Pro, Nano spoke such a text 7 to 8 times
+faster than real time with the GPU, and about 4 times without. Turbo is slower: 7 to 8.5 times on the OnePlus for two
+and a half minutes, and 4 to 5 times on the iPhone's GPU for two. It runs on iPhones with an A13 or later, and on Macs.
 [How to open it, and its limits](docs/apps.md#chatterbox-nano)
 
 ## Use it in an app
@@ -146,7 +149,7 @@ time at 35 °C, and 6.4 times at 49 °C. On iPhones with an A13 or later, and on
 Add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.2.0")) // for the package
+.package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.3.0")) // for the package
 .product(name: "Bokbok", package: "bokbok") // for the target
 ```
 
@@ -166,7 +169,7 @@ try await tts.speak("Hello from Swift.")
 The package is on Maven Central:
 
 ```kotlin
-implementation("io.github.whyisitworking:bokbok-download:0.2.0")
+implementation("io.github.whyisitworking:bokbok-download:0.3.0")
 ```
 
 Then, in a coroutine:
@@ -335,9 +338,9 @@ KittenTTS and Kokoro, against the original Python models: how texts are read, an
 | Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
 
 Chatterbox needs a newer processor than the rest: an A13 or later on iPhones, and ARMv8.2 with half precision and dot
-products on Android. Only Nano has been measured, on the OnePlus.
+products on Android. Nano and Turbo have been measured on the OnePlus, the iPhone 14 Pro and the M5, and on nothing else.
 
-x86-64 and Windows are not supported. This is version 0.2.0. See the [limits](docs/apps.md#limits).
+x86-64 and Windows are not supported. This is version 0.3.0. See the [limits](docs/apps.md#limits).
 
 ## Licence
 

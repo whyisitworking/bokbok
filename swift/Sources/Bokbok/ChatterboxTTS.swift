@@ -17,7 +17,7 @@ public enum ChatterboxMethod: Sendable {
 }
 
 /// Turns English text into speech with Chatterbox, on the device. It speaks with more expression than the models
-/// of ``BokbokTTS``, but needs more computing and more memory. It runs on the CPU.
+/// of ``BokbokTTS``, but needs more computing and more memory.
 ///
 /// ```swift
 /// let tts = try await ChatterboxTTS(ChatterboxModelFiles(url: URL(filePath: "/some/folder/chatterbox_nano")))
@@ -33,6 +33,12 @@ public final class ChatterboxTTS: Sendable {
     /// Whether the engine runs on this device: on iPhones and iPads with an A13 or a later chip, and on all Macs with
     /// Apple silicon. If not, opening it throws.
     public static var isSupported: Bool { bb_chatterbox_is_supported() != 0 }
+
+    /// What is in use now, as ``BokbokTTS/accelerator``.
+    public var accelerator: Accelerator { engine.accelerator.inUse }
+
+    /// Why the GPU is not in use although it was asked for, or nil if there is no such problem.
+    public var acceleratorProblem: String? { engine.accelerator.problem }
 
     private let core: Core
     var engine: Engine { core.engine }
@@ -52,17 +58,22 @@ public final class ChatterboxTTS: Sendable {
     ///   - watermark: Whether the speech has Perth, a mark by Resemble AI that is hard to hear, and by which software
     ///     can tell that no person spoke.
     ///   - threads: How many threads compute, 1 to 64. As many as there are fast cores is best: iPhones have two.
+    ///   - accelerator: What makes the sound. The model that chooses what to say how always runs on the CPU.
+    ///   - cpuFallback: Whether the CPU does what the GPU cannot, as in ``BokbokTTS``.
     ///   - managesAudioSession: On iOS, whether ``speak(_:voice:sampling:seed:onWord:)`` activates an audio session for
     ///     speech. See ``BokbokTTS/init(_:threads:precision:managesAudioSession:interruptions:)``.
     ///   - interruptions: Whether the speech ends or pauses when the system stops the sound.
-    /// - Throws: ``BokbokError/modelMissing(file:)``, ``BokbokError/modelDamaged(_:)``, or ``BokbokError/engine(_:)``
-    ///   if the system lacks something, such as memory, or if ``isSupported`` is false.
+    /// - Throws: ``BokbokError/modelMissing(file:)``, ``BokbokError/modelDamaged(_:)``,
+    ///   ``BokbokError/acceleratorFailed(_:)``, or ``BokbokError/engine(_:)`` if the system lacks something, such as
+    ///   memory, or if ``isSupported`` is false.
     public convenience init(
         _ files: ChatterboxModelFiles, method: ChatterboxMethod? = nil, watermark: Bool = true, threads: Int = 2,
-        managesAudioSession: Bool = true, interruptions: InterruptionBehavior = .stop
+        accelerator: Accelerator = .cpu, cpuFallback: Bool = false, managesAudioSession: Bool = true,
+        interruptions: InterruptionBehavior = .stop
     ) async throws {
         try await self.init(
-            files, method: method, watermark: watermark, threads: threads, interruptions: interruptions
+            files, method: method, watermark: watermark, threads: threads, accelerator: accelerator,
+            cpuFallback: cpuFallback, interruptions: interruptions
         ) {
             Player(managesAudioSession: managesAudioSession)
         }
@@ -70,11 +81,13 @@ public final class ChatterboxTTS: Sendable {
 
     init(
         _ files: ChatterboxModelFiles, method: ChatterboxMethod? = nil, watermark: Bool = true, threads: Int = 2,
-        interruptions: InterruptionBehavior = .stop, prepared: URL = ChatterboxNative.preparedVoices,
-        makeOutput: @escaping @Sendable () -> any AudioOutput
+        accelerator: Accelerator = .cpu, cpuFallback: Bool = false, interruptions: InterruptionBehavior = .stop,
+        prepared: URL = ChatterboxNative.preparedVoices, makeOutput: @escaping @Sendable () -> any AudioOutput
     ) async throws {
-        let engine = try await Engine.open {
-            try ChatterboxNative(files, threads: threads, method: method, watermark: watermark, prepared: prepared)
+        let engine = try await Engine.open(accelerator: accelerator) {
+            try ChatterboxNative(
+                files, threads: threads, method: method, watermark: watermark, cpuFallback: cpuFallback,
+                prepared: prepared)
         }
         core = Core(engine: engine, interruptions: interruptions, makeOutput: makeOutput)
     }
@@ -151,6 +164,14 @@ public final class ChatterboxTTS: Sendable {
         _ text: String, to url: URL, voice: String? = nil, sampling: ChatterboxSampling = .init(), seed: UInt64 = 0
     ) async throws -> SpeechResult {
         try await core.save(text, to: url, voice: voice, Manner(sampling: sampling, seed: seed))
+    }
+
+    /// Changes what makes the sound, as ``BokbokTTS/use(_:)``: also in the middle of a text, from the next piece on.
+    ///
+    /// - Throws: ``BokbokError/acceleratorFailed(_:)``, ``BokbokError/closed`` after ``close()``, and
+    ///   `CancellationError`.
+    public func use(_ accelerator: Accelerator) async throws {
+        try await engine.use(accelerator)
     }
 
     /// Adds the voice of a file from ``ChatterboxCloningFiles/makeVoice(samples:sampleRate:name:to:)``, until

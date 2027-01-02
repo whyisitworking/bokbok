@@ -13,19 +13,21 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
 
     /// For `Engine.open`. Keeps what it computes of voices in `prepared`, a folder that has nothing else.
     init(
-        _ files: ChatterboxModelFiles, threads: Int, method: ChatterboxMethod?, watermark: Bool, prepared: URL
+        _ files: ChatterboxModelFiles, threads: Int, method: ChatterboxMethod?, watermark: Bool, cpuFallback: Bool,
+        prepared: URL
     ) throws {
         try Self.checkDevice()
         try files.check()
         guard let tts = bb_chatterbox_open(files.url.path, nativeThreads(threads)) else {
             throw files.error(lastError(), kind: bb_last_error_kind())
         }
+        // `Engine.open` sets the accelerator after these, as it has to be, and then prepares the voice.
         // Without the folder, nothing is kept: the first speech then takes longer, and that is all.
         let isReady = (try? makePrepared(prepared)) != nil
         guard bb_chatterbox_set_cache_folder(tts, isReady ? prepared.path : nil) == 0,
             bb_chatterbox_set_method(tts, method?.native ?? BB_CHATTERBOX_AUTO) == 0,
             bb_chatterbox_set_watermark(tts, watermark ? 1 : 0) == 0,
-            bb_chatterbox_prepare(tts, nil) == 0
+            bb_chatterbox_set_cpu_fallback(tts, cpuFallback ? 1 : 0) == 0
         else {
             defer { bb_chatterbox_free(tts) }
             throw files.error(lastError(), kind: bb_last_error_kind())
@@ -68,11 +70,20 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
     }
 
     func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?) {
-        guard accelerator == .cpu else { throw BokbokError.acceleratorFailed("Chatterbox runs on the CPU") }
-        return (.cpu, nil)
+        let inUse = bb_chatterbox_set_accelerator(tts, accelerator.native)
+        guard inUse >= 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
+        // Not `lastError`: the call worked.
+        return (acceleratorInUse(), bb_chatterbox_accelerator_problem(tts).map { String(cString: $0) })
     }
 
-    func acceleratorInUse() -> Accelerator { .cpu }
+    /// Not with every `use`: preparing the first voice would end a text that another one speaks.
+    func prepare() throws {
+        guard bb_chatterbox_prepare(tts, nil) == 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
+    }
+
+    func acceleratorInUse() -> Accelerator {
+        bb_chatterbox_get_accelerator(tts) == BB_ACCELERATOR_GPU ? .gpu : .cpu
+    }
 
     func free() { bb_chatterbox_free(tts) }
 
