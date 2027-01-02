@@ -132,7 +132,7 @@ On the Mac's GPU, the language part, which stays on the CPU, took 76 to 93% of N
 cloned voice, with Nano on the hot iPhone, spoke the two minutes at 5.4× with the GPU and 2.8× without.
 
 When the iPhone was locked while Nano spoke on the GPU, the CPU took over in the middle of a piece, and the GPU was in use
-again after unlocking. Of 73 pieces none was missing, cut short or out of order.
+again after unlocking. Of 72 pieces none was missing, cut short or out of order.
 
 300 clips of each model from the Mac's GPU were compared with the same clips from the CPU. All averages were within the limits:
 0.06 more misheard words in 100 at most, and 0.01 dB in clearness. Some single clips differ more than the limits for single
