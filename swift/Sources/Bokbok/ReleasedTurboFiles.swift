@@ -1,7 +1,7 @@
 /// The files of Chatterbox Turbo for this release, on Hugging Face. One line for each, which scripts can read. Again a
-/// revision of its own, all zeros until the files have been uploaded.
+/// revision of its own.
 enum ReleasedTurboFiles {
-    static let revision = "0000000000000000000000000000000000000000"
+    static let revision = "172eecb49099ecb242a9a562cf5cbb6af586c702"
 
     static let files: [ChatterboxModel: [ModelFile]] = [
         .turbo: [

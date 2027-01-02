@@ -4,9 +4,9 @@ import io.github.whyisitworking.bokbok.ChatterboxModel
 
 /**
  * The commit of the repository on Hugging Face that has the files below. Again one of its own: those of Chatterbox Nano
- * would count as missing after an update of the app if it changed. All zeros until the files have been uploaded.
+ * would count as missing after an update of the app if it changed.
  */
-internal const val TURBO_REVISION = "0000000000000000000000000000000000000000"
+internal const val TURBO_REVISION = "172eecb49099ecb242a9a562cf5cbb6af586c702"
 internal const val DEFAULT_TURBO_SOURCE = "https://huggingface.co/gareeeb/bokbok/resolve/$TURBO_REVISION/tts/"
 
 /** The files of this release. Keep each on a line of its own, so that a script can compare them with other lists. */
