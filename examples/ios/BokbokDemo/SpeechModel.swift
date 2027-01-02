@@ -91,6 +91,8 @@ final class SpeechModel: ObservableObject {
                 let tts = try await open(wantedAccelerator)
                 self.tts = tts
                 showAccelerator()
+                // The app went to the background or came back while the model opened.
+                if accelerator != wantedAccelerator { changeAccelerator() }
                 if let tts = tts as? ChatterboxTTS { await addOwnVoices(to: tts) }
                 showPauses(of: tts.states)
                 // Silent: the first speech after opening is slower than the rest.
@@ -209,13 +211,14 @@ final class SpeechModel: ObservableObject {
         guard let tts, canSpeak, !isSpeaking else { return }
         isSpeaking = true
         error = nil
-        Task { [text, voice, speed] in
+        Task { [text, voice, speed, wantsGPU] in
             do {
                 let result = try await tts.say(text, voice: voice, speed: speed) { word in
                     Task { @MainActor in self.show(word, of: text) }
                 }
                 // Nothing was said if it was stopped before the first sound.
                 let isCurrent = text == self.text && voice == self.voice && speed == self.speed
+                    && wantsGPU == self.wantsGPU
                 if result.audio > .zero, isCurrent { withAnimation(.lively) { self.result = result } }
             } catch BokbokError.replaced {
                 // A newer text. Nothing to explain.

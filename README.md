@@ -66,7 +66,7 @@ A minute of speech takes:
 | Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
 | Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
 | iPhone 14 Pro, GPU, standard | 49× | 120× | 18× | 18× |
-| iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
+| iPhone 14 Pro, CPU, standard | 47× | 88× | 7 to 9× | 9× |
 | Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
 
 A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
