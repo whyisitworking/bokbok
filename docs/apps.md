@@ -365,7 +365,8 @@ focus](https://developer.android.com/about/versions/15/behavior-changes-15#audio
 throws `Interrupted` or pauses. Android 17 [silences such
 apps](https://developer.android.com/about/versions/17/changes/bg-audio), whatever they target.
 
-On an iPhone 14 Pro, speech went on with the screen locked, in a test app. The foreground service on Android has not
+On an iPhone 14 Pro, speech went on with the screen locked, in a test app. So it did in the demo with Kokoro on the
+[GPU](#on-iphones-and-macs): the CPU took over without a gap, and the GPU was in use again after unlocking. The foreground service on Android has not
 been tried with this library yet.
 
 ### Headphones taken out of the ears
