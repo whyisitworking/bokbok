@@ -13,4 +13,11 @@ OnePlus CPH2649 (Snapdragon 8 Elite), Android 17, 2027-01-01, battery 98 %, not 
 
 The CPU numbers of the three larger voices varied a lot between runs, so take them as rough. The app uses the graphics chip by default because the first sound came sooner with it for every voice.
 
-Not measured yet: an hour of reading with the screen locked.
+## Reading with the screen locked
+
+Same phone, 2027-01-02, Kitten Pico, a text of 60,000 characters, screen locked and the phone lying still. It was on the charger, with Android told to act as if it were not (`dumpsys battery unplug`), and Android went into its deepest idle state after about four minutes.
+
+- The text was read to its end: 51 minutes and 42 seconds of speech, nearly all of it with the screen locked.
+- The speech never waited for the next piece. Each minute the time heard and the time passed agreed within 0.2 seconds.
+
+Not measured yet: how much battery it uses, and more than 52 minutes at a stretch.
