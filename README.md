@@ -7,146 +7,45 @@
 
 # Bokbok
 
-Fast English text to speech that runs on the phone itself, even in your own voice.<br>
-For Swift, Kotlin, Rust and C.
+**Give your app a voice that lives on the phone.**<br>
+English text to speech for Swift, Kotlin, Rust and C. Fast, offline, and in your own voice if you like.
 
 [![Tests](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/whyisitworking/bokbok/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/whyisitworking/bokbok?color=c44a1c)](https://github.com/whyisitworking/bokbok/releases)
 [![Maven Central](https://img.shields.io/maven-metadata/v.svg?metadataUrl=https%3A%2F%2Frepo1.maven.org%2Fmaven2%2Fio%2Fgithub%2Fwhyisitworking%2Fbokbok%2Fmaven-metadata.xml&label=Maven%20Central&color=c44a1c)](https://central.sonatype.com/artifact/io.github.whyisitworking/bokbok)
-[![Swift Package Manager](https://img.shields.io/badge/SwiftPM-compatible-c44a1c)](#swift)
-[![iOS 16.4+, macOS 13.3+, Android 8+](https://img.shields.io/badge/platforms-iOS%20%7C%20macOS%20%7C%20Android-c44a1c)](#platforms)
-[![Models on Hugging Face](https://img.shields.io/badge/models-Hugging%20Face-c44a1c)](https://huggingface.co/gareeeb/bokbok)
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache--2.0-c44a1c)](LICENSE)
 
-[Speed](#speed) · [Your own voice](#your-own-voice) · [Swift](#swift) · [Kotlin](#kotlin) · [Rust](#rust)
-· [Features](#what-you-can-do) · [Models](#models) · [App guide](docs/apps.md)
+[Swift](#swift) · [Kotlin](#kotlin) · [Rust and C](#rust-and-c) · [Models](#pick-a-model) ·
+[Your own voice](#your-own-voice) · [Speed](#speed) · [App guide](docs/apps.md)
 
 </div>
 
 https://github.com/user-attachments/assets/1f6f3213-b68e-46d6-aa35-44c0dd20f425
 
-<p align="center"><i>KittenTTS nano, pico and mini, and Kokoro, spoken by Bokbok. Turn the sound on.</i></p>
+<p align="center"><i>Turn the sound on. KittenTTS nano, pico and mini, and Kokoro, spoken by Bokbok.</i></p>
 
-## Speed
+<table align="center">
+  <tr>
+    <td align="center"><h3>118×</h3>faster than real time<br><i>pico, long texts</i></td>
+    <td align="center"><h3>13 ms</h3>to compute “Hello there.”<br><i>pico</i></td>
+    <td align="center"><h3>6.7×</h3>as fast as ONNX Runtime<br><i>nano, long texts, GPU against CPU</i></td>
+    <td align="center"><h3>2.4 MB</h3>of native code on Android<br><i>plus the model</i></td>
+  </tr>
+</table>
 
-On the same OnePlus 13:
+<p align="center"><sub>Speeds from a cool OnePlus 13, on its GPU. <a href="#speed">How they were measured</a></sub></p>
 
-| | ONNX Runtime | Bokbok | |
-|---|---|---|---|
-| **nano** | 11× | **74×** | **6.7 times as fast** |
-| **mini** | 2× | **19×** | **9.5 times as fast** |
+- **Offline.** Once the model is on the phone, it needs no network. The words never have to leave the device.
+- **Six models, one library.** From a 55 MB model for quick replies to [Chatterbox](#your-own-voice), which speaks with the
+  most expression.
+- **Your own voice,** made on the device from 10 to 15 seconds of speech.
+- **Every word, as it is heard.** Highlight the text in time with the voice, or make captions.
+- **No ML framework.** The engine is written for these models in Rust, with its own Arm kernels and GPU shaders.
 
-<sup>Times faster than real time. ONNX Runtime on the CPU with KittenML's int8 models, Bokbok on the GPU.</sup>
+## Swift
 
-A minute of speech takes:
-
-| | nano | Kokoro |
-|---|---|---|
-| OnePlus 13, GPU | **0.8 s** | **3.1 s** |
-| iPhone 14 Pro, GPU, standard mode | **1.2 s** | **3.3 s** |
-| iPhone 14 Pro, CPU | **1.3 s** | **6.5 s** |
-| Mac with an M5, GPU | **0.2 s** | **0.6 s** |
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
-  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
-</picture>
-
-<p align="center"><i>Time to make 10 seconds of speech with nano on the OnePlus, with two threads.</i></p>
-
-<details>
-<summary><b>KittenTTS and Kokoro on every device, Kokoro from 28.9 to 3.1 seconds, and how it was measured</b></summary>
-
-<br>
-
-| Times faster than real time | nano | pico | mini | Kokoro |
-|---|---|---|---|---|
-| Snapdragon 8 Elite, GPU, long texts in overlapping pieces | **74×** | **118×** | **19×** | **20×** |
-| Snapdragon 8 Elite, GPU | 53× | 93× | 16× | 17× |
-| Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
-| Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
-| iPhone 14 Pro, GPU, standard | 49× | 120× | 18× | 18× |
-| iPhone 14 Pro, CPU, standard | 47× | 88× | 7 to 9× | 9× |
-| Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
-
-A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/kokoro-dark.svg">
-  <img src="docs/images/kokoro-light.svg" width="100%" alt="Time to make a minute of speech with Kokoro. CPU, standard: 28.9 s. CPU, fast: 18.5 s. GPU, fast: 3.6 s. The same, overlapping: 3.1 s.">
-</picture>
-
-- All with two threads. The phones were cool; a warm one is slower. No other device has been measured.
-- Working out the pronunciation of the text is not included.
-- The two tables at the top show Bokbok's best: on a GPU, that is `fast` mode with overlapping pieces, which only long
-  texts have, except on the iPhone. That mode can shift the length of a sound by 25 ms.
-- The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on iPhones and Macs with iOS 26 or
-  macOS 26.
-- Chatterbox is measured apart, [on Android](docs/results.md#chatterbox-nano-on-android) and [on Apple
-  devices](docs/results.md#chatterbox-on-apple-devices).
-
-[Method, memory, accuracy and raw data](docs/results.md)
-
-</details>
-
-## Why Bokbok
-
-- **13 ms** to compute "Hello there." with pico on the phone's GPU. nano takes 27 ms, and 214 ms in ONNX Runtime
-- **118×** real time with pico, the smallest model: a minute of speech in half a second
-- **Less than half the memory** of ONNX Runtime with nano on the CPU
-- **2.4 MB** of native code in an Android app, plus the model
-- **No ML framework.** Its own engine in Rust, down to the [matrix kernels and shaders](#how-it-works)
-- **Offline.** The words never have to leave the phone
-- **Your own voice,** [made on the device](#your-own-voice) from 10 to 15 seconds of speech, with Chatterbox
-- **6 models, up to 28 voices,** and you can [mix them](#what-you-can-do) with KittenTTS and Kokoro
-- **15,111 of 15,111** test texts read [exactly like the original](#how-it-is-tested)
-- **42 hours of speech** without a crash, in eight test runs of 5 minutes on a Mac
-
-<p align="center">
-  <img src="docs/images/iphone-14-pro.jpg" height="520" alt="The iOS demo on an iPhone 14 Pro while nano speaks: the word being heard is highlighted">
-  &nbsp;&nbsp;
-  <img src="docs/images/oneplus-13.jpg" height="520" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
-</p>
-
-<p align="center"><i>The demo apps for <a href="examples/ios/README.md">iOS</a> and
-<a href="examples/android/README.md">Android</a>.</i></p>
-
-## Your own voice
-
-Chatterbox speaks with more expression than KittenTTS and Kokoro, and in a voice that it has heard for a few seconds.
-The recording becomes a small voice file on the device, and is sent nowhere.
-
-```kotlin
-// 268 MB, once, and only for making voices
-ChatterboxCloning.download(context).makeVoice(samples, sampleRate = 48_000, name = "me", file)
-
-tts.addVoice(file) // tts is a ChatterboxTts
-tts.speak("This is me.", voice = "me")
-```
-
-```swift
-// 268 MB, once, and only for making voices
-try await ChatterboxCloning.download().makeVoice(samples: samples, sampleRate: 48_000, name: "me", to: url)
-
-try await tts.addVoice(url) // tts is a ChatterboxTTS
-try await tts.speak("This is me.", voice: "me")
-```
-
-**Only clone your own voice, or one whose speaker agreed.** Chatterbox's speech carries a
-[watermark](docs/apps.md#the-watermark) that is hard to hear, unless you switch it off.
-
-It needs more than the other models: 494 MB of files with Nano, or 769 MB with the larger Turbo, and a recent phone. On
-Android, use it with the GPU: with Nano, the OnePlus 13 made a text of two minutes 12 to 13 times faster than real
-time at 35 °C, and 6.4 times at 49 °C. On an iPhone 14 Pro, Nano spoke such a text 7 to 8 times
-faster than real time with the GPU, and about 4 times without. Turbo is slower: 7 to 8.5 times on the OnePlus for two
-and a half minutes, and 4 to 5 times on the iPhone's GPU for two. It runs on iPhones with an A13 or later, and on Macs.
-[How to open it, and its limits](docs/apps.md#chatterbox-nano)
-
-## Use it in an app
-
-### Swift
-
-Add the address of this repository in Xcode under File > Add Package Dependencies, or both lines to a `Package.swift`:
+In Xcode, choose File > Add Package Dependencies and enter `https://github.com/whyisitworking/bokbok`. Or add both lines to
+your `Package.swift`:
 
 ```swift
 .package(url: "https://github.com/whyisitworking/bokbok", .upToNextMinor(from: "0.3.0")) // for the package
@@ -164,9 +63,7 @@ let tts = try await BokbokTTS(files)
 try await tts.speak("Hello from Swift.")
 ```
 
-### Kotlin
-
-The package is on Maven Central:
+## Kotlin
 
 ```kotlin
 implementation("io.github.whyisitworking:bokbok-download:0.3.0")
@@ -186,26 +83,8 @@ if (BokbokTts.isSupported) { // not on 32-bit phones
 }
 ```
 
-This runs on the CPU. For the [GPU](docs/apps.md#gpu), open the engine with
-`BokbokTts.open(context, files, precision = Precision.FAST, accelerator = Accelerator.GPU)`.
-
-### Rust
-
-In a clone of this repository next to your project, add `bokbok = { path = "../bokbok" }` to your dependencies:
-
-```rust
-use bokbok::{BokbokTts, Utterance};
-
-let mut tts = BokbokTts::open("../bokbok/models/nano")?; // from the quick start
-tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
-tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
-```
-
-**A whole app to read and try:** Bokbok itself, for [Android](apps/android) and for [iPhone and Mac](apps/apple). It reads
-texts, EPUB and PDF files aloud, saves speech as audio with captions, and makes your own voice. It is not in the stores yet.
-
-The [app guide](docs/apps.md) covers models inside the app, long texts, the GPU, C and the limits. There is a demo app
-for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
+Both examples run on the CPU, which is plenty for nano. The [GPU](docs/apps.md#gpu) is one option away, and the
+[app guide](docs/apps.md) covers the rest: models inside the app, long texts, background audio and errors.
 
 ## What you can do
 
@@ -220,65 +99,138 @@ for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
 
 Chatterbox does all of this too, except changing the speed.
 
-**Mix a new voice.** With KittenTTS and Kokoro, a mix of the same model's voices works wherever a voice is asked for. This
-one is 70 parts Eleanor and 30 parts Otis:
+**Read a whole book.** Text can be any length. The first piece plays while the next ones are computed.
+
+**Invent a voice.** With KittenTTS and Kokoro, mix the voices of a model wherever a voice is asked for. This one is 70 parts
+Eleanor and 30 parts Otis:
 
 ```swift
 try await tts.speak("Nobody else sounds like this.", voice: "eleanor:70+otis:30")
 ```
 
-**Light up the words.** `speak` tells your app where each word is in your text, at the moment it is heard:
+<p align="center">
+  <img src="docs/images/iphone-14-pro.jpg" height="440" alt="The iOS demo on an iPhone 14 Pro while nano speaks: the word being heard is highlighted">
+  &nbsp;&nbsp;
+  <img src="docs/images/oneplus-13.jpg" height="440" alt="The Android demo on a OnePlus 13 while nano speaks: the word being heard is highlighted">
+</p>
 
-```kotlin
-tts.speak(text) { word -> highlighted = word.source } // text.substring(word.source) is the word
+<p align="center"><i>Words light up as they are heard. Both demo apps are here to copy from:
+<a href="examples/ios/README.md">iOS</a> and <a href="examples/android/README.md">Android</a>.</i></p>
+
+## Pick a model
+
+**Start with nano.** Move to pico if size matters most, to Kokoro for the widest choice of voices, and to Chatterbox for
+expression or your own voice.
+
+| Model | English voices | Files | OnePlus 13, GPU | iPhone 14 Pro, GPU |
+|---|---|---|---|---|
+| **KittenTTS 2 nano** | 10 | 95 MB | 74× | 49× |
+| **KittenTTS 2 pico** | 4 | 55 MB | 118× | 120× |
+| **KittenTTS 2 mini** | 11 | 355 MB | 19× | 18× |
+| **Kokoro-82M** | 28 | 364 MB | 20× | 18× |
+| **[Chatterbox Nano](docs/apps.md#chatterbox-nano)** | 1, and your own | 494 MB | 12 to 13× | 6.7 to 7.9× |
+| **[Chatterbox Turbo](docs/apps.md#chatterbox-turbo)** | 1, and your own | 769 MB | 7 to 8.5× | 4.2 to 4.8× |
+
+Times faster than real time. On the OnePlus, all figures are for long texts, the first four in `fast` mode with overlapping
+pieces, and Turbo without its watermark. On the iPhone, the first four spoke 12 test texts in standard mode on a cool phone,
+and Chatterbox a text of two minutes on a warm one.
+
+On Android, use the GPU for mini, Kokoro and Chatterbox. On an iPhone 14 Pro, the CPU keeps up with all six: nano ran 47
+times faster than real time there, Kokoro 9 times, and Turbo 2.4 to 2.8 times for a text of two minutes.
+[Voices and file sizes](docs/apps.md#models)
+
+## Your own voice
+
+Chatterbox speaks in a voice that it has heard for a few seconds. The recording becomes a small voice file on the device,
+and is sent nowhere.
+
+```swift
+// 268 MB, once, and only for making voices
+let cloning = try await ChatterboxCloning.download()
+try await cloning.makeVoice(samples: samples, sampleRate: 48_000, name: "me", to: url)
+
+try await tts.addVoice(url) // tts is a ChatterboxTTS
+try await tts.speak("This is me.", voice: "me")
 ```
 
-**Read a whole book.** Text can be any length, and the first piece plays while the next ones are computed. The
-[app guide](docs/apps.md#long-texts) shows what an app needs to go on in the background.
-
-## Models
-
-| Model | English voices | Files | For |
-|---|---|---|---|
-| KittenTTS 2 nano | 10 | 95 MB | Most apps |
-| KittenTTS 2 pico | 4 | 55 MB | The smallest and fastest |
-| KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
-| Kokoro-82M | 28 | 364 MB | The widest choice of voices |
-| [Chatterbox Nano](docs/apps.md#chatterbox-nano) | 1, and [your own](#your-own-voice) | 494 MB | The most expression |
-| [Chatterbox Turbo](docs/apps.md#chatterbox-turbo) | 1, and [your own](#your-own-voice) | 769 MB | The larger Chatterbox: about half as fast |
-
 <details>
-<summary>Which one, and why the files are this large</summary>
+<summary>The same in Kotlin</summary>
 
-<br>
+```kotlin
+import io.github.whyisitworking.bokbok.download.ChatterboxCloning
+import io.github.whyisitworking.bokbok.makeVoice
 
-mini and Kokoro need about eight times the computing of nano. On Android, use them with the GPU. The CPU of an iPhone 14
-Pro is enough for them, and its GPU about twice as fast. Chatterbox is an engine of its own, and needs the GPU on Android
-in practice.
+// 268 MB, once, and only for making voices
+val cloning = ChatterboxCloning.download(context)
+cloning.makeVoice(samples, sampleRate = 48_000, name = "me", file)
 
-The weights of KittenTTS and Kokoro are kept in full precision, so the files are larger than KittenML's int8 ones: 65 MB
-against 17 MB for nano. The rest is voices and pronunciation data.
+tts.addVoice(file) // tts is a ChatterboxTts
+tts.speak("This is me.", voice = "me")
+```
 
 </details>
 
-## Quick start
+> [!IMPORTANT]
+> Only clone your own voice, or one whose speaker agreed. Chatterbox's speech carries a
+> [watermark](docs/apps.md#the-watermark) that is hard to hear, unless you switch it off.
 
-To hear it before you write an app, you need a Mac with Apple silicon and [rustup](https://rustup.rs).
-Clone the repository and download nano (95 MB) from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
+It needs a recent phone: an A13 or later on iPhones, and ARMv8.2 with half precision and dot products on Android.
+[How to open it, how to record, and its limits](docs/apps.md#chatterbox-nano)
 
-```bash
-git clone https://github.com/whyisitworking/bokbok
-cd bokbok
-scripts/fetch-models.sh nano
-```
+## Speed
 
-Then build it and let it speak:
+Time to make 10 seconds of speech with nano on a OnePlus 13. Shorter is better.
 
-```bash
-cargo build --release
-target/release/bokbok-say models/nano "Hello there." hello.wav
-afplay hello.wav
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
+  <img src="docs/images/speed-light.svg" width="100%" alt="Time to make 10 seconds of speech. ONNX Runtime, int8 model: 910 ms. Bokbok, standard: 578 ms, fast: 401 ms, fast on the GPU: 190 ms, the same with overlapping pieces: 136 ms.">
+</picture>
+
+ONNX Runtime ran KittenML's int8 model on the CPU. On that same CPU, Bokbok is 1.6 times as fast in standard mode and 2.3
+times in `fast` mode, with **less than half the memory**. With long texts, the GPU brings it
+to 6.7 times, and to 9.5 times with mini.
+
+A minute of speech takes:
+
+| | nano | Kokoro |
+|---|---|---|
+| OnePlus 13, GPU | **0.8 s** | **3.1 s** |
+| iPhone 14 Pro, GPU | **1.2 s** | **3.3 s** |
+| Mac with an M5, GPU | **0.2 s** | **0.6 s** |
+
+<details>
+<summary><b>How this was measured, and what slows it down</b></summary>
+
+<br>
+
+- Two threads, and cool phones. **A warm phone is slower:** once the OnePlus had heated up, nano fell from 74 to 57 times
+  real time on the GPU, and from 17 to 12 times on the CPU in standard mode.
+- Working out the pronunciation of the text is not included, for either library.
+- The best figures need `fast` mode and a text long enough for overlapping pieces. That mode can shift the length of a
+  sound by 25 ms. The iPhone's are from standard mode.
+- The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal with iOS 26 or macOS 26 and an A14, M1
+  or later chip.
+- Chatterbox slows down with heat too: Nano went from 12 to 13 times real time at 35 °C to 6.4 times at 49 °C.
+- No other phone, tablet or Mac has been measured, and neither has battery use.
+
+</details>
+
+[Every device and model, memory, and the raw data](docs/results.md)
+
+## Does it sound like the original?
+
+KittenTTS and Kokoro are checked against the original Python models, from the text to the sound:
+
+- **15,111 of 15,111 texts** are read exactly as by KittenTTS' own code, at every step. For Kokoro it is 15,123 of 15,124
+  against its own package, with unknown words guessed in KittenTTS' way and [two other differences left
+  aside](docs/results.md#accuracy).
+- **Every sound has the same length** as in the original, in 12 test pieces per model, in standard mode on the CPU of the
+  iPhone and the Mac.
+- **42 hours of speech** came out of eight runs of 5 minutes on a Mac [without a
+  crash](benchmarks/mac-m5_endurance_2026-12-24.txt).
+
+Chatterbox is a [design of its own](docs/development.md#chatterbox-nano), and like the original it now and then repeats, drops
+or changes a word.
 
 ## How it works
 
@@ -287,70 +239,71 @@ flowchart LR
   A[Your text] --> B[Pronunciation] --> C[Text model] --> D[Decoder] --> E[Vocoder] --> F[24 kHz sound]
 ```
 
-This is how KittenTTS and Kokoro speak. Chatterbox has a [design of its own](docs/development.md#chatterbox-nano): a
-language model chooses the sounds one after the other, and a decoder and a vocoder make them audible.
+This is the path of KittenTTS and Kokoro. Every step is code in this repository: a port of the original English rules,
+hand-written Arm kernels for the CPU, and Vulkan and Metal shaders for the GPU. On iPhones and Macs, Apple's Accelerate does
+the heavy work of the CPU. While the GPU works on one piece, the CPU
+prepares the next. If the GPU fails halfway, your app gets an error, or the CPU goes on if you allow it.
 
-<details>
-<summary>What runs where, and what happens if the GPU fails</summary>
+[The design, and why](docs/development.md#design)
 
-<br>
+## Quick start
 
-The code for every step is in this repository: Rust, and some shaders. The dictionaries and the networks' weights come
-with the model files.
+Hear it on a Mac with Apple silicon before you write an app. You need [rustup](https://rustup.rs). This downloads nano, 95
+MB, from [Hugging Face](https://huggingface.co/gareeeb/bokbok):
 
-- **Pronunciation:** a port of the Python packages' English rules and dictionaries, so numbers, abbreviations and names
-  come out as they do there.
-- **CPU:** hand-written Arm kernels for the convolutions and matrix products. On Apple devices, Accelerate's matrix unit
-  does the heavy ones.
-- **GPU:** the decoder and the heavy part of the vocoder as Vulkan and Metal shaders, and in `fast` mode the text model
-  of longer pieces. While the GPU works on one piece, the CPU prepares the next.
-- **If the GPU fails** or stops halfway, the library notices. Your app gets an error, or, if it allows that, the CPU speaks
-  that piece and the rest.
+```bash
+git clone https://github.com/whyisitworking/bokbok
+cd bokbok
+scripts/fetch-models.sh nano
+cargo build --release
+target/release/bokbok-say models/nano "Hello there." hello.wav
+afplay hello.wav
+```
 
-There is no dependency for the CPU, and with the GPU only the bindings to Vulkan or Metal.
+Add `--voice otis` for another voice.
 
-</details>
+### Rust and C
 
-## How it is tested
+In a clone next to your project, add `bokbok = { path = "../bokbok" }` to your dependencies:
 
-KittenTTS and Kokoro, against the original Python models: how texts are read, and what the speech sounds like.
+```rust
+use bokbok::{BokbokTts, Utterance};
 
-<details>
-<summary>What was compared, and what was not</summary>
+let mut tts = BokbokTts::open("../bokbok/models/nano")?; // from the quick start
+tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
+tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
+```
 
-<br>
+For C and the languages that can call it, there is a [small C API](docs/apps.md#c).
 
-- **15,111 of 15,111 texts** come out of the text processing exactly as from KittenTTS' own Python code, at every step.
-  For Kokoro, 15,123 of 15,124 match its package, [leaving aside](docs/results.md#accuracy) how unknown words are
-  guessed and two smaller differences.
-- **The same length for every sound** as in the original PyTorch models, in 12 test pieces per model. In standard mode
-  on the CPU, all four pass this [strictest comparison](docs/results.md#accuracy) on the iPhone, and nano, pico
-  and Kokoro on the Android phone. `fast` mode passes a looser one.
-- **42 hours of speech** without a crash, in eight runs of 5 minutes: [11,730 random
-  texts](benchmarks/mac-m5_endurance_2026-12-24.txt) on a Mac, with the same four models, on the CPU and the GPU.
+## Platforms and limits
 
-</details>
-
-## Platforms
-
-| Platform | Status |
+| Platform | Tried on |
 |---|---|
-| Android 8 or later | Tested on a OnePlus with a Snapdragon 8 Elite |
-| iOS 16.4 or later | Tested on an iPhone 14 Pro |
-| macOS 13.3 or later on Apple silicon | Tested on an M5 |
-| Linux on arm64 | The tests of the Rust library pass on Ubuntu 24.04. Not tried on a GPU |
+| Android 8 or later, 64-bit | OnePlus 13 with a Snapdragon 8 Elite |
+| iOS 16.4 or later | iPhone 14 Pro |
+| macOS 13.3 or later, Apple silicon | M5 |
+| Linux on arm64 | Ubuntu 24.04: the Rust tests pass. Not tried on a GPU |
 
-Chatterbox needs a newer processor than the rest: an A13 or later on iPhones, and ARMv8.2 with half precision and dot
-products on Android. Nano and Turbo have been measured on the OnePlus, the iPhone 14 Pro and the M5, and on nothing else.
+- **English only.**
+- **No x86-64 and no Windows.**
+- **Young.** This is version 0.3.0. Until 1.0, a minor version can change the API; the [changelog](CHANGELOG.md) says what to
+  change.
 
-x86-64 and Windows are not supported. This is version 0.3.0. See the [limits](docs/apps.md#limits).
+[All limits](docs/apps.md#limits) · [Other projects that may suit you better](docs/apps.md#related-projects)
 
-## Licence
+## Contributing
+
+Bug reports and pull requests are welcome, above all from phones that are not in the table.
+[How to build and test](CONTRIBUTING.md)
+
+## Licence and credits
 
 [Apache-2.0](LICENSE). Apps must also show the [third-party notices](THIRD_PARTY_NOTICES.md), which the packages
 [return as a text](docs/apps.md#speaking).
 
-The models and voices are by [KittenML](https://github.com/KittenML/KittenTTS), for Kokoro by
-[hexgrad](https://github.com/hexgrad/kokoro), and for Chatterbox by [Resemble
-AI](https://github.com/resemble-ai/chatterbox). This is an independent port, not a release of any of them. There are
-[other Rust ports](docs/apps.md#related-projects) too.
+The models and voices are the work of [KittenML](https://github.com/KittenML/KittenTTS),
+[hexgrad](https://github.com/hexgrad/kokoro) for Kokoro, and [Resemble AI](https://github.com/resemble-ai/chatterbox) for
+Chatterbox. Bokbok is an independent port, not a release of any of them.
+
+*Bokbok* is Bengali for chattering without a stop.
