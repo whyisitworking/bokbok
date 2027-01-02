@@ -623,7 +623,6 @@ Times faster than real time, in standard mode with 2 threads:
   `use` can be called at any time. It waits for the piece that is being computed, and the speech goes on.
 - **Scrolling stays smooth:** while Kokoro spoke on the iPhone's GPU, 1 of 2481 frames of a list came late, and with
   Chatterbox Nano none of 2469.
-- **Not tested:** the locked screen while Chatterbox speaks. Kokoro was tried.
 - **Not measured:** battery use, other iPhones, and Macs other than an M5.
 
 In C and Rust, the library has to be [built for the GPU](development.md#with-the-gpu): with `--features vulkan` for

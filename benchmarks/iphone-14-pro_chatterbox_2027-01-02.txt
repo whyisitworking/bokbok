@@ -3,7 +3,7 @@ balanced, 2 threads, watermark on. "own" is a cloned voice, which speaks with th
 started anew, so "at most" is the most memory it had used, without the mapped model file. "thermal" is iOS's state: 0 nominal,
 1 fair, 2 serious. The phone was warm from the start, and got warmer.
 First a list that scrolls by itself: 20 s of silence, then with Nano on the GPU, then on the CPU.
-Not tested with Chatterbox: the locked screen in the middle of a piece.
+Last, the locked screen.
 
  20.14 s active silence: display link 12 late of 2391, interval 8.34 ms; Metal layer 13 late of 2388, usual 8.34 ms, longest 16.7 ms
  24.90 s active nano gpu open after 1.35 s
@@ -113,3 +113,91 @@ sentence: 4.64 s of speech in 0.622 s = 7.46 x, 1 pieces, first after 0.621 s, p
 two minutes: 117.36 s of speech in 17.420 s = 6.74 x, 13 pieces, first after 1.297 s, peak sample 0.77, memory 597, at most 607 MB, thermal 2, gpu
 sentence after: 4.64 s of speech in 0.658 s = 7.05 x, 1 pieces, first after 0.658 s, peak sample 0.41, memory 574, at most 607 MB, thermal 2, gpu
 DONE
+
+==== The screen locked while Nano spoke the same text over and over on the GPU, cpuFallback on. "asked for the GPU" is `use(.gpu)`,
+called when the app became active.
+  1.88 s active nano gpu open after 1.79 s
+  3.16 s active piece 205440 samples, -26.2 dB, peak 0.43704802, gpu 
+  4.36 s active piece 223680 samples, -25.9 dB, peak 0.48300958, gpu 
+  4.89 s active piece 202560 samples, -24.9 dB, peak 0.5330822, gpu 
+  5.40 s active piece 188160 samples, -25.8 dB, peak 0.49289674, gpu 
+  6.05 s active piece 236160 samples, -26.2 dB, peak 0.48420915, gpu 
+  6.60 s active piece 209280 samples, -26.2 dB, peak 0.5146865, gpu 
+  7.23 s active piece 229440 samples, -26.3 dB, peak 0.53648895, gpu 
+  7.80 s active piece 213120 samples, -26.0 dB, peak 0.44171718, gpu 
+  8.30 s active piece 188160 samples, -25.7 dB, peak 0.5682646, gpu 
+  8.87 s active piece 223680 samples, -25.8 dB, peak 0.64127034, gpu 
+  9.45 s active piece 216000 samples, -25.6 dB, peak 0.3965689, gpu 
+ 10.14 s active piece 246720 samples, -26.0 dB, peak 0.55367285, gpu 
+ 10.76 s active piece 234240 samples, -25.2 dB, peak 0.7744523, gpu 
+ 11.85 s active piece 205440 samples, -26.2 dB, peak 0.43704802, gpu 
+ 13.03 s active piece 223680 samples, -25.9 dB, peak 0.48300958, gpu 
+ 13.57 s active piece 202560 samples, -24.9 dB, peak 0.5330822, gpu 
+ 14.07 s active piece 188160 samples, -25.8 dB, peak 0.49289674, gpu 
+ 14.71 s active piece 236160 samples, -26.2 dB, peak 0.48420915, gpu 
+ 15.27 s active piece 209280 samples, -26.2 dB, peak 0.5146865, gpu 
+ 15.81 s active asks to lock
+ 15.89 s active piece 229440 samples, -26.3 dB, peak 0.53648895, gpu 
+ 16.46 s active piece 213120 samples, -26.0 dB, peak 0.44171718, gpu 
+ 16.96 s active piece 188160 samples, -25.7 dB, peak 0.5682646, gpu 
+ 17.53 s active piece 223680 samples, -25.8 dB, peak 0.64127034, gpu 
+ 18.11 s active piece 216000 samples, -25.6 dB, peak 0.3965689, gpu 
+ 18.81 s inactive -- resigned active
+ 18.86 s inactive piece 246720 samples, -26.0 dB, peak 0.55367285, gpu 
+ 18.86 s active -- active
+ 18.88 s inactive -- resigned active
+ 18.88 s background -- entered background
+ 21.48 s background piece 234240 samples, -25.2 dB, peak 0.7755249, cpu The GPU stopped working in the middle of a text.
+ 22.36 s background asked for the GPU: cpu 
+ 24.73 s background piece 205440 samples, -26.2 dB, peak 0.4370867, cpu 
+ 27.22 s background piece 223680 samples, -25.9 dB, peak 0.48293588, cpu 
+ 28.47 s background piece 202560 samples, -24.9 dB, peak 0.53338313, cpu 
+ 29.63 s background piece 188160 samples, -25.9 dB, peak 0.49281073, cpu 
+ 31.29 s background piece 236160 samples, -26.2 dB, peak 0.48384884, cpu 
+ 33.33 s background piece 209280 samples, -26.2 dB, peak 0.514043, cpu 
+ 35.05 s background piece 229440 samples, -26.3 dB, peak 0.53686446, cpu 
+ 36.38 s background piece 213120 samples, -26.0 dB, peak 0.4418149, cpu 
+ 37.54 s background piece 188160 samples, -25.7 dB, peak 0.5675531, cpu 
+ 39.86 s background piece 223680 samples, -25.8 dB, peak 0.6412474, cpu 
+ 41.33 s background piece 216000 samples, -25.6 dB, peak 0.39632165, cpu 
+ 43.11 s background piece 246720 samples, -26.0 dB, peak 0.5533306, cpu 
+ 44.64 s background piece 234240 samples, -25.2 dB, peak 0.7755249, cpu 
+ 46.46 s background piece 205440 samples, -26.2 dB, peak 0.4370867, cpu 
+ 47.34 s background asks to unlock
+ 49.00 s background piece 223680 samples, -25.9 dB, peak 0.48293588, cpu 
+ 50.45 s background piece 202560 samples, -24.9 dB, peak 0.53338313, cpu 
+ 51.05 s background -- will enter foreground
+ 51.80 s active -- active
+ 52.13 s active piece 188160 samples, -25.9 dB, peak 0.49281073, cpu 
+ 53.24 s active asked for the GPU: gpu 
+ 54.33 s active piece 236160 samples, -26.2 dB, peak 0.48420915, gpu 
+ 54.95 s active piece 209280 samples, -26.2 dB, peak 0.5146865, gpu 
+ 55.58 s active piece 229440 samples, -26.3 dB, peak 0.53648895, gpu 
+ 56.15 s active piece 213120 samples, -26.0 dB, peak 0.44171718, gpu 
+ 56.66 s active piece 188160 samples, -25.7 dB, peak 0.5682646, gpu 
+ 57.25 s active piece 223680 samples, -25.8 dB, peak 0.64127034, gpu 
+ 57.83 s active piece 216000 samples, -25.6 dB, peak 0.3965689, gpu 
+ 58.52 s active piece 246720 samples, -26.0 dB, peak 0.55367285, gpu 
+ 59.15 s active piece 234240 samples, -25.2 dB, peak 0.7744523, gpu 
+ 60.25 s active piece 205440 samples, -26.2 dB, peak 0.43704802, gpu 
+ 61.59 s active piece 223680 samples, -25.9 dB, peak 0.48300958, gpu 
+ 62.16 s active piece 202560 samples, -24.9 dB, peak 0.5330822, gpu 
+ 62.73 s active piece 188160 samples, -25.8 dB, peak 0.49289674, gpu 
+ 63.53 s active piece 236160 samples, -26.2 dB, peak 0.48420915, gpu 
+ 64.25 s active piece 209280 samples, -26.2 dB, peak 0.5146865, gpu 
+ 65.17 s active piece 229440 samples, -26.3 dB, peak 0.53648895, gpu 
+ 65.98 s active piece 213120 samples, -26.0 dB, peak 0.44171718, gpu 
+ 66.72 s active piece 188160 samples, -25.7 dB, peak 0.5682646, gpu 
+ 67.51 s active piece 223680 samples, -25.8 dB, peak 0.64127034, gpu 
+ 68.23 s active piece 216000 samples, -25.6 dB, peak 0.3965689, gpu 
+ 69.02 s active piece 246720 samples, -26.0 dB, peak 0.55367285, gpu 
+ 69.70 s active piece 234240 samples, -25.2 dB, peak 0.7744523, gpu 
+ 70.79 s active piece 205440 samples, -26.2 dB, peak 0.43704802, gpu 
+ 72.10 s active piece 223680 samples, -25.9 dB, peak 0.48300958, gpu 
+ 72.67 s active piece 202560 samples, -24.9 dB, peak 0.5330822, gpu 
+ 73.23 s active piece 188160 samples, -25.8 dB, peak 0.49289674, gpu 
+ 74.03 s active piece 236160 samples, -26.2 dB, peak 0.48420915, gpu 
+ 74.78 s active piece 209280 samples, -26.2 dB, peak 0.5146865, gpu 
+ 76.16 s active piece 229440 samples, -26.3 dB, peak 0.53648895, gpu 
+ 76.16 s active speech over
+ 76.16 s active DONE
