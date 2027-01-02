@@ -82,6 +82,14 @@ extension AllTests { @Suite struct ChatterboxTests {
         #expect(differences.reduce(0, +) / Double(differences.count) < 0.5)
     }
 
+    @Test(.needsChatterbox, .enabled(if: !hasGPU)) func withoutAGPUItSaysWhy() async throws {
+        await #expect(throws: BokbokError.self) { _ = try await open(accelerator: .gpu) }
+        let tts = try await open(accelerator: .gpu, cpuFallback: true)
+        #expect(tts.accelerator == .cpu && tts.acceleratorProblem?.isEmpty == false)
+        try await tts.use(.cpu)
+        #expect(tts.acceleratorProblem == nil)
+    }
+
     /// With an added voice: the change must not go back to the first.
     @Test(.needsChatterbox, .enabled(if: hasGPU)) func changesInTheMiddleOfAText() async throws {
         let file = folder.url.appendingPathComponent("me.cbv")
@@ -300,9 +308,11 @@ extension AllTests { @Suite struct ChatterboxTests {
     // MARK: Helpers
 
     private func open(
-        accelerator: Accelerator = .cpu, makeOutput: @escaping @Sendable () -> any AudioOutput = { FakeOutput() }
+        accelerator: Accelerator = .cpu, cpuFallback: Bool = false,
+        makeOutput: @escaping @Sendable () -> any AudioOutput = { FakeOutput() }
     ) async throws -> ChatterboxTTS {
-        try await ChatterboxTTS(nano, accelerator: accelerator, prepared: prepared, makeOutput: makeOutput)
+        try await ChatterboxTTS(
+            nano, accelerator: accelerator, cpuFallback: cpuFallback, prepared: prepared, makeOutput: makeOutput)
     }
 
     private func makeVoice(_ samples: [Float], name: String, to url: URL) async throws {

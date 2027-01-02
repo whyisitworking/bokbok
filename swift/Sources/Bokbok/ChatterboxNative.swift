@@ -72,7 +72,8 @@ struct ChatterboxNative: SpeechModel, @unchecked Sendable {
     func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?) {
         let inUse = bb_chatterbox_set_accelerator(tts, accelerator.native)
         guard inUse >= 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
-        return inUse == accelerator.native ? (accelerator, nil) : (.cpu, lastError())
+        // Not `lastError`: the call worked.
+        return (acceleratorInUse(), bb_chatterbox_accelerator_problem(tts).map { String(cString: $0) })
     }
 
     /// Not with every `use`: preparing the first voice would end a text that another one speaks.

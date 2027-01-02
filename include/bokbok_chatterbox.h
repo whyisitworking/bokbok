@@ -48,7 +48,7 @@ BB_API int bb_chatterbox_set_sampling(bb_chatterbox* t, const bb_chatterbox_samp
 /* From the next bb_chatterbox_start on. Another seed is another way to say the same. The default is 0. */
 BB_API int bb_chatterbox_set_seed(bb_chatterbox* t, uint64_t seed);
 
-/* ---- settings that end the current text ----
+/* ---- settings that end the current text, except for the accelerator ----
  * bb_chatterbox_next then returns 0. */
 BB_API int bb_chatterbox_set_method(bb_chatterbox* t, int method);
 /* Perth, a mark by Resemble AI that is hard to hear, and by which software can tell that the speech is not a person's.

@@ -492,13 +492,10 @@ mod tests {
         assert_eq!(tts.start(c"Hi."), 0);
         let hi = tts.next();
         // SAFETY: alive in all of them.
-        let settings: [&dyn Fn() -> c_int; 4] = unsafe {
-            [
-                &|| bb_chatterbox_set_method(tts.0, 1),
-                &|| bb_chatterbox_set_watermark(tts.0, 1),
-                &|| bb_chatterbox_set_accelerator(tts.0, 0),
-                &|| bb_chatterbox_set_cache_folder(tts.0, folder.as_ptr()),
-            ]
+        let settings: [&dyn Fn() -> c_int; 3] = unsafe {
+            [&|| bb_chatterbox_set_method(tts.0, 1), &|| bb_chatterbox_set_watermark(tts.0, 1), &|| {
+                bb_chatterbox_set_cache_folder(tts.0, folder.as_ptr())
+            }]
         };
         for (i, set) in settings.iter().enumerate() {
             assert_eq!(tts.start(TEXT), 0);
@@ -506,6 +503,11 @@ mod tests {
             assert_eq!(set(), 0, "{i}: {}", last_error());
             assert_eq!(tts.next().0, 0, "{i}");
         }
+        // Another accelerator does not.
+        assert_eq!((tts.start(TEXT), tts.next().0), (0, 1));
+        // SAFETY: alive.
+        assert_eq!(unsafe { bb_chatterbox_set_accelerator(tts.0, 0) }, 0);
+        assert_eq!(tts.next().0, 1);
         assert_eq!((tts.start(TEXT), tts.next().0), (0, 1));
         assert_eq!(tts.start(c"Hi."), 0);
         assert!(tts.next() == hi);
