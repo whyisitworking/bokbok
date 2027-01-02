@@ -28,6 +28,11 @@ protocol SpeechModel: Sendable {
     func start(_ text: String, voice: String?, _ manner: Manner) throws
     /// Nil at the end. The words are looked up in `text`.
     func next(_ text: inout SentText) throws -> (samples: [Float], words: [SpokenWord])?
+    /// Returns what is in use from now on, and why if that is something else. If this throws, the model speaks only
+    /// after another call that does not.
+    func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?)
+    /// Turns into the CPU if the accelerator fails on the way.
+    func acceleratorInUse() -> Accelerator
     func free()
 }
 
@@ -43,6 +48,8 @@ final class Engine: Sendable {
 
     /// The first is the default.
     var voices: [String] { state.withLock { $0.voices } }
+    /// What is in use, and why that is not what was asked for.
+    var accelerator: (inUse: Accelerator, problem: String?) { state.withLock { $0.accelerator } }
 
     /// One text to speak.
     final class Request: @unchecked Sendable {
@@ -61,6 +68,7 @@ final class Engine: Sendable {
 
     private struct State {
         var voices: [String]
+        var accelerator: (inUse: Accelerator, problem: String?)
         var closed = false
         var newest: Request?
         /// Whether the newest request is over: cancelled, ended, failed or read to the end.
@@ -94,10 +102,12 @@ final class Engine: Sendable {
 
     private typealias Waiting = CheckedContinuation<Piece?, any Error>
 
-    private init(model: any SpeechModel, queue: DispatchQueue) {
+    private init(
+        model: any SpeechModel, accelerator: (inUse: Accelerator, problem: String?), queue: DispatchQueue
+    ) {
         self.model = model
         self.queue = queue
-        state = OSAllocatedUnfairLock(initialState: State(voices: model.voices()))
+        state = OSAllocatedUnfairLock(initialState: State(voices: model.voices(), accelerator: accelerator))
     }
 
     deinit {
@@ -105,10 +115,22 @@ final class Engine: Sendable {
     }
 
     /// Runs `load` on the queue.
-    static func open(_ load: @escaping @Sendable () throws -> any SpeechModel) async throws -> Engine {
+    static func open(
+        accelerator: Accelerator = .cpu, _ load: @escaping @Sendable () throws -> any SpeechModel
+    ) async throws -> Engine {
         let queue = DispatchQueue(label: "Bokbok", qos: .userInitiated)
         return try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { Engine(model: try load(), queue: queue) }) }
+            queue.async {
+                continuation.resume(with: Result {
+                    let model = try load()
+                    do {
+                        return Engine(model: model, accelerator: try model.use(accelerator), queue: queue)
+                    } catch {
+                        model.free()
+                        throw error
+                    }
+                })
+            }
         }
     }
 
@@ -239,6 +261,26 @@ final class Engine: Sendable {
         _ = try result.get()
     }
 
+    /// Changes the accelerator on the queue, after the running native call. The newest request goes on.
+    func use(_ accelerator: Accelerator) async throws {
+        try Task.checkCancellation()
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            queue.async {
+                continuation.resume(with: Result {
+                    if self.state.withLock({ $0.closed }) { throw BokbokError.closed }
+                    do {
+                        let now = try self.model.use(accelerator)
+                        self.state.withLock { $0.accelerator = now }
+                    } catch {
+                        let now = (self.model.acceleratorInUse(), error.localizedDescription)
+                        self.state.withLock { $0.accelerator = now }
+                        throw error
+                    }
+                })
+            }
+        }
+    }
+
     private func end(_ request: Request, with result: Result<Piece?, any Error>) {
         let waiting = state.withLock { state -> Waiting? in
             guard state.newest === request else { return nil }
@@ -278,7 +320,11 @@ final class Engine: Sendable {
     private func answer(_ request: Request, with work: (any SpeechModel) throws -> Piece?) {
         guard state.withLock({ $0.newest === request && $0.waiting != nil }) else { return }
         let result = Result { try work(model) }
+        let inUse = model.acceleratorInUse()
         let waiting = state.withLock { state -> Waiting? in
+            if state.accelerator.inUse != inUse {
+                state.accelerator = (inUse, "The GPU stopped working in the middle of a text.")
+            }
             guard state.newest === request else { return nil }
             if case .failure = result { state.over = true }
             return state.takeWaiting()
@@ -328,12 +374,14 @@ struct BokbokNative: SpeechModel, @unchecked Sendable {
     private let files: BokbokModelFiles
 
     /// For `Engine.open`.
-    init(_ files: BokbokModelFiles, threads: Int, precision: BokbokTTS.Precision) throws {
+    init(_ files: BokbokModelFiles, threads: Int, precision: BokbokTTS.Precision, cpuFallback: Bool) throws {
         try files.check()
         guard let tts = bb_tts_open(files.url.path, nativeThreads(threads)) else {
             throw files.error(lastError(), kind: bb_last_error_kind())
         }
-        guard bb_tts_set_precision(tts, precision.native) >= 0 else {
+        // `Engine.open` sets the accelerator after these, as it has to be.
+        guard bb_tts_set_precision(tts, precision.native) >= 0, bb_tts_set_cpu_fallback(tts, cpuFallback ? 1 : 0) == 0
+        else {
             defer { bb_tts_free(tts) }
             throw BokbokError.engine(lastError())
         }
@@ -352,11 +400,28 @@ struct BokbokNative: SpeechModel, @unchecked Sendable {
         try nextPiece(of: files, in: &text) { bb_tts_next(tts, &$0, &$1) } words: { bb_tts_words(tts, &$0) }
     }
 
+    func use(_ accelerator: Accelerator) throws -> (inUse: Accelerator, problem: String?) {
+        let inUse = bb_tts_set_accelerator(tts, accelerator.native)
+        guard inUse >= 0 else { throw files.error(lastError(), kind: bb_last_error_kind()) }
+        return inUse == accelerator.native ? (accelerator, nil) : (.cpu, lastError())
+    }
+
+    func acceleratorInUse() -> Accelerator { bb_tts_get_accelerator(tts) == BB_ACCELERATOR_GPU ? .gpu : .cpu }
+
     func free() { bb_tts_free(tts) }
 }
 
 /// More than 64 would be an error.
 func nativeThreads(_ threads: Int) -> Int32 { Int32(min(max(threads, 1), 64)) }
+
+private extension Accelerator {
+    var native: Int32 {
+        switch self {
+        case .cpu: BB_ACCELERATOR_CPU
+        case .gpu: BB_ACCELERATOR_GPU
+        }
+    }
+}
 
 private extension BokbokTTS.Precision {
     var native: Int32 {

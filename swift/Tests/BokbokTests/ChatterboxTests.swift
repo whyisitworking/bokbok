@@ -25,9 +25,9 @@ extension AllTests { @Suite struct ChatterboxTests {
 
         // What was computed of the voice is there for the next time, and goes into no backup.
         let kept = folder.names("prepared")
-        #expect(kept.count == 1 && folder.names("prepared/\(kept[0])").count == 1)
+        #expect(kept.count == 1 && kept[0].hasSuffix(".prefix"))
         #expect(try prepared.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true)
-        try folder.write(Data(count: 1), "prepared/of another model/voice")
+        try folder.write(Data(count: 1), "prepared/494047232-1/1.prefix") // as version 0.2.0
         _ = try await open()
         #expect(folder.names("prepared") == kept)
     }
@@ -98,7 +98,7 @@ extension AllTests { @Suite struct ChatterboxTests {
         #expect(folder.names("") == ["me.cbv", "prepared"])
         #expect(tts.voices == ["original"])
         // Only what was computed of the model's own voice is left.
-        #expect(folder.names("prepared/\(folder.names("prepared")[0])").count == 1)
+        #expect(folder.names("prepared").count == 1)
         await #expect(throws: BokbokError.unknownVoice("me")) { try await tts.speak(sentence, voice: "me") }
         await #expect(throws: BokbokError.unknownVoice("me")) { try await tts.removeVoice("me") }
         await expectEngineError { try await tts.removeVoice("original") }
@@ -166,13 +166,13 @@ extension AllTests { @Suite struct ChatterboxTests {
     @Test func deletedPreparedVoicesStayOutOfBackups() throws {
         let root = folder.url.appendingPathComponent("prepared", isDirectory: true)
         try deletePrepared(in: root) // nothing there yet
-        try folder.write(Data(count: 10), "model.ktw")
-        let inner = try preparedFolder(in: root, for: folder.url.appendingPathComponent("model.ktw"))
-        try Data(count: 10).write(to: inner.appendingPathComponent("1.prefix"))
+        try makePrepared(root)
+        try folder.write(Data(count: 10), "prepared/1.prefix")
+        try folder.write(Data(count: 10), "prepared/494047232-1/1.prefix") // as version 0.2.0
+        try makePrepared(root)
+        #expect(folder.names("prepared") == ["1.prefix"])
         try deletePrepared(in: root)
         #expect(folder.names("prepared").isEmpty)
-        // As an engine does that is still open.
-        try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
         let values = try URL(fileURLWithPath: root.path).resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(values.isExcludedFromBackup == true)
     }
@@ -189,10 +189,11 @@ extension AllTests { @Suite struct ChatterboxTests {
     /// Each has a folder of its own, since a store deletes what it does not know.
     @Test func whereDownloadsAre() async throws {
         #expect(ChatterboxModel.nano.downloadSize == 494_212_672)
+        #expect(ChatterboxModel.turbo.downloadSize / 1_000_000 == 768)
         #expect(ChatterboxCloning.downloadSize == 268_290_816)
         let places = [
-            ModelStore.standard.root, ChatterboxModel.store.root, ChatterboxCloning.store.root,
-            ChatterboxNative.preparedVoices,
+            ModelStore.standard.root, ChatterboxModel.nano.store.root, ChatterboxModel.turbo.store.root,
+            ChatterboxCloning.store.root, ChatterboxNative.preparedVoices,
         ]
         #expect(Set(places.map(\.lastPathComponent)).count == places.count)
         #expect(Set(places.map { $0.deletingLastPathComponent() }).count == 1)
@@ -208,6 +209,38 @@ extension AllTests { @Suite struct ChatterboxTests {
         #expect(try Data(contentsOf: files.url) == fake.data)
         try await store.deleteDownload(.nano)
         #expect(!store.isDownloaded(.nano))
+    }
+
+    /// With the folder, revision, names and sizes of version 0.2.0. Turbo has a folder and a revision of its own.
+    @Test func nanoAndTurboDoNotDisturbEachOther() async throws {
+        let nano = ChatterboxModel.nano.makeStore(in: folder.url)
+        let turbo = ChatterboxModel.turbo.makeStore(in: folder.url)
+        func put(_ path: String, _ files: [(String, Int64)]) throws {
+            let inner = folder.url.appendingPathComponent(path, isDirectory: true)
+            try FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+            for (name, size) in files {
+                let url = inner.appendingPathComponent(name)
+                #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
+                let file = try FileHandle(forWritingTo: url)
+                try file.truncate(atOffset: UInt64(size))
+                try file.close()
+            }
+        }
+        let turboFolder = "bokbok-chatterbox-turbo/\(ReleasedTurboFiles.revision)"
+        let turboFiles = ReleasedTurboFiles.files[.turbo]!.map { ($0.name, $0.size) }
+        try put(
+            "bokbok-chatterbox/edd0471bbb6f4c502b8f03ea60d6f427ff82d2ba",
+            [("chatterbox_nano.ktw", 494_047_232), ("chatterbox_nano.cbv", 165_440)])
+        #expect(nano.isDownloaded(.nano))
+        #expect(!turbo.isDownloaded(.turbo))
+        try put(turboFolder, turboFiles)
+        #expect(turbo.isDownloaded(.turbo))
+        try await turbo.deleteDownload(.turbo)
+        #expect(nano.isDownloaded(.nano))
+        try put(turboFolder, turboFiles)
+        try await nano.deleteDownload(.nano)
+        #expect(!nano.isDownloaded(.nano))
+        #expect(turbo.isDownloaded(.turbo))
     }
 
     /// The files that the other tests use are those of the release.

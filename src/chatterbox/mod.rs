@@ -1,4 +1,4 @@
-//! Chatterbox Nano: a language model writes speech tokens for the text, and a second network turns them into sound.
+//! Chatterbox Nano and Turbo: a language model writes speech tokens for the text, and a second network turns them into sound.
 //!
 //! It shares the numeric parts of the library with the other models, and nothing else: `tests/boundary.rs` checks that.
 mod attention;

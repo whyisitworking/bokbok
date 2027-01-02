@@ -23,25 +23,28 @@ import kotlinx.coroutines.flow.collect
 import java.io.File
 
 /** The models of both engines of the library. An app that needs only one engine can call it directly. */
-enum class Model(val title: String, private val bokbok: BokbokModel?) {
+enum class Model(
+    val title: String, private val bokbok: BokbokModel?, private val chatterbox: ChatterboxModel? = null,
+) {
     PICO("KittenTTS pico", BokbokModel.PICO),
     NANO("KittenTTS nano", BokbokModel.NANO),
     MINI("KittenTTS mini", BokbokModel.MINI),
     KOKORO("Kokoro", BokbokModel.KOKORO),
-    CHATTERBOX_NANO("Chatterbox Nano, expressive", null);
+    CHATTERBOX_NANO("Chatterbox Nano, expressive", null, ChatterboxModel.NANO),
+    CHATTERBOX_TURBO("Chatterbox Turbo, larger, slower", null, ChatterboxModel.TURBO);
 
-    val isChatterbox get() = bokbok == null
-    val voices: List<BokbokVoice> get() = bokbok?.voices ?: ChatterboxModel.NANO.voices
-    val downloadSize get() = bokbok?.downloadSize ?: ChatterboxModel.NANO.downloadSize
+    val isChatterbox get() = chatterbox != null
+    val voices: List<BokbokVoice> get() = bokbok?.voices ?: chatterbox!!.voices
+    val downloadSize get() = bokbok?.downloadSize ?: chatterbox!!.downloadSize
 
-    /** Chatterbox Nano needs a processor with ARMv8.2. */
+    /** Chatterbox needs a processor with ARMv8.2. */
     val isSupported get() = if (isChatterbox) ChatterboxTts.isSupported else BokbokTts.isSupported
 
     fun isDownloaded(context: Context) =
-        bokbok?.isDownloaded(context) ?: ChatterboxModel.NANO.isDownloaded(context)
+        bokbok?.isDownloaded(context) ?: chatterbox!!.isDownloaded(context)
 
     suspend fun deleteDownload(context: Context) =
-        if (bokbok != null) bokbok.deleteDownload(context) else ChatterboxModel.NANO.deleteDownload(context)
+        if (bokbok != null) bokbok.deleteDownload(context) else chatterbox!!.deleteDownload(context)
 
     /** Brings the files, which returns at once if they are there, and then opens the engine. */
     suspend fun open(
@@ -56,7 +59,7 @@ enum class Model(val title: String, private val bokbok: BokbokModel?) {
                 cpuFallback = true, interruptions = InterruptionBehavior.PAUSE,
             ))
         }
-        val files = ChatterboxModel.NANO.download(context, onProgress = onProgress)
+        val files = chatterbox!!.download(context, onProgress = onProgress)
         onDownloaded()
         return ChatterboxSpeaker(ChatterboxTts.open(
             context, files, options.accelerator, options.method, cpuFallback = true,
@@ -66,7 +69,7 @@ enum class Model(val title: String, private val bokbok: BokbokModel?) {
 }
 
 /**
- * What an engine is opened with. [isFast] is not for Chatterbox Nano, and [method] for nothing else: without one, the
+ * What an engine is opened with. [isFast] is not for Chatterbox, and [method] for nothing else: without one, the
  * voice decides.
  */
 data class Options(
@@ -87,7 +90,7 @@ interface Speaker : AutoCloseable {
     fun pause()
     suspend fun resume(): Boolean
 
-    // Only Chatterbox Nano speaks with voices of the user's own.
+    // Only Chatterbox speaks with voices of the user's own.
     suspend fun addVoice(file: File): Unit = throw UnsupportedOperationException()
     suspend fun removeVoice(name: String): Unit = throw UnsupportedOperationException()
 }

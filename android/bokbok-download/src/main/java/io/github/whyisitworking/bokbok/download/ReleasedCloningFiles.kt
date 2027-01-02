@@ -1,6 +1,9 @@
 package io.github.whyisitworking.bokbok.download
 
-/** The commit of the repository on Hugging Face that has the file below. Not the one of the model, as in [CHATTERBOX_REVISION]. */
+/**
+ * The commit of the repository on Hugging Face that has the file below. Not the one of a model, as in
+ * [CHATTERBOX_REVISION].
+ */
 internal const val CLONING_REVISION = "76b5da0eb18b4019118d42a4cad1a91e0758d2c9"
 internal const val DEFAULT_CLONING_SOURCE = "https://huggingface.co/gareeeb/bokbok/resolve/$CLONING_REVISION/tts/"
 

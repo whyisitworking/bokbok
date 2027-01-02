@@ -27,7 +27,7 @@
 //! | [`fe`] | English text to phoneme tokens |
 //! | `model` | the network, one type per module of the PyTorch original |
 //! | `accel` | runs the decoder, the heavy part of the vocoder and, for speed, the text model on a GPU |
-//! | `chatterbox` | Chatterbox Nano: its network, text and voices, apart from all of the above. With the feature of that name |
+//! | `chatterbox` | Chatterbox Nano and Turbo: its network, text and voices, apart from all of the above. With the feature of that name |
 //! | `kernels` | convolutions, attention, LSTM and other numeric building blocks |
 //! | [`Synthesizer`] | runs a model: threads, precision, batches |
 //! | `runtime`, `spectral`, `speech`, `unicode` | what all models share besides the kernels |
@@ -68,7 +68,7 @@ mod tensor;
 mod testing;
 mod tts;
 mod unicode;
-#[allow(dead_code)] // Chatterbox Nano alone uses some
+#[allow(dead_code)] // Chatterbox alone uses some
 #[rustfmt::skip] // generated
 mod unicode_tables;
 mod voices;

@@ -73,7 +73,7 @@ private fun chatterboxVoices(tts: Long) = voiceNames { ChatterboxNative.voiceNam
 internal fun checkChatterboxSupport() {
     if (!Native.loaded) throw BokbokException.UnsupportedDevice()
     if (!ChatterboxNative.isSupported()) {
-        throw BokbokException.UnsupportedDevice("Chatterbox Nano needs a processor with ARMv8.2.")
+        throw BokbokException.UnsupportedDevice("Chatterbox needs a processor with ARMv8.2.")
     }
 }
 
@@ -90,8 +90,8 @@ internal fun loadChatterbox(
         fun check(status: Int) {
             if (status < 0) throw files.modelError(lastError(), Native.lastErrorKind())
         }
-        val folder = preparedFolder(prepared, files.path.resolveSibling(files.names[0]))
-        check(ChatterboxNative.setCacheFolder(tts, folder.path.toByteArray()))
+        deleteOldPrepared(prepared)
+        check(ChatterboxNative.setCacheFolder(tts, prepared.path.toByteArray()))
         check(ChatterboxNative.setMethod(tts, method.native))
         check(ChatterboxNative.setWatermark(tts, watermark))
         check(ChatterboxNative.setCpuFallback(tts, cpuFallback))
@@ -104,11 +104,12 @@ internal fun loadChatterbox(
     }
 }
 
-/** The folder in [root] for this file of a model. Deletes those of others, which nobody would use any more. */
-internal fun preparedFolder(root: File, model: File): File {
-    val folder = File(root, "${model.length()}-${model.lastModified()}")
-    root.listFiles { file -> file != folder }?.forEach { it.deleteRecursively() }
-    return folder
+/**
+ * Deletes the folders that version 0.2.0 made in [root], one for each file of a model. Now the files of all models are in
+ * [root] itself, so that the library finds all that was computed from a voice when it is removed.
+ */
+internal fun deleteOldPrepared(root: File) {
+    root.listFiles { file -> file.isDirectory }?.forEach { it.deleteRecursively() }
 }
 
 /**

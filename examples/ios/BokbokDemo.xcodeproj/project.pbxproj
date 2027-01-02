@@ -169,6 +169,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Bokbok;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "To make a voice from a recording. Neither leaves this device.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -188,6 +189,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Bokbok;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "To make a voice from a recording. Neither leaves this device.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
-"""Convert Chatterbox Nano and its own voice into the library's files.
+"""Convert Chatterbox Nano or Turbo and its own voice into the library's files.
 
-    python convert.py [--precision mixed|fp32] [--out ../../models]
+    python convert.py [--model nano|turbo] [--precision mixed|fp32] [--out ../../models]
     python convert.py --cloning [...]        # instead: the networks that make a voice from a recording
 
 `mixed`, what apps use, has the language model's matrices in int8 and the sound part's weights in half precision.
@@ -45,7 +45,8 @@ from container import (KIND_BYTES, KIND_HALVES, KIND_I32, KIND_INT8, KIND_PACKED
 from source import check, folder, load, tokenizer_files
 
 # Attention heads (layer, head) whose attention follows the text.
-TIMING_HEADS = [(7, 10), (5, 5), (6, 4), (3, 7)]
+TIMING_HEADS = {"nano": [(7, 10), (5, 5), (6, 4), (3, 7)],
+                "turbo": [(4, 6), (5, 14), (11, 4), (13, 1)]}
 # Small layers whose errors would be heard: they stay in single precision.
 SINGLE = ("flow.spk_embed_affine_layer", "voc.conv_pre", "voc.ups.0.", "voc.f0_predictor.classifier", "voc.source_downs",
           "voc.conv_post", "t3.cond_enc")
@@ -218,20 +219,20 @@ def write_identity(out: Writer) -> None:
     out.add("identity", np.frombuffer(digest.digest(), np.uint8), KIND_BYTES)
 
 
-def convert(files: Path, out: Path, precision: str) -> list[Path]:
-    model = load(files)
+def convert(files: Path, out: Path, precision: str, model: str = "nano") -> list[Path]:
+    original = load(files, model)
     weights = Writer()
-    for name, value in tensors(model).items():
+    for name, value in tensors(original).items():
         write(weights, name, value, precision)
     write_tokenizer(weights, files)
-    weights.add("timing.heads", TIMING_HEADS, KIND_I32)
+    weights.add("timing.heads", TIMING_HEADS[model], KIND_I32)
     write_identity(weights)
     voices = Writer()
     voices.add("format", [1], KIND_I32)
-    write_voice(voices, "original", model.conds, "Part of Chatterbox Nano by Resemble AI", "MIT")
+    write_voice(voices, "original", original.conds, f"Part of Chatterbox {model.title()} by Resemble AI", "MIT")
     out.mkdir(parents=True, exist_ok=True)
-    paths = [out / ("chatterbox_nano.ktw" if precision == "mixed" else "chatterbox_nano_fp32.ktw"),
-             out / "chatterbox_nano.cbv"]
+    paths = [out / (f"chatterbox_{model}.ktw" if precision == "mixed" else f"chatterbox_{model}_fp32.ktw"),
+             out / f"chatterbox_{model}.cbv"]
     for writer, path in zip((weights, voices), paths):
         print(f"{path}: {len(writer.items)} tensors, {writer.save(path) / 1e6:.2f} MB")
     return paths
@@ -239,9 +240,14 @@ def convert(files: Path, out: Path, precision: str) -> list[Path]:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--model", choices=tuple(TIMING_HEADS), default="nano")
     parser.add_argument("--precision", choices=("mixed", "fp32"), default="mixed")
     parser.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "models")
-    parser.add_argument("--files", type=Path, default=folder(), help="the original's files")
-    parser.add_argument("--cloning", action="store_true", help="write the networks that make a voice")
+    parser.add_argument("--files", type=Path, help="the original's files")
+    parser.add_argument("--cloning", action="store_true", help="write the networks that make a voice, the same for both models")
     arguments = parser.parse_args()
-    (convert_cloning if arguments.cloning else convert)(arguments.files, arguments.out, arguments.precision)
+    if arguments.cloning:
+        convert_cloning(arguments.files or folder(), arguments.out, arguments.precision)
+    else:
+        files = arguments.files or folder(arguments.model)
+        convert(files, arguments.out, arguments.precision, arguments.model)

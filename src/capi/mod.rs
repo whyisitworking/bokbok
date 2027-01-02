@@ -1,5 +1,5 @@
 //! The C API for Kotlin, Swift and everything else: `bokbok.h` declares the simple one, which most apps need, and
-//! `bokbok_lowlevel.h` the parts behind it. `bokbok_chatterbox.h` is for Chatterbox Nano.
+//! `bokbok_lowlevel.h` the parts behind it. `bokbok_chatterbox.h` is for Chatterbox.
 //!
 //! Every function here checks its pointers for null and reports errors through `bb_last_error`. No panic
 //! crosses the boundary. What cannot be checked is the caller's side of the contract, which the headers spell

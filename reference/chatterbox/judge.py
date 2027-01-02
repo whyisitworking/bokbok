@@ -1,5 +1,6 @@
 """Does the engine speak as well, and with as much life, as the original? Both speak the same texts with several seeds,
-and everything here compares averages, because no two seeds give the same speech.
+and everything here compares averages, because no two seeds give the same speech. It is Nano, or Turbo with `--model turbo`
+before or after any of these, with the same limits.
 
     judge.py original SET SEEDS [--shard I/N]                    clips of the original, for example for seeds 0-9
     judge.py engine SET SEEDS [--method fast|original] [--neon|--gpu|--noise]     clips of `target/release/chatterbox_probe`
@@ -8,7 +9,7 @@ and everything here compares averages, because no two seeds give the same speech
     judge.py measure FOLDER... [--shard I/N]                     what follows is measured once per clip
     judge.py verdict BASE OTHER [--seeds SEEDS] [--against SEEDS] [--same-words]
 
-SET is `short`, the 60 texts, or `long`. Clips are in `models/gate/SET-WHO`, each with what was measured beside it. The
+SET is `short`, the 60 texts, or `long`. Clips are in `models/gate/SET-WHO`, Turbo's in `models/gate_turbo/SET-WHO`, each with what was measured beside it. The
 flattened and the buzzing clips have to fail, and the original with other seeds has to pass: else the measures are wrong.
 With --same-words, both are the engine's with the same seeds, for example on the CPU and on the GPU. Then only the sound
 can differ, and the limits are much narrower. --noise shows what chance does: the CPU with other noise in the vocoder.
@@ -28,7 +29,7 @@ import torch
 from texts import LONG, TEXTS
 
 ROOT = Path(__file__).resolve().parents[2]
-CLIPS = ROOT / "models/gate"
+MODEL, CLIPS = "nano", ROOT / "models/gate"                       # what `--model` changes
 SETS = {"short": TEXTS, "long": LONG}
 RATE = 24000
 FLATTER = 0.85
@@ -66,7 +67,7 @@ def sentences(text: str) -> list[str]:
 def make_original(name: str, seeds: list[int], shard: str) -> None:
     from source import load
     torch.set_num_threads(2)
-    model, said = load(), {}
+    model, said = load(model=MODEL), {}
     # The engine has none, and the comparison is about the speech.
     model.watermarker.apply_watermark = lambda wav, sample_rate: wav
     inference = model.t3.inference_turbo
@@ -97,7 +98,7 @@ def digest(path: Path) -> str:
 
 def make_engine(name: str, method: str, seeds: list[int], shard: str, program: Path, way: str) -> None:
     folder, neon = CLIPS / f"{name}-engine-{method}{way and '-' + way}", way == "neon"
-    maker = {"program": digest(program), "model": digest(ROOT / "models/chatterbox_nano.ktw"), "neon": neon}
+    maker = {"program": digest(program), "model": digest(ROOT / f"models/chatterbox_{MODEL}.ktw"), "neon": neon}
     folder.mkdir(parents=True, exist_ok=True)
     made_by = folder / "made_by.json"
     if not made_by.exists():
@@ -111,7 +112,7 @@ def make_engine(name: str, method: str, seeds: list[int], shard: str, program: P
     options = {"gpu": ["--gpu"], "noise": ["--noise", "1"], "marked": ["--watermark"]}.get(way, [])
     for number, seed, path in work(SETS[name], seeds, folder, shard):
         text, dump, sound = SETS[name][number], path.with_suffix(".dump"), path.with_suffix(".part")
-        subprocess.run([program, ROOT / "models/chatterbox_nano", text, sound,
+        subprocess.run([program, ROOT / f"models/chatterbox_{MODEL}", text, sound,
                         "--method", method, "--seed", str(1000 * seed + number), "--dump", dump, "--threads", "2", *options],
                        check=True, stdout=subprocess.DEVNULL, env=environment)
         pieces = json.loads(dump.read_text())
@@ -157,6 +158,9 @@ HOP = 480
 def semitones(samples: np.ndarray) -> np.ndarray:
     """The pitch every 20 ms, not a number where there is none."""
     pitch, _, _ = librosa.pyin(samples, fmin=65, fmax=500, sr=RATE, frame_length=1536, hop_length=HOP)
+    if MODEL == "turbo":
+        # The original hums at -93 dB in its pauses, which the tracker takes for a voice.
+        pitch[librosa.feature.rms(y=samples, frame_length=1536, hop_length=HOP)[0] < 10 ** (-70 / 20)] = np.nan
     return 12 * np.log2(pitch / 100)
 
 
@@ -256,9 +260,9 @@ class Listener:
         bundle = torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H
         self.recogniser, self.labels = bundle.get_model().eval(), bundle.get_labels()
         self.encoder = VoiceEncoder()
-        self.encoder.load_state_dict(load_file(folder() / "ve.safetensors"))
+        self.encoder.load_state_dict(load_file(folder(MODEL) / "ve.safetensors"))
         self.encoder.eval()
-        conditions = torch.load(folder() / "conds.pt", weights_only=True, map_location="cpu")
+        conditions = torch.load(folder(MODEL) / "conds.pt", weights_only=True, map_location="cpu")
         self.voice = conditions["t3"]["speaker_emb"].numpy().ravel()
 
     def logits(self, samples: np.ndarray) -> tuple[np.ndarray, torch.Tensor]:
@@ -312,7 +316,7 @@ def of_words(listener: Listener, facts: dict, samples: np.ndarray) -> dict:
     from timing import SETTINGS, times, words
     from transformers import AutoTokenizer
     global _tokenizer
-    _tokenizer = globals().get("_tokenizer") or AutoTokenizer.from_pretrained(folder())
+    _tokenizer = globals().get("_tokenizer") or AutoTokenizer.from_pretrained(folder(MODEL))
     if facts["parts"] != 1:
         return {}
     piece, text = facts["pieces"][0], facts["text"]
@@ -540,9 +544,11 @@ def marked(folders: list[Path]) -> bool:
 
 
 def main() -> None:
+    global MODEL, CLIPS
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=["original", "engine", "flattened", "buzzing", "measure", "verdict", "watermark"])
     parser.add_argument("names", nargs="+")
+    parser.add_argument("--model", choices=["nano", "turbo"], default="nano")
     parser.add_argument("--shard", default="0/1")
     parser.add_argument("--method", choices=["fast", "balanced", "original"], default="balanced")
     parser.add_argument("--program", type=Path, default=ROOT / "target/release/chatterbox_probe")
@@ -556,6 +562,9 @@ def main() -> None:
     parser.add_argument("--seeds")
     parser.add_argument("--against")
     options = parser.parse_args()
+    MODEL = options.model
+    if MODEL != "nano":
+        CLIPS = ROOT / f"models/gate_{MODEL}"
     if options.what == "measure":
         return measure([CLIPS / name for name in options.names], options.shard)
     if options.what == "watermark":

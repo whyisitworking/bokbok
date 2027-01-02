@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showsLicences = false
     @State private var showsVoices = false
     @State private var showsCloning = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Form {
@@ -36,6 +37,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $showsCloning) { CloneView(model: model) }
+        .onChange(of: scenePhase) { model.sceneChanged(to: $0) }
         .tint(.primary) // black and white, like the Android demo
     }
 
@@ -97,6 +99,10 @@ struct ContentView: View {
                 Text("\(model.speed, format: .number.precision(.fractionLength(1)))×")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+            }
+            Toggle(isOn: $model.wantsGPU) {
+                Text("GPU")
+                Text(model.acceleratorProblem ?? (model.accelerator == .gpu ? "In use" : "Not in use"))
             }
         }
     }
@@ -204,7 +210,7 @@ private struct Timing: View {
             Text("\(speedup, format: .number.precision(.fractionLength(speedup < 10 ? 1 : 0)))×")
                 .font(.system(.largeTitle, weight: .bold))
             Group {
-                Text(speedup < 1 ? "real time on the CPU" : "faster than real time on the CPU")
+                Text(speedup < 1 ? "real time" : "faster than real time")
                 Text("\(seconds) s of speech in \(milliseconds(result.computing)) ms")
                 Text("First sound after \(milliseconds(result.firstAudio)) ms")
             }

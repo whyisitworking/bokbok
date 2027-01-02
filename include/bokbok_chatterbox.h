@@ -1,11 +1,13 @@
-/* Chatterbox Nano by Resemble AI: English speech with more expression than the models of bokbok.h, for more computing.
- * Only in libraries built with the feature `chatterbox`.
+/* Chatterbox Nano and Turbo by Resemble AI: English speech with more expression than the models of
+ * bokbok.h, for more computing. Only in libraries built with the feature `chatterbox`.
  *
  *     bb_chatterbox* tts = bb_chatterbox_open("models/chatterbox_nano", 0);
  *     if (!tts || bb_chatterbox_start(tts, "Hello there.", NULL) < 0) ... bb_last_error() ...
  *     const float* samples; int64_t n;
  *     while (bb_chatterbox_next(tts, &samples, &n) > 0) play(samples, n);
  *     bb_chatterbox_free(tts);
+ *
+ * models/chatterbox_turbo is the larger model, Turbo: its language part does 3.4 times the work, so it is slower.
  *
  * Errors, threads and the lifetime of what the functions return are as in bokbok.h: functions that return an int give -1
  * after an error, and 0 otherwise unless they say something else. */
@@ -77,16 +79,16 @@ BB_API int bb_chatterbox_prepare(bb_chatterbox* t, const char* voice);
  * under the same name is replaced, which ends the text that it speaks. The names of the model's own voices are taken. The names that
  * bb_chatterbox_voice_name gave are no longer valid. */
 BB_API int bb_chatterbox_add_voice(bb_chatterbox* t, const char* path);
-/* Forgets an added voice, and deletes what the cache folder has of it. Ends the text that it speaks. The names that
- * bb_chatterbox_voice_name gave are no longer valid. */
+/* Forgets an added voice, and deletes what the cache folder has of it, from both models. Ends the text
+ * that it speaks. The names that bb_chatterbox_voice_name gave are no longer valid. */
 BB_API int bb_chatterbox_remove_voice(bb_chatterbox* t, const char* name);
 /* Makes a voice file (.cbv) from a recording. ONLY CLONE YOUR OWN VOICE, OR ONE WHOSE SPEAKER AGREED. Whoever has the file
  * can speak with that voice: keep it where only the app can read it.
- * weights: chatterbox_nano_clone.ktw, which nothing else needs. samples: mono, -1 to 1, 8,000 to 192,000 a second, more
- * than 5 seconds of one person without music or echo; 10 to 15 are best. name: up to 64 bytes. path: the file to write. It
- * appears only when it is complete, and replaces one that was there. n_threads: 0 for the default.
- * Needs no bb_chatterbox, and frees its memory at the end. If the recording is of no use, the kind of the error is
- * BB_ERROR_RECORDING, and the message says why. */
+ * weights: chatterbox_nano_clone.ktw, for both models, which nothing else needs. samples: mono, -1 to 1, 8,000 to
+ * 192,000 a second, more than 5 seconds of one person without music or echo; 10 to 15 are best. name: up to 64 bytes.
+ * path: the file to write. It appears only when it is complete, and replaces one that was there. n_threads: 0 for the
+ * default. Needs no bb_chatterbox, and frees its memory at the end. If the recording is of no use, the kind of the error
+ * is BB_ERROR_RECORDING, and the message says why. */
 BB_API int bb_chatterbox_make_voice(const char* weights, const float* samples, int64_t n_samples, int sample_rate,
                                     const char* name, const char* path, int n_threads);
 

@@ -60,8 +60,9 @@ BB_API int bb_last_error_kind(void);
                                 for short texts. Needs Vulkan 1.1, fp16 arithmetic, subgroups and
                                 texel buffers large enough for 20 s of speech (longer pieces do not fit:
                                 bb_tts_next splits them, unless the CPU may take over).
-                                Metal (feature `metal`, for Macs): with BB_PRECISION_FAST also ALBERT, for
-                                texts of any length. Needs macOS 26 and a GPU with Metal 4.
+                                Metal (feature `metal`, for Macs, iPhones and iPads): with BB_PRECISION_FAST also ALBERT, for
+                                texts of any length. Needs iOS 26 or macOS 26 and a GPU with Metal 4
+                                (A14, M1 or later). Fails while an iPhone app is in the background.
                                 Keeps the working memory of up to 30 s of speech (with Vulkan about 170 MB for
                                 nano, more for mini and Kokoro) until the engine is freed or switched to the CPU. */
 

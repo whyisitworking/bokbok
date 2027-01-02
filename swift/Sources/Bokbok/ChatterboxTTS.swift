@@ -16,7 +16,7 @@ public enum ChatterboxMethod: Sendable {
     case original
 }
 
-/// Turns English text into speech with Chatterbox Nano, on the device. It speaks with more expression than the models
+/// Turns English text into speech with Chatterbox, on the device. It speaks with more expression than the models
 /// of ``BokbokTTS``, but needs more computing and more memory. It runs on the CPU.
 ///
 /// ```swift

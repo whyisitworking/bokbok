@@ -18,7 +18,7 @@ public enum class ChatterboxMethod {
 }
 
 /**
- * Turns English text into speech with Chatterbox Nano, on the device. It speaks with more expression than the models of
+ * Turns English text into speech with Chatterbox, on the device. It speaks with more expression than the models of
  * [BokbokTts], but needs more computing and more memory: use the GPU, which is the default here.
  *
  * ```
