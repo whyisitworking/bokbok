@@ -9,12 +9,17 @@ nonisolated public struct Report: Sendable {
     public init(_ kind: ReportKind, _ words: String, text: String?) { (self.kind, self.words, self.text) = (kind, words, text) }
 }
 
-/// The same as from the Android app, keys sorted.
+/// A document of Google's Firestore, as from the Android app, keys sorted. Its rules refuse anything longer.
 nonisolated public func reportJSON(_ report: Report, version: String) -> Data {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    var fields = [
+        "kind": ["stringValue": report.kind.rawValue], "version": ["stringValue": version],
+        "words": ["stringValue": String(report.words.unicodeScalars.prefix(5_000))],
+    ]
+    if let text = report.text { fields["text"] = ["stringValue": String(text.unicodeScalars.prefix(20_000))] }
     // Strings only: this cannot fail.
-    return try! encoder.encode(ReportBody(kind: report.kind, words: report.words, version: version, text: report.text))
+    return try! encoder.encode(["fields": fields])
 }
 
 /// False if it could not be sent, or if there is no address.
@@ -32,12 +37,6 @@ public func sendReport(_ report: Report, to address: URL?, version: String) asyn
     return (200...299).contains(http.statusCode)
 }
 
-nonisolated private struct ReportBody: Encodable {
-    var kind: ReportKind
-    var words: String
-    var version: String
-    var text: String?
-}
 
 // A followed redirect loses the body and would still answer 200.
 nonisolated private final class NoRedirects: NSObject, URLSessionTaskDelegate {

@@ -5,9 +5,9 @@ the first upload. Listing, notes and pictures are in this folder; `graphics/stor
 
 ## Before the first upload
 
-1. **Reports need an address.** Google Play asks that people can report harmful speech
-   [without leaving the app](https://support.google.com/googleplay/android-developer/answer/13985936?hl=en). Set it as
-   `bokbokReportUrl`. Without it, every report ends in "It could not be sent".
+1. **Reports.** Google Play asks that people can report harmful speech
+   [without leaving the app](https://support.google.com/googleplay/android-developer/answer/13985936?hl=en). They go to
+   Firestore in the project `zero-alpha-play`, collection `bokbok-reports`, and are read in its console. Look there regularly.
 2. **The library has to be on Maven Central** in the version of `gradle/libs.versions.toml`. Build without `bokbokMaven`.
 3. **The upload key.** Made once; keep a copy of the file and the password elsewhere:
 
@@ -23,7 +23,7 @@ the first upload. Listing, notes and pictures are in this folder; `graphics/stor
    BOKBOK_UPLOAD_KEY_ALIAS=upload
    BOKBOK_UPLOAD_KEY_PASSWORD=
    ```
-4. **The privacy policy** has to be online: `privacy-policy.html`, at `https://zeroalpha.web.app/bokbok/privacy`.
+4. **The privacy policy** is `privacy-policy.html`, and is online at `https://zeroalpha.web.app/bokbok/privacy`.
 5. **Build** with `./gradlew :app:bundleRelease`. The file is `app/build/outputs/bundle/release/app-release.aab`.
 
 ## In Play Console, the first time

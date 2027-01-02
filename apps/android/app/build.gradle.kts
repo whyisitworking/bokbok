@@ -21,7 +21,8 @@ android {
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" } // the library runs on nothing else
-        buildConfigField("String", "REPORT_URL", "\"${providers.gradleProperty("bokbokReportUrl").getOrElse("")}\"")
+        // Anyone can add a report there, and only the owner can read them.
+        buildConfigField("String", "REPORT_URL", "\"https://firestore.googleapis.com/v1/projects/zero-alpha-play/databases/(default)/documents/bokbok-reports\"")
     }
     signingConfigs {
         if (uploadKey != null) create("upload") {

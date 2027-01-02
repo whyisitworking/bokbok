@@ -24,7 +24,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>BokbokReportAddress</key>
-	<string></string>
+	<string>https://firestore.googleapis.com/v1/projects/zero-alpha-play/databases/(default)/documents/bokbok-reports</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

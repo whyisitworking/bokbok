@@ -201,6 +201,9 @@ tts.synthesize("Hello there.")?.write_wav("hello.wav")?;
 tts.synthesize(Utterance::new("Good evening.").voice("otis"))?.write_wav("otis.wav")?;
 ```
 
+**A whole app to read and try:** Bokbok itself, for [Android](apps/android) and for [iPhone and Mac](apps/apple). It reads
+texts, EPUB and PDF files aloud, saves speech as audio with captions, and makes your own voice. It is not in the stores yet.
+
 The [app guide](docs/apps.md) covers models inside the app, long texts, the GPU, C and the limits. There is a demo app
 for [iOS](examples/ios/README.md) and for [Android](examples/android/README.md).
 

@@ -10,14 +10,17 @@ enum class ReportKind { WRONG_SOUND, HARMFUL, OTHER }
 
 class Report(val kind: ReportKind, val words: String, val text: String?)
 
-// By hand: org.json is empty in JVM tests.
+// A document of Google's Firestore. Its rules refuse anything longer. By hand: org.json is empty in JVM tests.
 fun reportJson(report: Report, version: String): String = buildString {
-    append("{\"kind\":").appendQuoted(report.kind.name)
-    append(",\"words\":").appendQuoted(report.words)
-    append(",\"version\":").appendQuoted(version)
-    if (report.text != null) append(",\"text\":").appendQuoted(report.text)
-    append('}')
+    append("{\"fields\":{\"kind\":").appendValue(report.kind.name)
+    append(",\"words\":").appendValue(report.words.take(5_000))
+    append(",\"version\":").appendValue(version)
+    if (report.text != null) append(",\"text\":").appendValue(report.text.take(20_000))
+    append("}}")
 }
+
+private fun StringBuilder.appendValue(value: String): StringBuilder =
+    append("{\"stringValue\":").appendQuoted(value).append('}')
 
 private fun StringBuilder.appendQuoted(value: String): StringBuilder {
     append('"')

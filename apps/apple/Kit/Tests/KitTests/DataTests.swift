@@ -103,8 +103,8 @@ struct SmallStoreTests {
     }
     @Test func `a report holds only what the person agreed to`() {
         #expect(String(decoding: reportJSON(Report(.harmful, "It says \"x\"\nand more", text: nil), version: "1.0"), as: UTF8.self)
-            == #"{"kind":"HARMFUL","version":"1.0","words":"It says \"x\"\nand more"}"#)
+            == #"{"fields":{"kind":{"stringValue":"HARMFUL"},"version":{"stringValue":"1.0"},"words":{"stringValue":"It says \"x\"\nand more"}}}"#)
         #expect(String(decoding: reportJSON(Report(.other, "", text: "Hi"), version: "1.0"), as: UTF8.self)
-            == #"{"kind":"OTHER","text":"Hi","version":"1.0","words":""}"#)
+            == #"{"fields":{"kind":{"stringValue":"OTHER"},"text":{"stringValue":"Hi"},"version":{"stringValue":"1.0"},"words":{"stringValue":""}}}"#)
     }
 }

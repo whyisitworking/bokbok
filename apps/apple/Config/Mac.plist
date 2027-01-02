@@ -38,7 +38,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>BokbokReportAddress</key>
-	<string></string>
+	<string>https://firestore.googleapis.com/v1/projects/zero-alpha-play/databases/(default)/documents/bokbok-reports</string>
 	<key>NSServices</key>
 	<array>
 		<dict>
