@@ -37,6 +37,8 @@ class FakeEngines(var whole: String) : Engines {
     var pieces = 0
     var fault: EngineFault? = null
     var gpu = true
+    /** How long a character takes. */
+    var samplesPerCharacter = 240
 
     override suspend fun get(voice: Voice, options: EngineOptions) = object : SpeechEngine {
         override val usesGpu get() = gpu
@@ -51,13 +53,13 @@ class FakeEngines(var whole: String) : Engines {
                 if (millisPerPiece > 0) delay(millisPerPiece)
                 pieces++
                 if (piece.any(Char::isLetterOrDigit)) {
-                    val samples = FloatArray(piece.length * 240) { i ->
-                        if (piece[i / 240].isWhitespace()) 0f else (offset + at + i / 240) / 32767f
+                    val samples = FloatArray(piece.length * samplesPerCharacter) { i ->
+                        if (piece[i / samplesPerCharacter].isWhitespace()) 0f else (offset + at + i / samplesPerCharacter) / 32767f
                     }
                     val from = at
                     emit(Piece(samples, Regex("\\S+").findAll(piece).filter { it.value.any(Char::isLetterOrDigit) }.map {
                         Word(from + it.range.first..from + it.range.last,
-                            (from + it.range.first) * 240L, (from + it.range.last + 1) * 240L)
+                            (from + it.range.first) * samplesPerCharacter.toLong(), (from + it.range.last + 1) * samplesPerCharacter.toLong())
                     }.toList()))
                 }
                 at += piece.length

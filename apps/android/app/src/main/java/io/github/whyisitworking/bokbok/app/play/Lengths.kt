@@ -1,12 +1,18 @@
 package io.github.whyisitworking.bokbok.app.play
 
-import io.github.whyisitworking.bokbok.app.text.CHARACTERS_PER_SECOND
 import io.github.whyisitworking.bokbok.app.voice.SAMPLE_RATE
 
 private const val ENOUGH_TO_MEASURE = 5.0
 
-/** How long each sentence lasts, in seconds: as made where it is made, else from the number of its characters. */
-internal class Lengths(private val sentences: List<IntRange>, private val speed: Float) {
+/**
+ * How long each sentence lasts, in seconds: as made where it is made, else from the number of its characters. Before a
+ * place that was jumped to, a guess stays as it was, so that a better rate does not change the time up to there.
+ *
+ * @param firstRate Characters a second until enough is made to measure it.
+ */
+internal class Lengths(private val sentences: List<IntRange>, private val firstRate: Double) {
+    /** The guesses that stay. */
+    private val held = arrayOfNulls<Double>(sentences.size)
     private val samples = IntArray(sentences.size)
     private val complete = BooleanArray(sentences.size)
     private var completeSamples = 0L
@@ -17,6 +23,21 @@ internal class Lengths(private val sentences: List<IntRange>, private val speed:
 
     /** Seconds of the complete sentences. */
     val made: Double get() = completeSamples.toDouble() / SAMPLE_RATE
+
+    /** Characters a second. */
+    val rate: Double get() = if (made >= ENOUGH_TO_MEASURE) completeCharacters / made else firstRate
+
+    /** The guesses before this sentence stay as they are now. */
+    fun hold(before: Int) {
+        val sums = sums()
+        for (i in 0 until before) if (!complete[i] && held[i] == null) held[i] = sums[i + 1] - sums[i]
+    }
+
+    /** Takes over what another voice or speed took up to this sentence, [times] as long. */
+    fun carry(other: Lengths, before: Int, times: Double) {
+        for (i in 0 until before) held[i] = other.of(i) * times
+        isStale = true
+    }
 
     val total: Double get() = sums()[sentences.size]
 
@@ -53,10 +74,10 @@ internal class Lengths(private val sentences: List<IntRange>, private val speed:
 
     private fun sums(): DoubleArray {
         if (!isStale) return starts
-        val rate = if (made >= ENOUGH_TO_MEASURE) completeCharacters / made else (CHARACTERS_PER_SECOND * speed).toDouble()
+        val rate = rate
         for (i in sentences.indices) {
             val there = samples[i].toDouble() / SAMPLE_RATE
-            starts[i + 1] = starts[i] + if (complete[i]) there else maxOf(sentences[i].count() / rate, there)
+            starts[i + 1] = starts[i] + if (complete[i]) there else maxOf(held[i] ?: (sentences[i].count() / rate), there)
         }
         isStale = false
         return starts

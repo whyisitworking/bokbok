@@ -1,5 +1,6 @@
 package io.github.whyisitworking.bokbok.app.play
 
+import io.github.whyisitworking.bokbok.app.text.CHARACTERS_PER_SECOND
 import io.github.whyisitworking.bokbok.app.text.splitSentences
 import io.github.whyisitworking.bokbok.app.voice.EngineFault
 import io.github.whyisitworking.bokbok.app.voice.EngineOptions
@@ -79,7 +80,7 @@ class StoredSpeechPlayer(
     private var options = EngineOptions()
     private var store: SoundStore? = null
     private var stores = 0
-    private var lengths = Lengths(emptyList(), 1f)
+    private var lengths = Lengths(emptyList(), CHARACTERS_PER_SECOND.toDouble())
 
     /** What goes to the output next. */
     private var cursor = Place(0, 0)
@@ -134,8 +135,9 @@ class StoredSpeechPlayer(
         sentencesFlow.value = spans
         hasStarted = false
         cause = null
-        newSound()
+        newSound(CHARACTERS_PER_SECOND.toDouble() * this.speed)
         cursor = Place(sentence.coerceIn(0, spans.lastIndex.coerceAtLeast(0)), 0)
+        lengths.hold(before = cursor.sentence)
     }
 
     override fun play() = command {
@@ -238,6 +240,9 @@ class StoredSpeechPlayer(
     override fun unlock() {
         scope.launch {
             isLocked = false
+            // Saving has made sentences before the place: the time there is better known now, also if it is less.
+            leastPlayed = 0.0
+            leastFraction = 0f
             publish()
             wake()
         }
@@ -303,6 +308,7 @@ class StoredSpeechPlayer(
         endFade()
         flush()
         cursor = to
+        lengths.hold(before = to.sentence)
         steer()
         wake()
     }
@@ -334,8 +340,8 @@ class StoredSpeechPlayer(
     }
 
     /** An empty store for the text as it is to be spoken now. */
-    private fun newSound() {
-        lengths = Lengths(spans, speed)
+    private fun newSound(rate: Double) {
+        lengths = Lengths(spans, rate)
         computing = Duration.ZERO
         store = newStore()
     }
@@ -354,8 +360,12 @@ class StoredSpeechPlayer(
         val sentence = if (hasFinished) 0 else position().sentence
         dropRun()
         store?.close()
+        val old = lengths
+        val oldSpeed = speed.toDouble()
         edit()
-        newSound()
+        // The rate and the time up to here are taken over, so that the place on the bar hardly moves.
+        newSound(old.rate / oldSpeed * speed)
+        lengths.carry(old, sentence, oldSpeed / speed)
         jump(Place(sentence, 0))
         if (store == null) pauseNow(Cause.FULL)
     }

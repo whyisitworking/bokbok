@@ -177,6 +177,22 @@ class SpeechPlayerTest {
         assertEquals(1f, seen.last())
     }
 
+    @Test fun `the clock runs on in a long text, also after a change of voice`() = check(sentences(400)) { s ->
+        // 18 characters a second, which is a fifth faster than the guess.
+        s.engines.samplesPerCharacter = 24_000 / 18
+        fun grows(): Double {
+            val before = s.state.played
+            pass(20_000)
+            return (s.state.played - before).inWholeMilliseconds / 1000.0
+        }
+        s.player.jumpTo(200); s.player.play(); pass(100)
+        assertEquals(20.0, grows(), 0.5)
+        val fraction = s.state.fraction
+        s.player.setVoice(eleanor); pass(100)
+        assertEquals(fraction, s.state.fraction, 0.05f)
+        assertEquals(20.0, grows(), 0.5)
+    }
+
     @Test fun `saving makes what is missing and locks the player`() = check(sentences(150)) { s ->
         s.player.play(); pass(200); s.player.jumpTo(100); pass(100)
         val job = async { s.player.makeAll { _, _ -> } }
