@@ -1,0 +1,676 @@
+Chatterbox on a Mac with an M5 (macOS 27), 2027-01-02, balanced and fast, 2 threads, 3 rounds after opening.
+"cpu" is the CPU. "vk" is Android's Vulkan code through MoltenVK, from the same source. "metal" is the library's own Metal code (0c848c9).
+S is a sentence of 4.64 s with Nano, L a text of 22.32 s. The order was cpu, vk, metal for every text and method.
+"busy before" is how much of the CPU other programs used just before; some 12% was there all the time.
+Program: chatterbox_probe --repeat 3 --profile.
+
+## nano cpu balanced S (busy before: 14.64%)
+opened in 14ms, voice in 597ms
+    284.8 ms  decoder
+     46.3 ms  encoder
+      0.8 ms  excitation
+    187.5 ms  language
+      2.3 ms  pitch
+    145.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.667 s = 6.95 x real time, 1 pieces, first sound after 0.667 s, pauses 0.000 s, 36 MB of working memory
+    280.0 ms  decoder
+     45.8 ms  encoder
+      0.8 ms  excitation
+    189.0 ms  language
+      2.1 ms  pitch
+    139.0 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.657 s = 7.06 x real time, 1 pieces, first sound after 0.657 s, pauses 0.000 s, 36 MB of working memory
+    280.4 ms  decoder
+     46.2 ms  encoder
+      0.8 ms  excitation
+    186.9 ms  language
+      2.1 ms  pitch
+    139.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.656 s = 7.07 x real time, 1 pieces, first sound after 0.656 s, pauses 0.000 s, 36 MB of working memory
+## nano vk balanced S (busy before: 11.85%)
+opened in 2s, voice in 296ms
+    186.6 ms  language
+      2.9 ms  pitch
+    102.0 ms  spectrogram
+     46.0 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.338 s = 13.74 x real time, 1 pieces, first sound after 0.338 s, pauses 0.000 s, 45 MB of working memory
+    186.8 ms  language
+      2.6 ms  pitch
+    100.3 ms  spectrogram
+     46.3 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.336 s = 13.80 x real time, 1 pieces, first sound after 0.336 s, pauses 0.000 s, 45 MB of working memory
+    186.5 ms  language
+      2.6 ms  pitch
+    100.2 ms  spectrogram
+     46.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.336 s = 13.81 x real time, 1 pieces, first sound after 0.336 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano metal balanced S (busy before: 12.42%)
+opened in 1s, voice in 217ms
+    187.5 ms  language
+      2.6 ms  pitch
+     47.6 ms  spectrogram
+     12.1 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.250 s = 18.56 x real time, 1 pieces, first sound after 0.250 s, pauses 0.000 s, 45 MB of working memory
+    186.8 ms  language
+      2.3 ms  pitch
+     47.1 ms  spectrogram
+     11.2 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.248 s = 18.74 x real time, 1 pieces, first sound after 0.248 s, pauses 0.000 s, 45 MB of working memory
+    186.6 ms  language
+      2.3 ms  pitch
+     46.5 ms  spectrogram
+     11.1 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.247 s = 18.80 x real time, 1 pieces, first sound after 0.247 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano cpu balanced L (busy before: 11.25%)
+opened in 5ms, voice in 585ms
+   1195.6 ms  decoder
+    208.9 ms  encoder
+      3.9 ms  excitation
+    727.5 ms  language
+      8.1 ms  pitch
+    875.4 ms  vocoder
+      0.0 ms  voice
+      1.2 ms  words
+round 0: 22.32 s of speech in 3.021 s = 7.39 x real time, 3 pieces, first sound after 1.256 s, pauses 0.000 s, 66 MB of working memory
+   1188.7 ms  decoder
+    207.7 ms  encoder
+      3.9 ms  excitation
+    730.0 ms  language
+      7.9 ms  pitch
+    874.8 ms  vocoder
+      0.0 ms  voice
+      0.9 ms  words
+round 1: 22.32 s of speech in 3.014 s = 7.40 x real time, 3 pieces, first sound after 1.246 s, pauses 0.000 s, 66 MB of working memory
+   1190.0 ms  decoder
+    206.9 ms  encoder
+      3.9 ms  excitation
+    729.4 ms  language
+      7.9 ms  pitch
+    876.2 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 22.32 s of speech in 3.016 s = 7.40 x real time, 3 pieces, first sound after 1.251 s, pauses 0.000 s, 66 MB of working memory
+## nano vk balanced L (busy before: 14.24%)
+opened in 925ms, voice in 297ms
+    749.4 ms  language
+     11.6 ms  pitch
+    406.5 ms  spectrogram
+    238.2 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 0: 22.32 s of speech in 1.059 s = 21.08 x real time, 3 pieces, first sound after 0.615 s, pauses 0.000 s, 48 MB of working memory
+    748.2 ms  language
+     11.0 ms  pitch
+    403.8 ms  spectrogram
+    238.3 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 22.32 s of speech in 1.058 s = 21.09 x real time, 3 pieces, first sound after 0.610 s, pauses 0.000 s, 48 MB of working memory
+    748.6 ms  language
+     11.0 ms  pitch
+    403.9 ms  spectrogram
+    238.4 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 22.32 s of speech in 1.058 s = 21.09 x real time, 3 pieces, first sound after 0.610 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano metal balanced L (busy before: 12.11%)
+opened in 872ms, voice in 217ms
+    773.3 ms  language
+     11.8 ms  pitch
+    201.4 ms  spectrogram
+     61.5 ms  vocoder
+      0.0 ms  voice
+      1.1 ms  words
+round 0: 22.32 s of speech in 0.860 s = 25.95 x real time, 3 pieces, first sound after 0.472 s, pauses 0.000 s, 48 MB of working memory
+    769.1 ms  language
+     11.6 ms  pitch
+    199.7 ms  spectrogram
+     60.6 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 22.32 s of speech in 0.856 s = 26.06 x real time, 3 pieces, first sound after 0.469 s, pauses 0.000 s, 48 MB of working memory
+    770.6 ms  language
+     11.4 ms  pitch
+    198.5 ms  spectrogram
+     60.5 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 22.32 s of speech in 0.857 s = 26.03 x real time, 3 pieces, first sound after 0.470 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano cpu fast S (busy before: 13.5%)
+opened in 6ms, voice in 414ms
+    138.7 ms  decoder
+     46.1 ms  encoder
+      0.8 ms  excitation
+    188.3 ms  language
+      2.3 ms  pitch
+    140.2 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.517 s = 8.98 x real time, 1 pieces, first sound after 0.517 s, pauses 0.000 s, 36 MB of working memory
+    140.0 ms  decoder
+     46.1 ms  encoder
+      0.8 ms  excitation
+    187.8 ms  language
+      2.1 ms  pitch
+    139.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.517 s = 8.98 x real time, 1 pieces, first sound after 0.517 s, pauses 0.000 s, 36 MB of working memory
+    139.5 ms  decoder
+     46.0 ms  encoder
+      0.8 ms  excitation
+    188.0 ms  language
+      2.1 ms  pitch
+    139.0 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.516 s = 9.00 x real time, 1 pieces, first sound after 0.516 s, pauses 0.000 s, 36 MB of working memory
+## nano vk fast S (busy before: 11.47%)
+opened in 924ms, voice in 236ms
+    188.2 ms  language
+      2.9 ms  pitch
+     62.4 ms  spectrogram
+     46.3 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.300 s = 15.46 x real time, 1 pieces, first sound after 0.300 s, pauses 0.000 s, 45 MB of working memory
+    187.5 ms  language
+      2.6 ms  pitch
+     60.8 ms  spectrogram
+     46.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.298 s = 15.59 x real time, 1 pieces, first sound after 0.298 s, pauses 0.000 s, 45 MB of working memory
+    188.2 ms  language
+      2.6 ms  pitch
+     61.1 ms  spectrogram
+     46.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.299 s = 15.54 x real time, 1 pieces, first sound after 0.299 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano metal fast S (busy before: 12.7%)
+opened in 877ms, voice in 196ms
+    187.7 ms  language
+      2.5 ms  pitch
+     31.6 ms  spectrogram
+     11.9 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 4.64 s of speech in 0.234 s = 19.83 x real time, 1 pieces, first sound after 0.234 s, pauses 0.000 s, 45 MB of working memory
+    187.9 ms  language
+      2.3 ms  pitch
+     30.9 ms  spectrogram
+     11.2 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 4.64 s of speech in 0.232 s = 19.96 x real time, 1 pieces, first sound after 0.232 s, pauses 0.000 s, 45 MB of working memory
+    188.0 ms  language
+      2.4 ms  pitch
+     29.9 ms  spectrogram
+     11.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 4.64 s of speech in 0.232 s = 20.01 x real time, 1 pieces, first sound after 0.232 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano cpu fast L (busy before: 12.68%)
+opened in 5ms, voice in 414ms
+    598.6 ms  decoder
+    207.8 ms  encoder
+      3.9 ms  excitation
+    730.3 ms  language
+      8.1 ms  pitch
+    879.6 ms  vocoder
+      0.0 ms  voice
+      1.2 ms  words
+round 0: 22.32 s of speech in 2.430 s = 9.19 x real time, 3 pieces, first sound after 1.028 s, pauses 0.000 s, 66 MB of working memory
+    595.6 ms  decoder
+    208.0 ms  encoder
+      3.9 ms  excitation
+    728.5 ms  language
+      7.9 ms  pitch
+    884.4 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 22.32 s of speech in 2.429 s = 9.19 x real time, 3 pieces, first sound after 1.031 s, pauses 0.000 s, 66 MB of working memory
+    594.8 ms  decoder
+    208.4 ms  encoder
+      3.9 ms  excitation
+    730.4 ms  language
+      7.9 ms  pitch
+    890.0 ms  vocoder
+      0.0 ms  voice
+      0.9 ms  words
+round 2: 22.32 s of speech in 2.437 s = 9.16 x real time, 3 pieces, first sound after 1.030 s, pauses 0.000 s, 66 MB of working memory
+## nano vk fast L (busy before: 11.84%)
+opened in 930ms, voice in 240ms
+    742.9 ms  language
+     15.0 ms  pitch
+    238.2 ms  spectrogram
+    234.4 ms  vocoder
+      0.0 ms  voice
+      1.1 ms  words
+round 0: 22.32 s of speech in 0.948 s = 23.55 x real time, 3 pieces, first sound after 0.551 s, pauses 0.000 s, 48 MB of working memory
+    741.8 ms  language
+     14.2 ms  pitch
+    235.8 ms  spectrogram
+    235.0 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 22.32 s of speech in 0.946 s = 23.59 x real time, 3 pieces, first sound after 0.548 s, pauses 0.000 s, 48 MB of working memory
+    742.6 ms  language
+     14.1 ms  pitch
+    235.6 ms  spectrogram
+    236.4 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 22.32 s of speech in 0.948 s = 23.55 x real time, 3 pieces, first sound after 0.549 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## nano metal fast L (busy before: 13.21%)
+opened in 872ms, voice in 192ms
+    754.9 ms  language
+     11.5 ms  pitch
+    120.1 ms  spectrogram
+     62.6 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 0: 22.32 s of speech in 0.815 s = 27.38 x real time, 3 pieces, first sound after 0.440 s, pauses 0.000 s, 48 MB of working memory
+    754.1 ms  language
+     10.8 ms  pitch
+    119.4 ms  spectrogram
+     61.1 ms  vocoder
+      0.0 ms  voice
+      0.9 ms  words
+round 1: 22.32 s of speech in 0.814 s = 27.41 x real time, 3 pieces, first sound after 0.436 s, pauses 0.000 s, 48 MB of working memory
+    751.4 ms  language
+     11.2 ms  pitch
+    119.4 ms  spectrogram
+     60.4 ms  vocoder
+      0.0 ms  voice
+      0.9 ms  words
+round 2: 22.32 s of speech in 0.812 s = 27.50 x real time, 3 pieces, first sound after 0.435 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+busy after: 11.78%
+## turbo cpu balanced S (busy before: 13.19%)
+opened in 17ms, voice in 1s
+    307.0 ms  decoder
+     53.5 ms  encoder
+      0.9 ms  excitation
+    703.0 ms  language
+     13.1 ms  pitch
+    202.8 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 1.281 s = 4.09 x real time, 1 pieces, first sound after 1.281 s, pauses 0.000 s, 40 MB of working memory
+    302.4 ms  decoder
+     49.8 ms  encoder
+      0.9 ms  excitation
+    682.6 ms  language
+      2.2 ms  pitch
+    158.8 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 1.197 s = 4.38 x real time, 1 pieces, first sound after 1.197 s, pauses 0.000 s, 40 MB of working memory
+    299.5 ms  decoder
+     50.2 ms  encoder
+      0.9 ms  excitation
+    682.6 ms  language
+      2.2 ms  pitch
+    163.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 1.199 s = 4.37 x real time, 1 pieces, first sound after 1.199 s, pauses 0.000 s, 40 MB of working memory
+## turbo vk balanced S (busy before: 12.18%)
+opened in 921ms, voice in 635ms
+    685.2 ms  language
+      3.2 ms  pitch
+    109.6 ms  spectrogram
+     51.8 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 0.850 s = 6.16 x real time, 1 pieces, first sound after 0.850 s, pauses 0.000 s, 45 MB of working memory
+    688.2 ms  language
+      2.8 ms  pitch
+    108.0 ms  spectrogram
+     52.3 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 0.852 s = 6.15 x real time, 1 pieces, first sound after 0.852 s, pauses 0.000 s, 45 MB of working memory
+    684.3 ms  language
+      2.7 ms  pitch
+    107.4 ms  spectrogram
+     52.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 0.847 s = 6.19 x real time, 1 pieces, first sound after 0.847 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo metal balanced S (busy before: 13.03%)
+opened in 860ms, voice in 557ms
+    683.2 ms  language
+      2.7 ms  pitch
+     51.6 ms  spectrogram
+     16.2 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 0.754 s = 6.95 x real time, 1 pieces, first sound after 0.754 s, pauses 0.000 s, 45 MB of working memory
+    689.4 ms  language
+      2.4 ms  pitch
+     50.8 ms  spectrogram
+     13.0 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 0.756 s = 6.93 x real time, 1 pieces, first sound after 0.756 s, pauses 0.000 s, 45 MB of working memory
+    690.1 ms  language
+      2.4 ms  pitch
+     49.9 ms  spectrogram
+     13.3 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 0.756 s = 6.93 x real time, 1 pieces, first sound after 0.756 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo cpu balanced L (busy before: 13.06%)
+opened in 6ms, voice in 955ms
+   1223.4 ms  decoder
+    224.6 ms  encoder
+      4.1 ms  excitation
+   2470.9 ms  language
+      8.2 ms  pitch
+    950.9 ms  vocoder
+      0.0 ms  voice
+      1.3 ms  words
+round 0: 23.24 s of speech in 4.884 s = 4.76 x real time, 3 pieces, first sound after 2.261 s, pauses 0.000 s, 72 MB of working memory
+   1215.1 ms  decoder
+    214.2 ms  encoder
+      4.1 ms  excitation
+   2430.0 ms  language
+      8.0 ms  pitch
+    950.4 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 4.823 s = 4.82 x real time, 3 pieces, first sound after 2.239 s, pauses 0.000 s, 72 MB of working memory
+   1219.4 ms  decoder
+    214.7 ms  encoder
+      4.1 ms  excitation
+   2427.4 ms  language
+      8.0 ms  pitch
+    927.6 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 4.802 s = 4.84 x real time, 3 pieces, first sound after 2.222 s, pauses 0.000 s, 72 MB of working memory
+## turbo vk balanced L (busy before: 13.27%)
+opened in 925ms, voice in 638ms
+   2442.6 ms  language
+     13.1 ms  pitch
+    435.0 ms  spectrogram
+    250.8 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 0: 23.24 s of speech in 2.675 s = 8.69 x real time, 3 pieces, first sound after 1.524 s, pauses 0.000 s, 48 MB of working memory
+   2438.9 ms  language
+     12.8 ms  pitch
+    432.9 ms  spectrogram
+    251.2 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 2.672 s = 8.70 x real time, 3 pieces, first sound after 1.516 s, pauses 0.000 s, 48 MB of working memory
+   2437.9 ms  language
+     13.4 ms  pitch
+    433.7 ms  spectrogram
+    250.6 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 2.670 s = 8.70 x real time, 3 pieces, first sound after 1.520 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo metal balanced L (busy before: 13.65%)
+opened in 874ms, voice in 571ms
+   2455.5 ms  language
+     11.2 ms  pitch
+    222.1 ms  spectrogram
+     67.1 ms  vocoder
+      0.0 ms  voice
+      1.1 ms  words
+round 0: 23.24 s of speech in 2.553 s = 9.10 x real time, 3 pieces, first sound after 1.379 s, pauses 0.000 s, 48 MB of working memory
+   2452.0 ms  language
+     10.4 ms  pitch
+    222.3 ms  spectrogram
+     67.1 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 2.549 s = 9.12 x real time, 3 pieces, first sound after 1.375 s, pauses 0.000 s, 48 MB of working memory
+   2456.4 ms  language
+     10.4 ms  pitch
+    222.7 ms  spectrogram
+     67.1 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 2.553 s = 9.10 x real time, 3 pieces, first sound after 1.376 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo cpu fast S (busy before: 13.41%)
+opened in 6ms, voice in 787ms
+    151.3 ms  decoder
+     51.0 ms  encoder
+      0.9 ms  excitation
+    687.2 ms  language
+      2.4 ms  pitch
+    163.0 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 1.056 s = 4.96 x real time, 1 pieces, first sound after 1.056 s, pauses 0.000 s, 40 MB of working memory
+    149.2 ms  decoder
+     50.2 ms  encoder
+      0.9 ms  excitation
+    691.3 ms  language
+      2.2 ms  pitch
+    156.1 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 1.050 s = 4.99 x real time, 1 pieces, first sound after 1.050 s, pauses 0.000 s, 40 MB of working memory
+    149.1 ms  decoder
+     50.4 ms  encoder
+      0.9 ms  excitation
+    685.3 ms  language
+      2.2 ms  pitch
+    162.7 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 1.051 s = 4.99 x real time, 1 pieces, first sound after 1.051 s, pauses 0.000 s, 40 MB of working memory
+## turbo vk fast S (busy before: 11.7%)
+opened in 924ms, voice in 586ms
+    682.9 ms  language
+      3.1 ms  pitch
+     66.4 ms  spectrogram
+     51.8 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 0.805 s = 6.51 x real time, 1 pieces, first sound after 0.805 s, pauses 0.000 s, 45 MB of working memory
+    684.8 ms  language
+      2.8 ms  pitch
+     65.6 ms  spectrogram
+     52.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 0.806 s = 6.50 x real time, 1 pieces, first sound after 0.806 s, pauses 0.000 s, 45 MB of working memory
+    684.1 ms  language
+      2.7 ms  pitch
+     65.0 ms  spectrogram
+     52.4 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 0.805 s = 6.51 x real time, 1 pieces, first sound after 0.805 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo metal fast S (busy before: 12.1%)
+opened in 878ms, voice in 569ms
+    685.5 ms  language
+      2.8 ms  pitch
+     34.0 ms  spectrogram
+     14.5 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 0: 5.24 s of speech in 0.737 s = 7.11 x real time, 1 pieces, first sound after 0.737 s, pauses 0.000 s, 45 MB of working memory
+    686.3 ms  language
+      2.4 ms  pitch
+     33.0 ms  spectrogram
+     13.2 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 1: 5.24 s of speech in 0.735 s = 7.13 x real time, 1 pieces, first sound after 0.735 s, pauses 0.000 s, 45 MB of working memory
+    684.5 ms  language
+      2.4 ms  pitch
+     33.1 ms  spectrogram
+     13.1 ms  vocoder
+      0.0 ms  voice
+      0.2 ms  words
+round 2: 5.24 s of speech in 0.733 s = 7.14 x real time, 1 pieces, first sound after 0.733 s, pauses 0.000 s, 45 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo cpu fast L (busy before: 13.67%)
+opened in 6ms, voice in 762ms
+    616.1 ms  decoder
+    215.8 ms  encoder
+      4.1 ms  excitation
+   2424.0 ms  language
+      8.2 ms  pitch
+    952.8 ms  vocoder
+      0.0 ms  voice
+      1.2 ms  words
+round 0: 23.24 s of speech in 4.222 s = 5.50 x real time, 3 pieces, first sound after 2.007 s, pauses 0.000 s, 72 MB of working memory
+    610.1 ms  decoder
+    214.7 ms  encoder
+      4.1 ms  excitation
+   2436.2 ms  language
+      8.0 ms  pitch
+    950.2 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 4.225 s = 5.50 x real time, 3 pieces, first sound after 2.007 s, pauses 0.000 s, 72 MB of working memory
+    610.3 ms  decoder
+    215.0 ms  encoder
+      4.1 ms  excitation
+   2424.7 ms  language
+      8.0 ms  pitch
+    958.6 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 4.222 s = 5.50 x real time, 3 pieces, first sound after 2.002 s, pauses 0.000 s, 72 MB of working memory
+## turbo vk fast L (busy before: 12.4%)
+opened in 928ms, voice in 578ms
+   2431.7 ms  language
+     13.3 ms  pitch
+    257.7 ms  spectrogram
+    251.0 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 0: 23.24 s of speech in 2.606 s = 8.92 x real time, 3 pieces, first sound after 1.450 s, pauses 0.000 s, 48 MB of working memory
+   2430.0 ms  language
+     12.8 ms  pitch
+    254.6 ms  spectrogram
+    252.1 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 2.605 s = 8.92 x real time, 3 pieces, first sound after 1.450 s, pauses 0.000 s, 48 MB of working memory
+   2426.1 ms  language
+     12.7 ms  pitch
+    254.7 ms  spectrogram
+    251.5 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 2.601 s = 8.94 x real time, 3 pieces, first sound after 1.446 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+## turbo metal fast L (busy before: 13.06%)
+opened in 874ms, voice in 534ms
+   2444.2 ms  language
+     11.0 ms  pitch
+    139.0 ms  spectrogram
+     66.8 ms  vocoder
+      0.0 ms  voice
+      1.1 ms  words
+round 0: 23.24 s of speech in 2.514 s = 9.24 x real time, 3 pieces, first sound after 1.344 s, pauses 0.000 s, 48 MB of working memory
+   2433.1 ms  language
+     10.1 ms  pitch
+    138.6 ms  spectrogram
+     67.0 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 1: 23.24 s of speech in 2.503 s = 9.28 x real time, 3 pieces, first sound after 1.335 s, pauses 0.000 s, 48 MB of working memory
+   2434.8 ms  language
+     10.3 ms  pitch
+    139.1 ms  spectrogram
+     66.7 ms  vocoder
+      0.0 ms  voice
+      1.0 ms  words
+round 2: 23.24 s of speech in 2.505 s = 9.28 x real time, 3 pieces, first sound after 1.336 s, pauses 0.000 s, 48 MB of working memory
+Gpu in use, 0 pieces by the CPU: no failure
+busy after: 13.09%
+
+==== reference/chatterbox/judge.py: 60 short texts with 5 seeds, balanced, the GPU (metal) against the CPU, same words
+short-engine-balanced-gpu against short-engine-balanced, 60 texts
+  wrong        3.069 against    3.111: -0.042    95% range -0.196 to +0.114, allowed -1000 to +0.2  ok
+  likeness     0.932 against    0.932: +0.000    95% range -0.000 to +0.000, allowed -0.002 to +1000  ok
+  seconds      4.392 against    4.392: +0.000 %  95% range +0.000 to +0.000, allowed +0 to +0  ok
+  pitch        2.811 against    2.809: +0.057 %  95% range -0.182 to +0.353, allowed -1 to +1  ok
+  loudness     8.282 against    8.280: +0.021 %  95% range -0.000 to +0.043, allowed -1 to +1  ok
+  height      14.582 against   14.584: -0.002 st 95% range -0.013 to +0.010, allowed -0.05 to +0.05  ok
+  level      -30.577 against  -30.576: -0.001 dB 95% range -0.002 to +0.001, allowed -0.1 to +0.1  ok
+  clear        8.937 against    8.948: -0.011 dB 95% range -0.043 to +0.021, allowed -0.1 to +1000  ok
+  clip by clip, how far apart:
+    wrong     99% within 1.0000, allowed 2; most 2.0000 in 54_00, allowed 2  ok
+    likeness  99% within 0.0008, allowed 0.005; most 0.0062 in 22_01, allowed 0.005  MISSED
+    seconds   99% within 0.0000, allowed 0; most 0.0000 in 59_04, allowed 0  ok
+    pitch     99% within 7.6899, allowed 5.2; most 25.5131 in 10_04, allowed 16  MISSED
+    loudness  99% within 1.6775, allowed 1; most 2.4544 in 28_04, allowed 4  MISSED
+    height    99% within 0.9000, allowed 0.8; most 1.4000 in 46_02, allowed 1.3  MISSED
+    level     99% within 0.1207, allowed 0.3; most 0.1506 in 39_00, allowed 0.3  ok
+    clear     99% within 1.8102, allowed 1.7; most 2.5642 in 11_00, allowed 3.3  MISSED
+    tone      99% within 0.0521, allowed 0.3; most 0.1007 in 30_03, allowed 0.3  ok
+    moment    99% within 0.3047, allowed 0.6; most 0.3390 in 52_01, allowed 1.1  ok
+  tone      0.001 dB apart, allowed 0.1  ok
+  endless   0 of 300 against 0 of 300  ok
+  right word highlighted: engine 87.0%, Python 87.0% of 300 clips  ok
+verdict nano: 1
+measured turbo
+Sat Jan  2 13:17:27 IST 2027
+short-engine-balanced-gpu against short-engine-balanced, 60 texts
+  wrong        3.132 against    3.069: +0.063    95% range -0.065 to +0.225, allowed -1000 to +0.2  ok
+  likeness     0.936 against    0.936: +0.000    95% range -0.000 to +0.000, allowed -0.002 to +1000  ok
+  seconds      4.543 against    4.543: +0.000 %  95% range +0.000 to +0.000, allowed +0 to +0  ok
+  pitch        2.548 against    2.548: -0.000 %  95% range -0.097 to +0.100, allowed -1 to +1  ok
+  loudness     8.470 against    8.476: -0.064 %  95% range -0.129 to -0.010, allowed -1 to +1  ok
+  height      14.073 against   14.075: -0.002 st 95% range -0.005 to +0.002, allowed -0.05 to +0.05  ok
+  level      -31.537 against  -31.543: +0.005 dB 95% range +0.002 to +0.010, allowed -0.1 to +0.1  ok
+  clear        8.933 against    8.940: -0.006 dB 95% range -0.020 to +0.010, allowed -0.1 to +1000  ok
+  clip by clip, how far apart:
+    wrong     99% within 1.0000, allowed 2; most 2.0000 in 37_01, allowed 2  ok
+    likeness  99% within 0.0006, allowed 0.005; most 0.0047 in 18_02, allowed 0.005  ok
+    seconds   99% within 0.0000, allowed 0; most 0.0000 in 59_04, allowed 0  ok
+    pitch     99% within 4.4471, allowed 5.2; most 8.6984 in 47_00, allowed 16  ok
+    loudness  99% within 2.6168, allowed 1; most 3.1498 in 51_03, allowed 4  MISSED
+    height    99% within 0.1505, allowed 0.8; most 0.3000 in 46_03, allowed 1.3  ok
+    level     99% within 0.1538, allowed 0.3; most 0.1672 in 11_00, allowed 0.3  ok
+    clear     99% within 0.5776, allowed 1.7; most 1.2579 in 46_03, allowed 3.3  ok
+    tone      99% within 0.0456, allowed 0.3; most 0.0587 in 38_03, allowed 0.3  ok
+    moment    99% within 0.3082, allowed 0.6; most 0.8067 in 48_04, allowed 1.1  ok
+  tone      0.001 dB apart, allowed 0.1  ok
+  endless   0 of 300 against 0 of 300  ok
+  right word highlighted: engine 91.3%, Python 91.3% of 300 clips  ok
+verdict turbo: 1
