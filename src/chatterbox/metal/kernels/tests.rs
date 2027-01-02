@@ -443,7 +443,8 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
                     _ => at(first)..at(first) + (steps - 1) * at(width) + 4 * fours,
                 };
                 let (from, to) = (over(p.start, p.input_width, steps), over(p.shift, p.width, count));
-                (vec![size * from.start..size * from.end], vec![written(2 * to.start..2 * to.end)])
+                let input = size * from.start..size * from.end;
+                (vec![input], vec![written(2 * to.start..2 * to.end)])
             } else if is(&kernels.snake) {
                 assert_eq!(count, len + 2 * HALO);
                 let params = vec![signal(4, len), 0..32 * fours, 0..32 * fours];
@@ -462,7 +463,8 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
                 (vec![signal(4, len)], vec![written(signal(4, len))])
             } else {
                 assert!(is(&kernels.repeat) && count == len);
-                (vec![0..8 * fours * at(p.groups)], vec![written(signal(4, len))])
+                let input = 0..8 * fours * at(p.groups);
+                (vec![input], vec![written(signal(4, len))])
             }
         }
     }
@@ -473,8 +475,8 @@ fn extents(kernels: &Kernels, dispatch: &Dispatch) -> (Vec<Range<usize>>, Vec<Ex
 pub fn assert_steps_are_sound(kernels: &Kernels, steps: &[Vec<Dispatch>]) {
     let overlap = |a: &Range<usize>, b: &Range<usize>| a.start < b.end && b.start < a.end;
     for step in steps {
-        let (mut read, mut written): (Vec<(*const Buffer, Range<usize>)>, Vec<(*const Buffer, Extent)>) =
-            Default::default();
+        let mut read: Vec<(*const Buffer, Range<usize>)> = Vec::new();
+        let mut written: Vec<(*const Buffer, Extent)> = Vec::new();
         for dispatch in step {
             let (reads, writes) = extents(kernels, dispatch);
             assert_eq!(reads.len() + writes.len(), dispatch.bindings.len());

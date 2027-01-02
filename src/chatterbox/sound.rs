@@ -130,10 +130,13 @@ impl Sound {
         (self.backend, self.failure, self.lacks, self.wanted) = (None, None, 0, accelerator);
         self.forget();
         if accelerator != Accelerator::Cpu {
+            #[cfg(metal)]
+            use super::metal::MetalSound as GpuSound;
             #[cfg(vulkan)]
-            let opened =
-                self.open_with(rt, |rt, networks| Ok(Box::new(super::vulkan::VulkanSound::open(rt, networks)?)));
-            #[cfg(not(vulkan))]
+            use super::vulkan::VulkanSound as GpuSound;
+            #[cfg(gpu)]
+            let opened = self.open_with(rt, |rt, networks| Ok(Box::new(GpuSound::open(rt, networks)?)));
+            #[cfg(not(gpu))]
             let opened: Result<()> = Err(Error::new("this library was built without GPU support for Chatterbox Nano"));
             self.failure = opened.err().map(|error| error.to_string());
             // All of it: from now on the sound part has another runtime.
@@ -515,9 +518,13 @@ pub(super) mod tests {
     const SEED: u64 = 7;
 
     pub fn load() -> (Runtime, Networks, Voice) {
-        let weights = Weights::open(model("chatterbox_nano.ktw")).unwrap();
+        load_model("chatterbox_nano")
+    }
+
+    pub fn load_model(name: &str) -> (Runtime, Networks, Voice) {
+        let weights = Weights::open(model(&format!("{name}.ktw"))).unwrap();
         let networks = Networks { decoder: Decoder::new(&weights).unwrap(), vocoder: Vocoder::new(&weights).unwrap() };
-        let voice = Voices::load(model("chatterbox_nano.cbv")).unwrap().voice("original").unwrap();
+        let voice = Voices::load(model(&format!("{name}.cbv"))).unwrap().voice("original").unwrap();
         (Runtime::new(4).unwrap(), networks, voice)
     }
 

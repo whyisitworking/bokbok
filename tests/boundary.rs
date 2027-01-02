@@ -78,7 +78,11 @@ fn every_way_to_name_a_module_is_found() {
     others.iter().for_each(|other| assert!(reached(other, &["fe"]).is_empty(), "{other}"));
 }
 
-/// What Chatterbox Nano takes from `accel`, apart from what it may: the choice of the app and the device.
+/// What the convolutions of `vocoder.metal` are compiled from, and how their tensors lie in memory.
+const METAL: [&str; 10] =
+    ["device", "compile_all", "instantiate", "source", "Shape", "padded", "read", "write", "HALO", "TILE"];
+
+/// What Chatterbox Nano takes from `accel`, apart from what it may: the choice of the app, the device and [`METAL`].
 fn taken(code: &str) -> Vec<String> {
     let code: String =
         code.lines().flat_map(|line| line.split("//").next().unwrap_or_default().split_whitespace()).collect();
@@ -86,24 +90,34 @@ fn taken(code: &str) -> Vec<String> {
         let names = code.match_indices(path).flat_map(|(at, _)| first_names(&code[at + path.len()..]));
         names.filter(|name| !allowed.contains(name)).map(|name| format!("{path}{name}")).collect()
     };
-    let mut found = after("accel::", &["Accelerator", "vulkan", "tests"]);
+    let mut found = after("accel::", &["Accelerator", "vulkan", "metal", "tests"]);
     found.extend(after("accel::vulkan::", &["device"]));
+    found.extend(after("accel::metal::", &METAL));
     // Whose second names are not looked at.
-    found.extend(["accel::{vulkan", ",vulkan::"].into_iter().filter(|way| code.contains(way)).map(str::to_owned));
+    found.extend(
+        ["accel::{vulkan", ",vulkan::", "accel::{metal", ",metal::"]
+            .into_iter()
+            .filter(|way| code.contains(way))
+            .map(str::to_owned),
+    );
     found
 }
 
 #[test]
 fn chatterbox_uses_the_device_only() {
-    for good in
-        ["use crate::accel::Accelerator;", "use crate::accel::vulkan::device::{Gpu, Buffer};", "accel::tests::x()"]
-    {
+    for good in [
+        "use crate::accel::Accelerator;",
+        "use crate::accel::vulkan::device::{Gpu, Buffer};",
+        "accel::tests::x()",
+        "use crate::accel::metal::{read, Shape};",
+    ] {
         assert!(taken(good).is_empty(), "{good}");
     }
     for bad in [
         "use crate::accel::Offload;",
         "use crate::accel::{Accelerator, Backend};",
         "crate::accel::vulkan::VulkanVocoder",
+        "use crate::accel::metal::{read, MetalVocoder};",
         "use crate::accel::{vulkan::VulkanVocoder};",
         "use crate::{accel::{Accelerator, vulkan::text}};",
     ] {
