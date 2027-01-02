@@ -233,7 +233,7 @@ public final class BokbokTTS: Sendable {
     }
 
     /// Changes what does the heaviest part of the work, after the piece that is being computed. The speech goes on.
-    /// Preparing the GPU took a second with Kokoro on an iPhone 14 Pro.
+    /// Preparing the GPU took up to 1.4 s on an iPhone 14 Pro the first time, and up to 0.5 s from then on.
     ///
     /// Whether the CPU may take over stays as it was when opening. An app that speaks in the background of an iPhone can
     /// change to ``Accelerator/cpu`` when it goes there, and back when it returns.

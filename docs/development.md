@@ -54,14 +54,14 @@ cargo build --release --target aarch64-apple-ios-sim  # simulator on Apple silic
 Turn it on with `BokbokTts::builder().accelerator(Accelerator::Gpu)` or `bb_tts_set_accelerator`, in a library built for
 it:
 
-| | Vulkan, for Android | Metal, for Macs |
+| | Vulkan, for Android | Metal, for Apple devices |
 |---|---|---|
 | Build with | `--features vulkan` | `--features metal` |
-| Needs | Vulkan 1.1, half-precision arithmetic, subgroups and large enough buffers | macOS 26 |
+| Needs | Vulkan 1.1, half-precision arithmetic, subgroups and large enough buffers | iOS 26 or macOS 26, and an A14, M1 or later chip |
 | Adds to the library | 0.24 MB | 0.13 MB |
 | Direct dependencies | `ash` | `objc2`, `objc2-foundation`, `objc2-metal` |
-| Preparing the GPU | About 0.25 s, up to 0.5 s with the text model | Up to 0.5 s the first time, then 0.03 to 0.13 s |
-| Tested on | One phone, with an Adreno 830 | One Mac, with an M5 |
+| Preparing the GPU | About 0.25 s, up to 0.5 s with the text model | On the Mac up to 0.5 s the first time, then 0.03 to 0.13 s. On the iPhone up to 1.4 s, then 0.01 to 0.5 s |
+| Tested on | One phone, with an Adreno 830 | One Mac, with an M5, and an iPhone 14 Pro |
 
 - **What runs there:** the decoder and the vocoder's convolutions. With the precision `Fastest` also ALBERT, the text
   model: through Vulkan for texts from 100 tokens, and through Metal for all.
@@ -71,8 +71,8 @@ it:
   `BokbokTts::accelerator` tells which is in use.
 - **Vulkan** is loaded at run time, so an app with it also starts on phones without. After changing a shader in
   `src/accel/vulkan/shaders`, run `build.sh` there. It needs `glslc`, which comes with the NDK.
-- **Metal** needs no build tools: macOS compiles the `.metal` files in `src/accel/metal` when the engine opens. The
-  feature changes nothing on other systems, iOS included. A program that links `libbokbok.a` needs `-framework Metal
+- **Metal** needs no build tools: the system compiles the `.metal` files in `src/accel/metal` when the engine opens. The
+  feature changes nothing on systems that are not Apple's. The Swift package is built with it. A program that links `libbokbok.a` needs `-framework Metal
   -framework Foundation -lobjc`, besides the `-framework Accelerate` that it always needs on a Mac.
 
 ## Tools
@@ -140,7 +140,7 @@ code.
 - **Why ALBERT needs 100 tokens there:** the GPU goes to sleep between single texts and needs 10 to 15 ms to wake up. In
   batches shorter texts would gain too, but only the length decides, so that a text always sounds the same.
 - **Metal:** each convolution is a sum of small matrix products, one per tap, from Apple's Metal Performance Primitives,
-  which run on the M5's neural accelerators. Macs without those may gain less or nothing. MLX was tried for the vocoder:
+  which run on the M5's neural accelerators. Chips without those gain less: an A16 about twice the speed with Kokoro. MLX was tried for the vocoder:
   it took 2.6 times as long for nano and 3.8 times for pico.
 
 ### Chatterbox Nano

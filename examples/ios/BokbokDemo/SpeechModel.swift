@@ -26,6 +26,11 @@ final class SpeechModel: ObservableObject {
     }
     @Published var voice = "" { didSet { if voice != oldValue { dropResult() } } }
     @Published var speed: Float = 1 { didSet { if speed != oldValue { dropResult() } } }
+    /// Whether the user wants the GPU. Chatterbox Nano runs on the CPU all the same.
+    @Published var wantsGPU = false { didSet { if wantsGPU != oldValue { dropResult(); changeAccelerator() } } }
+    /// What the engine uses now, and why that is not the GPU if it should be.
+    @Published private(set) var accelerator = Accelerator.cpu
+    @Published private(set) var acceleratorProblem: String?
     @Published private(set) var isSpeaking = false
     /// By the user, or by the system for a call or because of unplugged headphones.
     @Published private(set) var isPaused = false
@@ -37,6 +42,8 @@ final class SpeechModel: ObservableObject {
 
     private var tts: (any SpeechEngine)?
     private var setup: Task<Void, Never>?
+    /// An iPhone lets no app use the GPU there.
+    private var isInBackground = false
 
     var isReady: Bool { if case .ready = state { true } else { false } }
     var canSpeak: Bool { isReady && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -81,8 +88,9 @@ final class SpeechModel: ObservableObject {
                 tts = nil
                 result = nil
                 error = nil
-                let tts = try await open()
+                let tts = try await open(wantedAccelerator)
                 self.tts = tts
+                showAccelerator()
                 if let tts = tts as? ChatterboxTTS { await addOwnVoices(to: tts) }
                 showPauses(of: tts.states)
                 // Silent: the first speech after opening is slower than the rest.
@@ -127,6 +135,31 @@ final class SpeechModel: ObservableObject {
     private func show(_ progress: DownloadProgress) {
         // The last ones may arrive late.
         if case .downloading = state { state = .downloading(progress) }
+    }
+
+    // MARK: GPU
+
+    private var wantedAccelerator: Accelerator { wantsGPU && !isInBackground ? .gpu : .cpu }
+
+    /// Call it with every new phase of the scene. The speech goes on with the CPU in the background, and with the GPU
+    /// again in front.
+    func sceneChanged(to phase: ScenePhase) {
+        guard phase != .inactive, isInBackground != (phase == .background) else { return }
+        isInBackground = phase == .background
+        if wantsGPU { changeAccelerator() }
+    }
+
+    private func changeAccelerator() {
+        guard let tts = tts as? BokbokTTS else { return }
+        Task { [wantedAccelerator] in
+            do { try await tts.use(wantedAccelerator) } catch { self.error = error.localizedDescription }
+            showAccelerator()
+        }
+    }
+
+    private func showAccelerator() {
+        let tts = tts as? BokbokTTS
+        (accelerator, acceleratorProblem) = (tts?.accelerator ?? .cpu, tts?.acceleratorProblem)
     }
 
     // MARK: Voices that were made here
@@ -193,6 +226,7 @@ final class SpeechModel: ObservableObject {
                     self.error = error.localizedDescription
                 }
             }
+            showAccelerator() // the GPU can fail on the way
             isSpeaking = false
             spoken = nil
         }

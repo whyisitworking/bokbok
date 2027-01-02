@@ -565,12 +565,47 @@ val tts = BokbokTts.open(context, files, precision = Precision.FAST, accelerator
   has not been measured.
 - **Emulators** usually have no real GPU, so use the CPU there. Try the GPU on a phone.
 
-iPhones stay on the CPU, and so does the Swift package on a Mac. In C and Rust, the library has to be [built for the
-GPU](development.md#with-the-gpu): with `--features vulkan` for Android, or `--features metal` for Macs with macOS 26.
-On an M5, the only Mac tested, nano is then [1.7 times as fast](results.md#mini-and-kokoro) and Kokoro 4.7 times. In
-`fast` mode, where the text model of pieces of any length runs on the GPU too, it is 2.9 and 5.7 times. Preparing the
-GPU takes up to 0.5 s there the first time, and up to 0.13 s from then on. Treat it as experimental on an M1 to M4,
-where nobody has tried it yet.
+### On iPhones and Macs
+
+In Swift, `BokbokTTS` can use the GPU through Metal. It too is off by default:
+
+```swift
+let tts = try await BokbokTTS(files, accelerator: .gpu, cpuFallback: true)
+```
+
+It needs iOS 26 or macOS 26, and a chip from the A14 or M1 on. Elsewhere, and in the simulator, opening throws
+`BokbokError.acceleratorFailed`, or the CPU takes over if you allow it. `ChatterboxTTS` runs on the CPU.
+
+Times faster than real time, in standard mode with 2 threads:
+
+| | iPhone 14 Pro, CPU | iPhone 14 Pro, GPU | Mac with an M5, CPU | Mac with an M5, GPU |
+|---|---|---|---|---|
+| Kokoro | 9.4× | 18.1× | 14× | 67× |
+| mini | 9.3× | 17.7× | 14× | 62× |
+| pico | 88× | 120× | 149× | 250× |
+| nano | 47× | 49× | 73× | 127× |
+
+- **Use it for Kokoro and mini.** On the iPhone, nano gains next to nothing.
+- **It takes more memory:** 828 MB at the peak with Kokoro on the iPhone, instead of 544 MB.
+- **`.fast` is the fastest mode there,** most of all on the Mac: the text model then runs on the GPU too.
+  [Measurements](results.md#iphone)
+- **Open the engine early.** Preparing the GPU took up to 1.4 s on the iPhone the first time, and up to 0.5 s from then on.
+- **Not in the background of an iPhone.** As soon as the app is there, also behind the locked screen, iOS refuses the work
+  with an error. If your app speaks there, allow `cpuFallback`: the GPU can stop before your app hears that it is in the
+  background. The speech then goes on with the CPU, and stays there until you ask for the GPU again. The
+  [demo](../examples/ios/BokbokDemo/SpeechModel.swift) does it like this, from `scenePhase`:
+
+  ```swift
+  case .background: try await tts.use(.cpu)
+  case .active: try await tts.use(.gpu)
+  ```
+
+  `use` can be called at any time. It waits for the piece that is being computed, and the speech goes on.
+- **Scrolling stays smooth:** while Kokoro spoke on the iPhone's GPU, 1 of 2481 frames of a list came late.
+- **Not measured:** battery use, other iPhones, and Macs other than an M5.
+
+In C and Rust, the library has to be [built for the GPU](development.md#with-the-gpu): with `--features vulkan` for
+Android, or `--features metal` for Apple devices.
 
 ## Precision
 
@@ -584,7 +619,7 @@ the phone has fast cores is best.
 | `.fast`, `FAST` | `Fastest` | `fast` | Also runs the text model in int8, which can shift the length of a sound by one frame (25 ms) |
 
 `fast` leaves out whatever the CPU has no instructions for. On the CPU of Apple devices every mode runs as the exact
-one, which is quickest there; on a Mac's [GPU](#gpu), `fast` is quicker. [Measurements](results.md)
+one, which is quickest there; on their [GPU](#on-iphones-and-macs), `fast` is quicker. [Measurements](results.md)
 
 ## C
 

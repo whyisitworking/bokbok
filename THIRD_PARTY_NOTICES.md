@@ -89,7 +89,7 @@ The NDK's linker adds these to the libraries in the Android package. Checked wit
 | LLVM's `libunwind` | `libbokbok.so` | Apache-2.0 with the LLVM exception; older parts MIT (`licenses/Apache-2.0-LLVM-libunwind.txt`) | © 2009-2019 the contributors of libunwind |
 | Start-up code of Android's C library | `libbokbok.so` (`crtbegin_so.o`), `libbokbok_jni.so` (`crtbegin_so.o`, `crtend_so.o`) | BSD-2-Clause (`licenses/BSD-2-Android-crt.txt`); `pthread_atfork` Apache-2.0 | © 2012, 2013, 2015 The Android Open Source Project |
 
-## Packages in the Rust library built for Macs with `--features metal`
+## Packages in the Rust library built with `--features metal`, as in the Swift package
 
 | Package | Licence |
 |---|---|

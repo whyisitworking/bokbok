@@ -50,17 +50,17 @@ enum DemoModel: Hashable {
         }
     }
 
-    /// Returns at once if the files are there. What it returns opens them.
+    /// Returns at once if the files are there. What it returns opens them, on the accelerator if the model can use it.
     func download(
         progress: @escaping @Sendable (DownloadProgress) -> Void
-    ) async throws -> @Sendable () async throws -> any SpeechEngine {
+    ) async throws -> @Sendable (Accelerator) async throws -> any SpeechEngine {
         switch self {
         case .bokbok(let model):
             let files = try await model.download(progress: progress)
-            return { try await BokbokTTS(files, interruptions: .pause) }
+            return { try await BokbokTTS(files, accelerator: $0, cpuFallback: true, interruptions: .pause) }
         case .chatterbox(let model):
             let files = try await model.download(progress: progress)
-            return { try await ChatterboxTTS(files, interruptions: .pause) }
+            return { _ in try await ChatterboxTTS(files, interruptions: .pause) }
         }
     }
 

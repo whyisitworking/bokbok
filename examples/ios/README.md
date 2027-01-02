@@ -6,7 +6,9 @@ press Speak, the button that stays at the bottom. The word that is heard is high
 slides in, with a large figure for how many times faster than real time the library was. You can pause the speech, and a
 call or unplugged headphones pause it too.
 
-There is no switch for fast mode, because it makes no difference on Apple devices.
+The switch "GPU" has the GPU do the heavy work, from iOS 26 and the A14 on; Chatterbox Nano stays on the CPU. iOS allows no
+app to use the GPU in the background, so the demo changes to the CPU there, and back when it returns. There is no switch for
+fast mode, because it makes no difference on the CPU of Apple devices.
 
 Chatterbox Nano is in the list where the chip can compute it, from the A13 on. It has one speed, and can speak with your own
 voice: "Make a voice from a recording" shows a text to read aloud, and turns what it hears into a voice, on the device. That

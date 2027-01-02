@@ -72,7 +72,7 @@ of 34 and 27. After the load, still at normal priority, 52 of 263 frames came la
 
 ### iPhone
 
-Times faster than real time, on an iPhone 14 Pro in standard mode, which is the quickest there.
+Times faster than real time, on the CPU of an iPhone 14 Pro in standard mode, which is the quickest there.
 
 | | 1 thread | 2 threads | "Hello there.", 2 threads | Peak memory, 2 threads |
 |---|---|---|---|---|
@@ -86,6 +86,18 @@ times with Kokoro, 7.3 to 8.3 with mini, 31 to 35 with nano, and 79 to 86 with p
 Kokoro 2.1 to 2.7 seconds, and nano half a second.
 
 ONNX Runtime has not been measured on the iPhone. [Raw data](../benchmarks/iphone-14-pro_2026-12-24.txt)
+
+Through Metal, with 2 threads, on 2027-01-02. The first figure is from a cool phone, the second from a warm one:
+
+| | nano | pico | mini | Kokoro |
+|---|---|---|---|---|
+| Standard, on the CPU for comparison | 47×, 48× | 88×, 91× | 9.3×, 6.6× | 9.4×, 6.5× |
+| Standard | 49×, 48× | 120×, 122× | 17.7×, 15.9× | 18.1×, 13.4× |
+| `fast` | 50×, 50× | 130×, 123× | 18.6×, 18.6× | 18.8×, 14.7× |
+
+Kokoro's peak memory was 828 MB in standard mode, against 544 MB on the CPU. In the background, iOS refused all work on the
+GPU with an error, 86 times out of 86, and none came back unfinished. While a list scrolled at 120 Hz and Kokoro spoke, 1 of
+2481 frames came late; without speech, 2 of 2411. [Raw data](../benchmarks/iphone-14-pro_metal_2027-01-02.txt)
 
 ### How this was measured
 

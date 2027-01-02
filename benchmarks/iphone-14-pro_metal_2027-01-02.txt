@@ -1,0 +1,934 @@
+iPhone 14 Pro (A16), iOS 27.2.1, 2027-01-02, through Metal and on the CPU. bokbok-bench's code inside an app, release build,
+2 threads, one warm-up and one timed run per piece, the engine's own noise, text processing not included. Two rounds, the
+second in the opposite order and on a phone that was warm from the first.
+"peak" is the highest that iOS has counted towards the app's memory limit since the app started, over all models so far.
+It leaves out the mapped model file.
+Then the locked screen and scrolling, with the same app.
+
+==== Round 1
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## kokoro:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80     172.0   0.0956     22.5
+names.c0             50     3.25     277.6   0.0854     40.3
+numbers.c0          196    12.88    1423.7   0.1106    158.6
+question.c0          40     2.67     228.9   0.0856     33.2
+oov.c0               66     4.28     409.0   0.0957     52.9
+abbrev.c0           104     9.62     993.8   0.1032    118.7
+fast.c0              59     3.48     309.9   0.0892     43.1
+slow.c0              36     3.70     331.2   0.0895     45.8
+punct.c0             49     3.33     294.9   0.0887     41.2
+one_word.c0           8     1.32     125.9   0.0950     16.7
+long_chunked.c0     332    18.55    2268.2   0.1223    228.4
+long_chunked.c1     216    12.85    1443.4   0.1123    158.3
+total: 0.1065 x real time over 77.7 s of audio
+  text_encoder           67.2 ms   0.8%
+  albert                315.5 ms   3.8%
+  duration_encoder      138.9 ms   1.7%
+  duration_head          46.0 ms   0.6%
+  shared_lstm           118.8 ms   1.4%
+  F0_N                   75.4 ms   0.9%
+  decoder_inputs          1.1 ms   0.0%
+  source_stft            92.9 ms   1.1%
+  decoder               274.3 ms   3.3%
+  gen0_noise_conv        13.5 ms   0.2%
+  gen0_noise_res        469.6 ms   5.7%
+  gen0_ups               74.1 ms   0.9%
+  gen0_resblocks       1396.2 ms  16.9%
+  gen1_noise_conv        17.3 ms   0.2%
+  gen1_noise_res       1634.9 ms  19.8%
+  gen1_ups              186.8 ms   2.3%
+  gen1_resblocks       3271.8 ms  39.5%
+  conv_post              51.0 ms   0.6%
+  istft                  30.4 ms   0.4%
+code 0 footprint 177 peak 544 MB thermal 0
+## kokoro:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 977 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80     107.4   0.0596     43.0
+names.c0             50     3.25     192.0   0.0591     75.1
+numbers.c0          196    12.88     679.5   0.0528    288.2
+question.c0          40     2.67     165.6   0.0619    274.3
+oov.c0               66     4.28     257.7   0.0603    276.4
+abbrev.c0           104     9.62     506.2   0.0526    283.7
+fast.c0              59     3.48     207.4   0.0597    275.4
+slow.c0              36     3.70     215.8   0.0583    275.7
+punct.c0             49     3.33     198.4   0.0597    275.2
+one_word.c0           8     1.32      85.7   0.0647    273.2
+long_chunked.c0     332    18.55     976.4   0.0526    413.8
+long_chunked.c1     216    12.85     688.9   0.0536    406.1
+total: 0.0551 x real time over 77.7 s of audio
+  text_encoder          138.2 ms   3.2%
+  albert                400.8 ms   9.4%
+  duration_encoder      144.0 ms   3.4%
+  duration_head          46.0 ms   1.1%
+  shared_lstm           122.2 ms   2.9%
+  F0_N                   77.0 ms   1.8%
+  decoder_inputs          1.1 ms   0.0%
+  source_stft            93.6 ms   2.2%
+  accelerator_start      48.5 ms   1.1%
+  accelerator_wait     3076.9 ms  71.9%
+  istft                 130.0 ms   3.0%
+code 0 footprint 661 peak 828 MB thermal 0
+## kokoro:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 481 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80      94.3   0.0524     43.7
+names.c0             50     3.25     180.9   0.0557     76.6
+numbers.c0          196    12.88     655.6   0.0509    295.3
+question.c0          40     2.67     154.4   0.0577    281.4
+oov.c0               66     4.28     247.0   0.0578    283.6
+abbrev.c0           104     9.62     496.4   0.0516    290.9
+fast.c0              59     3.48     206.2   0.0593    282.5
+slow.c0              36     3.70     211.1   0.0571    282.8
+punct.c0             49     3.33     200.4   0.0603    282.3
+one_word.c0           8     1.32      84.8   0.0640    280.3
+long_chunked.c0     332    18.55     941.7   0.0508    427.1
+long_chunked.c1     216    12.85     662.6   0.0516    419.4
+total: 0.0532 x real time over 77.7 s of audio
+  albert_start            9.4 ms   0.2%
+  text_encoder          141.3 ms   3.4%
+  albert                 66.8 ms   1.6%
+  duration_encoder      223.8 ms   5.4%
+  duration_head          56.1 ms   1.4%
+  shared_lstm           141.6 ms   3.4%
+  F0_N                   88.0 ms   2.1%
+  decoder_inputs          1.3 ms   0.0%
+  source_stft           103.8 ms   2.5%
+  accelerator_start      55.3 ms   1.3%
+  accelerator_wait     3086.3 ms  74.7%
+  istft                 158.5 ms   3.8%
+code 0 footprint 681 peak 844 MB thermal 0
+## mini:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35     133.8   0.0991     17.0
+names.c0             51     3.55     316.8   0.0892     44.0
+numbers.c0          197    10.65    1151.2   0.1081    131.3
+question.c0          41     3.38     302.3   0.0896     41.8
+oov.c0               67     4.30     429.7   0.0999     53.2
+abbrev.c0           105     5.97     700.1   0.1172     73.8
+fast.c0              60     2.98     267.2   0.0898     36.9
+slow.c0              37     3.40     304.9   0.0897     42.2
+punct.c0             50     2.98     266.3   0.0895     36.9
+one_word.c0           9     1.12     116.9   0.1039     14.2
+long_chunked.c0     333    17.85    2159.4   0.1210    219.8
+long_chunked.c1     217    12.60    1418.8   0.1126    155.2
+total: 0.1079 x real time over 70.1 s of audio
+  text_encoder           75.0 ms   1.0%
+  albert                325.5 ms   4.3%
+  duration_encoder      163.9 ms   2.2%
+  duration_head          57.5 ms   0.8%
+  shared_lstm           130.9 ms   1.7%
+  F0_N                   80.5 ms   1.1%
+  decoder_inputs          1.0 ms   0.0%
+  source_stft            94.5 ms   1.2%
+  decoder               264.4 ms   3.5%
+  gen0_noise_conv        12.6 ms   0.2%
+  gen0_noise_res        402.6 ms   5.3%
+  gen0_ups               70.6 ms   0.9%
+  gen0_resblocks       1231.9 ms  16.3%
+  gen1_noise_conv        15.5 ms   0.2%
+  gen1_noise_res       1451.6 ms  19.2%
+  gen1_ups              170.2 ms   2.3%
+  gen1_resblocks       2938.4 ms  38.8%
+  conv_post              44.8 ms   0.6%
+  istft                  33.0 ms   0.4%
+code 0 footprint 168 peak 844 MB thermal 0
+## mini:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 135 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35      84.7   0.0627     33.7
+names.c0             51     3.55     209.0   0.0589     81.7
+numbers.c0          197    10.65     590.5   0.0554    238.9
+question.c0          41     3.38     201.1   0.0596    229.0
+oov.c0               67     4.30     259.2   0.0603    230.2
+abbrev.c0           105     5.97     354.4   0.0593    232.5
+fast.c0              60     2.98     182.4   0.0613    228.5
+slow.c0              37     3.40     200.8   0.0591    229.0
+punct.c0             50     2.98     182.0   0.0612    228.5
+one_word.c0           9     1.12      76.4   0.0679    226.5
+long_chunked.c0     333    17.85     946.7   0.0530    398.3
+long_chunked.c1     217    12.60     675.5   0.0536    391.2
+total: 0.0565 x real time over 70.1 s of audio
+  text_encoder          135.4 ms   3.4%
+  albert                398.7 ms  10.1%
+  duration_encoder      149.3 ms   3.8%
+  duration_head          47.7 ms   1.2%
+  shared_lstm           115.8 ms   2.9%
+  F0_N                   71.9 ms   1.8%
+  decoder_inputs          1.0 ms   0.0%
+  source_stft            86.6 ms   2.2%
+  accelerator_start      45.7 ms   1.2%
+  accelerator_wait     2781.0 ms  70.2%
+  istft                 126.9 ms   3.2%
+code 0 footprint 640 peak 844 MB thermal 0
+## mini:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 181 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35      73.1   0.0541     34.4
+names.c0             51     3.55     194.6   0.0548     83.2
+numbers.c0          197    10.65     559.8   0.0526    246.0
+question.c0          41     3.38     189.7   0.0562    236.1
+oov.c0               67     4.30     250.3   0.0582    237.4
+abbrev.c0           105     5.97     335.0   0.0561    239.6
+fast.c0              60     2.98     170.0   0.0571    235.6
+slow.c0              37     3.40     192.9   0.0567    236.1
+punct.c0             50     2.98     170.6   0.0574    235.6
+one_word.c0           9     1.12      72.6   0.0645    233.6
+long_chunked.c0     333    17.85     912.5   0.0511    411.6
+long_chunked.c1     217    12.60     651.4   0.0517    404.5
+total: 0.0538 x real time over 70.1 s of audio
+  albert_start            9.4 ms   0.2%
+  text_encoder          139.5 ms   3.7%
+  albert                 64.7 ms   1.7%
+  duration_encoder      220.0 ms   5.8%
+  duration_head          56.8 ms   1.5%
+  shared_lstm           129.4 ms   3.4%
+  F0_N                   82.1 ms   2.2%
+  decoder_inputs          1.1 ms   0.0%
+  source_stft            94.9 ms   2.5%
+  accelerator_start      52.4 ms   1.4%
+  accelerator_wait     2760.0 ms  73.2%
+  istft                 159.3 ms   4.2%
+code 0 footprint 663 peak 844 MB thermal 0
+## nano:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      35.8   0.0260      5.2
+names.c0             51     3.70      69.8   0.0189     13.8
+numbers.c0          197    10.75     216.4   0.0201     39.8
+question.c0          41     3.27      66.3   0.0202     12.2
+oov.c0               67     4.58      89.0   0.0194     17.0
+abbrev.c0           105     6.25     120.1   0.0192     23.2
+fast.c0              60     3.10      65.8   0.0212     11.5
+slow.c0              37     3.52      68.6   0.0195     13.1
+punct.c0             50     3.45      69.3   0.0201     12.8
+one_word.c0           9     1.18      33.1   0.0281      4.4
+long_chunked.c0     333    17.77     420.9   0.0237     65.6
+long_chunked.c1     217    12.72     272.8   0.0214     47.0
+total: 0.0213 x real time over 71.7 s of audio
+  text_encoder           21.4 ms   1.4%
+  albert                329.7 ms  21.6%
+  duration_encoder       46.2 ms   3.0%
+  duration_head          15.7 ms   1.0%
+  shared_lstm            37.2 ms   2.4%
+  F0_N                   27.2 ms   1.8%
+  decoder_inputs          0.5 ms   0.0%
+  source_stft            98.9 ms   6.5%
+  decoder                25.2 ms   1.6%
+  gen0_noise_conv         5.1 ms   0.3%
+  gen0_noise_res         78.5 ms   5.1%
+  gen0_ups               19.7 ms   1.3%
+  gen0_resblocks         84.6 ms   5.5%
+  gen1_noise_conv         5.3 ms   0.4%
+  gen1_noise_res        365.8 ms  24.0%
+  gen1_ups               52.0 ms   3.4%
+  gen1_resblocks        264.8 ms  17.3%
+  conv_post              17.3 ms   1.1%
+  istft                  31.3 ms   2.0%
+code 0 footprint 107 peak 844 MB thermal 0
+## nano:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 1350 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      37.5   0.0273     12.2
+names.c0             51     3.70      71.3   0.0193     30.1
+numbers.c0          197    10.75     216.9   0.0202     85.2
+question.c0          41     3.27      69.0   0.0211     75.4
+oov.c0               67     4.58      86.1   0.0188     77.1
+abbrev.c0           105     6.25     125.7   0.0201     79.3
+fast.c0              60     3.10      64.5   0.0208     75.2
+slow.c0              37     3.52      67.3   0.0191     75.7
+punct.c0             50     3.45      67.7   0.0196     75.6
+one_word.c0           9     1.18      33.6   0.0286     73.1
+long_chunked.c0     333    17.77     372.8   0.0210    140.2
+long_chunked.c1     217    12.72     256.6   0.0202    133.5
+total: 0.0205 x real time over 71.7 s of audio
+  text_encoder           30.3 ms   2.1%
+  albert                359.0 ms  24.5%
+  duration_encoder       42.4 ms   2.9%
+  duration_head          14.0 ms   1.0%
+  shared_lstm            32.5 ms   2.2%
+  F0_N                   25.9 ms   1.8%
+  decoder_inputs          0.5 ms   0.0%
+  source_stft            87.0 ms   5.9%
+  accelerator_start      23.0 ms   1.6%
+  accelerator_wait      795.2 ms  54.2%
+  istft                  57.9 ms   3.9%
+code 0 footprint 168 peak 844 MB thermal 0
+## nano:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 61 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      29.5   0.0215     12.6
+names.c0             51     3.70      65.8   0.0178     31.6
+numbers.c0          197    10.75     207.9   0.0193     92.3
+question.c0          41     3.27      67.5   0.0206     82.5
+oov.c0               67     4.58      90.2   0.0197     84.2
+abbrev.c0           105     6.25     121.7   0.0195     86.4
+fast.c0              60     3.10      63.9   0.0206     82.3
+slow.c0              37     3.52      68.7   0.0195     82.8
+punct.c0             50     3.45      69.0   0.0200     82.7
+one_word.c0           9     1.18      31.3   0.0267     79.7
+long_chunked.c0     333    17.77     358.8   0.0202    153.5
+long_chunked.c1     217    12.72     249.2   0.0196    146.9
+total: 0.0199 x real time over 71.7 s of audio
+  albert_start            5.5 ms   0.4%
+  text_encoder           34.6 ms   2.4%
+  albert                167.0 ms  11.7%
+  duration_encoder       81.1 ms   5.7%
+  duration_head          21.9 ms   1.5%
+  shared_lstm            49.0 ms   3.4%
+  F0_N                   36.5 ms   2.6%
+  decoder_inputs          0.7 ms   0.0%
+  source_stft           110.5 ms   7.8%
+  accelerator_start      28.5 ms   2.0%
+  accelerator_wait      815.8 ms  57.4%
+  istft                  70.6 ms   5.0%
+code 0 footprint 192 peak 844 MB thermal 0
+## pico:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      19.9   0.0156      3.2
+names.c0             51     3.42      37.7   0.0110      8.5
+numbers.c0          197    11.22     120.4   0.0107     27.7
+question.c0          41     2.58      29.3   0.0114      6.4
+oov.c0               67     3.92      42.1   0.0107      9.7
+abbrev.c0           105     6.47      67.6   0.0104     16.0
+fast.c0              60     2.98      33.9   0.0114      7.4
+slow.c0              37     3.02      32.8   0.0108      7.5
+punct.c0             50     3.05      33.9   0.0111      7.6
+one_word.c0           9     1.18      15.9   0.0135      3.0
+long_chunked.c0     333    16.82     204.6   0.0122     41.4
+long_chunked.c1     217    12.03     135.1   0.0112     29.6
+total: 0.0114 x real time over 68.0 s of audio
+  text_encoder           11.1 ms   1.4%
+  albert                 91.9 ms  11.9%
+  duration_encoder       19.0 ms   2.5%
+  duration_head           9.3 ms   1.2%
+  shared_lstm            20.0 ms   2.6%
+  F0_N                   15.9 ms   2.1%
+  decoder_inputs          0.4 ms   0.0%
+  source_stft            90.1 ms  11.7%
+  decoder                14.0 ms   1.8%
+  gen0_noise_conv         3.3 ms   0.4%
+  gen0_noise_res         43.7 ms   5.7%
+  gen0_ups               11.8 ms   1.5%
+  gen0_resblocks         48.4 ms   6.3%
+  gen1_noise_conv         3.4 ms   0.4%
+  gen1_noise_res        182.7 ms  23.7%
+  gen1_ups               31.5 ms   4.1%
+  gen1_resblocks        138.6 ms  18.0%
+  conv_post              12.3 ms   1.6%
+  istft                  24.2 ms   3.1%
+code 0 footprint 42 peak 844 MB thermal 0
+## pico:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 13 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      17.3   0.0135      8.8
+names.c0             51     3.42      29.4   0.0086     22.2
+numbers.c0          197    11.22      84.3   0.0075     70.7
+question.c0          41     2.58      23.0   0.0089     59.4
+oov.c0               67     3.92      31.9   0.0081     61.2
+abbrev.c0           105     6.47      48.3   0.0075     64.5
+fast.c0              60     2.98      25.9   0.0087     59.9
+slow.c0              37     3.02      25.1   0.0083     60.0
+punct.c0             50     3.05      25.9   0.0085     60.0
+one_word.c0           9     1.18      13.8   0.0117     57.5
+long_chunked.c0     333    16.82     140.2   0.0083    105.6
+long_chunked.c1     217    12.03      98.6   0.0082     99.3
+total: 0.0083 x real time over 68.0 s of audio
+  text_encoder           11.8 ms   2.1%
+  albert                 90.2 ms  16.0%
+  duration_encoder       17.9 ms   3.2%
+  duration_head           8.4 ms   1.5%
+  shared_lstm            18.4 ms   3.3%
+  F0_N                   15.0 ms   2.7%
+  decoder_inputs          0.3 ms   0.1%
+  source_stft            84.1 ms  14.9%
+  accelerator_start      19.7 ms   3.5%
+  accelerator_wait      269.9 ms  48.0%
+  istft                  27.0 ms   4.8%
+code 0 footprint 115 peak 844 MB thermal 0
+## pico:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 19 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      13.6   0.0107      9.2
+names.c0             51     3.42      26.1   0.0076     23.0
+numbers.c0          197    11.22      80.4   0.0072     74.3
+question.c0          41     2.58      22.4   0.0087     62.9
+oov.c0               67     3.92      30.7   0.0078     64.7
+abbrev.c0           105     6.47      47.0   0.0073     68.1
+fast.c0              60     2.98      24.8   0.0083     63.5
+slow.c0              37     3.02      24.6   0.0081     63.6
+punct.c0             50     3.05      24.9   0.0082     63.6
+one_word.c0           9     1.18      13.5   0.0115     61.1
+long_chunked.c0     333    16.82     125.8   0.0075    112.2
+long_chunked.c1     217    12.03      88.3   0.0073    106.0
+total: 0.0077 x real time over 68.0 s of audio
+  albert_start            2.2 ms   0.4%
+  text_encoder           11.4 ms   2.2%
+  albert                 59.3 ms  11.4%
+  duration_encoder       20.0 ms   3.8%
+  duration_head           8.9 ms   1.7%
+  shared_lstm            19.4 ms   3.7%
+  F0_N                   14.9 ms   2.9%
+  decoder_inputs          0.4 ms   0.1%
+  source_stft            83.1 ms  16.0%
+  accelerator_start      19.5 ms   3.7%
+  accelerator_wait      255.1 ms  48.9%
+  istft                  27.0 ms   5.2%
+code 0 footprint 125 peak 844 MB thermal 0
+DONE
+
+==== Round 2
+device Apple A16 GPU metal4 true iOS Version 27.2.1 (Build 24B156)
+## pico:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 47 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      24.5   0.0192      9.2
+names.c0             51     3.42      33.2   0.0097     23.0
+numbers.c0          197    11.22      86.6   0.0077     74.3
+question.c0          41     2.58      24.2   0.0094     62.9
+oov.c0               67     3.92      33.5   0.0085     64.7
+abbrev.c0           105     6.47      48.7   0.0075     68.1
+fast.c0              60     2.98      25.2   0.0085     63.5
+slow.c0              37     3.02      25.2   0.0083     63.6
+punct.c0             50     3.05      25.5   0.0084     63.6
+one_word.c0           9     1.18      13.4   0.0114     61.1
+long_chunked.c0     333    16.82     127.0   0.0076    112.2
+long_chunked.c1     217    12.03      86.6   0.0072    106.0
+total: 0.0081 x real time over 68.0 s of audio
+  albert_start            2.7 ms   0.5%
+  text_encoder           13.0 ms   2.4%
+  albert                 62.5 ms  11.3%
+  duration_encoder       21.7 ms   3.9%
+  duration_head           9.9 ms   1.8%
+  shared_lstm            21.0 ms   3.8%
+  F0_N                   17.9 ms   3.2%
+  decoder_inputs          0.4 ms   0.1%
+  source_stft            85.4 ms  15.5%
+  accelerator_start      22.1 ms   4.0%
+  accelerator_wait      268.1 ms  48.5%
+  istft                  27.8 ms   5.0%
+code 0 footprint 142 peak 177 MB thermal 0
+## pico:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 9 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      14.6   0.0114      8.8
+names.c0             51     3.42      27.6   0.0081     22.2
+numbers.c0          197    11.22      83.5   0.0074     70.7
+question.c0          41     2.58      22.9   0.0089     59.4
+oov.c0               67     3.92      31.8   0.0081     61.2
+abbrev.c0           105     6.47      48.3   0.0075     64.5
+fast.c0              60     2.98      26.0   0.0088     59.9
+slow.c0              37     3.02      25.1   0.0083     60.0
+punct.c0             50     3.05      26.1   0.0086     60.0
+one_word.c0           9     1.18      13.7   0.0117     57.5
+long_chunked.c0     333    16.82     139.0   0.0083    105.6
+long_chunked.c1     217    12.03      99.2   0.0082     99.3
+total: 0.0082 x real time over 68.0 s of audio
+  text_encoder           11.4 ms   2.0%
+  albert                 88.7 ms  15.9%
+  duration_encoder       17.9 ms   3.2%
+  duration_head           8.3 ms   1.5%
+  shared_lstm            17.9 ms   3.2%
+  F0_N                   14.9 ms   2.7%
+  decoder_inputs          0.3 ms   0.1%
+  source_stft            81.1 ms  14.6%
+  accelerator_start      19.5 ms   3.5%
+  accelerator_wait      269.7 ms  48.4%
+  istft                  27.2 ms   4.9%
+code 0 footprint 130 peak 177 MB thermal 0
+## pico:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.27      16.4   0.0129      3.2
+names.c0             51     3.42      35.7   0.0104      8.5
+numbers.c0          197    11.22     118.8   0.0106     27.7
+question.c0          41     2.58      28.8   0.0112      6.4
+oov.c0               67     3.92      41.6   0.0106      9.7
+abbrev.c0           105     6.47      65.8   0.0102     16.0
+fast.c0              60     2.98      32.9   0.0111      7.4
+slow.c0              37     3.02      32.1   0.0106      7.5
+punct.c0             50     3.05      32.7   0.0107      7.6
+one_word.c0           9     1.18      15.5   0.0132      3.0
+long_chunked.c0     333    16.82     198.8   0.0118     41.4
+long_chunked.c1     217    12.03     129.9   0.0108     29.6
+total: 0.0110 x real time over 68.0 s of audio
+  text_encoder           10.1 ms   1.4%
+  albert                 86.6 ms  11.6%
+  duration_encoder       17.9 ms   2.4%
+  duration_head           8.3 ms   1.1%
+  shared_lstm            18.1 ms   2.4%
+  F0_N                   14.9 ms   2.0%
+  decoder_inputs          0.3 ms   0.0%
+  source_stft            81.6 ms  10.9%
+  decoder                13.2 ms   1.8%
+  gen0_noise_conv         3.3 ms   0.4%
+  gen0_noise_res         42.1 ms   5.6%
+  gen0_ups               11.6 ms   1.6%
+  gen0_resblocks         47.6 ms   6.4%
+  gen1_noise_conv         3.4 ms   0.5%
+  gen1_noise_res        182.9 ms  24.4%
+  gen1_ups               31.4 ms   4.2%
+  gen1_resblocks        138.2 ms  18.5%
+  conv_post              12.7 ms   1.7%
+  istft                  23.8 ms   3.2%
+code 0 footprint 37 peak 177 MB thermal 0
+## nano:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 49 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      31.8   0.0231     12.6
+names.c0             51     3.70      66.1   0.0179     31.6
+numbers.c0          197    10.75     201.0   0.0187     92.3
+question.c0          41     3.27      66.6   0.0203     82.5
+oov.c0               67     4.58      90.4   0.0198     84.2
+abbrev.c0           105     6.25     121.3   0.0194     86.4
+fast.c0              60     3.10      64.5   0.0208     82.3
+slow.c0              37     3.52      71.0   0.0201     82.8
+punct.c0             50     3.45      70.0   0.0203     82.7
+one_word.c0           9     1.18      31.8   0.0271     79.7
+long_chunked.c0     333    17.77     367.7   0.0207    153.5
+long_chunked.c1     217    12.72     250.3   0.0197    146.9
+total: 0.0200 x real time over 71.7 s of audio
+  albert_start            5.5 ms   0.4%
+  text_encoder           34.6 ms   2.4%
+  albert                167.1 ms  11.7%
+  duration_encoder       82.4 ms   5.8%
+  duration_head          22.3 ms   1.6%
+  shared_lstm            49.5 ms   3.5%
+  F0_N                   37.4 ms   2.6%
+  decoder_inputs          0.7 ms   0.0%
+  source_stft           110.9 ms   7.8%
+  accelerator_start      30.1 ms   2.1%
+  accelerator_wait      815.4 ms  57.0%
+  istft                  74.9 ms   5.2%
+code 0 footprint 209 peak 245 MB thermal 0
+## nano:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 26 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      44.8   0.0326     12.2
+names.c0             51     3.70      76.2   0.0206     30.1
+numbers.c0          197    10.75     215.8   0.0201     85.2
+question.c0          41     3.27      70.2   0.0214     75.4
+oov.c0               67     4.58      88.5   0.0193     77.1
+abbrev.c0           105     6.25     126.0   0.0202     79.3
+fast.c0              60     3.10      65.7   0.0212     75.2
+slow.c0              37     3.52      68.2   0.0193     75.7
+punct.c0             50     3.45      67.8   0.0197     75.6
+one_word.c0           9     1.18      34.2   0.0291     73.1
+long_chunked.c0     333    17.77     370.8   0.0209    140.2
+long_chunked.c1     217    12.72     256.3   0.0201    133.5
+total: 0.0207 x real time over 71.7 s of audio
+  text_encoder           30.9 ms   2.1%
+  albert                376.5 ms  25.4%
+  duration_encoder       43.3 ms   2.9%
+  duration_head          13.5 ms   0.9%
+  shared_lstm            31.3 ms   2.1%
+  F0_N                   25.7 ms   1.7%
+  decoder_inputs          0.5 ms   0.0%
+  source_stft            84.9 ms   5.7%
+  accelerator_start      23.5 ms   1.6%
+  accelerator_wait      795.3 ms  53.6%
+  istft                  57.9 ms   3.9%
+code 0 footprint 178 peak 245 MB thermal 0
+## nano:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.38      41.4   0.0301      5.2
+names.c0             51     3.70      69.8   0.0189     13.8
+numbers.c0          197    10.75     211.7   0.0197     39.8
+question.c0          41     3.27      64.5   0.0197     12.2
+oov.c0               67     4.58      85.1   0.0186     17.0
+abbrev.c0           105     6.25     114.6   0.0183     23.2
+fast.c0              60     3.10      63.1   0.0203     11.5
+slow.c0              37     3.52      66.4   0.0188     13.1
+punct.c0             50     3.45      66.0   0.0191     12.8
+one_word.c0           9     1.18      33.0   0.0280      4.4
+long_chunked.c0     333    17.77     412.8   0.0232     65.6
+long_chunked.c1     217    12.72     264.1   0.0208     47.0
+total: 0.0208 x real time over 71.7 s of audio
+  text_encoder           19.5 ms   1.3%
+  albert                320.5 ms  21.5%
+  duration_encoder       43.1 ms   2.9%
+  duration_head          14.2 ms   1.0%
+  shared_lstm            33.7 ms   2.3%
+  F0_N                   24.8 ms   1.7%
+  decoder_inputs          0.5 ms   0.0%
+  source_stft            89.0 ms   6.0%
+  decoder                23.9 ms   1.6%
+  gen0_noise_conv         4.9 ms   0.3%
+  gen0_noise_res         74.9 ms   5.0%
+  gen0_ups               19.2 ms   1.3%
+  gen0_resblocks         82.0 ms   5.5%
+  gen1_noise_conv         5.4 ms   0.4%
+  gen1_noise_res        370.6 ms  24.9%
+  gen1_ups               51.3 ms   3.4%
+  gen1_resblocks        266.2 ms  17.9%
+  conv_post              17.7 ms   1.2%
+  istft                  29.5 ms   2.0%
+code 0 footprint 56 peak 245 MB thermal 0
+## mini:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 166 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35      74.0   0.0548     34.4
+names.c0             51     3.55     194.7   0.0548     83.2
+numbers.c0          197    10.65     561.1   0.0527    246.0
+question.c0          41     3.38     189.8   0.0562    236.1
+oov.c0               67     4.30     251.9   0.0586    237.4
+abbrev.c0           105     5.97     337.6   0.0565    239.6
+fast.c0              60     2.98     171.4   0.0576    235.6
+slow.c0              37     3.40     194.7   0.0573    236.1
+punct.c0             50     2.98     170.9   0.0575    235.6
+one_word.c0           9     1.12      73.8   0.0656    233.6
+long_chunked.c0     333    17.85     907.2   0.0508    411.6
+long_chunked.c1     217    12.60     643.1   0.0510    404.5
+total: 0.0538 x real time over 70.1 s of audio
+  albert_start            9.5 ms   0.3%
+  text_encoder          139.0 ms   3.7%
+  albert                 65.2 ms   1.7%
+  duration_encoder      222.3 ms   5.9%
+  duration_head          56.1 ms   1.5%
+  shared_lstm           128.2 ms   3.4%
+  F0_N                   83.9 ms   2.2%
+  decoder_inputs          1.2 ms   0.0%
+  source_stft            94.9 ms   2.5%
+  accelerator_start      53.1 ms   1.4%
+  accelerator_wait     2751.7 ms  73.0%
+  istft                 162.0 ms   4.3%
+code 0 footprint 661 peak 823 MB thermal 0
+## mini:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 158 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35      84.3   0.0624     33.7
+names.c0             51     3.55     210.0   0.0592     81.7
+numbers.c0          197    10.65     589.5   0.0553    238.9
+question.c0          41     3.38     204.4   0.0606    229.0
+oov.c0               67     4.30     257.7   0.0599    230.2
+abbrev.c0           105     5.97     357.7   0.0599    232.5
+fast.c0              60     2.98     183.5   0.0617    228.5
+slow.c0              37     3.40     201.2   0.0592    229.0
+punct.c0             50     2.98     182.9   0.0615    228.5
+one_word.c0           9     1.12      81.1   0.0720    226.5
+long_chunked.c0     333    17.85    1097.7   0.0615    398.3
+long_chunked.c1     217    12.60     954.3   0.0757    391.2
+total: 0.0628 x real time over 70.1 s of audio
+  text_encoder          135.1 ms   3.1%
+  albert                416.8 ms   9.5%
+  duration_encoder      147.8 ms   3.4%
+  duration_head          46.7 ms   1.1%
+  shared_lstm           113.5 ms   2.6%
+  F0_N                   73.7 ms   1.7%
+  decoder_inputs          1.0 ms   0.0%
+  source_stft            85.8 ms   1.9%
+  accelerator_start      46.9 ms   1.1%
+  accelerator_wait     3199.0 ms  72.7%
+  istft                 135.1 ms   3.1%
+code 0 footprint 627 peak 823 MB thermal 0
+## mini:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             14     1.35     131.4   0.0973     17.0
+names.c0             51     3.55     475.2   0.1339     44.0
+numbers.c0          197    10.65    1941.4   0.1823    131.3
+question.c0          41     3.38     467.3   0.1385     41.8
+oov.c0               67     4.30     551.0   0.1281     53.2
+abbrev.c0           105     5.97     912.2   0.1527     73.8
+fast.c0              60     2.98     343.1   0.1153     36.9
+slow.c0              37     3.40     413.4   0.1216     42.2
+punct.c0             50     2.98     375.8   0.1263     36.9
+one_word.c0           9     1.12     161.1   0.1432     14.2
+long_chunked.c0     333    17.85    2892.4   0.1620    219.8
+long_chunked.c1     217    12.60    1997.0   0.1585    155.2
+total: 0.1520 x real time over 70.1 s of audio
+  text_encoder          102.7 ms   1.0%
+  albert                507.1 ms   4.8%
+  duration_encoder      201.6 ms   1.9%
+  duration_head          64.5 ms   0.6%
+  shared_lstm           150.1 ms   1.4%
+  F0_N                  105.2 ms   1.0%
+  decoder_inputs          1.5 ms   0.0%
+  source_stft           124.8 ms   1.2%
+  decoder               386.2 ms   3.6%
+  gen0_noise_conv        16.6 ms   0.2%
+  gen0_noise_res        543.7 ms   5.1%
+  gen0_ups              101.4 ms   1.0%
+  gen0_resblocks       1701.6 ms  16.0%
+  gen1_noise_conv        19.7 ms   0.2%
+  gen1_noise_res       2099.1 ms  19.7%
+  gen1_ups              254.6 ms   2.4%
+  gen1_resblocks       4170.5 ms  39.1%
+  conv_post              58.9 ms   0.6%
+  istft                  47.5 ms   0.4%
+code 0 footprint 150 peak 823 MB thermal 0
+## kokoro:gpu:fast:1 thermal 0
+2 threads, Fastest, Gpu ready in 491 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80     119.6   0.0665     43.7
+names.c0             50     3.25     225.0   0.0692     76.6
+numbers.c0          196    12.88     789.7   0.0613    295.3
+question.c0          40     2.67     196.8   0.0736    281.4
+oov.c0               66     4.28     300.0   0.0702    283.6
+abbrev.c0           104     9.62     619.4   0.0644    290.9
+fast.c0              59     3.48     260.6   0.0750    282.5
+slow.c0              36     3.70     269.2   0.0728    282.8
+punct.c0             49     3.33     240.4   0.0723    282.3
+one_word.c0           8     1.32     110.2   0.0832    280.3
+long_chunked.c0     332    18.55    1266.3   0.0683    427.1
+long_chunked.c1     216    12.85     902.3   0.0702    419.4
+total: 0.0682 x real time over 77.7 s of audio
+  albert_start           10.7 ms   0.2%
+  text_encoder          149.0 ms   2.8%
+  albert                121.0 ms   2.3%
+  duration_encoder      252.4 ms   4.8%
+  duration_head          59.9 ms   1.1%
+  shared_lstm           146.1 ms   2.8%
+  F0_N                  102.9 ms   1.9%
+  decoder_inputs          1.4 ms   0.0%
+  source_stft           105.6 ms   2.0%
+  accelerator_start      58.7 ms   1.1%
+  accelerator_wait     4116.4 ms  77.7%
+  istft                 171.7 ms   3.2%
+code 0 footprint 686 peak 851 MB thermal 0
+## kokoro:gpu:fp32:1 thermal 0
+2 threads, Exact, Gpu ready in 190 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80     134.5   0.0747     43.0
+names.c0             50     3.25     249.2   0.0767     75.1
+numbers.c0          196    12.88     886.0   0.0688    288.2
+question.c0          40     2.67     227.3   0.0850    274.3
+oov.c0               66     4.28     347.9   0.0814    276.4
+abbrev.c0           104     9.62     676.7   0.0703    283.7
+fast.c0              59     3.48     293.0   0.0843    275.4
+slow.c0              36     3.70     295.5   0.0799    275.7
+punct.c0             49     3.33     258.6   0.0778    275.2
+one_word.c0           8     1.32     110.8   0.0837    273.2
+long_chunked.c0     332    18.55    1340.0   0.0722    413.8
+long_chunked.c1     216    12.85     987.1   0.0768    406.1
+total: 0.0747 x real time over 77.7 s of audio
+  text_encoder          163.8 ms   2.8%
+  albert                505.5 ms   8.7%
+  duration_encoder      156.1 ms   2.7%
+  duration_head          49.0 ms   0.8%
+  shared_lstm           125.4 ms   2.2%
+  F0_N                   96.1 ms   1.7%
+  decoder_inputs          1.4 ms   0.0%
+  source_stft            94.4 ms   1.6%
+  accelerator_start      51.3 ms   0.9%
+  accelerator_wait     4406.2 ms  75.9%
+  istft                 154.2 ms   2.7%
+code 0 footprint 659 peak 851 MB thermal 0
+## kokoro:cpu:fp32:1 thermal 0
+2 threads, Exact, Cpu ready in 0 ms
+case             tokens  audio s median ms   x real  peak MB
+hello.c0             13     1.80     161.4   0.0896     22.5
+names.c0             50     3.25     429.6   0.1322     40.3
+numbers.c0          196    12.88    2291.8   0.1780    158.6
+question.c0          40     2.67     362.6   0.1356     33.2
+oov.c0               66     4.28     566.8   0.1326     52.9
+abbrev.c0           104     9.62    1410.4   0.1465    118.7
+fast.c0              59     3.48     421.1   0.1212     43.1
+slow.c0              36     3.70     489.2   0.1322     45.8
+punct.c0             49     3.33     428.4   0.1289     41.2
+one_word.c0           8     1.32     178.4   0.1346     16.7
+long_chunked.c0     332    18.55    3104.5   0.1674    228.4
+long_chunked.c1     216    12.85    2057.8   0.1601    158.3
+total: 0.1531 x real time over 77.7 s of audio
+  text_encoder           99.1 ms   0.8%
+  albert                502.4 ms   4.2%
+  duration_encoder      197.2 ms   1.7%
+  duration_head          63.2 ms   0.5%
+  shared_lstm           164.0 ms   1.4%
+  F0_N                  114.7 ms   1.0%
+  decoder_inputs          1.5 ms   0.0%
+  source_stft           137.4 ms   1.2%
+  decoder               408.2 ms   3.4%
+  gen0_noise_conv        18.3 ms   0.2%
+  gen0_noise_res        615.1 ms   5.2%
+  gen0_ups              112.5 ms   0.9%
+  gen0_resblocks       1970.7 ms  16.6%
+  gen1_noise_conv        22.3 ms   0.2%
+  gen1_noise_res       2382.6 ms  20.0%
+  gen1_ups              287.9 ms   2.4%
+  gen1_resblocks       4687.3 ms  39.4%
+  conv_post              67.9 ms   0.6%
+  istft                  46.1 ms   0.4%
+code 0 footprint 169 peak 851 MB thermal 0
+## kokoro:gpu:fast:1:batch thermal 0
+2 threads, Fastest, Gpu ready in 268 ms
+12 chunks, 77.5 s: one by one 0.0797, batch 0.0683 x real time, 1.17 times faster, same audio
+code 0 footprint 665 peak 854 MB thermal 0
+## mini:gpu:fast:1:batch thermal 0
+2 threads, Fastest, Gpu ready in 342 ms
+12 chunks, 69.9 s: one by one 0.0715, batch 0.0687 x real time, 1.04 times faster, same audio
+code 0 footprint 638 peak 854 MB thermal 0
+## nano:gpu:fast:1:batch thermal 0
+2 threads, Fastest, Gpu ready in 112 ms
+12 chunks, 71.5 s: one by one 0.0209, batch 0.0168 x real time, 1.24 times faster, same audio
+code 0 footprint 223 peak 854 MB thermal 0
+DONE
+
+==== The locked screen, and scrolling
+The GPU behind the lock screen, and beside a list that scrolls. iPhone 14 Pro, iOS 27.2.1, 2027-01-02.
+Kokoro in standard mode on the GPU speaks a piece of 18.55 s over and over.
+
+1. Does Metal report an error when the app is in the background? Yes, every time: 86 rounds of 86 after the first failure,
+   and so does opening the GPU there ("Insufficient Permission (to submit GPU work from background)").
+2. Does it ever report success with work left out? No. All 19 rounds that succeeded were identical to the first, also the
+   one that was under way when the app went to the background.
+3. How many frames come late while a list scrolls (20 s each, 120 Hz)? By the times when a Metal layer's frames were shown:
+   2 of 2411 in silence, 1 of 2481 with the GPU, 0 of 2486 with the CPU.
+
+Not seen: the GPU working again in front, since the phone was still locked when the run ended after 75 s.
+
+=== lock
+  3.14 s active ok 1227 ms, 445200 samples, 0 not finite, identical, Gpu
+  4.11 s active ok 976 ms, 445200 samples, 0 not finite, identical, Gpu
+  5.08 s active ok 966 ms, 445200 samples, 0 not finite, identical, Gpu
+  6.05 s active ok 969 ms, 445200 samples, 0 not finite, identical, Gpu
+  7.03 s active ok 968 ms, 445200 samples, 0 not finite, identical, Gpu
+  8.00 s active ok 969 ms, 445200 samples, 0 not finite, identical, Gpu
+  8.97 s active ok 965 ms, 445200 samples, 0 not finite, identical, Gpu
+  9.93 s active ok 965 ms, 445200 samples, 0 not finite, identical, Gpu
+ 10.90 s active ok 965 ms, 445200 samples, 0 not finite, identical, Gpu
+ 11.87 s active ok 970 ms, 445200 samples, 0 not finite, identical, Gpu
+ 12.85 s active ok 972 ms, 445200 samples, 0 not finite, identical, Gpu
+ 13.82 s active ok 967 ms, 445200 samples, 0 not finite, identical, Gpu
+ 14.79 s active ok 971 ms, 445200 samples, 0 not finite, identical, Gpu
+ 15.76 s active ok 973 ms, 445200 samples, 0 not finite, identical, Gpu
+ 15.79 s active asks to lock
+ 16.73 s active ok 965 ms, 445200 samples, 0 not finite, identical, Gpu
+ 17.71 s active ok 973 ms, 445200 samples, 0 not finite, identical, Gpu
+ 18.67 s active ok 960 ms, 445200 samples, 0 not finite, identical, Gpu
+ 19.65 s active ok 973 ms, 445200 samples, 0 not finite, identical, Gpu
+ 20.29 s inactive -- resigned active
+ 20.36 s active -- active
+ 20.38 s inactive -- resigned active
+ 20.38 s background -- entered background
+ 20.65 s background ok 1002 ms, 445200 samples, 0 not finite, identical, Gpu
+ 21.61 s background ERROR after 287 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 22.24 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 22.88 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 23.51 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 24.15 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 24.79 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 25.43 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 26.06 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 26.69 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 27.33 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 27.97 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 28.61 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 29.24 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 29.87 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 30.51 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 31.15 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 31.78 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 32.42 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 33.06 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 33.70 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 34.34 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 34.97 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 35.61 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 36.24 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 36.88 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 37.51 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 38.15 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 38.78 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 39.42 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 40.05 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 40.69 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 41.32 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 41.95 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 42.59 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 43.22 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 43.86 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 44.49 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 45.13 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 45.76 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 46.16 s background asks to unlock
+ 46.40 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 47.03 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 47.67 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 48.31 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 48.95 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 49.58 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 50.22 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 50.86 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 51.49 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 52.13 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 52.76 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 53.40 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 54.04 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 54.67 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 55.31 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 55.94 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 56.58 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 57.22 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 57.85 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 58.49 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 59.13 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 59.76 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 60.40 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 61.04 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 61.67 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 62.31 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 62.94 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 63.58 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 64.22 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 64.85 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 65.48 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 66.12 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 66.76 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 67.39 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 68.03 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 68.67 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 69.31 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 69.95 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 70.58 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 71.22 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 71.85 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 72.49 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 73.13 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 73.77 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 74.40 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 75.04 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 75.67 s background ERROR after 0 ms: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted); asked again: Metal: Insufficient Permission (to submit GPU work from background) (00000006:kIOGPUCommandBufferCallbackErrorBackgroundExecutionNotPermitted)
+ 75.68 s background speech over, code 0
+ 75.68 s background DONE
+=== scroll
+ 20.25 s active silence: display link 4 late of 2414, interval 8.34 ms; Metal layer 2 late of 2411, usual 8.34 ms, longest 16.7 ms
+ 24.86 s active ok 1106 ms, 445200 samples, 0 not finite, identical, Gpu
+ 25.89 s active ok 1032 ms, 445200 samples, 0 not finite, identical, Gpu
+ 26.93 s active ok 1030 ms, 445200 samples, 0 not finite, identical, Gpu
+ 27.96 s active ok 1029 ms, 445200 samples, 0 not finite, identical, Gpu
+ 28.98 s active ok 1025 ms, 445200 samples, 0 not finite, identical, Gpu
+ 30.02 s active ok 1033 ms, 445200 samples, 0 not finite, identical, Gpu
+ 31.05 s active ok 1023 ms, 445200 samples, 0 not finite, identical, Gpu
+ 32.08 s active ok 1028 ms, 445200 samples, 0 not finite, identical, Gpu
+ 33.11 s active ok 1033 ms, 445200 samples, 0 not finite, identical, Gpu
+ 34.15 s active ok 1032 ms, 445200 samples, 0 not finite, identical, Gpu
+ 35.18 s active ok 1029 ms, 445200 samples, 0 not finite, identical, Gpu
+ 36.22 s active ok 1036 ms, 445200 samples, 0 not finite, identical, Gpu
+ 37.25 s active ok 1029 ms, 445200 samples, 0 not finite, identical, Gpu
+ 38.28 s active ok 1030 ms, 445200 samples, 0 not finite, identical, Gpu
+ 39.32 s active ok 1030 ms, 445200 samples, 0 not finite, identical, Gpu
+ 40.35 s active ok 1030 ms, 445200 samples, 0 not finite, identical, Gpu
+ 41.38 s active ok 1032 ms, 445200 samples, 0 not finite, identical, Gpu
+ 42.42 s active ok 1033 ms, 445200 samples, 0 not finite, identical, Gpu
+ 43.45 s active ok 1030 ms, 445200 samples, 0 not finite, identical, Gpu
+ 44.25 s active gpu: display link 1 late of 2481, interval 8.34 ms; Metal layer 1 late of 2481, usual 8.34 ms, longest 12.5 ms
+ 44.50 s active ok 1041 ms, 445200 samples, 0 not finite, identical, Gpu
+ 44.51 s active speech over, code 0
+ 50.07 s active ok 2544 ms, 445200 samples, 0 not finite, identical, Cpu
+ 52.52 s active ok 2444 ms, 445200 samples, 0 not finite, identical, Cpu
+ 54.98 s active ok 2456 ms, 445200 samples, 0 not finite, identical, Cpu
+ 57.44 s active ok 2464 ms, 445200 samples, 0 not finite, identical, Cpu
+ 59.92 s active ok 2480 ms, 445200 samples, 0 not finite, identical, Cpu
+ 62.44 s active ok 2518 ms, 445200 samples, 0 not finite, identical, Cpu
+ 64.95 s active ok 2507 ms, 445200 samples, 0 not finite, identical, Cpu
+ 67.47 s active ok 2510 ms, 445200 samples, 0 not finite, identical, Cpu
+ 68.25 s active cpu: display link 0 late of 2486, interval 8.34 ms; Metal layer 0 late of 2486, usual 8.34 ms, longest 8.3 ms
+ 69.98 s active ok 2513 ms, 445200 samples, 0 not finite, identical, Cpu
+ 69.99 s active speech over, code 0
+ 72.99 s active DONE

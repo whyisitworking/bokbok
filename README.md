@@ -43,8 +43,9 @@ A minute of speech takes:
 | | nano | Kokoro |
 |---|---|---|
 | OnePlus 13, GPU | **0.8 s** | **3.1 s** |
+| iPhone 14 Pro, GPU, standard mode | **1.2 s** | **3.3 s** |
 | iPhone 14 Pro, CPU | **1.3 s** | **6.5 s** |
-| Mac with an M5, GPU (Rust and C) | **0.2 s** | **0.6 s** |
+| Mac with an M5, GPU | **0.2 s** | **0.6 s** |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/speed-dark.svg">
@@ -64,6 +65,7 @@ A minute of speech takes:
 | Snapdragon 8 Elite, GPU | 53× | 93× | 16× | 17× |
 | Snapdragon 8 Elite, CPU, `fast` | 25× | 50× | 3× | 3× |
 | Snapdragon 8 Elite, CPU, standard | 17× | 39× | 2× | 2× |
+| iPhone 14 Pro, GPU, standard | 49× | 120× | 18× | 18× |
 | iPhone 14 Pro, CPU, standard | 47× | 88× | 7× | 9× |
 | Mac with an M5, GPU, long texts in overlapping pieces | 256× | 385× | 98× | 100× |
 
@@ -77,9 +79,9 @@ A minute of Kokoro's speech on the OnePlus, which has a Snapdragon 8 Elite:
 - All with two threads. The phones were cool; a warm one is slower. No other device has been measured.
 - Working out the pronunciation of the text is not included.
 - The two tables at the top show Bokbok's best: on a GPU, that is `fast` mode with overlapping pieces, which only long
-  texts have. That mode can shift the length of a sound by 25 ms.
-- The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on Macs from Rust and C only. The Swift
-  package uses the CPU.
+  texts have, except on the iPhone. That mode can shift the length of a sound by 25 ms.
+- The [GPU mode](docs/apps.md#gpu) is optional: Vulkan on Android, and Metal on iPhones and Macs with iOS 26 or
+  macOS 26.
 - Chatterbox Nano is [measured apart](docs/results.md#chatterbox-nano-on-android).
 
 [Method, memory, accuracy and raw data](docs/results.md)
@@ -243,7 +245,7 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 <br>
 
 mini and Kokoro need about eight times the computing of nano. On Android, use them with the GPU. The CPU of an iPhone 14
-Pro is enough for them. Chatterbox Nano is an engine of its own, and needs the GPU on Android in practice.
+Pro is enough for them, and its GPU about twice as fast. Chatterbox Nano is an engine of its own, and needs the GPU on Android in practice.
 
 The weights of KittenTTS and Kokoro are kept in full precision, so the files are larger than KittenML's int8 ones: 65 MB
 against 17 MB for nano. The rest is voices and pronunciation data.
