@@ -224,6 +224,7 @@ public final class BokbokSource: DownloadSource {
         case .mini: BokbokModel.mini.downloadSize
         case .kokoro: BokbokModel.kokoro.downloadSize
         case .chatterbox: ChatterboxModel.nano.downloadSize
+        case .turbo: ChatterboxModel.turbo.downloadSize
         case .voiceMaker: ChatterboxCloning.downloadSize
         }
     }
@@ -235,6 +236,7 @@ public final class BokbokSource: DownloadSource {
         case .mini: BokbokModel.mini.isDownloaded()
         case .kokoro: BokbokModel.kokoro.isDownloaded()
         case .chatterbox: ChatterboxModel.nano.isDownloaded()
+        case .turbo: ChatterboxModel.turbo.isDownloaded()
         case .voiceMaker: ChatterboxCloning.isDownloaded()
         }
         there[download] = answer
@@ -244,20 +246,27 @@ public final class BokbokSource: DownloadSource {
     // Where version 0.2.0 of the library keeps its files, which it does not tell: <folder>/<revision>/<name>, with
     // ".part" while incomplete.
     public func received(_ download: Download) -> Int64 {
-        let (name, source, files): (String, URL, [String]) = switch download {
+        let (name, source, files): (String, URL?, [String]) = switch download {
         case .nano: ("bokbok", BokbokModel.defaultSource, ["nano.ktw", "nano_en.ktv", "en_frontend.ktf"])
         case .mini: ("bokbok", BokbokModel.defaultSource, ["mini.ktw", "mini_en.ktv", "en_frontend.ktf"])
         case .kokoro: ("bokbok", BokbokModel.defaultSource, ["kokoro.ktw", "kokoro_en.ktv", "en_frontend.ktf"])
         case .chatterbox:
             ("bokbok-chatterbox", ChatterboxModel.defaultSource, ["chatterbox_nano.ktw", "chatterbox_nano.cbv"])
+        case .turbo:
+            ("bokbok-chatterbox-turbo", nil, ["chatterbox_turbo.ktw", "chatterbox_turbo.cbv"])
         case .voiceMaker: ("bokbok-cloning", ChatterboxCloning.defaultSource, ["chatterbox_nano_clone.ktw"])
         }
         var root = URL.applicationSupportDirectory
         #if os(macOS)
         root.append(path: Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName)
         #endif
-        // The address is ".../<revision>/tts/".
-        let folder = root.appending(path: name).appending(path: source.deletingLastPathComponent().lastPathComponent)
+        root.append(path: name)
+        // The address is ".../<revision>/tts/". The library does not tell Turbo's: its folder holds only one revision.
+        let revision = source?.deletingLastPathComponent().lastPathComponent
+            ?? (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)))?
+                .first { !$0.hasPrefix(".") }
+        guard let revision else { return 0 }
+        let folder = root.appending(path: revision)
         func size(_ file: String) -> Int64? {
             let path = folder.appending(path: file).path(percentEncoded: false)
             return (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int64
@@ -285,6 +294,7 @@ public final class BokbokSource: DownloadSource {
             case .mini: _ = try await BokbokModel.mini.download(progress: progress)
             case .kokoro: _ = try await BokbokModel.kokoro.download(progress: progress)
             case .chatterbox: _ = try await ChatterboxModel.nano.download(progress: progress)
+            case .turbo: _ = try await ChatterboxModel.turbo.download(progress: progress)
             case .voiceMaker: _ = try await ChatterboxCloning.download(progress: progress)
             }
         } catch {
@@ -305,6 +315,7 @@ public final class BokbokSource: DownloadSource {
         case .mini: try? await BokbokModel.mini.deleteDownload()
         case .kokoro: try? await BokbokModel.kokoro.deleteDownload()
         case .chatterbox: try? await ChatterboxModel.nano.deleteDownload()
+        case .turbo: try? await ChatterboxModel.turbo.deleteDownload()
         case .voiceMaker: try? await ChatterboxCloning.deleteDownload()
         }
         there = [:]

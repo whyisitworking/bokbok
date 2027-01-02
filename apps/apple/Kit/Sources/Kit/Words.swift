@@ -81,11 +81,12 @@ nonisolated public enum Words {
 
     // Voices
     public static let voice = "Voice"
-    public static func line(_ engine: EngineName) -> String {
-        switch engine {
-        case .kitten: "The quickest."
+    public static func line(_ model: Model) -> String {
+        switch model {
+        case .pico, .nano, .mini: "The quickest."
         case .kokoro: "The most voices: \(builtInVoices(.kokoro).count)."
-        case .chatterbox: "The most expressive. Its speed cannot be changed."
+        case .chatterbox: "The most expressive.\nIts speed cannot be changed."
+        case .turbo: "A fuller voice. A larger download, and slower.\nIts speed cannot be changed."
         }
     }
     public static let american = "American"

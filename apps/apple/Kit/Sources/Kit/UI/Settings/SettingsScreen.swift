@@ -13,7 +13,7 @@ struct SettingsScreen: View {
                         action: { shell.open(.downloads) })
                 }
                 ListRow(
-                    Words.advanced, line: parts.hasChatterbox ? Model.chatterbox.title : nil, lead: .tune,
+                    Words.advanced, line: parts.hasChatterbox ? EngineName.chatterbox.rawValue : nil, lead: .tune,
                     action: { shell.open(.advanced) })
                 if Parts.reportAddress != nil {
                     ListRow(Words.report, line: Words.reportLine, lead: .flag, action: { shell.open(.report) })

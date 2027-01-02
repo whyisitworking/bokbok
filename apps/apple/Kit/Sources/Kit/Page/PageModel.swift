@@ -264,7 +264,7 @@ public final class PageModel {
 
     public func delete(_ voice: Voice) async {
         guard !isLocked else { return }
-        if state.value.voice == voice { player.pause(nil) }
+        if state.value.voice.isSame(as: voice) { player.pause(nil) }
         await engines.forget(voice)
         do { try shelf.delete(voice) } catch { tellFull() }
     }

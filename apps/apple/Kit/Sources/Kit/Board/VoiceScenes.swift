@@ -15,6 +15,10 @@ extension Board {
                 $0.voices(kokoro)
             },
             BoardScene("VoiceChatterbox") { $0.voices(builtInVoices(.chatterbox)[0]) },
+            BoardScene("VoiceTurbo") {
+                $0.downloads.set(.chatterbox, .ready)
+                $0.voices(builtInVoices(.turbo)[0])
+            },
             BoardScene("VoiceMe") {
                 let me = Voice(.chatterbox, "own-1", Words.ownDefaultName, file: "own-1")
                 try! $0.shelf.add(me)

@@ -12,6 +12,11 @@ struct OwnVoiceTests {
         await timing.settle()
         #expect(maker.step.value == .read(.tooShort(seconds: 4)) && maker.recording == nil)
     }
+    @Test func `with only Turbo there, no other Chatterbox is asked for`() {
+        let maker = OwnVoiceMaker(
+            microphone: FakeMicrophone(seconds: 15), downloads: FakeDownloads(ready: [.turbo]), shelf: shelf, make: { _, _, _ in })
+        #expect(maker.missing == [.voiceMaker])
+    }
     @Test func `waits for the downloads, makes the voice and forgets the recording`() async {
         let downloads = FakeDownloads(ready: [.chatterbox])
         var made: [String] = []

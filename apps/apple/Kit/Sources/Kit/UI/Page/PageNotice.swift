@@ -28,7 +28,7 @@ struct NoticeOfPage: View {
         case .lastTextInRecent:
             NoticeCard(Words.lastTextInRecent) { LinkButton(Words.undo) { parts.page.acceptNotice() } }.pageColumn()
         case .downloadReady(let voice):
-            NoticeCard(Words.ready(voice.label)) { LinkButton(Words.useIt) { parts.page.acceptNotice() } }.pageColumn()
+            NoticeCard(Words.ready(voice.readyName)) { LinkButton(Words.useIt) { parts.page.acceptNotice() } }.pageColumn()
         case .downloading(let download):
             switch states[download] {
             case .running(let received, let total):

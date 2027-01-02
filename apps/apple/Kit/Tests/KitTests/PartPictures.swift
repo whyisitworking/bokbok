@@ -62,7 +62,7 @@ private struct Gallery: View {
             NoticeCard(Words.progress("Kokoro", 142, 364), fraction: 0.39) { IconButton(.close, Words.cancelDownload) {} }
             NoticeCard(Words.lastTextInRecent) { LinkButton(Words.undo) {} }
             SheetFrame(Words.speed, onClose: {}, beside: { Text(Words.speed(1.2)).letters(.titleLarge) }) {
-                Text(Words.line(.kitten)).letters(.bodyMedium)
+                Text(Words.line(.pico)).letters(.bodyMedium)
             }
             .background(Color.sheet)
             Screen(Words.settings, onBack: {}) {

@@ -324,6 +324,7 @@ public final class FakeDownloads: Downloads {
         case .mini: 355_000_000
         case .kokoro: 364_000_000
         case .chatterbox: 494_000_000
+        case .turbo: 769_000_000
         case .voiceMaker: 268_000_000
         }
     }

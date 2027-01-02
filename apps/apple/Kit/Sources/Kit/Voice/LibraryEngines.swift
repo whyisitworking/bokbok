@@ -46,7 +46,7 @@ public final class LibraryEngines: Engines {
 
     private func opened(_ voice: Voice, _ options: EngineOptions) async throws -> LibraryEngine {
         var key = Key(model: voice.model)
-        if voice.model == .chatterbox {
+        if voice.model.engine == .chatterbox {
             // An own voice is truest to the person with the slowest method.
             key.method = voice.isOwn ? .original : options.method
             key.watermark = options.watermark
@@ -64,9 +64,10 @@ public final class LibraryEngines: Engines {
     private func make(_ key: Key) async throws -> TTS {
         let model: BokbokModel
         switch key.model {
-        case .chatterbox:
+        case .chatterbox, .turbo:
+            let model = key.model == .turbo ? ChatterboxModel.turbo : .nano
             guard ChatterboxTTS.isSupported else { throw EngineFault.unsupported }
-            guard ChatterboxModel.nano.isDownloaded() else { throw EngineFault.missing }
+            guard model.isDownloaded() else { throw EngineFault.missing }
             let method: ChatterboxMethod = switch key.method! {
             case .fast: .fast
             case .balanced: .balanced
@@ -78,7 +79,7 @@ public final class LibraryEngines: Engines {
             let threads = 2
             #endif
             return .chatterbox(try await ChatterboxTTS(
-                try await ChatterboxModel.nano.download(), method: method, watermark: key.watermark, threads: threads,
+                try await model.download(), method: method, watermark: key.watermark, threads: threads,
                 managesAudioSession: false))
         case .pico: model = .pico
         case .nano: model = .nano
@@ -201,7 +202,8 @@ private nonisolated func fault(_ error: any Error) -> any Error {
     case .modelMissing: return EngineFault.missing
     case .modelDamaged: return EngineFault.damaged
     case .replaced, .closed: return EngineFault.replaced
-    case .unknownVoice, .speedOutOfRange, .interrupted, .audioOutput, .download, .storage, .recording, .engine:
+    case .unknownVoice, .speedOutOfRange, .interrupted, .audioOutput, .download, .storage, .recording, .engine,
+         .acceleratorFailed:
         return EngineFault.other
     @unknown default: return EngineFault.other
     }

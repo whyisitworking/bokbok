@@ -9,6 +9,7 @@ struct VoicesSheet: View {
     @ObservedObject private var playing: Live<String?>
     @State private var engine: EngineName
     @State private var kitten: Model
+    @State private var chatterbox: Model
     @State private var british: Bool
     /// The key of a voice that was tapped while its model is not there.
     @State private var tapped: String?
@@ -20,6 +21,7 @@ struct VoicesSheet: View {
         let chosen = parts.page.state.value.voice
         _engine = State(initialValue: chosen.model.engine)
         _kitten = State(initialValue: chosen.model.engine == .kitten ? chosen.model : .pico)
+        _chatterbox = State(initialValue: chosen.model.engine == .chatterbox ? chosen.model : .chatterbox)
         _british = State(initialValue: chosen.isBritish)
     }
 
@@ -41,33 +43,39 @@ struct VoicesSheet: View {
         switch engine {
         case .kitten: kitten
         case .kokoro: .kokoro
-        case .chatterbox: .chatterbox
+        case .chatterbox: chatterbox
         }
     }
 
     @ViewBuilder private var models: some View {
         let model = model
-        let own = shelf.value.filter { $0.model == model && $0.isOwn }
         let mixes = shelf.value.filter { $0.model == model && !$0.isOwn }
-        let voices = (own + builtInVoices(model) + mixes).filter { model != .kokoro || $0.isBritish == british }
-        let marked = voices.first { $0.key == tapped } ?? voices.first { $0.key == page.value.voice.key } ?? voices.first
+        let voices = (ownVoices(model, shelf: shelf.value) + builtInVoices(model) + mixes).filter { model != .kokoro || $0.isBritish == british }
+        let marked = voices.first { $0.key == tapped } ?? voices.first { $0.key == page.value.voice.key }
+            ?? voices.first { $0.name == page.value.voice.name } ?? voices.first
         let isHere = model.download.map { downloads.value[$0] == .ready } ?? true
 
-        Text(Words.line(engine)).letters(.bodyMedium).foregroundColor(.faint).fixedSize(horizontal: false, vertical: true)
+        Text(Words.line(model)).letters(.bodyMedium).foregroundColor(.faint).fixedSize(horizontal: false, vertical: true)
         if engine == .kitten {
             Tabs([Model.pico, .nano, .mini], chosen: kitten, title: { $0.size }) { kitten = $0 }
+        }
+        if engine == .chatterbox {
+            Tabs([Model.chatterbox, .turbo], chosen: chatterbox, title: { $0.size }) { chatterbox = $0 }
         }
         if engine == .kokoro {
             Tabs([false, true], chosen: british, title: { $0 ? Words.british : Words.american }) { british = $0 }
         }
         list(voices, marked: marked, isHere: isHere)
-        if let download = model.download, !isHere {
-            MainButton(Words.get(model.size, megabytes(parts.downloads.size(download))), icon: .download) {
+        // With Chatterbox its room stays, so that nothing moves between Nano and Turbo.
+        if let download = model.download, !isHere || engine == .chatterbox {
+            MainButton(Words.get(engine == .chatterbox ? model.title : model.size, megabytes(parts.downloads.size(download))), icon: .download) {
                 // Closed first: `get` may put the question about mobile data in its place.
                 parts.page.show(nil)
                 parts.page.get([download], voice: marked)
             }
-            .disabled(isComing(download))
+            .disabled(isHere || isComing(download))
+            .opacity(isHere ? 0 : 1)
+            .accessibilityHidden(isHere)
         } else if model.canMix {
             SoftButton(Words.mixTwoVoices) {
                 parts.previews.stop()
@@ -91,7 +99,7 @@ struct VoicesSheet: View {
                     ForEach(voices, id: \.key) { voice in
                         row(voice, isMarked: voice.key == marked?.key, isHere: isHere).id(voice.key)
                     }
-                    if model == .chatterbox { addOwn }
+                    if engine == .chatterbox { addOwn }
                 }
             }
             #if os(macOS)
@@ -136,6 +144,7 @@ struct VoicesSheet: View {
     private var addOwn: some View {
         ListRow(Words.addOwnVoice, lead: .add, action: {
             parts.page.show(nil)
+            parts.own.preferred = model
             shell.open(.ownVoice)
         }) {
             Symbol.mic.image().allowsHitTesting(false)

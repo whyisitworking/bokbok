@@ -8,7 +8,14 @@ struct DeleteSheet: View {
         switch sheet {
         case .deleteDownload(let download):
             let size = megabytes(parts.downloads.size(download))
-            let own = download == .chatterbox ? parts.shelf.voices.value.first(where: \.isOwn) : nil
+            let other: Download? = switch download {
+            case .chatterbox: .turbo
+            case .turbo: .chatterbox
+            default: nil
+            }
+            // Only the last Chatterbox leaves the own voices without one.
+            let isLast = other.map { parts.downloads.states.value[$0] != .ready } ?? false
+            let own = isLast ? parts.shelf.voices.value.first(where: \.isOwn) : nil
             ask(
                 Words.deleteTitle(download.title),
                 own.map { Words.deleteChatterboxText($0.label, size) } ?? Words.deleteEngineText(size)

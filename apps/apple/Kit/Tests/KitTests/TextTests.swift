@@ -61,6 +61,8 @@ struct VoiceTests {
         #expect(findVoice("KOKORO/af_heart", shelf: []).title == "Heart · Kokoro")
         #expect(findVoice("CHATTERBOX/own-1", shelf: []) == .standard)
         #expect(findVoice(nil, shelf: []) == .standard)
+        let me = Voice(.chatterbox, "own-1", "Me", file: "own-1.cbv")
+        #expect(findVoice("TURBO/own-1", shelf: [me]) == Voice(.turbo, "own-1", "Me", file: "own-1.cbv"))
     }
     @Test func `a mix in the library's words`() {
         let eleanor = Voice(.nano, "eleanor", "Eleanor"), otis = Voice(.nano, "otis", "Otis")

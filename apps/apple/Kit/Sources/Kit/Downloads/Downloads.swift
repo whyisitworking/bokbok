@@ -1,14 +1,15 @@
 import Foundation
 
 nonisolated public enum Download: String, CaseIterable, Codable, Sendable {
-    case nano, mini, kokoro, chatterbox, voiceMaker
+    case nano, mini, kokoro, chatterbox, turbo, voiceMaker
 
     public var title: String {
         switch self {
         case .nano: "Kitten Nano"
         case .mini: "Kitten Mini"
         case .kokoro: "Kokoro"
-        case .chatterbox: "Chatterbox"
+        case .chatterbox: "Chatterbox Nano"
+        case .turbo: "Chatterbox Turbo"
         case .voiceMaker: "Voice maker"
         }
     }
@@ -23,6 +24,7 @@ nonisolated extension Model {
         case .mini: .mini
         case .kokoro: .kokoro
         case .chatterbox: .chatterbox
+        case .turbo: .turbo
         }
     }
 }

@@ -23,7 +23,7 @@ struct AdvancedScreen: View {
 
     private func chatterbox(_ options: EngineOptions) -> some View {
         VStack(alignment: .leading, spacing: Space.s) {
-            Text(Model.chatterbox.title).letters(.titleMedium).accessibilityAddTraits(.isHeader)
+            Text(EngineName.chatterbox.rawValue).letters(.titleMedium).accessibilityAddTraits(.isHeader)
             Tabs(Method.allCases, chosen: options.method, title: title) { method in
                 change(options) { $0.method = method }
             }

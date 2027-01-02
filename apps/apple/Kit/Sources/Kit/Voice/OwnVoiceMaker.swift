@@ -46,12 +46,25 @@ public final class OwnVoiceMaker {
         downloads.states.watch { [weak self] _ in self?.proceed() }
     }
 
+    /// Nano or Turbo, as the person came from its list. The other one speaks if only that is there.
+    public var preferred = Model.chatterbox
+    /// Fixed from the start of a recording on.
+    private var model: Model?
+
+    private var bestModel: Model {
+        let other = preferred == .turbo ? Model.chatterbox : .turbo
+        return !isThere(preferred.download!) && isThere(other.download!) ? other : preferred
+    }
+
+    private func isThere(_ download: Download) -> Bool { downloads.states.value[download] == .ready }
+
     /// Of Chatterbox and the voice maker.
-    public var missing: [Download] { [.chatterbox, .voiceMaker].filter { downloads.states.value[$0] != .ready } }
+    public var missing: [Download] { [(model ?? bestModel).download!, .voiceMaker].filter { !isThere($0) } }
 
     /// To the page with the text. The downloads are started by ``PageModel/get(_:voice:)``.
     public func start() {
         leave()
+        model = bestModel
         wanted = missing
         step.set(.read(nil))
     }
@@ -99,6 +112,7 @@ public final class OwnVoiceMaker {
         task?.cancel()
         pending = nil
         recording = nil
+        model = nil
         step.set(.start)
     }
 
@@ -146,7 +160,7 @@ public final class OwnVoiceMaker {
             if Task.isCancelled { return discard(file) }
             try shelf.add(voice)
             recording = nil
-            step.set(.ready(voice))
+            step.set(.ready(Voice(model ?? bestModel, voice.name, voice.label, file: voice.file)))
         } catch {
             discard(file)
             if Task.isCancelled { return }
