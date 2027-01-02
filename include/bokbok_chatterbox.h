@@ -59,7 +59,7 @@ BB_API int bb_chatterbox_set_watermark(bb_chatterbox* t, int on);
 BB_API int bb_chatterbox_set_cache_folder(bb_chatterbox* t, const char* folder);
 /* BB_ACCELERATOR_*. The CPU is the default. Returns the one that is in use now, or -1. With the kind
  * BB_ERROR_ACCELERATOR, the GPU cannot be used; speaking then fails until you set another, or allow the CPU to take over
- * with bb_chatterbox_set_cpu_fallback. */
+ * with bb_chatterbox_set_cpu_fallback. This does not end the current text: the next piece is the first with it. */
 BB_API int bb_chatterbox_set_accelerator(bb_chatterbox* t, int accelerator);
 /* Whether the CPU does what the GPU was asked to do and cannot, also in the middle of a text: 1, or 0, the default, as the
  * CPU can be several times slower. Set it before the accelerator, and set that again after a change. This does not end

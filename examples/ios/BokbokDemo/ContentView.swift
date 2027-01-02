@@ -100,10 +100,10 @@ struct ContentView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Toggle(isOn: $model.wantsGPU) {
-                Text("GPU")
-                Text(model.acceleratorProblem ?? (model.accelerator == .gpu ? "In use" : "Not in use"))
-            }
+        }
+        Toggle(isOn: $model.wantsGPU) {
+            Text("GPU")
+            Text(model.acceleratorProblem ?? (model.accelerator == .gpu ? "In use" : "Not in use"))
         }
     }
 

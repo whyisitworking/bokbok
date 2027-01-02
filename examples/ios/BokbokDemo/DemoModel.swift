@@ -50,7 +50,7 @@ enum DemoModel: Hashable {
         }
     }
 
-    /// Returns at once if the files are there. What it returns opens them, on the accelerator if the model can use it.
+    /// Returns at once if the files are there. What it returns opens them.
     func download(
         progress: @escaping @Sendable (DownloadProgress) -> Void
     ) async throws -> @Sendable (Accelerator) async throws -> any SpeechEngine {
@@ -60,7 +60,7 @@ enum DemoModel: Hashable {
             return { try await BokbokTTS(files, accelerator: $0, cpuFallback: true, interruptions: .pause) }
         case .chatterbox(let model):
             let files = try await model.download(progress: progress)
-            return { _ in try await ChatterboxTTS(files, interruptions: .pause) }
+            return { try await ChatterboxTTS(files, accelerator: $0, cpuFallback: true, interruptions: .pause) }
         }
     }
 
@@ -77,6 +77,9 @@ protocol SpeechEngine: Sendable {
     var voices: [String] { get }
     var state: SpeechState { get }
     var states: AsyncStream<SpeechState> { get }
+    var accelerator: Accelerator { get }
+    var acceleratorProblem: String? { get }
+    func use(_ accelerator: Accelerator) async throws
     /// An engine with one speed ignores the other ones.
     func say(
         _ text: String, voice: String, speed: Float, onWord: @escaping @Sendable (SpokenWord) -> Void

@@ -254,7 +254,6 @@ impl ChatterboxTts {
     pub(crate) fn set_accelerator(&mut self, accelerator: Accelerator) -> Result<()> {
         let opened = self.sound.open(&mut self.rt, accelerator);
         self.share_out();
-        self.changes += 1;
         opened
     }
 
@@ -1076,12 +1075,11 @@ mod tests {
             .map(|voice| tts.stream(short, voice).unwrap().collect::<Result<Vec<_>>>().unwrap());
         assert!(expected[0] != expected[1]);
         type Change = fn(&mut ChatterboxTts);
-        let changes: [(&str, Change); 6] = [
+        let changes: [(&str, Change); 5] = [
             ("voice", |tts| tts.prepare("second").unwrap()),
             ("watermark", |tts| tts.set_watermark(true)),
             ("folder", |tts| tts.set_cache_folder(Path::new(""))),
             ("method", |tts| tts.set_method(Some(ChatterboxMethod::Fast))),
-            ("accelerator", |tts| tts.set_accelerator(Accelerator::Cpu).unwrap()),
             ("text", |tts| drop(tts.begin("Hi.", Some("second")).unwrap())),
         ];
         for (name, change) in changes {
@@ -1095,12 +1093,14 @@ mod tests {
                 assert!(found == *expected, "{name}, then {voice}");
             }
         }
-        // What changes nothing lets it go on.
-        let mut reading = tts.begin(TEXT, Some("original")).unwrap();
+        // What changes nothing lets it go on, and so does another accelerator, with the same voice.
+        let mut reading = tts.begin(TEXT, Some("second")).unwrap();
         assert!(reading.next(&mut tts).unwrap().is_ok());
-        tts.prepare("Original").unwrap();
+        tts.prepare("Second").unwrap();
         assert!(tts.prepare("nobody").is_err());
-        assert!(reading.next(&mut tts).unwrap().is_ok());
+        tts.set_accelerator(Accelerator::Cpu).unwrap();
+        let second = reading.next(&mut tts).unwrap().unwrap().speech;
+        assert!(second == tts.stream(TEXT, Some("second")).unwrap().nth(1).unwrap().unwrap());
         std::fs::remove_file(path).unwrap();
     }
 
