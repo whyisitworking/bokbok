@@ -70,6 +70,22 @@ Beside a load that never lets the GPU rest, at 37 °C, Nano changed to normal pr
 at 3.5×, and the text of two minutes at 6.5×, without a pause. The load drew 20 and 15 frames a second beside them, instead
 of 34 and 27. After the load, still at normal priority, 52 of 263 frames came late while a list scrolled.
 
+### Chatterbox Turbo on Android
+
+Measured on 2027-01-02 on the same phone, on the GPU, `BALANCED`, without the watermark, and while charging, with
+`chatterbox_probe`. Android reported no thermal limit. Nano beside it, in the same session.
+
+| | Turbo | Nano |
+|---|---|---|
+| A sentence of 4 to 5 seconds | 3.4× | 6.7 to 7.9× |
+| A text of two and a half minutes, at 30 °C | 8.5× | 15.0× |
+| The same, at 33 to 36 °C | 7.0× | 14.4× |
+| First sound of that text | 2.2 to 2.6 s | 0.9 to 1.1 s |
+| Most memory in use, without the mapped model file | 664 MB | 548 MB |
+
+Six times that text without a pause, 16 minutes of speech, slowed Turbo from 8.2× to 6.2×, where it stayed. On the CPU
+with `FAST`, a sentence ran at 1.8 to 2.2×.
+
 ### iPhone
 
 Times faster than real time, on the CPU of an iPhone 14 Pro in standard mode, which is the quickest there.

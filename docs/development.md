@@ -199,8 +199,7 @@ The C API reads a few more, listed in [`src/capi/mod.rs`](../src/capi/mod.rs).
 
 **Chatterbox Nano:** `scripts/fetch-models.sh chatterbox_nano chatterbox_nano_clone`, then the same with `--features chatterbox,vulkan` and
 `-- --include-ignored`. The comparison with PyTorch also needs `probes` and [what these scripts
-make](../reference/chatterbox/README.md). Chatterbox Turbo is `scripts/fetch-models.sh chatterbox_turbo`, once it has
-been uploaded.
+make](../reference/chatterbox/README.md). Chatterbox Turbo is `scripts/fetch-models.sh chatterbox_turbo`.
 
 **Against the original models:** `reference` compares the front end at every step and the sound of all four models with
 Python and PyTorch. [How to run it](../reference/README.md)

@@ -33,8 +33,7 @@ left to change after an edit of `scripts/models.txt` or `rust-toolchain.toml`.
 
    It writes the checksum of the Swift library into `Package.swift`. Running it again makes another library with another
    checksum, so from here on keep the one in `dist`.
-   It also needs the five files of Chatterbox, and downloads them if they are missing. It stops at once while
-   `scripts/models.txt` names a revision of zeros for Chatterbox Turbo, which has not been uploaded yet. One test needs
+   It also needs the five files of Chatterbox, and downloads them if they are missing. One test needs
    `models/chatterbox_nano_clone_golden.ktw` besides, which [you make](../reference/chatterbox/README.md).
    `scripts/check-downloads.sh`, which it runs as the workflow does, asks Hugging Face for every file at the address that
    the packages will use. So upload the files, and enter their revision, before this step.

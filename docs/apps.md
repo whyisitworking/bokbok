@@ -295,8 +295,9 @@ app](#a-model-inside-the-app) work as this page describes them for `BokbokTts` a
 ### Chatterbox Turbo
 
 The larger model, by [Resemble AI](https://huggingface.co/ResembleAI/chatterbox-turbo): a download of 769 MB. It differs
-from Nano only in its language part, which has 3.4 times the work, so it is slower. It has not yet been measured on
-phones.
+from Nano only in its language part, which has 3.4 times the work, so it is slower: on a OnePlus
+13, 3.4 times faster than real time for one sentence and 7.0 to 8.5 times for a text of two and a half minutes, with the
+GPU. [The measurements](results.md#chatterbox-turbo-on-android)
 
 Ask for `ChatterboxModel.TURBO`, in Swift `ChatterboxModel.turbo`, in place of Nano. Its two files are
 `chatterbox_turbo.ktw` and `chatterbox_turbo.cbv`. The engine, the options, the voice of its own and your voice files

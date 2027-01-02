@@ -26,8 +26,6 @@ cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
 [ "$cargo_version" = "$version" ] || fail "Cargo.toml has version $cargo_version, not $version. Change one of them"
 scripts/check-copies.sh
 scripts/make-licences.sh --check
-! grep -qE "^turbo-revision 0*$" scripts/models.txt || fail "Chatterbox Turbo has not been uploaded yet: upload its
-files, then name their revision, sizes and sums in scripts/models.txt and the two packages"
 ! grep -qE "^[a-z]+-revision 0*$" scripts/models.txt || fail "scripts/models.txt has a revision of zeros: upload those files first"
 sources=$(scripts/library-sources.sh)
 

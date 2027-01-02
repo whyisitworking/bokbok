@@ -239,7 +239,7 @@ tts.speak(text) { word -> highlighted = word.source } // text.substring(word.sou
 | KittenTTS 2 mini | 11 | 355 MB | The largest of the three KittenTTS models here |
 | Kokoro-82M | 28 | 364 MB | The widest choice of voices |
 | [Chatterbox Nano](docs/apps.md#chatterbox-nano) | 1, and [your own](#your-own-voice) | 494 MB | The most expression |
-| [Chatterbox Turbo](docs/apps.md#chatterbox-turbo) | 1, and [your own](#your-own-voice) | 769 MB | The larger Chatterbox: slower, not yet measured on phones |
+| [Chatterbox Turbo](docs/apps.md#chatterbox-turbo) | 1, and [your own](#your-own-voice) | 769 MB | The larger Chatterbox: about half as fast |
 
 <details>
 <summary>Which one, and why the files are this large</summary>

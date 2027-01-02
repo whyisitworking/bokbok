@@ -41,13 +41,6 @@ while read -r sum file; do
         chatterbox_*) from=$chatterbox_revision ;;
         *) from=$revision ;;
     esac
-    case $from in
-        *[!0]*) ;;
-        *)
-            echo "error: Chatterbox Turbo has not been uploaded yet:" \
-                "the revision for $file in scripts/models.txt is zeros" >&2
-            exit 1 ;;
-    esac
     # Under another name first: one that is there may be a link to a file elsewhere.
     curl --fail --silent --show-error --location --retry 3 --output "$file.part" \
         "https://huggingface.co/gareeeb/bokbok/resolve/$from/tts/$file"

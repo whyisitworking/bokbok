@@ -9,11 +9,6 @@ revision=$(sed -n 's/^revision //p' "$files")
 chatterbox_revision=$(sed -n 's/^chatterbox-revision //p' "$files")
 turbo_revision=$(sed -n 's/^turbo-revision //p' "$files")
 clone_revision=$(sed -n 's/^clone-revision //p' "$files")
-if grep -qE '^turbo-revision 0*$' "$files"; then
-    echo "error: Chatterbox Turbo has not been uploaded yet: upload its files, then name their revision, sizes and" \
-        "sums in $files and the two packages" >&2
-    exit 1
-fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 

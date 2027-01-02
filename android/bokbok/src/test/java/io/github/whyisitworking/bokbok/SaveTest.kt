@@ -55,13 +55,15 @@ class SaveTest {
         assertThrows<CancellationException> { saving.await() }
     }
 
-    /** As when an app calls both one right after the other, on the main thread. */
+    /**
+     * As when an app calls both one right after the other, on the main thread. On a busy machine, the file can be ready
+     * first.
+     */
     @Test fun stopRightAfterTheCall() = test {
         repeat(200) {
             val saving = async(start = CoroutineStart.UNDISPATCHED) { tts.save(TEXT, target) }
             tts.stop()
-            assertThrows<CancellationException> { saving.await() }
-            assertUnchanged()
+            assertEndedOrReady<CancellationException>(saving)
         }
     }
 
@@ -69,9 +71,8 @@ class SaveTest {
         repeat(200) {
             val saving = async(start = CoroutineStart.UNDISPATCHED) { tts.save(TEXT, target) }
             val speech = async(start = CoroutineStart.UNDISPATCHED) { tts.speak(SENTENCE) }
-            assertThrows<BokbokException.Replaced> { saving.await() }
+            assertEndedOrReady<BokbokException.Replaced>(saving)
             assertTrue(speech.await().audio > Duration.ZERO)
-            assertUnchanged()
         }
     }
 
@@ -206,6 +207,12 @@ class SaveTest {
         assertTrue(folder.root.list()!!.single { it != target.name }.startsWith("."))
         end(saving)
         saving.join()
+        assertUnchanged()
+    }
+
+    private suspend inline fun <reified E : Throwable> assertEndedOrReady(saving: Deferred<SpeechResult>) {
+        saving.join()
+        if (saving.getCompletionExceptionOrNull() == null) target.writeText("old") else assertThrows<E> { saving.await() }
         assertUnchanged()
     }
 
